@@ -13,6 +13,9 @@ import {
   ChevronsUpDown,
   ArrowRight,
   ArrowLeftRight,
+  Search,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 
 interface MindMapToolbarProps {
@@ -34,6 +37,14 @@ interface MindMapToolbarProps {
   // 布局方向
   layoutDirection?: 'right' | 'both';
   onLayoutChange?: (dir: 'right' | 'both') => void;
+  // 缩放控制
+  zoom?: number;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomReset?: () => void;
+  // 搜索定位
+  isSearchOpen?: boolean;
+  onToggleSearch?: () => void;
 }
 
 export const MindMapToolbar: React.FC<MindMapToolbarProps> = ({
@@ -52,6 +63,12 @@ export const MindMapToolbar: React.FC<MindMapToolbarProps> = ({
   onExpandAll,
   layoutDirection = 'right',
   onLayoutChange,
+  zoom = 1,
+  onZoomIn,
+  onZoomOut,
+  onZoomReset,
+  isSearchOpen = false,
+  onToggleSearch,
 }) => {
   return (
     <div className="h-11 px-3.5 border-b border-border-default bg-canvas-default/40 backdrop-blur-md flex items-center justify-between shrink-0 select-none min-w-0">
@@ -168,13 +185,57 @@ export const MindMapToolbar: React.FC<MindMapToolbarProps> = ({
         </button>
       </div>
 
-      {/* 右侧：视图居中与导入导出 */}
+      {/* 右侧：搜索、缩放、视图居中与导入导出 */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {onToggleSearch && (
+          <button
+            type="button"
+            onClick={onToggleSearch}
+            title="搜索节点 (Ctrl+F)"
+            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors tactile-btn shrink-0 ${
+              isSearchOpen
+                ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                : 'text-fg-muted hover:text-fg-primary hover:bg-white/[0.06] border-white/[0.06]'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        )}
+
+        {onZoomIn && onZoomOut && onZoomReset && (
+          <div className="flex items-center rounded border border-white/[0.08] bg-black/20 overflow-hidden shrink-0">
+            <button
+              type="button"
+              onClick={onZoomOut}
+              title="缩小"
+              className="px-1.5 py-1 text-fg-muted hover:text-fg-primary hover:bg-white/[0.06] transition-colors"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onZoomReset}
+              title="重置为 100%"
+              className="px-1.5 py-1 text-[10px] font-mono text-fg-secondary hover:text-fg-primary hover:bg-white/[0.06] border-x border-white/[0.06] min-w-[40px] text-center transition-colors"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={onZoomIn}
+              title="放大"
+              className="px-1.5 py-1 text-fg-muted hover:text-fg-primary hover:bg-white/[0.06] transition-colors"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* 视口居中 */}
         <button
           type="button"
           onClick={onRecenter}
-          title="重置居中视口"
+          title="居中导图"
           className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-fg-muted hover:text-fg-primary hover:bg-white/[0.06] border border-white/[0.06] transition-colors tactile-btn shrink-0 whitespace-nowrap"
         >
           <Maximize2 className="w-3.5 h-3.5 shrink-0" />

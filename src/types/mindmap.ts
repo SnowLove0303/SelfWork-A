@@ -1,8 +1,28 @@
+export type MindMapBranchStyle = 'curve' | 'elbow' | 'straight';
+export type MindMapCanvasBg = 'dots' | 'grid' | 'plain';
+
+export interface MindMapMarkerPreset {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export const MINDMAP_MARKER_PRESETS: MindMapMarkerPreset[] = [
+  { id: 'p0', label: 'P0', color: '#F43F5E' },
+  { id: 'p1', label: 'P1', color: '#F59E0B' },
+  { id: 'p2', label: 'P2', color: '#38BDF8' },
+  { id: 'doing', label: '进行', color: '#A855F7' },
+  { id: 'done', label: '完成', color: '#10B981' },
+  { id: 'star', label: '★', color: '#FACC15' },
+];
+
 export interface MindMapNodeStyle {
   color?: string;
   background?: string;
   borderColor?: string;
   fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
   shape?: 'rounded' | 'rect' | 'pill';
 }
 
@@ -45,8 +65,10 @@ export interface MindMapDocument {
   isDeleted?: boolean;
   deletedAt?: number;
   layout?: 'right' | 'both';
+  branchStyle?: MindMapBranchStyle;
   rainbowBranch?: boolean;
   branchColor?: string;
+  canvasBg?: MindMapCanvasBg;
 }
 
 export interface MindMapStorageData {

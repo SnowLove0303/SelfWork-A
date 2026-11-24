@@ -1,4 +1,4 @@
-import { MindMapNode, NodeLayout } from '../../types/mindmap.ts';
+import { MindMapBranchStyle, MindMapNode, NodeLayout } from '../../types/mindmap.ts';
 
 export interface TreeConnection {
   id: string;
@@ -6,6 +6,11 @@ export interface TreeConnection {
   to: NodeLayout;
   path: string;
   color?: string;
+}
+
+export interface MindMapLayoutOptions {
+  rainbowColors?: string[];
+  branchStyle?: MindMapBranchStyle;
 }
 
 export interface MindMapLayoutResult {
@@ -26,23 +31,86 @@ const SIBLING_GAP = 18; // 兄弟分支垂直间距
 
 export const RAINBOW_COLORS = ['#4F87FF', '#FF6B6B', '#FFD93D', '#6BCB77', '#C77DFF', '#FF9A3C'];
 
-export function getNodeDimensions(depth: number, title: string): { width: number; height: number } {
-  // 根据文字长度动态计算节点自适应宽度
-  const charLength = title.length;
-  const approxTextWidth = Math.max(60, charLength * 12 + 28);
+function resolveLayoutOptions(
+  rainbowOrOptions?: string[] | MindMapLayoutOptions
+): { palette: string[]; branchStyle: MindMapBranchStyle } {
+  if (Array.isArray(rainbowOrOptions)) {
+    return { palette: rainbowOrOptions, branchStyle: 'curve' };
+  }
+  return {
+    palette: rainbowOrOptions?.rainbowColors ?? RAINBOW_COLORS,
+    branchStyle: rainbowOrOptions?.branchStyle ?? 'curve',
+  };
+}
+
+function buildBranchPath(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  branchStyle: MindMapBranchStyle
+): string {
+  if (branchStyle === 'straight') {
+    return `M ${startX} ${startY} L ${endX} ${endY}`;
+  }
+  if (branchStyle === 'elbow') {
+    const midX = startX + (endX - startX) * 0.5;
+    return `M ${startX} ${startY} L ${midX} ${startY} L ${midX} ${endY} L ${endX} ${endY}`;
+  }
+  const dx = endX - startX;
+  const c1x = startX + dx * 0.45;
+  const c2x = endX - dx * 0.45;
+  return `M ${startX} ${startY} C ${c1x} ${startY}, ${c2x} ${endY}, ${endX} ${endY}`;
+}
+
+function estimateTextWidth(title: string, fontSize: number, bold: boolean): number {
+  let units = 0;
+  for (let i = 0; i < title.length; i++) {
+    units += title.charCodeAt(i) > 0x7f ? 1.02 : 0.62;
+  }
+  const weightFactor = bold ? 1.06 : 1;
+  return Math.max(48, Math.ceil(units * fontSize * weightFactor));
+}
+
+export function getNodeDimensions(
+  depth: number,
+  title: string,
+  node?: MindMapNode
+): { width: number; height: number } {
+  const defaultFontSize = depth === 0 ? 14 : 12;
+  const fontSize = node?.style?.fontSize ?? defaultFontSize;
+  const isBold = node?.style?.bold ?? depth <= 1;
+  const textW = estimateTextWidth(title, fontSize, isBold);
+
+  const markerCount = node?.markers?.length ?? 0;
+  const hasLink = Boolean(node?.link && node.link.trim().length > 0);
+  const badgeExtraW =
+    (markerCount > 0 ? markerCount * 30 + 6 : 0) + (hasLink ? 22 : 0);
+
+  const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
+  const height = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12));
 
   if (depth === 0) {
-    return { width: Math.min(240, Math.max(140, approxTextWidth + 24)), height: 44 };
+    return {
+      width: Math.min(360, Math.max(140, textW + 44 + badgeExtraW)),
+      height,
+    };
   }
   if (depth === 1) {
-    return { width: Math.min(220, Math.max(120, approxTextWidth + 16)), height: 38 };
+    return {
+      width: Math.min(340, Math.max(120, textW + 34 + badgeExtraW)),
+      height,
+    };
   }
-  return { width: Math.min(200, Math.max(100, approxTextWidth + 12)), height: 32 };
+  return {
+    width: Math.min(320, Math.max(100, textW + 28 + badgeExtraW)),
+    height,
+  };
 }
 
 // 递归测量每个子树所占据的总垂直高度（折叠节点不递归子树）
 function measureSubtreeHeight(node: MindMapNode, depth: number): number {
-  const { height } = getNodeDimensions(depth, node.title);
+  const { height } = getNodeDimensions(depth, node.title, node);
   if (node.collapsed || !node.children || node.children.length === 0) {
     return height;
   }
@@ -56,16 +124,15 @@ function measureSubtreeHeight(node: MindMapNode, depth: number): number {
   return Math.max(height, childrenHeightSum);
 }
 
-// 递归生成所有节点的精确坐标与贝塞尔连线（单向右展）
+// 递归生成所有节点的精确坐标与连线（单向右展）
 export function calculateMindMapLayout(
   root: MindMapNode,
-  rainbowColors?: string[]
+  rainbowOrOptions?: string[] | MindMapLayoutOptions
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
 
-  // 追踪根节点一级子树的彩虹颜色索引
-  const palette = rainbowColors ?? RAINBOW_COLORS;
+  const { palette, branchStyle } = resolveLayoutOptions(rainbowOrOptions);
   let rootChildColorIndex = 0;
 
   function layoutNode(
@@ -76,7 +143,7 @@ export function calculateMindMapLayout(
     parentLayout?: NodeLayout,
     branchColor?: string
   ): NodeLayout {
-    const { width, height } = getNodeDimensions(depth, node.title);
+    const { width, height } = getNodeDimensions(depth, node.title, node);
     const totalSubtreeHeight = measureSubtreeHeight(node, depth);
 
     // 当前节点垂直居中放置在自己的子树高度区间中
@@ -94,21 +161,20 @@ export function calculateMindMapLayout(
     };
     layouts.push(currentLayout);
 
-    // 若有父节点，生成平滑贝塞尔连接线
+    // 若有父节点，生成对应风格连接线
     if (parentLayout) {
       const parentRightX = parentLayout.x + parentLayout.width;
       const parentCenterY = parentLayout.y + parentLayout.height / 2;
       const currentLeftX = currentLayout.x;
       const currentCenterY = currentLayout.y + currentLayout.height / 2;
 
-      const dx = currentLeftX - parentRightX;
-      // 三次贝塞尔控制点，模拟 Xmind 的 roundedElbow 平滑流线
-      const c1x = parentRightX + dx * 0.45;
-      const c1y = parentCenterY;
-      const c2x = currentLeftX - dx * 0.45;
-      const c2y = currentCenterY;
-
-      const path = `M ${parentRightX} ${parentCenterY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${currentLeftX} ${currentCenterY}`;
+      const path = buildBranchPath(
+        parentRightX,
+        parentCenterY,
+        currentLeftX,
+        currentCenterY,
+        branchStyle
+      );
       connections.push({
         id: `conn-${parentLayout.node.id}-${node.id}`,
         from: parentLayout,
@@ -148,11 +214,11 @@ export function calculateMindMapLayout(
 // 双向布局：根节点居中，偶数索引子树向左，奇数索引向右（0-indexed）
 export function calculateBothLayout(
   root: MindMapNode,
-  rainbowColors?: string[]
+  rainbowOrOptions?: string[] | MindMapLayoutOptions
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
-  const palette = rainbowColors ?? RAINBOW_COLORS;
+  const { palette, branchStyle } = resolveLayoutOptions(rainbowOrOptions);
 
   const children = root.children ?? [];
   const leftChildren: MindMapNode[] = [];
@@ -173,7 +239,7 @@ export function calculateBothLayout(
   }
 
   // 根节点坐标先暂定后续根据子树高度确定
-  const rootDim = getNodeDimensions(0, root.title);
+  const rootDim = getNodeDimensions(0, root.title, root);
 
   // 计算右侧总高
   let rightTotalH = 0;
@@ -209,7 +275,7 @@ export function calculateBothLayout(
     parentLayout: NodeLayout,
     branchColor?: string
   ): void {
-    const { width, height } = getNodeDimensions(depth, node.title);
+    const { width, height } = getNodeDimensions(depth, node.title, node);
     const subtreeH = measureSubtreeHeight(node, depth);
     const nodeY = startY + (subtreeH - height) / 2;
     const isCollapsed = node.collapsed === true;
@@ -225,13 +291,11 @@ export function calculateBothLayout(
     };
     layouts.push(current);
 
-    // 右侧贝塞尔连线
     const pRightX = parentLayout.x + parentLayout.width;
     const pCY = parentLayout.y + parentLayout.height / 2;
     const cLX = current.x;
     const cCY = current.y + current.height / 2;
-    const dx = cLX - pRightX;
-    const path = `M ${pRightX} ${pCY} C ${pRightX + dx * 0.45} ${pCY}, ${cLX - dx * 0.45} ${cCY}, ${cLX} ${cCY}`;
+    const path = buildBranchPath(pRightX, pCY, cLX, cCY, branchStyle);
     connections.push({
       id: `conn-${parentLayout.node.id}-${node.id}`,
       from: parentLayout,
@@ -260,7 +324,7 @@ export function calculateBothLayout(
     parentLayout: NodeLayout,
     branchColor?: string
   ): void {
-    const { width, height } = getNodeDimensions(depth, node.title);
+    const { width, height } = getNodeDimensions(depth, node.title, node);
     const subtreeH = measureSubtreeHeight(node, depth);
     const nodeY = startY + (subtreeH - height) / 2;
     const isCollapsed = node.collapsed === true;
@@ -277,13 +341,11 @@ export function calculateBothLayout(
     };
     layouts.push(current);
 
-    // 左侧贝塞尔连线（从父节点左边出发）
     const pLX = parentLayout.x;
     const pCY = parentLayout.y + parentLayout.height / 2;
     const cRX = current.x + current.width;
     const cCY = current.y + current.height / 2;
-    const dx = pLX - cRX;
-    const path = `M ${pLX} ${pCY} C ${pLX - dx * 0.45} ${pCY}, ${cRX + dx * 0.45} ${cCY}, ${cRX} ${cCY}`;
+    const path = buildBranchPath(pLX, pCY, cRX, cCY, branchStyle);
     connections.push({
       id: `conn-${parentLayout.node.id}-${node.id}`,
       from: parentLayout,

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ChevronUp, ChevronDown, X, Search } from 'lucide-react';
 import {
+  MindMapBranchStyle,
+  MindMapCanvasBg,
   MindMapNode,
   MindMapNodeStyle,
   MindMapStorageData,
@@ -15,10 +17,12 @@ import {
   createDefaultMindMapStorage,
   MINDMAP_STORAGE_KEY_V2,
 } from '../services/db.ts';
-import { MindMapCanvas } from './mindmap/MindMapCanvas.tsx';
+import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
 import { MindMapToolbar } from './mindmap/MindMapToolbar.tsx';
 import { MindMapStylePanel } from './mindmap/MindMapStylePanel.tsx';
+import { MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
+import { MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
 
 // 递归查找指定节点及其父节点
@@ -57,6 +61,82 @@ function setAllCollapsed(node: MindMapNode, collapsed: boolean): MindMapNode {
   };
 }
 
+// DFS 前序收集匹配关键词的节点 ID
+function collectMatchingNodeIds(node: MindMapNode, query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const res: string[] = [];
+  const walk = (cur: MindMapNode) => {
+    if (cur.title.toLowerCase().includes(q)) {
+      res.push(cur.id);
+    }
+    cur.children?.forEach(walk);
+  };
+  walk(node);
+  return res;
+}
+
+// 查找从根到目标节点的祖先链 ID（不含目标节点本身）
+function findAncestorIds(
+  current: MindMapNode,
+  targetId: string,
+  trail: string[] = []
+): string[] | null {
+  if (current.id === targetId) return trail;
+  if (current.children) {
+    for (const child of current.children) {
+      const hit = findAncestorIds(child, targetId, [...trail, current.id]);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+// 树结构拖拽重构：防自我/子孙环路与非法根插入，返回新树或 null
+function reparentOrReorderNode(
+  root: MindMapNode,
+  draggedId: string,
+  targetId: string,
+  position: NodeDropPosition
+): MindMapNode | null {
+  if (draggedId === root.id || draggedId === targetId) return null;
+  if (position !== 'inside' && targetId === root.id) return null;
+
+  const draggedHit = findNodeAndParent(root, draggedId);
+  if (!draggedHit || !draggedHit.parent) return null;
+
+  // 防环校验：目标不可位于被拖节点的子树下
+  const targetAncestors = findAncestorIds(draggedHit.node, targetId);
+  if (targetAncestors !== null) return null;
+
+  const cloneRoot = JSON.parse(JSON.stringify(root)) as MindMapNode;
+  const srcHit = findNodeAndParent(cloneRoot, draggedId);
+  if (!srcHit || !srcHit.parent || !srcHit.parent.children) return null;
+
+  const [detached] = srcHit.parent.children.splice(
+    srcHit.parent.children.findIndex((c) => c.id === draggedId),
+    1
+  );
+  if (!detached) return null;
+
+  if (position === 'inside') {
+    const targetHit = findNodeAndParent(cloneRoot, targetId);
+    if (!targetHit) return null;
+    if (!targetHit.node.children) targetHit.node.children = [];
+    targetHit.node.children.push(detached);
+    targetHit.node.collapsed = false;
+    return cloneRoot;
+  }
+
+  const targetHit = findNodeAndParent(cloneRoot, targetId);
+  if (!targetHit || !targetHit.parent || !targetHit.parent.children) return null;
+  const siblings = targetHit.parent.children;
+  const targetIdx = siblings.findIndex((c) => c.id === targetId);
+  if (targetIdx < 0) return null;
+  siblings.splice(position === 'before' ? targetIdx : targetIdx + 1, 0, detached);
+  return cloneRoot;
+}
+
 const MAX_UNDO = 50;
 
 export const MindMapView: React.FC = () => {
@@ -89,6 +169,25 @@ export const MindMapView: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 80, y: 120 });
+  const [zoom, setZoom] = useState<number>(1);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [ioModalState, setIoModalState] = useState<{
+    isOpen: boolean;
+    mode: 'import' | 'export';
+  }>({ isOpen: false, mode: 'export' });
+  const [contextMenu, setContextMenu] = useState<{
+    nodeId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const pendingFocusNodeIdRef = useRef<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
 
   // 撤销/重做栈
@@ -97,12 +196,7 @@ export const MindMapView: React.FC = () => {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
-  // 布局设置
-  const [layoutDirection, setLayoutDirection] = useState<'right' | 'both'>('right');
-  const [rainbowBranch, setRainbowBranch] = useState(false);
-  const [branchColor, setBranchColor] = useState('#4F87FF');
-
-  // 当前 Layout 结果（用于键盘导航）
+  // 当前 Layout 结果（用于键盘导航与包围盒居中）
   const layoutResultRef = useRef<MindMapLayoutResult | null>(null);
 
   // 从 SQLite 权威异步水合恢复
@@ -133,6 +227,54 @@ export const MindMapView: React.FC = () => {
     if (!activeDocId) return null;
     return storage.documents.find((d) => d.id === activeDocId) || null;
   }, [storage.documents, activeDocId]);
+
+  // 文档级画布与排版配置（单一权威数据源，切换导图自动恢复并持久化）
+  const layoutDirection: 'right' | 'both' = activeDocument?.layout ?? 'right';
+  const branchStyle: MindMapBranchStyle = activeDocument?.branchStyle ?? 'curve';
+  const rainbowBranch: boolean = activeDocument?.rainbowBranch ?? false;
+  const branchColor: string = activeDocument?.branchColor ?? '#4F87FF';
+  const canvasBg: MindMapCanvasBg = activeDocument?.canvasBg ?? 'dots';
+
+  const updateActiveDocConfig = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          MindMapDocument,
+          'layout' | 'branchStyle' | 'rainbowBranch' | 'branchColor' | 'canvasBg'
+        >
+      >
+    ) => {
+      if (!activeDocId) return;
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) =>
+          d.id === activeDocId ? { ...d, ...patch, updatedAt: Date.now() } : d
+        ),
+      }));
+    },
+    [activeDocId]
+  );
+
+  const handleLayoutDirectionChange = useCallback(
+    (dir: 'right' | 'both') => updateActiveDocConfig({ layout: dir }),
+    [updateActiveDocConfig]
+  );
+  const handleBranchStyleChange = useCallback(
+    (style: MindMapBranchStyle) => updateActiveDocConfig({ branchStyle: style }),
+    [updateActiveDocConfig]
+  );
+  const handleRainbowBranchChange = useCallback(
+    (val: boolean) => updateActiveDocConfig({ rainbowBranch: val }),
+    [updateActiveDocConfig]
+  );
+  const handleBranchColorChange = useCallback(
+    (color: string) => updateActiveDocConfig({ branchColor: color }),
+    [updateActiveDocConfig]
+  );
+  const handleCanvasBgChange = useCallback(
+    (bg: MindMapCanvasBg) => updateActiveDocConfig({ canvasBg: bg }),
+    [updateActiveDocConfig]
+  );
 
   // 当前正在编辑的文档所属分区
   const activePartition = useMemo(() => {
@@ -283,6 +425,7 @@ export const MindMapView: React.FC = () => {
     setActiveDocId(newDocId);
     setSelectedId(newDoc.root.id);
     setEditingId(null);
+    setZoom(1);
     setPan({ x: 80, y: 120 });
     setCurrentView('canvas');
     // 新导图清空撤销栈
@@ -297,6 +440,7 @@ export const MindMapView: React.FC = () => {
     setActiveDocId(docId);
     setSelectedId(doc.root.id);
     setEditingId(null);
+    setZoom(1);
     setPan({ x: 80, y: 120 });
     setCurrentView('canvas');
     // 切换导图时清空撤销栈
@@ -714,6 +858,7 @@ export const MindMapView: React.FC = () => {
   const handleResetNodeStyle = useCallback(
     (nodeId: string) => {
       if (!activeDocument) return;
+      pushUndo(activeDocument.root);
       setStorage((prev) => {
         const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
         if (!currentDoc) return prev;
@@ -730,8 +875,173 @@ export const MindMapView: React.FC = () => {
         };
       });
     },
+    [activeDocument, pushUndo]
+  );
+
+  const handleToggleMarker = useCallback(
+    (nodeId: string, markerId: string) => {
+      if (!activeDocument) return;
+      pushUndo(activeDocument.root);
+      setStorage((prev) => {
+        const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
+        if (!currentDoc) return prev;
+        const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
+        const target = findNodeAndParent(cloneRoot, nodeId);
+        if (target) {
+          const cur = target.node.markers ?? [];
+          target.node.markers = cur.includes(markerId)
+            ? cur.filter((m) => m !== markerId)
+            : [...cur, markerId];
+        }
+        return {
+          ...prev,
+          documents: prev.documents.map((d) =>
+            d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
+          ),
+        };
+      });
+    },
+    [activeDocument, pushUndo]
+  );
+
+  const handleUpdateNodeLink = useCallback(
+    (nodeId: string, link: string) => {
+      if (!activeDocument) return;
+      setStorage((prev) => {
+        const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
+        if (!currentDoc) return prev;
+        const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
+        const target = findNodeAndParent(cloneRoot, nodeId);
+        if (target) {
+          const clean = link.trim();
+          target.node.link = clean.length > 0 ? link : undefined;
+        }
+        return {
+          ...prev,
+          documents: prev.documents.map((d) =>
+            d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
+          ),
+        };
+      });
+    },
     [activeDocument]
   );
+
+  const handleImportTree = useCallback(
+    (imported: MindMapNode) => {
+      if (!activeDocument) return;
+      pushUndo(activeDocument.root);
+      const normalizedRoot: MindMapNode = { ...imported, isRoot: true };
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) =>
+          d.id === activeDocument.id
+            ? {
+                ...d,
+                root: normalizedRoot,
+                title: normalizedRoot.title || d.title,
+                updatedAt: Date.now(),
+              }
+            : d
+        ),
+      }));
+      setSelectedId(normalizedRoot.id);
+      setEditingId(null);
+    },
+    [activeDocument, pushUndo]
+  );
+
+  const handleOpenLink = useCallback((rawLink: string) => {
+    const clean = rawLink.trim();
+    if (!clean) return;
+    import('@tauri-apps/plugin-shell')
+      .then((mod) => mod.open(clean))
+      .catch(() => {
+        if (/^https?:\/\//i.test(clean)) {
+          window.open(clean, '_blank', 'noopener,noreferrer');
+        } else {
+          navigator.clipboard?.writeText(clean).catch(() => {});
+        }
+      });
+  }, []);
+
+  const handleZoomChange = useCallback((newZoom: number, newPan?: { x: number; y: number }) => {
+    setZoom(Number(Math.min(2.0, Math.max(0.35, newZoom)).toFixed(2)));
+    if (newPan) {
+      setPan(newPan);
+    }
+  }, []);
+
+  const handleZoomStep = useCallback(
+    (delta: number) => {
+      const nextZoom = Number(Math.min(2.0, Math.max(0.35, zoom + delta)).toFixed(2));
+      if (nextZoom === zoom) return;
+      if (viewportSize.width > 0 && viewportSize.height > 0) {
+        const cx = viewportSize.width / 2;
+        const cy = viewportSize.height / 2;
+        const ratio = nextZoom / zoom;
+        setPan({
+          x: cx - (cx - pan.x) * ratio,
+          y: cy - (cy - pan.y) * ratio,
+        });
+      }
+      setZoom(nextZoom);
+    },
+    [zoom, pan, viewportSize]
+  );
+
+  const handleZoomReset = useCallback(() => {
+    if (zoom === 1) return;
+    if (viewportSize.width > 0 && viewportSize.height > 0) {
+      const cx = viewportSize.width / 2;
+      const cy = viewportSize.height / 2;
+      const ratio = 1 / zoom;
+      setPan({
+        x: cx - (cx - pan.x) * ratio,
+        y: cy - (cy - pan.y) * ratio,
+      });
+    }
+    setZoom(1);
+  }, [zoom, pan, viewportSize]);
+
+  const handleDropNode = useCallback(
+    (draggedId: string, targetId: string, position: NodeDropPosition) => {
+      if (!activeDocument) return;
+      const nextRoot = reparentOrReorderNode(
+        activeDocument.root,
+        draggedId,
+        targetId,
+        position
+      );
+      if (!nextRoot) return;
+      pushUndo(activeDocument.root);
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) =>
+          d.id === activeDocument.id
+            ? { ...d, root: nextRoot, updatedAt: Date.now() }
+            : d
+        ),
+      }));
+      setSelectedId(draggedId);
+      setEditingId(null);
+    },
+    [activeDocument, pushUndo]
+  );
+
+  const handleRecenter = useCallback(() => {
+    const b = layoutResultRef.current?.bounds;
+    if (!b || viewportSize.width <= 0 || viewportSize.height <= 0) {
+      setPan({ x: 80, y: 120 });
+      return;
+    }
+    const cx = b.minX + b.width / 2;
+    const cy = b.minY + b.height / 2;
+    setPan({
+      x: Math.round(viewportSize.width / 2 - cx * zoom),
+      y: Math.round(viewportSize.height / 2 - cy * zoom),
+    });
+  }, [viewportSize, zoom]);
 
   // ==================== 键盘导航辅助（利用 layoutResultRef） ====================
 
@@ -778,12 +1088,129 @@ export const MindMapView: React.FC = () => {
     [selectedId]
   );
 
+  // ==================== 搜索定位与右键菜单辅助 ====================
+
+  const searchMatchIds = useMemo(() => {
+    if (!activeDocument || !isSearchOpen) return [];
+    return collectMatchingNodeIds(activeDocument.root, searchQuery);
+  }, [activeDocument, isSearchOpen, searchQuery]);
+
+  const activeSearchId =
+    searchMatchIds.length > 0
+      ? searchMatchIds[searchMatchIdx % searchMatchIds.length]
+      : null;
+
+  const focusNodeInViewport = useCallback(
+    (targetId: string) => {
+      if (!activeDocument) return;
+      const ancestors = findAncestorIds(activeDocument.root, targetId);
+      let expandedAny = false;
+      if (ancestors && ancestors.length > 0) {
+        const cloneRoot = JSON.parse(JSON.stringify(activeDocument.root)) as MindMapNode;
+        for (const aid of ancestors) {
+          const hit = findNodeAndParent(cloneRoot, aid);
+          if (hit && hit.node.collapsed) {
+            hit.node.collapsed = false;
+            expandedAny = true;
+          }
+        }
+        if (expandedAny) {
+          pendingFocusNodeIdRef.current = targetId;
+          setStorage((prev) => ({
+            ...prev,
+            documents: prev.documents.map((d) =>
+              d.id === activeDocument.id ? { ...d, root: cloneRoot } : d
+            ),
+          }));
+          setSelectedId(targetId);
+          return;
+        }
+      }
+
+      setSelectedId(targetId);
+      const layout = layoutResultRef.current?.layouts.find((l) => l.node.id === targetId);
+      if (layout && viewportSize.width > 0 && viewportSize.height > 0) {
+        const cx = layout.x + layout.width / 2;
+        const cy = layout.y + layout.height / 2;
+        setPan({
+          x: Math.round(viewportSize.width / 2 - cx * zoom),
+          y: Math.round(viewportSize.height / 2 - cy * zoom),
+        });
+      }
+    },
+    [activeDocument, viewportSize, zoom]
+  );
+
+  const handleStepSearch = useCallback(
+    (step: number) => {
+      if (searchMatchIds.length === 0) return;
+      const nextIdx =
+        (searchMatchIdx + step + searchMatchIds.length) % searchMatchIds.length;
+      setSearchMatchIdx(nextIdx);
+      focusNodeInViewport(searchMatchIds[nextIdx]);
+    },
+    [searchMatchIds, searchMatchIdx, focusNodeInViewport]
+  );
+
+  useEffect(() => {
+    setSearchMatchIdx(0);
+    if (searchMatchIds.length > 0) {
+      focusNodeInViewport(searchMatchIds[0]);
+    }
+    // 仅在关键词变化产生首批匹配时自动聚焦
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, isSearchOpen]);
+
+  const handleLayoutResultChange = useCallback(
+    (result: MindMapLayoutResult) => {
+      layoutResultRef.current = result;
+      const pendingId = pendingFocusNodeIdRef.current;
+      if (pendingId) {
+        const layout = result.layouts.find((l) => l.node.id === pendingId);
+        if (layout && viewportSize.width > 0 && viewportSize.height > 0) {
+          pendingFocusNodeIdRef.current = null;
+          const cx = layout.x + layout.width / 2;
+          const cy = layout.y + layout.height / 2;
+          setPan({
+            x: Math.round(viewportSize.width / 2 - cx * zoom),
+            y: Math.round(viewportSize.height / 2 - cy * zoom),
+          });
+        }
+      }
+    },
+    [viewportSize, zoom]
+  );
+
+  const contextMenuMeta = useMemo(() => {
+    if (!contextMenu || !activeDocument) return null;
+    const found = findNodeAndParent(activeDocument.root, contextMenu.nodeId);
+    if (!found) return null;
+    const siblings = found.parent?.children ?? [];
+    const idx = siblings.findIndex((c) => c.id === found.node.id);
+    return {
+      node: found.node,
+      canMoveUp: idx > 0,
+      canMoveDown: idx >= 0 && idx < siblings.length - 1,
+    };
+  }, [contextMenu, activeDocument]);
+
   // ==================== 全局键盘交互调度器 ====================
 
   useEffect(() => {
     if (currentView !== 'canvas') return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+F 打开搜索浮层
+      if (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        setIsSearchOpen(true);
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
+        return;
+      }
+
       const activeEl = document.activeElement;
       const isInInput =
         activeEl &&
@@ -793,8 +1220,12 @@ export const MindMapView: React.FC = () => {
 
       // 在输入模式下只处理 Escape
       if (isInInput) {
-        if (e.key === 'Escape' && editingId) {
-          setEditingId(null);
+        if (e.key === 'Escape') {
+          if (editingId) {
+            setEditingId(null);
+          } else if (isSearchOpen) {
+            setIsSearchOpen(false);
+          }
         }
         return;
       }
@@ -940,8 +1371,8 @@ export const MindMapView: React.FC = () => {
         onAddChild={handleAddChild}
         onAddSibling={handleAddSibling}
         onDeleteSelected={handleDeleteSelected}
-        onRecenter={() => setPan({ x: 80, y: 120 })}
-        onOpenIOModal={() => {}}
+        onRecenter={handleRecenter}
+        onOpenIOModal={(mode) => setIoModalState({ isOpen: true, mode })}
         onUndo={handleUndo}
         onRedo={handleRedo}
         canUndo={canUndo}
@@ -949,7 +1380,24 @@ export const MindMapView: React.FC = () => {
         onCollapseAll={handleCollapseAll}
         onExpandAll={handleExpandAll}
         layoutDirection={layoutDirection}
-        onLayoutChange={setLayoutDirection}
+        onLayoutChange={handleLayoutDirectionChange}
+        zoom={zoom}
+        onZoomIn={() => handleZoomStep(0.15)}
+        onZoomOut={() => handleZoomStep(-0.15)}
+        onZoomReset={handleZoomReset}
+        isSearchOpen={isSearchOpen}
+        onToggleSearch={() => {
+          setIsSearchOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              requestAnimationFrame(() => {
+                searchInputRef.current?.focus();
+                searchInputRef.current?.select();
+              });
+            }
+            return next;
+          });
+        }}
       />
 
       {/* 主内容区域：画布 + 右侧样式面板 */}
@@ -986,62 +1434,149 @@ export const MindMapView: React.FC = () => {
             onSelectNode={(id) => {
               setSelectedId(id);
               setEditingId(null);
+              setContextMenu(null);
             }}
             onStartEdit={(id) => {
               setSelectedId(id);
               setEditingId(id);
+              setContextMenu(null);
             }}
             onUpdateTitle={handleUpdateTitle}
             pan={pan}
             onPanChange={setPan}
+            zoom={zoom}
+            onZoomChange={handleZoomChange}
             layoutDirection={layoutDirection}
+            branchStyle={branchStyle}
+            canvasBg={canvasBg}
             rainbowBranch={rainbowBranch}
             branchColor={branchColor}
             onToggleCollapse={handleToggleCollapse}
-            onLayoutResultChange={(result) => {
-              layoutResultRef.current = result;
+            onLayoutResultChange={handleLayoutResultChange}
+            onNodeContextMenu={(nodeId, cx, cy) => {
+              setSelectedId(nodeId);
+              setEditingId(null);
+              setContextMenu({ nodeId, x: cx, y: cy });
             }}
+            onOpenLink={handleOpenLink}
+            searchMatchIds={searchMatchIds}
+            activeSearchId={activeSearchId}
+            onViewportSizeChange={setViewportSize}
+            onDropNode={handleDropNode}
           />
 
-          {/* 左下角快捷键指南 */}
-          <div className="absolute bottom-3 left-3 pointer-events-none z-30 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/45 backdrop-blur-md border border-white/[0.08] text-[10px] text-fg-muted/80 font-mono shadow-lg">
-            <span>
-              <span className="text-fg-primary">Tab</span> 子分支
-            </span>
-            <span className="text-white/20">|</span>
-            <span>
-              <span className="text-fg-primary">Enter</span> 同级
-            </span>
-            <span className="text-white/20">|</span>
-            <span>
-              <span className="text-fg-primary">Space</span> 折叠
-            </span>
-            <span className="text-white/20">|</span>
-            <span>
-              <span className="text-fg-primary">F2</span> 改名
-            </span>
-            <span className="text-white/20">|</span>
-            <span>
-              <span className="text-fg-primary">Ctrl+Z</span> 撤销
-            </span>
-          </div>
+          {/* 节点搜索定位浮层 (Ctrl+F) */}
+          {isSearchOpen && (
+            <div className="absolute top-3.5 right-3.5 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-xl">
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleStepSearch(e.shiftKey ? -1 : 1);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setIsSearchOpen(false);
+                  }
+                }}
+                placeholder="搜索节点"
+                className="w-36 bg-transparent border-none text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none select-text"
+              />
+              <span className="text-[10px] font-mono text-slate-400 min-w-[34px] text-center">
+                {searchMatchIds.length > 0
+                  ? `${(searchMatchIdx % searchMatchIds.length) + 1}/${searchMatchIds.length}`
+                  : '0/0'}
+              </span>
+              <button
+                type="button"
+                disabled={searchMatchIds.length === 0}
+                onClick={() => handleStepSearch(-1)}
+                title="上一个"
+                className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10 disabled:opacity-30"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={searchMatchIds.length === 0}
+                onClick={() => handleStepSearch(1)}
+                title="下一个"
+                className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10 disabled:opacity-30"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen(false)}
+                title="关闭 (Esc)"
+                className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* 右侧样式面板（选中节点时显示） */}
+        {/* 右侧样式与画布面板 */}
         {selectedId && (
           <MindMapStylePanel
             selectedNode={selectedNode}
             layoutDirection={layoutDirection}
+            branchStyle={branchStyle}
+            canvasBg={canvasBg}
             rainbowBranch={rainbowBranch}
             branchColor={branchColor}
             onUpdateNodeStyle={handleUpdateNodeStyle}
-            onLayoutDirectionChange={setLayoutDirection}
-            onRainbowBranchChange={setRainbowBranch}
-            onBranchColorChange={setBranchColor}
+            onToggleMarker={handleToggleMarker}
+            onUpdateNodeLink={handleUpdateNodeLink}
+            onLayoutDirectionChange={handleLayoutDirectionChange}
+            onBranchStyleChange={handleBranchStyleChange}
+            onCanvasBgChange={handleCanvasBgChange}
+            onRainbowBranchChange={handleRainbowBranchChange}
+            onBranchColorChange={handleBranchColorChange}
             onResetNodeStyle={handleResetNodeStyle}
           />
         )}
       </div>
+
+      {/* 导入/导出模态框 */}
+      <MindMapIOModal
+        isOpen={ioModalState.isOpen}
+        mode={ioModalState.mode}
+        root={activeDocument.root}
+        documentTitle={activeDocument.title}
+        layoutDirection={layoutDirection}
+        branchStyle={branchStyle}
+        rainbowBranch={rainbowBranch}
+        branchColor={branchColor}
+        onClose={() => setIoModalState((prev) => ({ ...prev, isOpen: false }))}
+        onImportTree={handleImportTree}
+      />
+
+      {/* 节点右键上下文菜单 */}
+      {contextMenu && contextMenuMeta && (
+        <MindMapContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          node={contextMenuMeta.node}
+          canMoveUp={contextMenuMeta.canMoveUp}
+          canMoveDown={contextMenuMeta.canMoveDown}
+          onAddChild={handleAddChild}
+          onAddSibling={handleAddSibling}
+          onDuplicate={handleDuplicateNode}
+          onRename={() => setEditingId(contextMenu.nodeId)}
+          onMoveUp={handleMoveNodeUp}
+          onMoveDown={handleMoveNodeDown}
+          onToggleCollapse={() => handleToggleCollapse(contextMenu.nodeId)}
+          onResetStyle={() => handleResetNodeStyle(contextMenu.nodeId)}
+          onDelete={handleDeleteSelected}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   );
 };
