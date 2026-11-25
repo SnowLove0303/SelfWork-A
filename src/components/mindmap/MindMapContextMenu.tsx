@@ -3,6 +3,9 @@ import {
   CornerDownRight,
   Plus,
   Copy,
+  ClipboardPaste,
+  Paintbrush,
+  Users,
   Edit3,
   ArrowUp,
   ArrowDown,
@@ -114,6 +117,11 @@ interface MindMapContextMenuProps {
   onEditCalloutTitle?: (hostNodeId: string, calloutId: string) => void;
   onResetCalloutPos?: (hostNodeId: string, calloutId: string) => void;
   onDeleteCallout?: (hostNodeId: string, calloutId: string) => void;
+  hasCopiedStyle?: boolean;
+  canSyncSiblings?: boolean;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onSyncStyleToSiblings?: () => void;
   onClose: () => void;
 }
 
@@ -219,6 +227,11 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onEditCalloutTitle,
   onResetCalloutPos,
   onDeleteCallout,
+  hasCopiedStyle = false,
+  canSyncSiblings = false,
+  onCopyStyle,
+  onPasteStyle,
+  onSyncStyleToSiblings,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -552,6 +565,34 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         disabled={isMainRoot || !hasChildren}
         onClick={() => run(onToggleCollapse)}
       />
+      {(onCopyStyle || onPasteStyle) && (
+        <div className="grid grid-cols-2 gap-1 my-0.5">
+          {onCopyStyle && (
+            <QuickTile
+              icon={<Paintbrush className="w-3 h-3 text-sky-300 shrink-0" />}
+              label="复制样式"
+              title="Ctrl+Alt+C"
+              onClick={() => run(onCopyStyle)}
+            />
+          )}
+          {onPasteStyle && (
+            <QuickTile
+              icon={<ClipboardPaste className="w-3 h-3 text-emerald-300 shrink-0" />}
+              label="粘贴样式"
+              title="Ctrl+Alt+V"
+              disabled={!hasCopiedStyle}
+              onClick={() => run(onPasteStyle)}
+            />
+          )}
+        </div>
+      )}
+      {canSyncSiblings && onSyncStyleToSiblings && (
+        <MenuItem
+          icon={<Users className="w-3.5 h-3.5 text-sky-300" />}
+          label="同步样式至所有同级"
+          onClick={() => run(onSyncStyleToSiblings)}
+        />
+      )}
       <MenuItem
         icon={<RotateCcw className="w-3.5 h-3.5" />}
         label="重置样式"

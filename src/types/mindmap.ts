@@ -1,5 +1,24 @@
 export type MindMapBranchStyle = 'curve' | 'elbow' | 'straight';
 export type MindMapCanvasBg = 'dots' | 'grid' | 'plain';
+export type MindMapNodeShape =
+  | 'rounded'
+  | 'rect'
+  | 'pill'
+  | 'underline'
+  | 'none'
+  | 'parallelogram'
+  | 'diamond';
+export type MindMapNodeLineStyle = 'solid' | 'dashed' | 'dotted';
+export type MindMapFontFamily = 'system' | 'sans' | 'serif' | 'mono' | 'hand';
+export type MindMapTextAlign = 'left' | 'center' | 'right';
+export type MindMapQuickStyleId =
+  | 'very-important'
+  | 'important'
+  | 'question'
+  | 'cross-out'
+  | 'done-muted';
+export type MindMapSummaryShape = 'brace' | 'square' | 'straight';
+export type MindMapCalloutShape = 'rounded' | 'rect' | 'pill';
 
 export interface MindMapMarkerPreset {
   id: string;
@@ -72,10 +91,21 @@ export interface MindMapNodeStyle {
   color?: string;
   background?: string;
   borderColor?: string;
+  lineStyle?: MindMapNodeLineStyle;
+  borderWidth?: number;
+  shadow?: boolean;
+  fontFamily?: MindMapFontFamily;
   fontSize?: number;
   bold?: boolean;
   italic?: boolean;
-  shape?: 'rounded' | 'rect' | 'pill';
+  strikethrough?: boolean;
+  underline?: boolean;
+  textAlign?: MindMapTextAlign;
+  shape?: MindMapNodeShape;
+  branchColor?: string;
+  branchLineStyle?: MindMapBranchStyle;
+  branchLineWidth?: number;
+  quickStyleId?: MindMapQuickStyleId;
 }
 
 export interface MindMapTodo {
@@ -108,9 +138,14 @@ export interface MindMapAttachment {
 export interface MindMapCallout {
   id: string;
   title: string;
+  shape?: MindMapCalloutShape;
   background?: string;
   borderColor?: string;
   color?: string;
+  dashed?: boolean;
+  lineWidth?: number;
+  fontSize?: number;
+  bold?: boolean;
   offsetX?: number;
   offsetY?: number;
 }
@@ -121,6 +156,8 @@ export interface MindMapSummary {
   rangeEnd: number;
   topic: MindMapNode;
   borderColor?: string;
+  bracketShape?: MindMapSummaryShape;
+  lineWidth?: number;
 }
 
 export type MindMapBoundaryShape = 'rounded' | 'rect' | 'pill' | 'cloud';
@@ -132,6 +169,8 @@ export interface MindMapBoundary {
   rangeEnd: number;
   rangeType: 'children' | 'parent';
   title?: string;
+  titleColor?: string;
+  titleFontSize?: number;
   shape?: MindMapBoundaryShape;
   lineStyle?: MindMapBoundaryLineStyle;
   lineWidth?: number;
@@ -149,6 +188,9 @@ export interface MindMapRelationship {
   label?: string;
   style?: 'curve' | 'straight';
   dashed?: boolean;
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
+  fontSize?: number;
   arrowStart?: 'arrow' | 'none';
   arrowEnd?: 'arrow' | 'none';
   color?: string;
@@ -173,6 +215,8 @@ export interface MindMapZone {
   height: number;
   title?: string;
   color?: string;
+  dashed?: boolean;
+  fillOpacity?: number;
 }
 
 export interface MindMapHistorySnapshot {
@@ -244,12 +288,18 @@ export interface MindMapDocument {
   rainbowBranch?: boolean;
   branchColor?: string;
   canvasBg?: MindMapCanvasBg;
+  canvasBgColor?: string;
+  compactLayout?: boolean;
+  taperedBranch?: boolean;
+  globalFontFamily?: MindMapFontFamily;
+  themeId?: string;
   rootOffset?: { x: number; y: number };
 }
 
 export interface MindMapStorageData {
   partitions: MindMapPartition[];
   documents: MindMapDocument[];
+  customThemes?: MindMapColorThemePreset[];
   activePartitionId: string;
   activeDocumentId: string | null;
 }

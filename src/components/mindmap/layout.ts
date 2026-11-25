@@ -4,7 +4,9 @@ import type {
   MindMapCallout,
   MindMapDocument,
   MindMapNode,
+  MindMapNodeLineStyle,
   MindMapSummary,
+  MindMapSummaryShape,
   NodeLayout,
 } from '../../types/mindmap.ts';
 
@@ -14,6 +16,10 @@ export interface TreeConnection {
   to: NodeLayout;
   path: string;
   color?: string;
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
+  tapered?: boolean;
+  isDepthOne?: boolean;
 }
 
 export interface SummaryLayout {
@@ -21,6 +27,12 @@ export interface SummaryLayout {
   hostNodeId: string;
   summary: MindMapSummary;
   bracketPath: string;
+  bracketShape: MindMapSummaryShape;
+  lineWidth: number;
+  bx: number;
+  minY: number;
+  maxY: number;
+  dir: 'left' | 'right';
   topicLayout: NodeLayout;
 }
 
@@ -49,6 +61,8 @@ export interface MindMapLayoutOptions {
   rainbowColors?: string[];
   branchStyle?: MindMapBranchStyle;
   rootOffset?: { x: number; y: number };
+  compactLayout?: boolean;
+  taperedBranch?: boolean;
 }
 
 export interface MindMapLayoutResult {
@@ -67,8 +81,6 @@ export interface MindMapLayoutResult {
   };
 }
 
-const LEVEL_GAP = 68;
-const SIBLING_GAP = 18;
 const SUMMARY_BRACKET_GAP = 18;
 const SUMMARY_TOPIC_GAP = 14;
 const BOUNDARY_PAD = 12;
@@ -81,18 +93,28 @@ function resolveLayoutOptions(
   palette: string[];
   branchStyle: MindMapBranchStyle;
   rootOffset: { x: number; y: number };
+  levelGap: number;
+  siblingGap: number;
+  taperedBranch: boolean;
 } {
   if (Array.isArray(rainbowOrOptions)) {
     return {
       palette: rainbowOrOptions,
       branchStyle: 'curve',
       rootOffset: { x: 0, y: 0 },
+      levelGap: 68,
+      siblingGap: 18,
+      taperedBranch: false,
     };
   }
+  const compact = rainbowOrOptions?.compactLayout === true;
   return {
     palette: rainbowOrOptions?.rainbowColors ?? RAINBOW_COLORS,
     branchStyle: rainbowOrOptions?.branchStyle ?? 'curve',
     rootOffset: rainbowOrOptions?.rootOffset ?? { x: 0, y: 0 },
+    levelGap: compact ? 46 : 68,
+    siblingGap: compact ? 10 : 18,
+    taperedBranch: rainbowOrOptions?.taperedBranch === true,
   };
 }
 
@@ -130,7 +152,7 @@ export function getNodeDimensions(
   title: string,
   node?: MindMapNode
 ): { width: number; height: number } {
-  const defaultFontSize = depth === 0 ? 14 : 12;
+  const defaultFontSize = depth === 0 ? 15 : depth === 1 ? 13 : 12;
   const fontSize = node?.style?.fontSize ?? defaultFontSize;
   const isBold = node?.style?.bold ?? depth <= 1;
   const textW = estimateTextWidth(title, fontSize, isBold);
@@ -148,6 +170,9 @@ export function getNodeDimensions(
 
   const leftExtraW = (hasTodo ? 22 : 0) + (hasPriority ? 26 : 0) + (markerCount > 0 ? markerCount * 30 + 6 : 0);
   const rightExtraW = (hasNote ? 20 : 0) + (hasLink ? 20 : 0) + (hasAttachments ? 20 : 0);
+  const shape = node?.style?.shape ?? 'rounded';
+  const shapeExtraW = shape === 'diamond' ? 32 : shape === 'parallelogram' ? 20 : 0;
+  const shapeExtraH = shape === 'diamond' ? 12 : 0;
 
   const imageW = node?.image ? Math.min(200, Math.max(60, node.image.width)) : 0;
   const imageH = node?.image ? Math.min(130, Math.max(36, node.image.height)) + 8 : 0;
@@ -158,20 +183,20 @@ export function getNodeDimensions(
   const taskRowH = hasTaskInfo ? 16 : 0;
 
   const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
-  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12));
+  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH;
   const totalH = titleRowH + imageH + eqH + labelsH + taskRowH;
 
   const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
-  const padW = depth === 0 ? 44 : depth === 1 ? 34 : 28;
+  const padW = (depth === 0 ? 44 : depth === 1 ? 34 : 28) + shapeExtraW;
   const contentW = Math.max(textW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
 
   return {
-    width: Math.min(400, Math.max(minBaseW, contentW)),
+    width: Math.min(440, Math.max(minBaseW, contentW)),
     height: totalH,
   };
 }
 
-function measureSubtreeHeight(node: MindMapNode, depth: number): number {
+function measureSubtreeHeight(node: MindMapNode, depth: number, siblingGap: number): number {
   const { height } = getNodeDimensions(depth, node.title, node);
   if (node.collapsed || !node.children || node.children.length === 0) {
     return height;
@@ -179,9 +204,9 @@ function measureSubtreeHeight(node: MindMapNode, depth: number): number {
 
   let childrenHeightSum = 0;
   for (let i = 0; i < node.children.length; i++) {
-    childrenHeightSum += measureSubtreeHeight(node.children[i], depth + 1);
+    childrenHeightSum += measureSubtreeHeight(node.children[i], depth + 1, siblingGap);
   }
-  childrenHeightSum += (node.children.length - 1) * SIBLING_GAP;
+  childrenHeightSum += (node.children.length - 1) * siblingGap;
 
   return Math.max(height, childrenHeightSum);
 }
@@ -248,13 +273,26 @@ function buildSummaryBracketPath(
   bx: number,
   minY: number,
   maxY: number,
-  dir: 'right' | 'left'
+  dir: 'right' | 'left',
+  shape: MindMapSummaryShape = 'brace'
 ): string {
   const topY = minY + 4;
   const botY = Math.max(topY + 12, maxY - 4);
   const midY = (topY + botY) / 2;
   const s = dir === 'right' ? 1 : -1;
+  if (shape === 'square') {
+    return `M ${bx - 6 * s} ${topY} L ${bx + 2 * s} ${topY} L ${bx + 2 * s} ${botY} L ${bx - 6 * s} ${botY} M ${bx + 2 * s} ${midY} L ${bx + 8 * s} ${midY}`;
+  }
+  if (shape === 'straight') {
+    return `M ${bx - 6 * s} ${topY} L ${bx + 8 * s} ${midY} L ${bx - 6 * s} ${botY}`;
+  }
   return `M ${bx - 6 * s} ${topY} C ${bx + 2 * s} ${topY}, ${bx - 2 * s} ${midY}, ${bx + 8 * s} ${midY} M ${bx - 6 * s} ${botY} C ${bx + 2 * s} ${botY}, ${bx - 2 * s} ${midY}, ${bx + 8 * s} ${midY}`;
+}
+
+interface InternalLayoutParams {
+  levelGap: number;
+  siblingGap: number;
+  taperedBranch: boolean;
 }
 
 function layoutTreeSubtree(
@@ -267,12 +305,13 @@ function layoutTreeSubtree(
   palette: string[],
   layouts: NodeLayout[],
   connections: TreeConnection[],
+  params: InternalLayoutParams,
   parentLayout?: NodeLayout,
   branchColor?: string,
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): NodeLayout {
   const { width, height } = getNodeDimensions(depth, node.title, node);
-  const totalSubtreeHeight = measureSubtreeHeight(node, depth);
+  const totalSubtreeHeight = measureSubtreeHeight(node, depth, params.siblingGap);
   const nodeY = startY + (totalSubtreeHeight - height) / 2;
   const nodeX = dir === 'right' ? startX : startX - width;
   const isCollapsed = node.collapsed === true;
@@ -296,24 +335,29 @@ function layoutTreeSubtree(
     const startPtY = parentLayout.y + parentLayout.height / 2;
     const endPtX = dir === 'right' ? currentLayout.x : currentLayout.x + currentLayout.width;
     const endPtY = currentLayout.y + currentLayout.height / 2;
+    const effectiveConnStyle = node.style?.branchLineStyle ?? branchStyle;
+    const effectiveConnColor = node.style?.branchColor ?? branchColor;
     connections.push({
       id: `conn-${parentLayout.node.id}-${node.id}`,
       from: parentLayout,
       to: currentLayout,
-      path: buildBranchPath(startPtX, startPtY, endPtX, endPtY, branchStyle),
-      color: branchColor,
+      path: buildBranchPath(startPtX, startPtY, endPtX, endPtY, effectiveConnStyle),
+      color: effectiveConnColor,
+      lineWidth: node.style?.branchLineWidth,
+      tapered: params.taperedBranch,
+      isDepthOne: depth === 1 && !extraFlags?.isSummaryTopic,
     });
   }
 
   if (!isCollapsed && node.children && node.children.length > 0) {
     let childY = startY;
-    const nextStartX = dir === 'right' ? nodeX + width + LEVEL_GAP : nodeX - LEVEL_GAP;
+    const nextStartX = dir === 'right' ? nodeX + width + params.levelGap : nodeX - params.levelGap;
     for (let i = 0; i < node.children.length; i++) {
       const child = node.children[i];
       const childColor = depth === 0 && !extraFlags?.isSummaryTopic
         ? palette[i % palette.length]
         : branchColor;
-      const childH = measureSubtreeHeight(child, depth + 1);
+      const childH = measureSubtreeHeight(child, depth + 1, params.siblingGap);
       layoutTreeSubtree(
         child,
         depth + 1,
@@ -324,11 +368,12 @@ function layoutTreeSubtree(
         palette,
         layouts,
         connections,
+        params,
         currentLayout,
         childColor,
         extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
       );
-      childY += childH + SIBLING_GAP;
+      childY += childH + params.siblingGap;
     }
   }
 
@@ -340,7 +385,8 @@ function decorateTreesWithOverlays(
   layouts: NodeLayout[],
   connections: TreeConnection[],
   branchStyle: MindMapBranchStyle,
-  palette: string[]
+  palette: string[],
+  params: InternalLayoutParams
 ): {
   summaries: SummaryLayout[];
   boundaries: BoundaryLayout[];
@@ -437,9 +483,11 @@ function decorateTreesWithOverlays(
           dir === 'right'
             ? cMaxX + boundaryOffset + SUMMARY_BRACKET_GAP
             : cMinX - boundaryOffset - SUMMARY_BRACKET_GAP;
-        const bracketPath = buildSummaryBracketPath(bx, cMinY, cMaxY, dir);
+        const bracketShape: MindMapSummaryShape = s.bracketShape ?? 'brace';
+        const lineWidth = s.lineWidth ?? 2;
+        const bracketPath = buildSummaryBracketPath(bx, cMinY, cMaxY, dir, bracketShape);
 
-        const sumSubtreeH = measureSubtreeHeight(s.topic, depth + 1);
+        const sumSubtreeH = measureSubtreeHeight(s.topic, depth + 1, params.siblingGap);
         const midY = (cMinY + cMaxY) / 2;
         const topicStartY = midY - sumSubtreeH / 2;
         const topicStartX =
@@ -456,6 +504,7 @@ function decorateTreesWithOverlays(
           palette,
           sumLayouts,
           connections,
+          params,
           undefined,
           s.borderColor ?? '#38BDF8',
           { isSummaryTopic: true, floatingId }
@@ -470,6 +519,12 @@ function decorateTreesWithOverlays(
           hostNodeId: node.id,
           summary: s,
           bracketPath,
+          bracketShape,
+          lineWidth,
+          bx,
+          minY: cMinY,
+          maxY: cMaxY,
+          dir,
           topicLayout,
         });
       }
@@ -531,7 +586,9 @@ export function calculateMindMapLayout(
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
-  const { palette, branchStyle, rootOffset } = resolveLayoutOptions(rainbowOrOptions);
+  const { palette, branchStyle, rootOffset, levelGap, siblingGap, taperedBranch } =
+    resolveLayoutOptions(rainbowOrOptions);
+  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
 
   layoutTreeSubtree(
     root,
@@ -542,7 +599,8 @@ export function calculateMindMapLayout(
     branchStyle,
     palette,
     layouts,
-    connections
+    connections,
+    params
   );
 
   const overlays = decorateTreesWithOverlays(
@@ -550,7 +608,8 @@ export function calculateMindMapLayout(
     layouts,
     connections,
     branchStyle,
-    palette
+    palette,
+    params
   );
 
   return buildBounds(layouts, connections, overlays);
@@ -562,7 +621,9 @@ export function calculateBothLayout(
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
-  const { palette, branchStyle, rootOffset } = resolveLayoutOptions(rainbowOrOptions);
+  const { palette, branchStyle, rootOffset, levelGap, siblingGap, taperedBranch } =
+    resolveLayoutOptions(rainbowOrOptions);
+  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
 
   const children = root.children ?? [];
   const leftChildren: MindMapNode[] = [];
@@ -584,12 +645,12 @@ export function calculateBothLayout(
   const rootDim = getNodeDimensions(0, root.title, root);
 
   let rightTotalH = 0;
-  for (const c of rightChildren) rightTotalH += measureSubtreeHeight(c, 1);
-  if (rightChildren.length > 1) rightTotalH += (rightChildren.length - 1) * SIBLING_GAP;
+  for (const c of rightChildren) rightTotalH += measureSubtreeHeight(c, 1, siblingGap);
+  if (rightChildren.length > 1) rightTotalH += (rightChildren.length - 1) * siblingGap;
 
   let leftTotalH = 0;
-  for (const c of leftChildren) leftTotalH += measureSubtreeHeight(c, 1);
-  if (leftChildren.length > 1) leftTotalH += (leftChildren.length - 1) * SIBLING_GAP;
+  for (const c of leftChildren) leftTotalH += measureSubtreeHeight(c, 1, siblingGap);
+  if (leftChildren.length > 1) leftTotalH += (leftChildren.length - 1) * siblingGap;
 
   const totalH = Math.max(rootDim.height, rightTotalH, leftTotalH);
   const rootY = 80 + rootOffset.y + (totalH - rootDim.height) / 2;
@@ -608,10 +669,10 @@ export function calculateBothLayout(
 
   if (!root.collapsed) {
     let rightStartY = 80 + rootOffset.y + (totalH - rightTotalH) / 2;
-    const rightStartX = rootX + rootDim.width + LEVEL_GAP;
+    const rightStartX = rootX + rootDim.width + levelGap;
     for (let i = 0; i < rightChildren.length; i++) {
       const child = rightChildren[i];
-      const ch = measureSubtreeHeight(child, 1);
+      const ch = measureSubtreeHeight(child, 1, siblingGap);
       layoutTreeSubtree(
         child,
         1,
@@ -622,17 +683,18 @@ export function calculateBothLayout(
         palette,
         layouts,
         connections,
+        params,
         rootLayout,
         rightColors[i]
       );
-      rightStartY += ch + SIBLING_GAP;
+      rightStartY += ch + siblingGap;
     }
 
     let leftStartY = 80 + rootOffset.y + (totalH - leftTotalH) / 2;
-    const leftStartX = rootX - LEVEL_GAP;
+    const leftStartX = rootX - levelGap;
     for (let i = 0; i < leftChildren.length; i++) {
       const child = leftChildren[i];
-      const ch = measureSubtreeHeight(child, 1);
+      const ch = measureSubtreeHeight(child, 1, siblingGap);
       layoutTreeSubtree(
         child,
         1,
@@ -643,10 +705,11 @@ export function calculateBothLayout(
         palette,
         layouts,
         connections,
+        params,
         rootLayout,
         leftColors[i]
       );
-      leftStartY += ch + SIBLING_GAP;
+      leftStartY += ch + siblingGap;
     }
   }
 
@@ -655,7 +718,8 @@ export function calculateBothLayout(
     layouts,
     connections,
     branchStyle,
-    palette
+    palette,
+    params
   );
 
   return buildBounds(layouts, connections, overlays);
@@ -667,15 +731,26 @@ export function calculateBothLayout(
 export function calculateFullDocumentLayout(
   doc: Pick<
     MindMapDocument,
-    'root' | 'floatingTopics' | 'layout' | 'branchStyle' | 'rainbowBranch' | 'rootOffset'
+    | 'root'
+    | 'floatingTopics'
+    | 'layout'
+    | 'branchStyle'
+    | 'rainbowBranch'
+    | 'rootOffset'
+    | 'compactLayout'
+    | 'taperedBranch'
   >
 ): MindMapLayoutResult {
   const opts: MindMapLayoutOptions = {
     rainbowColors: doc.rainbowBranch ? RAINBOW_COLORS : undefined,
     branchStyle: doc.branchStyle ?? 'curve',
     rootOffset: doc.rootOffset,
+    compactLayout: doc.compactLayout,
+    taperedBranch: doc.taperedBranch,
   };
-  const { palette, branchStyle } = resolveLayoutOptions(opts);
+  const { palette, branchStyle, levelGap, siblingGap, taperedBranch } =
+    resolveLayoutOptions(opts);
+  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
 
   const mainRes =
     doc.layout === 'both'
@@ -702,6 +777,7 @@ export function calculateFullDocumentLayout(
       palette,
       layouts,
       connections,
+      params,
       undefined,
       undefined,
       { isFloatingRoot: true, floatingId: ft.id }
@@ -714,7 +790,8 @@ export function calculateFullDocumentLayout(
     layouts,
     connections,
     branchStyle,
-    palette
+    palette,
+    params
   );
 
   return buildBounds(layouts, connections, {

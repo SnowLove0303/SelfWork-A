@@ -15,6 +15,14 @@ import {
   calculateFullDocumentLayout,
   getNodeDimensions,
 } from '../src/components/mindmap/layout.ts';
+import {
+  applyBatchNodeStyle,
+  applyResetNodeStyles,
+  findSameDepthNodeIds,
+  findSiblingNodeIds,
+  pickVisualStyle,
+  resolveEffectiveNodeStyle,
+} from '../src/components/mindmap/styleEngine.ts';
 
 function makeSnapshot() {
   return {
@@ -465,6 +473,105 @@ test('buildCloudBoundaryPath returns closed scalloped path and summary avoids ov
     layoutWithBnd.summaries[0].topicLayout.x > layoutNoBnd.summaries[0].topicLayout.x,
     true
   );
+});
+
+// 21. 4-tier style cascade resolution: global font -> role baseline -> quickStyle -> local override
+test('resolveEffectiveNodeStyle follows 4-tier Xmind cascade hierarchy', () => {
+  const node = {
+    id: 'n1',
+    title: 'Key Topic',
+    style: { quickStyleId: 'cross-out', fontSize: 20 },
+  };
+  const resolved = resolveEffectiveNodeStyle(node, {
+    depth: 1,
+    globalFontFamily: 'serif',
+    branchColor: '#10B981',
+  });
+  assert.equal(resolved.role, 'main');
+  assert.equal(resolved.fontFamily, 'serif');
+  assert.equal(resolved.strikethrough, true);
+  assert.equal(resolved.fontSize, 20);
+  assert.equal(resolved.hasLocalOverride, true);
+});
+
+// 22. Batch style paste & reset preserve markers, labels, todo, and note strictly
+test('applyBatchNodeStyle and applyResetNodeStyles preserve content fields', () => {
+  const snap = makeSnapshot();
+  snap.root.children[0].markers = ['p0'];
+  snap.root.children[0].labels = ['核心'];
+  snap.root.children[0].note = 'important note';
+
+  const copied = pickVisualStyle({
+    id: 'src',
+    title: 'Src',
+    style: { background: '#FF6B6B', shape: 'diamond', strikethrough: true },
+  });
+  const pasted = applyBatchNodeStyle(snap, ['b1', 'b2'], copied, true);
+  assert.equal(pasted.root.children[0].style.shape, 'diamond');
+  assert.equal(pasted.root.children[1].style.background, '#FF6B6B');
+  assert.deepEqual(pasted.root.children[0].markers, ['p0']);
+  assert.deepEqual(pasted.root.children[0].labels, ['核心']);
+  assert.equal(pasted.root.children[0].note, 'important note');
+
+  const reset = applyResetNodeStyles(pasted, ['b1']);
+  assert.deepEqual(reset.root.children[0].style, {});
+  assert.deepEqual(reset.root.children[0].markers, ['p0']);
+});
+
+// 23. Sibling and same-depth discovery for Update Sync buttons
+test('findSiblingNodeIds and findSameDepthNodeIds return exact peer sets', () => {
+  const snap = makeSnapshot();
+  const sibs = findSiblingNodeIds(snap, 'c1');
+  assert.deepEqual(sibs, ['c1', 'c2', 'c3', 'c4']);
+  const depth1 = findSameDepthNodeIds(snap, 'b1');
+  assert.deepEqual(depth1, ['b1', 'b2', 'b3']);
+  assert.deepEqual(findSiblingNodeIds(snap, 'root'), []);
+});
+
+// 24. compactLayout shrinks overall vertical and horizontal layout footprint
+test('compactLayout tightens tree dimensions cleanly', () => {
+  const snap = makeSnapshot();
+  const normal = calculateFullDocumentLayout({
+    root: snap.root,
+    floatingTopics: snap.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+    compactLayout: false,
+  });
+  const compact = calculateFullDocumentLayout({
+    root: snap.root,
+    floatingTopics: snap.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+    compactLayout: true,
+  });
+  assert.equal(compact.bounds.width < normal.bounds.width, true);
+  assert.equal(compact.bounds.height < normal.bounds.height, true);
+});
+
+// 25. Summary bracket shapes & diamond node dimensions
+test('SummaryLayout supports square bracketShape and diamond shape expands dimensions', () => {
+  const snap = makeSnapshot();
+  const sRes = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(sRes.ok, true);
+  if (!sRes.ok) return;
+  sRes.value.snapshot.root.children[0].summaries[0].bracketShape = 'square';
+  const res = calculateFullDocumentLayout({
+    root: sRes.value.snapshot.root,
+    floatingTopics: sRes.value.snapshot.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+  assert.equal(res.summaries[0].bracketShape, 'square');
+  assert.equal(res.summaries[0].bracketPath.includes(' L '), true);
+
+  const dRound = getNodeDimensions(2, 'Node', { id: 'x', title: 'Node', style: { shape: 'rounded' } });
+  const dDiamond = getNodeDimensions(2, 'Node', { id: 'x', title: 'Node', style: { shape: 'diamond' } });
+  assert.equal(dDiamond.width > dRound.width, true);
+  assert.equal(dDiamond.height > dRound.height, true);
 });
 
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

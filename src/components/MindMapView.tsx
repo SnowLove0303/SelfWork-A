@@ -6,13 +6,16 @@ import {
   MindMapBranchStyle,
   MindMapCallout,
   MindMapCanvasBg,
+  MindMapColorThemePreset,
   MindMapDocument,
+  MindMapFontFamily,
   MindMapHistorySnapshot,
   MindMapNode,
   MindMapNodeImage,
   MindMapNodeStyle,
   MindMapRelationship,
   MindMapStorageData,
+  MindMapSummary,
   MindMapTask,
   MindMapZone,
   DEFAULT_PARTITION_ID,
@@ -29,7 +32,10 @@ import {
 import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
 import { MindMapFloatingToolbar } from './mindmap/MindMapFloatingToolbar.tsx';
-import { MindMapStylePanel } from './mindmap/MindMapStylePanel.tsx';
+import {
+  MindMapStylePanel,
+  SelectedNodeInspectorMeta,
+} from './mindmap/MindMapStylePanel.tsx';
 import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
@@ -44,8 +50,18 @@ import {
   deepCloneWithNewIds,
   findAncestorIdsInSnapshot,
   findNodeInSnapshot,
+  groupContiguousSiblingRanges,
   uid,
 } from './mindmap/treeOps.ts';
+import {
+  applyBatchNodeStyle,
+  applyResetNodeStyles,
+  findSameDepthNodeIds,
+  findSiblingNodeIds,
+  getNodeRole,
+  pickVisualStyle,
+  resolveEffectiveNodeStyle,
+} from './mindmap/styleEngine.ts';
 
 function setAllCollapsed(node: MindMapNode, collapsed: boolean): MindMapNode {
   return {
@@ -136,6 +152,11 @@ export const MindMapView: React.FC = () => {
     hostNodeId: string;
     calloutId: string;
   } | null>(null);
+  const [selectedSummaryRef, setSelectedSummaryRef] = useState<{
+    hostNodeId: string;
+    summaryId: string;
+  } | null>(null);
+  const [copiedStyle, setCopiedStyle] = useState<MindMapNodeStyle | null>(null);
 
   const [relationshipCreation, setRelationshipCreation] = useState<{
     sourceId: string | null;
@@ -234,13 +255,26 @@ export const MindMapView: React.FC = () => {
   const rainbowBranch: boolean = activeDocument?.rainbowBranch ?? false;
   const branchColor: string = activeDocument?.branchColor ?? '#4F87FF';
   const canvasBg: MindMapCanvasBg = activeDocument?.canvasBg ?? 'dots';
+  const canvasBgColor: string | undefined = activeDocument?.canvasBgColor;
+  const compactLayout: boolean = activeDocument?.compactLayout ?? false;
+  const taperedBranch: boolean = activeDocument?.taperedBranch ?? false;
+  const globalFontFamily: MindMapFontFamily = activeDocument?.globalFontFamily ?? 'system';
 
   const updateActiveDocConfig = useCallback(
     (
       patch: Partial<
         Pick<
           MindMapDocument,
-          'layout' | 'branchStyle' | 'rainbowBranch' | 'branchColor' | 'canvasBg'
+          | 'layout'
+          | 'branchStyle'
+          | 'rainbowBranch'
+          | 'branchColor'
+          | 'canvasBg'
+          | 'canvasBgColor'
+          | 'compactLayout'
+          | 'taperedBranch'
+          | 'globalFontFamily'
+          | 'themeId'
         >
       >
     ) => {
@@ -268,6 +302,7 @@ export const MindMapView: React.FC = () => {
     setSelectedBoundaryRef(null);
     setSelectedZoneId(null);
     setSelectedCalloutRef(null);
+    setSelectedSummaryRef(null);
   }, []);
 
   const selectOnlyNodes = useCallback(
@@ -282,6 +317,70 @@ export const MindMapView: React.FC = () => {
     if (!selectedId || !activeSnapshot) return null;
     return findNodeInSnapshot(activeSnapshot, selectedId)?.node ?? null;
   }, [selectedId, activeSnapshot]);
+
+  const selectedNodes = useMemo(() => {
+    if (!activeSnapshot || selectedIds.length === 0) return [];
+    const list: MindMapNode[] = [];
+    for (const id of selectedIds) {
+      const hit = findNodeInSnapshot(activeSnapshot, id);
+      if (hit) list.push(hit.node);
+    }
+    return list;
+  }, [selectedIds, activeSnapshot]);
+
+  const selectedSummaryObj = useMemo(() => {
+    if (!selectedSummaryRef || !activeSnapshot) return null;
+    const hit = findNodeInSnapshot(activeSnapshot, selectedSummaryRef.hostNodeId);
+    const summary = hit?.node.summaries?.find((s) => s.id === selectedSummaryRef.summaryId);
+    return summary ? { hostNodeId: selectedSummaryRef.hostNodeId, summary } : null;
+  }, [selectedSummaryRef, activeSnapshot]);
+
+  const selectedNodeMeta = useMemo<SelectedNodeInspectorMeta | null>(() => {
+    if (!selectedNode || !activeSnapshot || selectedIds.length !== 1) return null;
+    const hit = findNodeInSnapshot(activeSnapshot, selectedNode.id);
+    if (!hit) return null;
+    const isFloatingRoot = hit.scope === 'floating' && hit.isTreeRoot;
+    const role = getNodeRole({
+      depth: hit.isTreeRoot ? 0 : hit.parent?.isRoot ? 1 : 2,
+      isRoot: hit.scope === 'root' && hit.isTreeRoot,
+      isFloatingRoot,
+      isSummaryTopic: hit.isSummaryTopic,
+    });
+    let relatedSummary: { hostNodeId: string; summary: MindMapSummary } | null = null;
+    if (hit.isSummaryTopic) {
+      const walkFind = (n: MindMapNode): { hostNodeId: string; summary: MindMapSummary } | null => {
+        const m = (n.summaries ?? []).find((s) => s.topic.id === selectedNode.id);
+        if (m) return { hostNodeId: n.id, summary: m };
+        for (const c of n.children ?? []) {
+          const sub = walkFind(c);
+          if (sub) return sub;
+        }
+        for (const s of n.summaries ?? []) {
+          const sub = walkFind(s.topic);
+          if (sub) return sub;
+        }
+        return null;
+      };
+      relatedSummary = walkFind(activeSnapshot.root);
+      if (!relatedSummary) {
+        for (const ft of activeSnapshot.floatingTopics) {
+          relatedSummary = walkFind(ft.node);
+          if (relatedSummary) break;
+        }
+      }
+    }
+    return {
+      role,
+      siblingIds: findSiblingNodeIds(activeSnapshot, selectedNode.id),
+      sameDepthIds: findSameDepthNodeIds(activeSnapshot, selectedNode.id),
+      relatedSummary,
+    };
+  }, [selectedNode, activeSnapshot, selectedIds.length]);
+
+  const canGroupSelectionAsOverlay = useMemo(() => {
+    if (!activeSnapshot || selectedIds.length < 2) return false;
+    return groupContiguousSiblingRanges(activeSnapshot, selectedIds).length > 0;
+  }, [activeSnapshot, selectedIds]);
 
   const selectedRelationship = useMemo(() => {
     if (!selectedRelationshipId || !activeSnapshot) return null;
@@ -695,6 +794,16 @@ export const MindMapView: React.FC = () => {
       return;
     }
 
+    if (selectedSummaryRef) {
+      mutateNode(selectedSummaryRef.hostNodeId, (node) => {
+        node.summaries = (node.summaries ?? []).filter(
+          (s) => s.id !== selectedSummaryRef.summaryId
+        );
+      });
+      setSelectedSummaryRef(null);
+      return;
+    }
+
     if (selectedIds.length === 0) return;
     const baseSnap = createSnapshotFromDoc(activeDocument);
     const res = applyDeleteNodes(baseSnap, selectedIds);
@@ -723,6 +832,7 @@ export const MindMapView: React.FC = () => {
     selectedBoundaryRef,
     selectedZoneId,
     selectedCalloutRef,
+    selectedSummaryRef,
     selectedIds,
     commitSnapshot,
     mutateNode,
@@ -1259,6 +1369,131 @@ export const MindMapView: React.FC = () => {
     [mutateNode]
   );
 
+  const handleBatchUpdateNodeStyle = useCallback(
+    (nodeIds: string[], patch: Partial<MindMapNodeStyle>, replaceAll = false) => {
+      if (nodeIds.length === 0) return;
+      const recordUndo = !('fontSize' in patch);
+      commitSnapshot(
+        (snap) => applyBatchNodeStyle(snap, nodeIds, patch, replaceAll),
+        recordUndo
+      );
+    },
+    [commitSnapshot]
+  );
+
+  const handleResetBatchStyles = useCallback(
+    (nodeIds: string[]) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => applyResetNodeStyles(snap, nodeIds));
+    },
+    [commitSnapshot]
+  );
+
+  const handleCopyStyle = useCallback(() => {
+    if (!selectedNode) return;
+    const role = selectedNodeMeta?.role ?? (selectedNode.isRoot ? 'central' : 'sub');
+    const resolved = resolveEffectiveNodeStyle(selectedNode, {
+      depth: role === 'central' ? 0 : role === 'main' ? 1 : 2,
+      isRoot: role === 'central',
+      isFloatingRoot: role === 'floating',
+      isSummaryTopic: role === 'summary',
+      globalFontFamily,
+      branchColor,
+    });
+    setCopiedStyle(pickVisualStyle(selectedNode, resolved));
+  }, [selectedNode, selectedNodeMeta, globalFontFamily, branchColor]);
+
+  const handlePasteStyle = useCallback(() => {
+    if (!copiedStyle || selectedIds.length === 0) return;
+    commitSnapshot((snap) => applyBatchNodeStyle(snap, selectedIds, copiedStyle, true));
+  }, [copiedStyle, selectedIds, commitSnapshot]);
+
+  const handleSyncStyleToSiblings = useCallback(() => {
+    if (!selectedNode || !selectedNodeMeta || selectedNodeMeta.siblingIds.length < 2) return;
+    const role = selectedNodeMeta.role;
+    const resolved = resolveEffectiveNodeStyle(selectedNode, {
+      depth: role === 'central' ? 0 : role === 'main' ? 1 : 2,
+      isRoot: role === 'central',
+      isFloatingRoot: role === 'floating',
+      isSummaryTopic: role === 'summary',
+      globalFontFamily,
+      branchColor,
+    });
+    const stylePack = pickVisualStyle(selectedNode, resolved);
+    commitSnapshot((snap) =>
+      applyBatchNodeStyle(snap, selectedNodeMeta.siblingIds, stylePack, true)
+    );
+  }, [selectedNode, selectedNodeMeta, globalFontFamily, branchColor, commitSnapshot]);
+
+  const handleSyncStyleToSameDepth = useCallback(() => {
+    if (!selectedNode || !selectedNodeMeta || selectedNodeMeta.sameDepthIds.length < 2) return;
+    const role = selectedNodeMeta.role;
+    const resolved = resolveEffectiveNodeStyle(selectedNode, {
+      depth: role === 'central' ? 0 : role === 'main' ? 1 : 2,
+      isRoot: role === 'central',
+      isFloatingRoot: role === 'floating',
+      isSummaryTopic: role === 'summary',
+      globalFontFamily,
+      branchColor,
+    });
+    const stylePack = pickVisualStyle(selectedNode, resolved);
+    commitSnapshot((snap) =>
+      applyBatchNodeStyle(snap, selectedNodeMeta.sameDepthIds, stylePack, true)
+    );
+  }, [selectedNode, selectedNodeMeta, globalFontFamily, branchColor, commitSnapshot]);
+
+  const handleUpdateSummary = useCallback(
+    (hostNodeId: string, summaryId: string, patch: Partial<MindMapSummary>) => {
+      mutateNode(hostNodeId, (node) => {
+        node.summaries = (node.summaries ?? []).map((s) =>
+          s.id === summaryId ? { ...s, ...patch } : s
+        );
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleDeleteSummary = useCallback(
+    (hostNodeId: string, summaryId: string) => {
+      mutateNode(hostNodeId, (node) => {
+        node.summaries = (node.summaries ?? []).filter((s) => s.id !== summaryId);
+      });
+      setSelectedSummaryRef(null);
+    },
+    [mutateNode]
+  );
+
+  const handleSaveCustomTheme = useCallback(
+    (label: string) => {
+      const id = `custom-${Date.now()}`;
+      const newTheme: MindMapColorThemePreset = {
+        id,
+        label,
+        rainbowBranch,
+        branchColor,
+        canvasBg,
+        swatches: [
+          canvasBgColor || '#0B111E',
+          branchColor || '#4F87FF',
+          rainbowBranch ? '#FF6B6B' : '#38BDF8',
+          '#F8FAFC',
+        ],
+      };
+      setStorage((prev) => ({
+        ...prev,
+        customThemes: [...(prev.customThemes ?? []), newTheme],
+      }));
+    },
+    [rainbowBranch, branchColor, canvasBg, canvasBgColor]
+  );
+
+  const handleDeleteCustomTheme = useCallback((themeId: string) => {
+    setStorage((prev) => ({
+      ...prev,
+      customThemes: (prev.customThemes ?? []).filter((t) => t.id !== themeId),
+    }));
+  }, []);
+
   const handleToggleMarker = useCallback(
     (nodeId: string, markerId: string) => {
       mutateNode(nodeId, (node) => {
@@ -1630,7 +1865,17 @@ export const MindMapView: React.FC = () => {
         handleInsertBoundary();
         return;
       }
-      if (keyLower === 'c' && e.altKey) {
+      if (keyLower === 'c' && mod && e.altKey && selectedNode) {
+        e.preventDefault();
+        handleCopyStyle();
+        return;
+      }
+      if (keyLower === 'v' && mod && e.altKey && copiedStyle && selectedIds.length > 0) {
+        e.preventDefault();
+        handlePasteStyle();
+        return;
+      }
+      if (keyLower === 'c' && e.altKey && !mod) {
         e.preventDefault();
         handleAddCallout();
         return;
@@ -1776,6 +2021,11 @@ export const MindMapView: React.FC = () => {
     handleInsertSummary,
     handleInsertBoundary,
     handleAddCallout,
+    handleCopyStyle,
+    handlePasteStyle,
+    selectedNode,
+    copiedStyle,
+    selectedIds,
     handleCreateFloatingTopic,
     handleToggleTodoPresence,
     handleSetPriority,
@@ -2018,8 +2268,14 @@ export const MindMapView: React.FC = () => {
             editingId={editingId}
             selectedRelationshipId={selectedRelationshipId}
             selectedBoundaryId={selectedBoundaryRef?.boundaryId ?? null}
+            selectedSummaryId={selectedSummaryRef?.summaryId ?? null}
             selectedZoneId={selectedZoneId}
             selectedCalloutId={selectedCalloutRef?.calloutId ?? null}
+            onSelectSummary={(hostNodeId, summaryId) => {
+              setSelectedIds([]);
+              clearSecondarySelections();
+              setSelectedSummaryRef({ hostNodeId, summaryId });
+            }}
             relationshipCreation={relationshipCreation}
             onCompleteRelationshipCreation={handleCompleteRelationshipCreation}
             onSelectNode={(id) => {
@@ -2129,6 +2385,10 @@ export const MindMapView: React.FC = () => {
             layoutDirection={layoutDirection}
             branchStyle={branchStyle}
             canvasBg={canvasBg}
+            canvasBgColor={canvasBgColor}
+            compactLayout={compactLayout}
+            taperedBranch={taperedBranch}
+            globalFontFamily={globalFontFamily}
             rainbowBranch={rainbowBranch}
             branchColor={branchColor}
             onToggleCollapse={handleToggleCollapse}
@@ -2247,16 +2507,34 @@ export const MindMapView: React.FC = () => {
         {isInspectorOpen && (
           <MindMapStylePanel
             selectedNode={selectedNode}
+            selectedNodes={selectedNodes}
+            selectedNodeMeta={selectedNodeMeta}
+            selectedSummary={selectedSummaryObj}
             selectedRelationship={selectedRelationship}
             selectedBoundary={selectedBoundaryObj}
             selectedZone={selectedZone}
             selectedCallout={selectedCalloutObj}
+            canGroupSelectionAsOverlay={canGroupSelectionAsOverlay}
+            copiedStyle={copiedStyle}
             layoutDirection={layoutDirection}
             branchStyle={branchStyle}
             canvasBg={canvasBg}
+            canvasBgColor={canvasBgColor}
+            compactLayout={compactLayout}
+            taperedBranch={taperedBranch}
+            globalFontFamily={globalFontFamily}
             rainbowBranch={rainbowBranch}
             branchColor={branchColor}
+            customThemes={storage.customThemes}
             onUpdateNodeStyle={handleUpdateNodeStyle}
+            onBatchUpdateNodeStyle={handleBatchUpdateNodeStyle}
+            onCopyStyle={handleCopyStyle}
+            onPasteStyle={handlePasteStyle}
+            onSyncStyleToSiblings={handleSyncStyleToSiblings}
+            onSyncStyleToSameDepth={handleSyncStyleToSameDepth}
+            onResetBatchStyles={handleResetBatchStyles}
+            onInsertBoundaryFromSelection={handleInsertBoundary}
+            onInsertSummaryFromSelection={handleInsertSummary}
             onToggleMarker={handleToggleMarker}
             onUpdateLabels={handleUpdateLabels}
             onUpdateNodeLink={handleUpdateNodeLink}
@@ -2264,6 +2542,9 @@ export const MindMapView: React.FC = () => {
             onUpdateTask={handleUpdateTask}
             onUpdateImage={handleUpdateImage}
             onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
+            onUpdateSummary={handleUpdateSummary}
+            onDeleteSummary={handleDeleteSummary}
+            onSelectSummaryTopic={(topicId) => selectOnlyNodes([topicId])}
             onUpdateRelationship={handleUpdateRelationship}
             onDeleteRelationship={(id) => {
               commitSnapshot((snap) => ({
@@ -2298,6 +2579,10 @@ export const MindMapView: React.FC = () => {
             onLayoutDirectionChange={(dir) => updateActiveDocConfig({ layout: dir })}
             onBranchStyleChange={(s) => updateActiveDocConfig({ branchStyle: s })}
             onCanvasBgChange={(bg) => updateActiveDocConfig({ canvasBg: bg })}
+            onCanvasBgColorChange={(c) => updateActiveDocConfig({ canvasBgColor: c })}
+            onCompactLayoutChange={(v) => updateActiveDocConfig({ compactLayout: v })}
+            onTaperedBranchChange={(v) => updateActiveDocConfig({ taperedBranch: v })}
+            onGlobalFontFamilyChange={(f) => updateActiveDocConfig({ globalFontFamily: f })}
             onRainbowBranchChange={(v) => updateActiveDocConfig({ rainbowBranch: v })}
             onBranchColorChange={(c) => updateActiveDocConfig({ branchColor: c })}
             onApplyColorTheme={(theme) =>
@@ -2307,6 +2592,8 @@ export const MindMapView: React.FC = () => {
                 canvasBg: theme.canvasBg,
               })
             }
+            onSaveCustomTheme={handleSaveCustomTheme}
+            onDeleteCustomTheme={handleDeleteCustomTheme}
             onResetNodeStyle={handleResetNodeStyle}
           />
         )}
@@ -2410,6 +2697,11 @@ export const MindMapView: React.FC = () => {
             });
             setSelectedCalloutRef(null);
           }}
+          hasCopiedStyle={Boolean(copiedStyle)}
+          canSyncSiblings={(selectedNodeMeta?.siblingIds.length ?? 0) >= 2}
+          onCopyStyle={handleCopyStyle}
+          onPasteStyle={handlePasteStyle}
+          onSyncStyleToSiblings={handleSyncStyleToSiblings}
           onClose={() => setContextMenuTarget(null)}
         />
       )}
