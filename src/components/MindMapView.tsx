@@ -19,9 +19,7 @@ import {
 } from '../services/db.ts';
 import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
-import { MindMapToolbar } from './mindmap/MindMapToolbar.tsx';
 import { MindMapStylePanel } from './mindmap/MindMapStylePanel.tsx';
-import { MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
 import { MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
 
@@ -174,10 +172,6 @@ export const MindMapView: React.FC = () => {
     width: 0,
     height: 0,
   });
-  const [ioModalState, setIoModalState] = useState<{
-    isOpen: boolean;
-    mode: 'import' | 'export';
-  }>({ isOpen: false, mode: 'export' });
   const [contextMenu, setContextMenu] = useState<{
     nodeId: string;
     x: number;
@@ -193,8 +187,6 @@ export const MindMapView: React.FC = () => {
   // 撤销/重做栈
   const undoStackRef = useRef<MindMapNode[]>([]);
   const redoStackRef = useRef<MindMapNode[]>([]);
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
 
   // 当前 Layout 结果（用于键盘导航与包围盒居中）
   const layoutResultRef = useRef<MindMapLayoutResult | null>(null);
@@ -294,23 +286,14 @@ export const MindMapView: React.FC = () => {
 
   // ==================== 撤销/重做管理 ====================
 
-  const syncUndoRedoState = useCallback(() => {
-    setCanUndo(undoStackRef.current.length > 0);
-    setCanRedo(redoStackRef.current.length > 0);
-  }, []);
-
   // 在进行任何修改前调用，将当前 root 压入撤销栈
-  const pushUndo = useCallback(
-    (currentRoot: MindMapNode) => {
-      undoStackRef.current = [
-        ...undoStackRef.current.slice(-MAX_UNDO + 1),
-        JSON.parse(JSON.stringify(currentRoot)),
-      ];
-      redoStackRef.current = [];
-      syncUndoRedoState();
-    },
-    [syncUndoRedoState]
-  );
+  const pushUndo = useCallback((currentRoot: MindMapNode) => {
+    undoStackRef.current = [
+      ...undoStackRef.current.slice(-MAX_UNDO + 1),
+      JSON.parse(JSON.stringify(currentRoot)),
+    ];
+    redoStackRef.current = [];
+  }, []);
 
   const handleUndo = useCallback(() => {
     if (!activeDocument || undoStackRef.current.length === 0) return;
@@ -322,8 +305,7 @@ export const MindMapView: React.FC = () => {
         d.id === activeDocument.id ? { ...d, root: prevRoot, updatedAt: Date.now() } : d
       ),
     }));
-    syncUndoRedoState();
-  }, [activeDocument, syncUndoRedoState]);
+  }, [activeDocument]);
 
   const handleRedo = useCallback(() => {
     if (!activeDocument || redoStackRef.current.length === 0) return;
@@ -335,8 +317,7 @@ export const MindMapView: React.FC = () => {
         d.id === activeDocument.id ? { ...d, root: nextRoot, updatedAt: Date.now() } : d
       ),
     }));
-    syncUndoRedoState();
-  }, [activeDocument, syncUndoRedoState]);
+  }, [activeDocument]);
 
   // ==================== 分区操作处理 ====================
 
@@ -431,8 +412,7 @@ export const MindMapView: React.FC = () => {
     // 新导图清空撤销栈
     undoStackRef.current = [];
     redoStackRef.current = [];
-    syncUndoRedoState();
-  }, [storage.activePartitionId, syncUndoRedoState]);
+  }, [storage.activePartitionId]);
 
   const handleOpenDocument = useCallback((docId: string) => {
     const doc = storage.documents.find((d) => d.id === docId);
@@ -446,8 +426,7 @@ export const MindMapView: React.FC = () => {
     // 切换导图时清空撤销栈
     undoStackRef.current = [];
     redoStackRef.current = [];
-    syncUndoRedoState();
-  }, [storage.documents, syncUndoRedoState]);
+  }, [storage.documents]);
 
   const handleRenameDocument = useCallback((id: string, newTitle: string) => {
     setStorage((prev) => ({
@@ -927,30 +906,6 @@ export const MindMapView: React.FC = () => {
     [activeDocument]
   );
 
-  const handleImportTree = useCallback(
-    (imported: MindMapNode) => {
-      if (!activeDocument) return;
-      pushUndo(activeDocument.root);
-      const normalizedRoot: MindMapNode = { ...imported, isRoot: true };
-      setStorage((prev) => ({
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === activeDocument.id
-            ? {
-                ...d,
-                root: normalizedRoot,
-                title: normalizedRoot.title || d.title,
-                updatedAt: Date.now(),
-              }
-            : d
-        ),
-      }));
-      setSelectedId(normalizedRoot.id);
-      setEditingId(null);
-    },
-    [activeDocument, pushUndo]
-  );
-
   const handleOpenLink = useCallback((rawLink: string) => {
     const clean = rawLink.trim();
     if (!clean) return;
@@ -971,38 +926,6 @@ export const MindMapView: React.FC = () => {
       setPan(newPan);
     }
   }, []);
-
-  const handleZoomStep = useCallback(
-    (delta: number) => {
-      const nextZoom = Number(Math.min(2.0, Math.max(0.35, zoom + delta)).toFixed(2));
-      if (nextZoom === zoom) return;
-      if (viewportSize.width > 0 && viewportSize.height > 0) {
-        const cx = viewportSize.width / 2;
-        const cy = viewportSize.height / 2;
-        const ratio = nextZoom / zoom;
-        setPan({
-          x: cx - (cx - pan.x) * ratio,
-          y: cy - (cy - pan.y) * ratio,
-        });
-      }
-      setZoom(nextZoom);
-    },
-    [zoom, pan, viewportSize]
-  );
-
-  const handleZoomReset = useCallback(() => {
-    if (zoom === 1) return;
-    if (viewportSize.width > 0 && viewportSize.height > 0) {
-      const cx = viewportSize.width / 2;
-      const cy = viewportSize.height / 2;
-      const ratio = 1 / zoom;
-      setPan({
-        x: cx - (cx - pan.x) * ratio,
-        y: cy - (cy - pan.y) * ratio,
-      });
-    }
-    setZoom(1);
-  }, [zoom, pan, viewportSize]);
 
   const handleDropNode = useCallback(
     (draggedId: string, targetId: string, position: NodeDropPosition) => {
@@ -1029,7 +952,8 @@ export const MindMapView: React.FC = () => {
     [activeDocument, pushUndo]
   );
 
-  const handleRecenter = useCallback(() => {
+  const handleResetViewAndRecenter = useCallback(() => {
+    setZoom(1);
     const b = layoutResultRef.current?.bounds;
     if (!b || viewportSize.width <= 0 || viewportSize.height <= 0) {
       setPan({ x: 80, y: 120 });
@@ -1038,10 +962,10 @@ export const MindMapView: React.FC = () => {
     const cx = b.minX + b.width / 2;
     const cy = b.minY + b.height / 2;
     setPan({
-      x: Math.round(viewportSize.width / 2 - cx * zoom),
-      y: Math.round(viewportSize.height / 2 - cy * zoom),
+      x: Math.round(viewportSize.width / 2 - cx),
+      y: Math.round(viewportSize.height / 2 - cy),
     });
-  }, [viewportSize, zoom]);
+  }, [viewportSize]);
 
   // ==================== 键盘导航辅助（利用 layoutResultRef） ====================
 
@@ -1211,6 +1135,13 @@ export const MindMapView: React.FC = () => {
         return;
       }
 
+      // Ctrl+0 重置缩放并居中导图
+      if (e.key === '0' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        handleResetViewAndRecenter();
+        return;
+      }
+
       const activeEl = document.activeElement;
       const isInInput =
         activeEl &&
@@ -1314,6 +1245,10 @@ export const MindMapView: React.FC = () => {
         // / 折叠全部
         e.preventDefault();
         handleCollapseAll();
+      } else if (e.key === '?') {
+        // ? 展开全部
+        e.preventDefault();
+        handleExpandAll();
       }
     };
 
@@ -1323,6 +1258,7 @@ export const MindMapView: React.FC = () => {
     currentView,
     selectedId,
     editingId,
+    isSearchOpen,
     handleAddChild,
     handleAddSibling,
     handleDeleteSelected,
@@ -1334,6 +1270,8 @@ export const MindMapView: React.FC = () => {
     navigateToNeighbor,
     handleToggleCollapse,
     handleCollapseAll,
+    handleExpandAll,
+    handleResetViewAndRecenter,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -1364,43 +1302,7 @@ export const MindMapView: React.FC = () => {
 
   return (
     <div key="view-canvas" className="animate-canvas-fade flex-1 flex flex-col h-full w-full overflow-hidden relative select-none min-w-0">
-      {/* 工具栏 */}
-      <MindMapToolbar
-        selectedId={selectedId}
-        isRootSelected={selectedId === activeDocument.root.id}
-        onAddChild={handleAddChild}
-        onAddSibling={handleAddSibling}
-        onDeleteSelected={handleDeleteSelected}
-        onRecenter={handleRecenter}
-        onOpenIOModal={(mode) => setIoModalState({ isOpen: true, mode })}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onCollapseAll={handleCollapseAll}
-        onExpandAll={handleExpandAll}
-        layoutDirection={layoutDirection}
-        onLayoutChange={handleLayoutDirectionChange}
-        zoom={zoom}
-        onZoomIn={() => handleZoomStep(0.15)}
-        onZoomOut={() => handleZoomStep(-0.15)}
-        onZoomReset={handleZoomReset}
-        isSearchOpen={isSearchOpen}
-        onToggleSearch={() => {
-          setIsSearchOpen((prev) => {
-            const next = !prev;
-            if (next) {
-              requestAnimationFrame(() => {
-                searchInputRef.current?.focus();
-                searchInputRef.current?.select();
-              });
-            }
-            return next;
-          });
-        }}
-      />
-
-      {/* 主内容区域：画布 + 右侧样式面板 */}
+      {/* 主内容区域：全幅画布 + 右侧样式面板 */}
       <div className="flex-1 flex flex-row overflow-hidden min-w-0 relative">
         {/* 核心脑图画布 */}
         <div className="flex-1 relative overflow-hidden min-w-0 h-full">
@@ -1542,20 +1444,6 @@ export const MindMapView: React.FC = () => {
           />
         )}
       </div>
-
-      {/* 导入/导出模态框 */}
-      <MindMapIOModal
-        isOpen={ioModalState.isOpen}
-        mode={ioModalState.mode}
-        root={activeDocument.root}
-        documentTitle={activeDocument.title}
-        layoutDirection={layoutDirection}
-        branchStyle={branchStyle}
-        rainbowBranch={rainbowBranch}
-        branchColor={branchColor}
-        onClose={() => setIoModalState((prev) => ({ ...prev, isOpen: false }))}
-        onImportTree={handleImportTree}
-      />
 
       {/* 节点右键上下文菜单 */}
       {contextMenu && contextMenuMeta && (
