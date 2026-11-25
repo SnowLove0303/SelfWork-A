@@ -164,6 +164,7 @@ export interface MindMapHistorySnapshot {
   relationships: MindMapRelationship[];
   floatingTopics: MindMapFloatingNode[];
   zones: MindMapZone[];
+  rootOffset?: { x: number; y: number };
 }
 
 export interface MindMapNode {
@@ -227,6 +228,7 @@ export interface MindMapDocument {
   rainbowBranch?: boolean;
   branchColor?: string;
   canvasBg?: MindMapCanvasBg;
+  rootOffset?: { x: number; y: number };
 }
 
 export interface MindMapStorageData {

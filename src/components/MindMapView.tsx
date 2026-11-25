@@ -217,6 +217,7 @@ export const MindMapView: React.FC = () => {
       relationships: activeDocument.relationships ?? [],
       floatingTopics: activeDocument.floatingTopics ?? [],
       zones: activeDocument.zones ?? [],
+      rootOffset: activeDocument.rootOffset,
     };
   }, [activeDocument]);
 
@@ -330,6 +331,7 @@ export const MindMapView: React.FC = () => {
                   relationships: nextSnap.relationships,
                   floatingTopics: nextSnap.floatingTopics,
                   zones: nextSnap.zones,
+                  rootOffset: nextSnap.rootOffset,
                   updatedAt: Date.now(),
                 }
               : d
@@ -366,6 +368,7 @@ export const MindMapView: React.FC = () => {
               relationships: prevSnap.relationships,
               floatingTopics: prevSnap.floatingTopics,
               zones: prevSnap.zones,
+              rootOffset: prevSnap.rootOffset,
               updatedAt: Date.now(),
             }
           : d
@@ -387,6 +390,7 @@ export const MindMapView: React.FC = () => {
               relationships: nextSnap.relationships,
               floatingTopics: nextSnap.floatingTopics,
               zones: nextSnap.zones,
+              rootOffset: nextSnap.rootOffset,
               updatedAt: Date.now(),
             }
           : d
@@ -976,6 +980,38 @@ export const MindMapView: React.FC = () => {
       }, false);
     },
     [commitSnapshot]
+  );
+
+  const handleMoveMainTree = useCallback(
+    (offset: { x: number; y: number }, commitPrevOffset?: { x: number; y: number }) => {
+      if (!activeDocId) return;
+      setStorage((prev) => {
+        const currentDoc = prev.documents.find((d) => d.id === activeDocId);
+        if (!currentDoc) return prev;
+        if (
+          commitPrevOffset &&
+          (commitPrevOffset.x !== offset.x || commitPrevOffset.y !== offset.y)
+        ) {
+          const snap = createSnapshotFromDoc(currentDoc);
+          snap.rootOffset = { ...commitPrevOffset };
+          undoStackRef.current = [...undoStackRef.current.slice(-MAX_UNDO + 1), snap];
+          redoStackRef.current = [];
+        }
+        return {
+          ...prev,
+          documents: prev.documents.map((d) =>
+            d.id === currentDoc.id
+              ? {
+                  ...d,
+                  rootOffset: { ...offset },
+                  updatedAt: Date.now(),
+                }
+              : d
+          ),
+        };
+      });
+    },
+    [activeDocId]
   );
 
   const handleAddCallout = useCallback(() => {
@@ -1842,6 +1878,8 @@ export const MindMapView: React.FC = () => {
             floatingTopics={activeSnapshot.floatingTopics}
             relationships={activeSnapshot.relationships}
             zones={activeSnapshot.zones}
+            rootOffset={activeDocument.rootOffset}
+            onMoveMainTree={handleMoveMainTree}
             selectedId={selectedId}
             selectedIds={selectedIds}
             editingId={editingId}

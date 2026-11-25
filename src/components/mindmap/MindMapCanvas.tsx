@@ -140,6 +140,11 @@ interface MindMapCanvasProps {
   onUpdateCalloutTitle?: (hostNodeId: string, calloutId: string, title: string) => void;
   onDoubleClickCanvas?: (canvasX: number, canvasY: number) => void;
   onMoveFloatingTopic?: (floatingId: string, x: number, y: number) => void;
+  rootOffset?: { x: number; y: number };
+  onMoveMainTree?: (
+    offset: { x: number; y: number },
+    commitPrevOffset?: { x: number; y: number }
+  ) => void;
   onToggleTodo?: (nodeId: string) => void;
   onOpenPopover?: (
     kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment',
@@ -198,6 +203,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onUpdateCalloutTitle,
   onDoubleClickCanvas,
   onMoveFloatingTopic,
+  rootOffset,
+  onMoveMainTree,
   onToggleTodo,
   onOpenPopover,
   onJumpTopicLink,
@@ -218,11 +225,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         layout: layoutDirection,
         branchStyle,
         rainbowBranch,
+        rootOffset,
       });
     }
     const opts = {
       rainbowColors: rainbowBranch ? RAINBOW_COLORS : undefined,
       branchStyle,
+      rootOffset,
     };
     return layoutDirection === 'both'
       ? calculateBothLayout(root, opts)
@@ -236,7 +245,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     setLayoutResult(result);
     onLayoutResultChange?.(result);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, floatingTopics, layoutDirection, branchStyle, rainbowBranch, onLayoutResultChange]);
+  }, [
+    root,
+    floatingTopics,
+    layoutDirection,
+    branchStyle,
+    rainbowBranch,
+    rootOffset?.x,
+    rootOffset?.y,
+    onLayoutResultChange,
+  ]);
 
   const layoutById = useMemo(() => {
     const map = new Map<string, NodeLayout>();
@@ -324,7 +342,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return () => window.removeEventListener('mousemove', handleMove);
   }, [relationshipCreation]);
 
-  // 节点拖拽（普通节点重构 / 自由主题平移）
+  // 节点拖拽（普通节点重构 / 自由主题平移 / 主图本体整体平移）
   const nodeDragCandidateRef = useRef<{
     nodeId: string;
     title: string;
@@ -334,8 +352,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     floatingId?: string;
     origFloatX?: number;
     origFloatY?: number;
+    isMainRootDrag?: boolean;
+    origRootOffset?: { x: number; y: number };
+    lastRootOffset?: { x: number; y: number };
   } | null>(null);
   const didNodeDragRef = useRef(false);
+  const [isMainTreeDragging, setIsMainTreeDragging] = useState(false);
   const [dragVisual, setDragVisual] = useState<{
     draggedId: string;
     title: string;
@@ -351,6 +373,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onDropNodeRef.current = onDropNode;
   const onMoveFloatingRef = useRef(onMoveFloatingTopic);
   onMoveFloatingRef.current = onMoveFloatingTopic;
+  const onMoveMainTreeRef = useRef(onMoveMainTree);
+  onMoveMainTreeRef.current = onMoveMainTree;
+  const rootOffsetRef = useRef(rootOffset);
+  rootOffsetRef.current = rootOffset;
+  const onSelectNodeRef = useRef(onSelectNode);
+  onSelectNodeRef.current = onSelectNode;
 
   // 关联线控制柄拖动
   const relCtrlDragRef = useRef<{
@@ -474,7 +502,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return;
       }
 
-      // 4. 节点拖拽（自由主题平移 或 树节点重组）
+      // 4. 节点拖拽（主图本体平移 / 自由主题平移 / 树节点重组）
       const cand = nodeDragCandidateRef.current;
       if (cand) {
         const dist = Math.hypot(e.clientX - cand.startX, e.clientY - cand.startY);
@@ -482,6 +510,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
         cand.active = true;
         didNodeDragRef.current = true;
+
+        if (cand.isMainRootDrag && cand.origRootOffset) {
+          const dx = (e.clientX - cand.startX) / zoomRef.current;
+          const dy = (e.clientY - cand.startY) / zoomRef.current;
+          const nextOffset = {
+            x: Math.round(cand.origRootOffset.x + dx),
+            y: Math.round(cand.origRootOffset.y + dy),
+          };
+          cand.lastRootOffset = nextOffset;
+          setIsMainTreeDragging(true);
+          onMoveMainTreeRef.current?.(nextOffset);
+          return;
+        }
 
         if (cand.floatingId && cand.origFloatX !== undefined && cand.origFloatY !== undefined) {
           const dx = (e.clientX - cand.startX) / zoomRef.current;
@@ -615,7 +656,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
       const cand = nodeDragCandidateRef.current;
       const curDrag = dragVisualRef.current;
-      if (
+      if (cand?.active && cand.isMainRootDrag && cand.origRootOffset) {
+        const finalOffset = cand.lastRootOffset ?? cand.origRootOffset;
+        onMoveMainTreeRef.current?.(finalOffset, cand.origRootOffset);
+        onSelectNodeRef.current(cand.nodeId);
+        setIsMainTreeDragging(false);
+      } else if (
         cand?.active &&
         !cand.floatingId &&
         curDrag?.targetId &&
@@ -626,6 +672,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
       nodeDragCandidateRef.current = null;
       setDragVisual(null);
+      setIsMainTreeDragging(false);
       if (panDragRef.current) {
         const wasRightPan = panDragRef.current.button === 2 && panDragRef.current.active;
         panDragRef.current = null;
@@ -762,7 +809,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       className={`relative flex-1 w-full h-full overflow-hidden select-none bg-canvas-default/20 ${
         relationshipCreation
           ? 'cursor-crosshair'
-          : isPanning
+          : isPanning || isMainTreeDragging
           ? 'cursor-grabbing'
           : 'cursor-default'
       }`}
@@ -1183,6 +1230,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             !layout.isSummaryTopic &&
             !layout.isFloatingRoot;
           const canDragFloatingRoot = Boolean(ftWrap && onMoveFloatingTopic);
+          const canDragMainRoot = Boolean(
+            onMoveMainTree &&
+              layout.depth === 0 &&
+              !layout.isFloatingRoot &&
+              !layout.isSummaryTopic
+          );
 
           return (
             <NodeCardItem
@@ -1206,7 +1259,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
               }
               onStartNodeDrag={
-                canDragFloatingRoot && ftWrap
+                canDragMainRoot
+                  ? (clientX, clientY) => {
+                      nodeDragCandidateRef.current = {
+                        nodeId: layout.node.id,
+                        title: layout.node.title,
+                        startX: clientX,
+                        startY: clientY,
+                        active: false,
+                        isMainRootDrag: true,
+                        origRootOffset: {
+                          x: rootOffsetRef.current?.x ?? 0,
+                          y: rootOffsetRef.current?.y ?? 0,
+                        },
+                      };
+                    }
+                  : canDragFloatingRoot && ftWrap
                   ? (clientX, clientY) => {
                       nodeDragCandidateRef.current = {
                         nodeId: layout.node.id,

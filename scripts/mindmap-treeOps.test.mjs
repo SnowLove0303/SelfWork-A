@@ -336,4 +336,53 @@ test('partial sibling selection creates summary over exact selected slice', () =
   assert.equal(layout.summaries.length, 1);
 });
 
+// 17. Rigid main tree translation via rootOffset: shifts main tree + overlays while keeping floatingTopics fixed
+test('calculateFullDocumentLayout translates main tree rigidly by rootOffset while preserving floating topic coords', () => {
+  const snap = makeSnapshot();
+  snap.root.children[0].callouts = [{ id: 'cal-main', title: 'Main Callout' }];
+  const rSum = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(rSum.ok, true);
+  if (!rSum.ok) return;
+  const rBnd = applyInsertBoundary(rSum.value.snapshot, ['c1', 'c2']);
+  assert.equal(rBnd.ok, true);
+  if (!rBnd.ok) return;
+
+  const base = calculateFullDocumentLayout({
+    root: rBnd.value.snapshot.root,
+    floatingTopics: rBnd.value.snapshot.floatingTopics,
+    layout: 'both',
+    branchStyle: 'curve',
+    rainbowBranch: true,
+  });
+  const shifted = calculateFullDocumentLayout({
+    root: rBnd.value.snapshot.root,
+    floatingTopics: rBnd.value.snapshot.floatingTopics,
+    layout: 'both',
+    branchStyle: 'curve',
+    rainbowBranch: true,
+    rootOffset: { x: 150, y: 80 },
+  });
+
+  const baseRoot = base.layouts.find((l) => l.node.id === 'root');
+  const shiftedRoot = shifted.layouts.find((l) => l.node.id === 'root');
+  assert.equal(shiftedRoot.x - baseRoot.x, 150);
+  assert.equal(shiftedRoot.y - baseRoot.y, 80);
+
+  const baseC1 = base.layouts.find((l) => l.node.id === 'c1');
+  const shiftedC1 = shifted.layouts.find((l) => l.node.id === 'c1');
+  assert.equal(shiftedC1.x - baseC1.x, 150);
+  assert.equal(shiftedC1.y - baseC1.y, 80);
+
+  assert.equal(shifted.boundaries[0].x - base.boundaries[0].x, 150);
+  assert.equal(shifted.boundaries[0].y - base.boundaries[0].y, 80);
+  assert.equal(shifted.callouts[0].x - base.callouts[0].x, 150);
+  assert.equal(shifted.callouts[0].y - base.callouts[0].y, 80);
+
+  // Floating topic must stay untouched at original canvas coordinates
+  const baseFloat = base.layouts.find((l) => l.node.id === 'flt-1');
+  const shiftedFloat = shifted.layouts.find((l) => l.node.id === 'flt-1');
+  assert.equal(shiftedFloat.x, baseFloat.x);
+  assert.equal(shiftedFloat.y, baseFloat.y);
+});
+
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

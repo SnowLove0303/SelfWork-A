@@ -48,6 +48,7 @@ export interface CalloutLayout {
 export interface MindMapLayoutOptions {
   rainbowColors?: string[];
   branchStyle?: MindMapBranchStyle;
+  rootOffset?: { x: number; y: number };
 }
 
 export interface MindMapLayoutResult {
@@ -76,13 +77,22 @@ export const RAINBOW_COLORS = ['#4F87FF', '#FF6B6B', '#FFD93D', '#6BCB77', '#C77
 
 function resolveLayoutOptions(
   rainbowOrOptions?: string[] | MindMapLayoutOptions
-): { palette: string[]; branchStyle: MindMapBranchStyle } {
+): {
+  palette: string[];
+  branchStyle: MindMapBranchStyle;
+  rootOffset: { x: number; y: number };
+} {
   if (Array.isArray(rainbowOrOptions)) {
-    return { palette: rainbowOrOptions, branchStyle: 'curve' };
+    return {
+      palette: rainbowOrOptions,
+      branchStyle: 'curve',
+      rootOffset: { x: 0, y: 0 },
+    };
   }
   return {
     palette: rainbowOrOptions?.rainbowColors ?? RAINBOW_COLORS,
     branchStyle: rainbowOrOptions?.branchStyle ?? 'curve',
+    rootOffset: rainbowOrOptions?.rootOffset ?? { x: 0, y: 0 },
   };
 }
 
@@ -459,13 +469,13 @@ export function calculateMindMapLayout(
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
-  const { palette, branchStyle } = resolveLayoutOptions(rainbowOrOptions);
+  const { palette, branchStyle, rootOffset } = resolveLayoutOptions(rainbowOrOptions);
 
   layoutTreeSubtree(
     root,
     0,
-    80,
-    80,
+    80 + rootOffset.x,
+    80 + rootOffset.y,
     'right',
     branchStyle,
     palette,
@@ -490,7 +500,7 @@ export function calculateBothLayout(
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
-  const { palette, branchStyle } = resolveLayoutOptions(rainbowOrOptions);
+  const { palette, branchStyle, rootOffset } = resolveLayoutOptions(rainbowOrOptions);
 
   const children = root.children ?? [];
   const leftChildren: MindMapNode[] = [];
@@ -520,8 +530,8 @@ export function calculateBothLayout(
   if (leftChildren.length > 1) leftTotalH += (leftChildren.length - 1) * SIBLING_GAP;
 
   const totalH = Math.max(rootDim.height, rightTotalH, leftTotalH);
-  const rootY = 80 + (totalH - rootDim.height) / 2;
-  const rootX = 480;
+  const rootY = 80 + rootOffset.y + (totalH - rootDim.height) / 2;
+  const rootX = 480 + rootOffset.x;
 
   const rootLayout: NodeLayout = {
     node: root,
@@ -535,7 +545,7 @@ export function calculateBothLayout(
   layouts.push(rootLayout);
 
   if (!root.collapsed) {
-    let rightStartY = 80 + (totalH - rightTotalH) / 2;
+    let rightStartY = 80 + rootOffset.y + (totalH - rightTotalH) / 2;
     const rightStartX = rootX + rootDim.width + LEVEL_GAP;
     for (let i = 0; i < rightChildren.length; i++) {
       const child = rightChildren[i];
@@ -556,7 +566,7 @@ export function calculateBothLayout(
       rightStartY += ch + SIBLING_GAP;
     }
 
-    let leftStartY = 80 + (totalH - leftTotalH) / 2;
+    let leftStartY = 80 + rootOffset.y + (totalH - leftTotalH) / 2;
     const leftStartX = rootX - LEVEL_GAP;
     for (let i = 0; i < leftChildren.length; i++) {
       const child = leftChildren[i];
@@ -593,11 +603,15 @@ export function calculateBothLayout(
  * 全文档双轨排版：主树 + 自由主题独立子树 + 概要 + 外框 + 标注
  */
 export function calculateFullDocumentLayout(
-  doc: Pick<MindMapDocument, 'root' | 'floatingTopics' | 'layout' | 'branchStyle' | 'rainbowBranch'>
+  doc: Pick<
+    MindMapDocument,
+    'root' | 'floatingTopics' | 'layout' | 'branchStyle' | 'rainbowBranch' | 'rootOffset'
+  >
 ): MindMapLayoutResult {
   const opts: MindMapLayoutOptions = {
     rainbowColors: doc.rainbowBranch ? RAINBOW_COLORS : undefined,
     branchStyle: doc.branchStyle ?? 'curve',
+    rootOffset: doc.rootOffset,
   };
   const { palette, branchStyle } = resolveLayoutOptions(opts);
 

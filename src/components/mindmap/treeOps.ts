@@ -43,6 +43,7 @@ export function createSnapshotFromDoc(doc: MindMapDocument): MindMapHistorySnaps
     relationships: cloneValue(doc.relationships ?? []),
     floatingTopics: cloneValue(doc.floatingTopics ?? []),
     zones: cloneValue(doc.zones ?? []),
+    rootOffset: doc.rootOffset ? { ...doc.rootOffset } : undefined,
   };
 }
 
