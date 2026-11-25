@@ -16,6 +16,58 @@ export const MINDMAP_MARKER_PRESETS: MindMapMarkerPreset[] = [
   { id: 'star', label: '★', color: '#FACC15' },
 ];
 
+export interface MindMapColorThemePreset {
+  id: string;
+  label: string;
+  rainbowBranch: boolean;
+  branchColor: string;
+  canvasBg: MindMapCanvasBg;
+  swatches: string[];
+}
+
+export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
+  {
+    id: 'midnight',
+    label: '极夜蓝',
+    rainbowBranch: false,
+    branchColor: '#4F87FF',
+    canvasBg: 'dots',
+    swatches: ['#0B111E', '#38BDF8', '#4F87FF'],
+  },
+  {
+    id: 'vivid',
+    label: '活力彩',
+    rainbowBranch: true,
+    branchColor: '#4F87FF',
+    canvasBg: 'dots',
+    swatches: ['#FF6B6B', '#FFD93D', '#6BCB77', '#4F87FF'],
+  },
+  {
+    id: 'cyber',
+    label: '网格紫',
+    rainbowBranch: true,
+    branchColor: '#C77DFF',
+    canvasBg: 'grid',
+    swatches: ['#0F172A', '#C77DFF', '#38BDF8'],
+  },
+  {
+    id: 'emerald',
+    label: '翡翠净',
+    rainbowBranch: false,
+    branchColor: '#10B981',
+    canvasBg: 'plain',
+    swatches: ['#064E3B', '#10B981', '#34D399'],
+  },
+  {
+    id: 'amber',
+    label: '琥珀暖',
+    rainbowBranch: false,
+    branchColor: '#F59E0B',
+    canvasBg: 'dots',
+    swatches: ['#1E1B18', '#F59E0B', '#FBBF24'],
+  },
+];
+
 export interface MindMapNodeStyle {
   color?: string;
   background?: string;

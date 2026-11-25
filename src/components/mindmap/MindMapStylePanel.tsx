@@ -1,15 +1,17 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X, Trash2, ImagePlus, Sigma } from 'lucide-react';
 import {
   MindMapBoundary,
   MindMapBranchStyle,
   MindMapCanvasBg,
+  MindMapColorThemePreset,
   MindMapNode,
   MindMapNodeImage,
   MindMapNodeStyle,
   MindMapRelationship,
   MindMapTask,
   MindMapZone,
+  MINDMAP_COLOR_THEMES,
   MINDMAP_MARKER_PRESETS,
 } from '../../types/mindmap.ts';
 
@@ -70,6 +72,8 @@ interface MindMapStylePanelProps {
   onCanvasBgChange: (bg: MindMapCanvasBg) => void;
   onRainbowBranchChange: (val: boolean) => void;
   onBranchColorChange: (color: string) => void;
+  onApplyColorTheme?: (theme: MindMapColorThemePreset) => void;
+  focusLinkSignal?: number;
   onResetNodeStyle: (nodeId: string) => void;
 }
 
@@ -168,14 +172,23 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onCanvasBgChange,
   onRainbowBranchChange,
   onBranchColorChange,
+  onApplyColorTheme,
+  focusLinkSignal = 0,
   onResetNodeStyle,
 }) => {
   const [activeTab, setActiveTab] = React.useState<PanelTab>('style');
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const linkInputRef = useRef<HTMLInputElement>(null);
 
-  if (!selectedNode && !selectedRelationship && !selectedBoundary && !selectedZone) {
-    return null;
-  }
+  useEffect(() => {
+    if (focusLinkSignal > 0 && selectedNode) {
+      setActiveTab('style');
+      requestAnimationFrame(() => {
+        linkInputRef.current?.focus();
+        linkInputRef.current?.select();
+      });
+    }
+  }, [focusLinkSignal, selectedNode]);
 
   // 1. 关联线检查器
   if (selectedRelationship && !selectedNode) {
@@ -388,17 +401,19 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     );
   }
 
-  if (!selectedNode) return null;
-
-  const style = selectedNode.style ?? {};
-  const nodeId = selectedNode.id;
-  const patch = (s: Partial<MindMapNodeStyle>) => onUpdateNodeStyle(nodeId, s);
-  const activeMarkers = selectedNode.markers ?? [];
-  const task: MindMapTask = selectedNode.task ?? { status: 'todo', progress: 0 };
+  const effectiveTab: PanelTab = selectedNode ? activeTab : 'canvas';
+  const style = selectedNode?.style ?? {};
+  const nodeId = selectedNode?.id ?? '';
+  const patch = (s: Partial<MindMapNodeStyle>) => {
+    if (!nodeId) return;
+    onUpdateNodeStyle(nodeId, s);
+  };
+  const activeMarkers = selectedNode?.markers ?? [];
+  const task: MindMapTask = selectedNode?.task ?? { status: 'todo', progress: 0 };
 
   const handlePickImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !onUpdateImage) return;
+    if (!file || !onUpdateImage || !nodeId) return;
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
@@ -419,9 +434,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     e.target.value = '';
   };
 
-  const tabs: { id: PanelTab; label: string }[] = [
-    { id: 'style', label: '样式' },
-    { id: 'task', label: '任务' },
+  const tabs: { id: PanelTab; label: string; disabled?: boolean }[] = [
+    { id: 'style', label: '样式', disabled: !selectedNode },
+    { id: 'task', label: '任务', disabled: !selectedNode },
     { id: 'canvas', label: '画布' },
   ];
 
@@ -435,11 +450,14 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           <button
             key={t.id}
             type="button"
+            disabled={t.disabled}
             onClick={() => setActiveTab(t.id)}
-            className={`flex-1 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
-              activeTab === t.id
-                ? 'text-sky-400 border-b-2 border-sky-400'
-                : 'text-slate-400 hover:text-slate-200'
+            className={`flex-1 py-2 text-[11px] font-medium transition-colors ${
+              t.disabled
+                ? 'text-slate-600 cursor-not-allowed'
+                : effectiveTab === t.id
+                  ? 'text-sky-400 border-b-2 border-sky-400 cursor-pointer'
+                  : 'text-slate-400 hover:text-slate-200 cursor-pointer'
             }`}
           >
             {t.label}
@@ -447,7 +465,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         ))}
       </div>
 
-      {activeTab === 'style' && (
+      {effectiveTab === 'style' && selectedNode && (
         <>
           <Section label="形状">
             <div className="flex gap-2">
@@ -635,6 +653,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           <Section label="链接 / 媒体">
             <div className="flex items-center gap-1 mb-2">
               <input
+                ref={linkInputRef}
                 type="text"
                 value={selectedNode.link ?? ''}
                 onChange={(e) => onUpdateNodeLink(nodeId, e.target.value)}
@@ -700,7 +719,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         </>
       )}
 
-      {activeTab === 'task' && (
+      {effectiveTab === 'task' && selectedNode && (
         <>
           <Section label="待办复选">
             <div className="flex items-center justify-between">
@@ -838,7 +857,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         </>
       )}
 
-      {activeTab === 'canvas' && (
+      {effectiveTab === 'canvas' && (
         <>
           <Section label="结构">
             <div className="flex gap-2">
@@ -939,6 +958,49 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   {label}
                 </button>
               ))}
+            </div>
+          </Section>
+
+          <Section label="配色方案">
+            <div className="grid grid-cols-2 gap-1.5">
+              {MINDMAP_COLOR_THEMES.map((theme) => {
+                const isActive =
+                  rainbowBranch === theme.rainbowBranch &&
+                  canvasBg === theme.canvasBg &&
+                  (theme.rainbowBranch ||
+                    branchColor.toLowerCase() === theme.branchColor.toLowerCase());
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => {
+                      if (onApplyColorTheme) {
+                        onApplyColorTheme(theme);
+                      } else {
+                        onRainbowBranchChange(theme.rainbowBranch);
+                        if (!theme.rainbowBranch) onBranchColorChange(theme.branchColor);
+                        onCanvasBgChange(theme.canvasBg);
+                      }
+                    }}
+                    className={`flex flex-col gap-1.5 p-2 rounded-md border text-left transition-colors ${
+                      isActive
+                        ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                        : 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1">
+                      {theme.swatches.slice(0, 4).map((sw, idx) => (
+                        <span
+                          key={`${theme.id}-${idx}`}
+                          className="w-3 h-3 rounded-sm border border-white/15 shrink-0"
+                          style={{ backgroundColor: sw }}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-[10px] font-medium truncate">{theme.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </Section>
         </>

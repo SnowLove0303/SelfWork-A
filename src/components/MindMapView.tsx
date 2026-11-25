@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, ChevronUp, ChevronDown, X, Search } from 'lucide-react';
+import { ArrowLeft, ChevronUp, ChevronDown, X, Search, SmilePlus, PanelRight } from 'lucide-react';
 import {
   MindMapAttachment,
   MindMapBoundary,
@@ -17,6 +17,7 @@ import {
   DEFAULT_PARTITION_ID,
   RECYCLE_BIN_PARTITION_ID,
   INITIAL_MINDMAP,
+  MINDMAP_MARKER_PRESETS,
 } from '../types/mindmap.ts';
 import {
   loadMindMapStorage,
@@ -26,6 +27,7 @@ import {
 } from '../services/db.ts';
 import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
+import { MindMapFloatingToolbar } from './mindmap/MindMapFloatingToolbar.tsx';
 import { MindMapStylePanel } from './mindmap/MindMapStylePanel.tsx';
 import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
@@ -146,6 +148,10 @@ export const MindMapView: React.FC = () => {
     height: 0,
   });
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTarget | null>(null);
+  const [isInspectorOpen, setIsInspectorOpen] = useState(true);
+  const [isMarkerMenuOpen, setIsMarkerMenuOpen] = useState(false);
+  const [focusLinkSignal, setFocusLinkSignal] = useState(0);
+  const markerMenuRef = useRef<HTMLDivElement>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIdx, setSearchMatchIdx] = useState(0);
@@ -154,6 +160,24 @@ export const MindMapView: React.FC = () => {
   const hiddenImageInputRef = useRef<HTMLInputElement>(null);
   const imageTargetNodeIdRef = useRef<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
+
+  useEffect(() => {
+    if (!isMarkerMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (markerMenuRef.current && !markerMenuRef.current.contains(e.target as Node)) {
+        setIsMarkerMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsMarkerMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [isMarkerMenuOpen]);
 
   // 文档级完整历史快照撤销栈
   const undoStackRef = useRef<MindMapHistorySnapshot[]>([]);
@@ -1669,9 +1693,131 @@ export const MindMapView: React.FC = () => {
             </div>
           </div>
 
+          {/* 顶部居中悬浮插入胶囊 */}
+          <MindMapFloatingToolbar
+            selectedCount={selectedIds.length}
+            hasSingleNode={selectedIds.length === 1 && Boolean(selectedNode)}
+            canSummary={selectedIds.length >= 1 && Boolean(selectedNode) && !selectedNode?.isRoot}
+            canBoundary={selectedIds.length >= 1 && Boolean(selectedNode) && !selectedNode?.isRoot}
+            canTask={selectedIds.length === 1 && Boolean(selectedNode)}
+            isRelationshipMode={Boolean(relationshipCreation)}
+            onRelationship={() =>
+              relationshipCreation
+                ? setRelationshipCreation(null)
+                : handleStartOrCreateRelationship()
+            }
+            onSummary={handleInsertSummary}
+            onBoundary={handleInsertBoundary}
+            onZone={() => {
+              const cx =
+                viewportSize.width > 0
+                  ? Math.round((viewportSize.width / 2 - pan.x) / zoom) - 140
+                  : 320;
+              const cy =
+                viewportSize.height > 0
+                  ? Math.round((viewportSize.height / 2 - pan.y) / zoom) - 90
+                  : 200;
+              handleCreateZone(cx, cy);
+            }}
+            onLabel={() => selectedId && setPopover({ type: 'label', nodeId: selectedId })}
+            onTask={() => selectedId && setPopover({ type: 'task', nodeId: selectedId })}
+            onFloatingTopic={() => handleCreateFloatingTopic()}
+            onCallout={handleAddCallout}
+            onNote={() => selectedId && setPopover({ type: 'note', nodeId: selectedId })}
+            onTodo={() => selectedId && handleToggleTodoPresence(selectedId)}
+            onTopicLink={() =>
+              selectedId && setPopover({ type: 'topicLink', nodeId: selectedId })
+            }
+            onFocusWebLink={() => {
+              if (!selectedId) return;
+              setIsInspectorOpen(true);
+              setFocusLinkSignal((n) => n + 1);
+            }}
+            onImage={() => selectedId && handleTriggerImagePicker(selectedId)}
+            onEquation={() =>
+              selectedId && setPopover({ type: 'equation', nodeId: selectedId })
+            }
+            onAttachment={() =>
+              selectedId && setPopover({ type: 'attachment', nodeId: selectedId })
+            }
+          />
+
+          {/* 右上角快捷标记与检查器展开胶囊 */}
+          <div
+            ref={markerMenuRef}
+            className="absolute top-3.5 right-3.5 z-40 flex items-center gap-0.5 p-1 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/10 shadow-lg"
+          >
+            <button
+              type="button"
+              aria-expanded={isMarkerMenuOpen}
+              onClick={() => setIsMarkerMenuOpen((v) => !v)}
+              title="预设标记"
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                isMarkerMenuOpen
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <SmilePlus className="w-4 h-4" />
+            </button>
+            <div className="w-px h-4 bg-white/10 mx-0.5" />
+            <button
+              type="button"
+              aria-pressed={isInspectorOpen}
+              onClick={() => setIsInspectorOpen((v) => !v)}
+              title={isInspectorOpen ? '收起格式面板' : '展开格式面板'}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                isInspectorOpen
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <PanelRight className="w-4 h-4" />
+            </button>
+
+            {isMarkerMenuOpen && (
+              <div className="absolute top-full right-0 mt-1.5 w-48 p-2 rounded-xl bg-slate-900/95 backdrop-blur-xl border border-white/15 shadow-2xl">
+                {selectedNode ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {MINDMAP_MARKER_PRESETS.map((m) => {
+                      const active = (selectedNode.markers ?? []).includes(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => handleToggleMarker(selectedNode.id, m.id)}
+                          className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? 'ring-1 ring-white/40'
+                              : 'bg-white/[0.03] border-white/10 opacity-75 hover:opacity-100'
+                          }`}
+                          style={
+                            active
+                              ? {
+                                  color: m.color,
+                                  borderColor: `${m.color}88`,
+                                  backgroundColor: `${m.color}24`,
+                                }
+                              : { color: m.color }
+                          }
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="px-1 py-1 text-[11px] text-slate-500 text-center">
+                    请先选中节点
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* 关联线交互态极简取消胶囊 */}
           {relationshipCreation && (
-            <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/20 backdrop-blur-md border border-sky-400/50 text-[11px] text-sky-200 shadow-lg">
+            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/20 backdrop-blur-md border border-sky-400/50 text-[11px] text-sky-200 shadow-lg">
               <span>{relationshipCreation.sourceId ? '点击目标节点连接' : '点击起点节点'}</span>
               <button
                 type="button"
@@ -1795,7 +1941,7 @@ export const MindMapView: React.FC = () => {
 
           {/* 节点搜索定位浮层 (Ctrl+F) */}
           {isSearchOpen && (
-            <div className="absolute top-3.5 right-3.5 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-xl">
+            <div className="absolute top-14 right-3.5 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-xl">
               <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <input
                 ref={searchInputRef}
@@ -1847,10 +1993,24 @@ export const MindMapView: React.FC = () => {
               </button>
             </div>
           )}
+
+          {/* 右下角极简计数与缩放 HUD */}
+          <div className="absolute bottom-3.5 right-3.5 z-30 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-900/85 backdrop-blur-md border border-white/10 shadow-lg text-[11px] font-mono text-slate-300 tabular-nums select-none">
+            <span>主题: {allNodeOptions.length}</span>
+            <span className="text-white/15">|</span>
+            <button
+              type="button"
+              onClick={handleResetViewAndRecenter}
+              title="点击重置 100% 并居中"
+              className="hover:text-sky-300 transition-colors cursor-pointer"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+          </div>
         </div>
 
         {/* 右侧属性与任务/画布检查器 */}
-        {(selectedNode || selectedRelationship || selectedBoundaryObj || selectedZone) && (
+        {isInspectorOpen && (
           <MindMapStylePanel
             selectedNode={selectedNode}
             selectedRelationship={selectedRelationship}
@@ -1896,6 +2056,14 @@ export const MindMapView: React.FC = () => {
             onCanvasBgChange={(bg) => updateActiveDocConfig({ canvasBg: bg })}
             onRainbowBranchChange={(v) => updateActiveDocConfig({ rainbowBranch: v })}
             onBranchColorChange={(c) => updateActiveDocConfig({ branchColor: c })}
+            onApplyColorTheme={(theme) =>
+              updateActiveDocConfig({
+                rainbowBranch: theme.rainbowBranch,
+                branchColor: theme.branchColor,
+                canvasBg: theme.canvasBg,
+              })
+            }
+            focusLinkSignal={focusLinkSignal}
             onResetNodeStyle={handleResetNodeStyle}
           />
         )}
