@@ -11,8 +11,10 @@ import {
   groupContiguousSiblingRanges,
 } from '../src/components/mindmap/treeOps.ts';
 import {
+  buildBranchPath,
   buildCloudBoundaryPath,
   calculateFullDocumentLayout,
+  getBranchAnchorY,
   getNodeDimensions,
 } from '../src/components/mindmap/layout.ts';
 import {
@@ -609,6 +611,67 @@ test('resolveMultiSelectionStyleSummary detects uniform values, mixed conflicts,
   assert.equal(conflicted.localBackground.mixed, true);
   assert.equal(conflicted.bold.mixed, true);
   assert.equal(conflicted.italic.mixed, false);
+});
+
+// 27. Horizontal single-child center alignment, rounded-elbow Q, and underline baseline anchor
+test('calculateFullDocumentLayout aligns single child center-to-center and generates flat/rounded-elbow/underline paths', () => {
+  const singleSnap = {
+    root: {
+      id: 'root',
+      title: '测试',
+      isRoot: true,
+      style: { fontSize: 28 },
+      children: [{ id: 'only', title: '啊' }],
+    },
+    floatingTopics: [],
+    relationships: [],
+    zones: [],
+  };
+  const singleRes = calculateFullDocumentLayout({
+    root: singleSnap.root,
+    floatingTopics: [],
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+  const rootL = singleRes.layouts.find((l) => l.node.id === 'root');
+  const onlyL = singleRes.layouts.find((l) => l.node.id === 'only');
+  assert.ok(rootL && onlyL);
+  assert.equal(rootL.height > onlyL.height, true);
+  const rootCy = rootL.y + rootL.height / 2;
+  const onlyCy = onlyL.y + onlyL.height / 2;
+  assert.equal(Math.abs(rootCy - onlyCy) < 0.01, true);
+  assert.equal(singleRes.connections[0].path.includes(' L '), true);
+  assert.equal(singleRes.connections[0].path.includes(' C '), false);
+
+  const bothRes = calculateFullDocumentLayout({
+    root: {
+      id: 'root',
+      title: 'Root',
+      isRoot: true,
+      children: [
+        { id: 'l1', title: 'Left' },
+        { id: 'r1', title: 'Right' },
+      ],
+    },
+    floatingTopics: [],
+    layout: 'both',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+  const bRoot = bothRes.layouts.find((l) => l.node.id === 'root');
+  const bLeft = bothRes.layouts.find((l) => l.node.id === 'l1');
+  const bRight = bothRes.layouts.find((l) => l.node.id === 'r1');
+  assert.ok(bRoot && bLeft && bRight);
+  assert.equal(Math.abs((bRoot.y + bRoot.height / 2) - (bLeft.y + bLeft.height / 2)) < 0.01, true);
+  assert.equal(Math.abs((bRoot.y + bRoot.height / 2) - (bRight.y + bRight.height / 2)) < 0.01, true);
+
+  const elbowPath = buildBranchPath(100, 100, 180, 180, 'elbow', false);
+  assert.equal(elbowPath.includes(' Q '), true);
+
+  const underlineNode = { id: 'u1', title: 'U', style: { shape: 'underline' } };
+  const uLayout = { node: underlineNode, y: 50, height: 32 };
+  assert.equal(getBranchAnchorY(uLayout), 81);
 });
 
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

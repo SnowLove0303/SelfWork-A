@@ -33,6 +33,7 @@ import {
   calculateFullDocumentLayout,
   calculateMindMapLayout,
   CalloutLayout,
+  getBranchAnchorY,
   MindMapLayoutResult,
   RAINBOW_COLORS,
 } from './layout.ts';
@@ -1557,20 +1558,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ? (conn.color ?? 'rgba(80,140,200,0.5)')
             : (conn.to.node.style?.branchColor ?? branchColor ?? 'rgba(80,140,200,0.35)');
           const activeCol = isRelatedToSelected ? 'rgba(56, 189, 248, 0.85)' : strokeColor;
-          const activeW = conn.lineWidth ?? (isRelatedToSelected ? 2.5 : 1.8);
+          const depthDefaultW = conn.isDepthOne ? 2.4 : conn.to.depth === 2 ? 1.8 : 1.4;
+          const activeW =
+            conn.lineWidth ?? (isRelatedToSelected ? Math.max(2.5, depthDefaultW + 0.4) : depthDefaultW);
 
           if (conn.tapered && conn.isDepthOne && (conn.to.node.style?.branchLineStyle ?? branchStyle) === 'curve') {
             const isLeft = conn.to.side === 'left';
             const sx = isLeft ? conn.from.x : conn.from.x + conn.from.width;
-            const sy = conn.from.y + conn.from.height / 2;
+            const sy = getBranchAnchorY(conn.from);
             const tx = isLeft ? conn.to.x + conn.to.width : conn.to.x;
-            const ty = conn.to.y + conn.to.height / 2;
+            const ty = getBranchAnchorY(conn.to);
             const dx = tx - sx;
-            const c1x = sx + dx * 0.45;
-            const c2x = tx - dx * 0.45;
+            const c1x = sx + dx * 0.36;
+            const c2x = tx - dx * 0.48;
             const halfBase = Math.max(3, activeW * 1.45);
             const halfEnd = Math.max(0.65, activeW * 0.38);
-            const ribbonD = `M ${sx} ${sy - halfBase} C ${c1x} ${sy - halfBase * 0.55}, ${c2x} ${ty - halfEnd}, ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} C ${c2x} ${ty + halfEnd}, ${c1x} ${sy + halfBase * 0.55}, ${sx} ${sy + halfBase} Z`;
+            const ribbonD =
+              Math.abs(ty - sy) < 0.5
+                ? `M ${sx} ${sy - halfBase} L ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} L ${sx} ${sy + halfBase} Z`
+                : `M ${sx} ${sy - halfBase} C ${c1x} ${sy - halfBase * 0.55}, ${c2x} ${ty - halfEnd}, ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} C ${c2x} ${ty + halfEnd}, ${c1x} ${sy + halfBase * 0.55}, ${sx} ${sy + halfBase} Z`;
             return (
               <path
                 key={conn.id}
