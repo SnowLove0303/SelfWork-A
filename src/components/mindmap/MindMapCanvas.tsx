@@ -139,7 +139,12 @@ interface MindMapCanvasProps {
   onSelectCallout?: (hostNodeId: string, calloutId: string) => void;
   onUpdateCalloutTitle?: (hostNodeId: string, calloutId: string, title: string) => void;
   onDoubleClickCanvas?: (canvasX: number, canvasY: number) => void;
-  onMoveFloatingTopic?: (floatingId: string, x: number, y: number) => void;
+  onMoveFloatingTopic?: (
+    floatingId: string,
+    x: number,
+    y: number,
+    commitPrevPos?: { x: number; y: number }
+  ) => void;
   rootOffset?: { x: number; y: number };
   onMoveMainTree?: (
     offset: { x: number; y: number },
@@ -217,7 +222,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return selectedId ? new Set([selectedId]) : new Set<string>();
   }, [selectedIds, selectedId]);
 
-  const computeLayout = () => {
+  const layoutResult = useMemo<MindMapLayoutResult>(() => {
     if (floatingTopics && floatingTopics.length > 0) {
       return calculateFullDocumentLayout({
         root,
@@ -236,25 +241,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return layoutDirection === 'both'
       ? calculateBothLayout(root, opts)
       : calculateMindMapLayout(root, opts);
-  };
-
-  const [layoutResult, setLayoutResult] = useState<MindMapLayoutResult>(computeLayout);
-
-  useEffect(() => {
-    const result = computeLayout();
-    setLayoutResult(result);
-    onLayoutResultChange?.(result);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     root,
     floatingTopics,
     layoutDirection,
     branchStyle,
     rainbowBranch,
-    rootOffset?.x,
-    rootOffset?.y,
-    onLayoutResultChange,
+    rootOffset,
   ]);
+
+  useEffect(() => {
+    onLayoutResultChange?.(layoutResult);
+  }, [layoutResult, onLayoutResultChange]);
 
   const layoutById = useMemo(() => {
     const map = new Map<string, NodeLayout>();
@@ -354,10 +352,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     origFloatY?: number;
     isMainRootDrag?: boolean;
     origRootOffset?: { x: number; y: number };
-    lastRootOffset?: { x: number; y: number };
+    lastDelta?: { dx: number; dy: number };
   } | null>(null);
   const didNodeDragRef = useRef(false);
-  const [isMainTreeDragging, setIsMainTreeDragging] = useState(false);
+  const [mainDragDelta, setMainDragDelta] = useState<{ dx: number; dy: number } | null>(null);
+  const [floatingDragDelta, setFloatingDragDelta] = useState<{
+    floatingId: string;
+    dx: number;
+    dy: number;
+  } | null>(null);
   const [dragVisual, setDragVisual] = useState<{
     draggedId: string;
     title: string;
@@ -512,35 +515,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         didNodeDragRef.current = true;
 
         if (cand.isMainRootDrag && cand.origRootOffset) {
-          const dx = (e.clientX - cand.startX) / zoomRef.current;
-          const dy = (e.clientY - cand.startY) / zoomRef.current;
-          const nextOffset = {
-            x: Math.round(cand.origRootOffset.x + dx),
-            y: Math.round(cand.origRootOffset.y + dy),
-          };
-          cand.lastRootOffset = nextOffset;
-          setIsMainTreeDragging(true);
-          onMoveMainTreeRef.current?.(nextOffset);
+          const dx = Math.round((e.clientX - cand.startX) / zoomRef.current);
+          const dy = Math.round((e.clientY - cand.startY) / zoomRef.current);
+          cand.lastDelta = { dx, dy };
+          setMainDragDelta({ dx, dy });
           return;
         }
 
         if (cand.floatingId && cand.origFloatX !== undefined && cand.origFloatY !== undefined) {
-          const dx = (e.clientX - cand.startX) / zoomRef.current;
-          const dy = (e.clientY - cand.startY) / zoomRef.current;
-          onMoveFloatingRef.current?.(
-            cand.floatingId,
-            Math.round(cand.origFloatX + dx),
-            Math.round(cand.origFloatY + dy)
-          );
-          setDragVisual({
-            draggedId: cand.nodeId,
-            title: cand.title,
-            clientX: e.clientX,
-            clientY: e.clientY,
-            targetId: null,
-            zone: null,
-            isFloatingDrag: true,
-          });
+          const dx = Math.round((e.clientX - cand.startX) / zoomRef.current);
+          const dy = Math.round((e.clientY - cand.startY) / zoomRef.current);
+          cand.lastDelta = { dx, dy };
+          setFloatingDragDelta({ floatingId: cand.floatingId, dx, dy });
           return;
         }
 
@@ -657,10 +643,35 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       const cand = nodeDragCandidateRef.current;
       const curDrag = dragVisualRef.current;
       if (cand?.active && cand.isMainRootDrag && cand.origRootOffset) {
-        const finalOffset = cand.lastRootOffset ?? cand.origRootOffset;
-        onMoveMainTreeRef.current?.(finalOffset, cand.origRootOffset);
+        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
+        setMainDragDelta(null);
+        if (delta.dx !== 0 || delta.dy !== 0) {
+          onMoveMainTreeRef.current?.(
+            {
+              x: cand.origRootOffset.x + delta.dx,
+              y: cand.origRootOffset.y + delta.dy,
+            },
+            cand.origRootOffset
+          );
+        }
         onSelectNodeRef.current(cand.nodeId);
-        setIsMainTreeDragging(false);
+      } else if (
+        cand?.active &&
+        cand.floatingId &&
+        cand.origFloatX !== undefined &&
+        cand.origFloatY !== undefined
+      ) {
+        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
+        setFloatingDragDelta(null);
+        if (delta.dx !== 0 || delta.dy !== 0) {
+          onMoveFloatingRef.current?.(
+            cand.floatingId,
+            cand.origFloatX + delta.dx,
+            cand.origFloatY + delta.dy,
+            { x: cand.origFloatX, y: cand.origFloatY }
+          );
+        }
+        onSelectNodeRef.current(cand.nodeId);
       } else if (
         cand?.active &&
         !cand.floatingId &&
@@ -672,7 +683,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
       nodeDragCandidateRef.current = null;
       setDragVisual(null);
-      setIsMainTreeDragging(false);
+      setMainDragDelta(null);
+      setFloatingDragDelta(null);
       if (panDragRef.current) {
         const wasRightPan = panDragRef.current.button === 2 && panDragRef.current.active;
         panDragRef.current = null;
@@ -782,6 +794,375 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const rootLayout = layoutResult.layouts.find((l) => l.depth === 0 && !l.isFloatingRoot);
   const rootCenterX = rootLayout ? rootLayout.x + rootLayout.width / 2 : 0;
 
+  // 按树分组切分要素，实现整树单容器 GPU 刚体同步平移（零断层、零重排）
+  const groupedTreeLayers = useMemo(() => {
+    const main = {
+      layouts: [] as NodeLayout[],
+      connections: [] as typeof layoutResult.connections,
+      summaries: [] as typeof layoutResult.summaries,
+      boundaries: [] as BoundaryLayout[],
+      callouts: [] as CalloutLayout[],
+    };
+    const floating = new Map<string, typeof main>();
+    const ensureFloat = (fid: string) => {
+      let bucket = floating.get(fid);
+      if (!bucket) {
+        bucket = { layouts: [], connections: [], summaries: [], boundaries: [], callouts: [] };
+        floating.set(fid, bucket);
+      }
+      return bucket;
+    };
+
+    for (const l of layoutResult.layouts) {
+      if (l.floatingId) ensureFloat(l.floatingId).layouts.push(l);
+      else main.layouts.push(l);
+    }
+    for (const c of layoutResult.connections) {
+      if (c.from.floatingId) ensureFloat(c.from.floatingId).connections.push(c);
+      else main.connections.push(c);
+    }
+    for (const s of layoutResult.summaries ?? []) {
+      const fid = layoutById.get(s.hostNodeId)?.floatingId;
+      if (fid) ensureFloat(fid).summaries.push(s);
+      else main.summaries.push(s);
+    }
+    for (const b of layoutResult.boundaries ?? []) {
+      const fid = layoutById.get(b.hostNodeId)?.floatingId;
+      if (fid) ensureFloat(fid).boundaries.push(b);
+      else main.boundaries.push(b);
+    }
+    for (const cal of layoutResult.callouts ?? []) {
+      const fid = layoutById.get(cal.hostNodeId)?.floatingId;
+      if (fid) ensureFloat(fid).callouts.push(cal);
+      else main.callouts.push(cal);
+    }
+    return { main, floating };
+  }, [layoutResult, layoutById]);
+
+  const getEffectiveNodeRect = (l: NodeLayout) => {
+    if (!l.floatingId && mainDragDelta) {
+      return { ...l, x: l.x + mainDragDelta.dx, y: l.y + mainDragDelta.dy };
+    }
+    if (l.floatingId && floatingDragDelta?.floatingId === l.floatingId) {
+      return {
+        ...l,
+        x: l.x + floatingDragDelta.dx,
+        y: l.y + floatingDragDelta.dy,
+      };
+    }
+    return l;
+  };
+
+  const renderRigidTreeGroup = (
+    groupKey: string,
+    delta: { dx: number; dy: number } | null,
+    group: typeof groupedTreeLayers.main
+  ) => (
+    <div
+      key={groupKey}
+      style={
+        delta
+          ? {
+              transform: `translate3d(${delta.dx}px, ${delta.dy}px, 0)`,
+              willChange: 'transform',
+            }
+          : undefined
+      }
+      className="absolute inset-0 pointer-events-none"
+    >
+      {/* 外框图层 (Boundaries - 仅边框线与标题徽章可点，内部透传框选) */}
+      {group.boundaries.map((b: BoundaryLayout) => {
+        const isBSel = selectedBoundaryId === b.id;
+        const borderColor = b.boundary.borderColor || '#38BDF8';
+        const bg = b.boundary.background || `${borderColor}14`;
+        const handleSelectBoundary = (e: React.MouseEvent) => {
+          e.stopPropagation();
+          onSelectBoundary?.(b.hostNodeId, b.id);
+        };
+        return (
+          <div
+            key={b.id}
+            style={{
+              left: `${b.x}px`,
+              top: `${b.y}px`,
+              width: `${b.width}px`,
+              height: `${b.height}px`,
+              borderColor: isBSel ? '#FACC15' : borderColor,
+              backgroundColor: bg,
+              borderStyle: b.boundary.dashed === false ? 'solid' : 'dashed',
+            }}
+            className={`pointer-events-none absolute rounded-xl border-2 transition-colors ${
+              isBSel ? 'ring-2 ring-amber-400/50' : ''
+            }`}
+          >
+            <div
+              onClick={handleSelectBoundary}
+              className="mindmap-interactive pointer-events-auto absolute -top-1 inset-x-0 h-2 cursor-pointer"
+            />
+            <div
+              onClick={handleSelectBoundary}
+              className="mindmap-interactive pointer-events-auto absolute -bottom-1 inset-x-0 h-2 cursor-pointer"
+            />
+            <div
+              onClick={handleSelectBoundary}
+              className="mindmap-interactive pointer-events-auto absolute inset-y-0 -left-1 w-2 cursor-pointer"
+            />
+            <div
+              onClick={handleSelectBoundary}
+              className="mindmap-interactive pointer-events-auto absolute inset-y-0 -right-1 w-2 cursor-pointer"
+            />
+            {b.boundary.title && (
+              <span
+                onClick={handleSelectBoundary}
+                className="mindmap-interactive pointer-events-auto absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border cursor-pointer"
+                style={{ color: borderColor, borderColor: `${borderColor}66` }}
+              >
+                {b.boundary.title}
+              </span>
+            )}
+          </div>
+        );
+      })}
+
+      {/* 同树 SVG 连线、概要括号与标注尾线（随容器整块刚体平移） */}
+      <svg
+        className="absolute inset-0 overflow-visible pointer-events-none"
+        style={{ width: '100%', height: '100%' }}
+      >
+        {group.connections.map((conn) => {
+          const isRelatedToSelected =
+            effectiveSelectedSet.has(conn.from.node.id) ||
+            effectiveSelectedSet.has(conn.to.node.id);
+          const strokeColor = rainbowBranch
+            ? (conn.color ?? 'rgba(80,140,200,0.5)')
+            : (branchColor ?? 'rgba(80,140,200,0.35)');
+          return (
+            <path
+              key={conn.id}
+              d={conn.path}
+              fill="none"
+              stroke={isRelatedToSelected ? 'rgba(56, 189, 248, 0.85)' : strokeColor}
+              strokeWidth={isRelatedToSelected ? 2.5 : 1.8}
+              strokeLinecap="round"
+              className="transition-colors duration-150"
+            />
+          );
+        })}
+
+        {group.summaries.map((sum) => (
+          <path
+            key={sum.id}
+            d={sum.bracketPath}
+            fill="none"
+            stroke={sum.summary.borderColor || 'rgba(56, 189, 248, 0.75)'}
+            strokeWidth={2}
+            strokeLinecap="round"
+          />
+        ))}
+
+        {group.callouts.map((cal: CalloutLayout) => (
+          <path
+            key={`tail-${cal.id}`}
+            d={cal.tailPath}
+            fill={cal.callout.background || 'rgba(245, 158, 11, 0.22)'}
+            stroke={
+              selectedCalloutId === cal.id
+                ? '#38BDF8'
+                : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'
+            }
+            strokeWidth={1.2}
+          />
+        ))}
+      </svg>
+
+      {/* 节点卡片图层 */}
+      {group.layouts.map((layout) => {
+        const ftWrap =
+          layout.isFloatingRoot && layout.floatingId
+            ? floatingTopics?.find((f) => f.id === layout.floatingId)
+            : undefined;
+        const canDragTreeNode =
+          onDropNode &&
+          layout.depth > 0 &&
+          !layout.isSummaryTopic &&
+          !layout.isFloatingRoot;
+        const canDragFloatingRoot = Boolean(ftWrap && onMoveFloatingTopic);
+        const canDragMainRoot = Boolean(
+          onMoveMainTree &&
+            layout.depth === 0 &&
+            !layout.isFloatingRoot &&
+            !layout.isSummaryTopic
+        );
+
+        return (
+          <NodeCardItem
+            key={layout.node.id}
+            layout={layout}
+            isSelected={
+              effectiveSelectedSet.has(layout.node.id) ||
+              marqueePreviewSet.has(layout.node.id)
+            }
+            isEditing={editingId === layout.node.id}
+            isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
+            isActiveSearch={activeSearchId === layout.node.id}
+            isLeftBranch={
+              layout.side === 'left' ||
+              (layout.depth > 0 &&
+                !layout.isFloatingRoot &&
+                layout.x + layout.width / 2 < rootCenterX)
+            }
+            isDragged={dragVisual?.draggedId === layout.node.id}
+            dropZone={
+              dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
+            }
+            onStartNodeDrag={
+              canDragMainRoot
+                ? (clientX, clientY) => {
+                    nodeDragCandidateRef.current = {
+                      nodeId: layout.node.id,
+                      title: layout.node.title,
+                      startX: clientX,
+                      startY: clientY,
+                      active: false,
+                      isMainRootDrag: true,
+                      origRootOffset: {
+                        x: rootOffsetRef.current?.x ?? 0,
+                        y: rootOffsetRef.current?.y ?? 0,
+                      },
+                    };
+                  }
+                : canDragFloatingRoot && ftWrap
+                ? (clientX, clientY) => {
+                    nodeDragCandidateRef.current = {
+                      nodeId: layout.node.id,
+                      title: layout.node.title,
+                      startX: clientX,
+                      startY: clientY,
+                      active: false,
+                      floatingId: ftWrap.id,
+                      origFloatX: ftWrap.x,
+                      origFloatY: ftWrap.y,
+                    };
+                  }
+                : canDragTreeNode
+                ? (clientX, clientY) => {
+                    nodeDragCandidateRef.current = {
+                      nodeId: layout.node.id,
+                      title: layout.node.title,
+                      startX: clientX,
+                      startY: clientY,
+                      active: false,
+                    };
+                  }
+                : undefined
+            }
+            onSelect={(shiftOrCtrl) => {
+              if (didNodeDragRef.current) return;
+              if (relationshipCreation && onCompleteRelationshipCreation) {
+                onCompleteRelationshipCreation(layout.node.id, undefined, shiftOrCtrl);
+                return;
+              }
+              if (shiftOrCtrl && onSelectNodes) {
+                const next = new Set(effectiveSelectedSet);
+                if (next.has(layout.node.id)) {
+                  if (next.size > 1) next.delete(layout.node.id);
+                } else {
+                  next.add(layout.node.id);
+                }
+                onSelectNodes(Array.from(next), { toggle: true });
+              } else {
+                onSelectNode(layout.node.id);
+              }
+            }}
+            onStartEdit={() => onStartEdit(layout.node.id)}
+            onUpdateTitle={(val) => onUpdateTitle(layout.node.id, val)}
+            onToggleCollapse={
+              onToggleCollapse ? () => onToggleCollapse(layout.node.id) : undefined
+            }
+            onContextMenu={
+              onNodeContextMenu
+                ? (cx, cy) => onNodeContextMenu(layout.node.id, cx, cy)
+                : undefined
+            }
+            onOpenLink={onOpenLink}
+            onToggleTodo={onToggleTodo ? () => onToggleTodo(layout.node.id) : undefined}
+            onOpenPopover={
+              onOpenPopover ? (kind) => onOpenPopover(kind, layout.node.id) : undefined
+            }
+            onJumpTopicLink={onJumpTopicLink}
+            onFilterLabel={onFilterLabel}
+          />
+        );
+      })}
+
+      {/* 标注气泡图层 (Callouts) */}
+      {group.callouts.map((cal: CalloutLayout) => {
+        const isCSel = selectedCalloutId === cal.id;
+        const isCEdit = editingCalloutKey === cal.id;
+        return (
+          <div
+            key={cal.id}
+            style={{
+              left: `${cal.x}px`,
+              top: `${cal.y}px`,
+              width: `${cal.width}px`,
+              height: `${cal.height}px`,
+              backgroundColor: cal.callout.background || 'rgba(245, 158, 11, 0.22)',
+              borderColor: isCSel
+                ? '#38BDF8'
+                : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)',
+              color: cal.callout.color || '#FDE68A',
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectCallout?.(cal.hostNodeId, cal.id);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onSelectCallout?.(cal.hostNodeId, cal.id);
+              setEditingCalloutKey(cal.id);
+              setCalloutDraft(cal.callout.title);
+            }}
+            className={`mindmap-interactive pointer-events-auto absolute rounded-full border px-2 flex items-center justify-center text-[11px] font-medium cursor-pointer shadow-md ${
+              isCSel ? 'ring-2 ring-sky-400' : ''
+            }`}
+          >
+            {isCEdit ? (
+              <input
+                autoFocus
+                value={calloutDraft}
+                onChange={(e) => setCalloutDraft(e.target.value)}
+                onBlur={() => {
+                  onUpdateCalloutTitle?.(
+                    cal.hostNodeId,
+                    cal.id,
+                    calloutDraft.trim() || cal.callout.title
+                  );
+                  setEditingCalloutKey(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    onUpdateCalloutTitle?.(
+                      cal.hostNodeId,
+                      cal.id,
+                      calloutDraft.trim() || cal.callout.title
+                    );
+                    setEditingCalloutKey(null);
+                  } else if (e.key === 'Escape') {
+                    setEditingCalloutKey(null);
+                  }
+                }}
+                className="w-full bg-transparent border-none text-center text-[11px] outline-none select-text"
+              />
+            ) : (
+              <span className="truncate">{cal.callout.title}</span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div
       ref={containerRef}
@@ -809,7 +1190,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       className={`relative flex-1 w-full h-full overflow-hidden select-none bg-canvas-default/20 ${
         relationshipCreation
           ? 'cursor-crosshair'
-          : isPanning || isMainTreeDragging
+          : isPanning || Boolean(mainDragDelta) || Boolean(floatingDragDelta)
           ? 'cursor-grabbing'
           : 'cursor-default'
       }`}
@@ -935,61 +1316,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           );
         })}
 
-        {/* 2. 外框图层 (Boundaries - 仅边框线与标题徽章可点，内部透传框选) */}
-        {(layoutResult.boundaries ?? []).map((b: BoundaryLayout) => {
-          const isBSel = selectedBoundaryId === b.id;
-          const borderColor = b.boundary.borderColor || '#38BDF8';
-          const bg = b.boundary.background || `${borderColor}14`;
-          const handleSelectBoundary = (e: React.MouseEvent) => {
-            e.stopPropagation();
-            onSelectBoundary?.(b.hostNodeId, b.id);
-          };
-          return (
-            <div
-              key={b.id}
-              style={{
-                left: `${b.x}px`,
-                top: `${b.y}px`,
-                width: `${b.width}px`,
-                height: `${b.height}px`,
-                borderColor: isBSel ? '#FACC15' : borderColor,
-                backgroundColor: bg,
-                borderStyle: b.boundary.dashed === false ? 'solid' : 'dashed',
-              }}
-              className={`pointer-events-none absolute rounded-xl border-2 transition-colors ${
-                isBSel ? 'ring-2 ring-amber-400/50' : ''
-              }`}
-            >
-              <div
-                onClick={handleSelectBoundary}
-                className="mindmap-interactive pointer-events-auto absolute -top-1 inset-x-0 h-2 cursor-pointer"
-              />
-              <div
-                onClick={handleSelectBoundary}
-                className="mindmap-interactive pointer-events-auto absolute -bottom-1 inset-x-0 h-2 cursor-pointer"
-              />
-              <div
-                onClick={handleSelectBoundary}
-                className="mindmap-interactive pointer-events-auto absolute inset-y-0 -left-1 w-2 cursor-pointer"
-              />
-              <div
-                onClick={handleSelectBoundary}
-                className="mindmap-interactive pointer-events-auto absolute inset-y-0 -right-1 w-2 cursor-pointer"
-              />
-              {b.boundary.title && (
-                <span
-                  onClick={handleSelectBoundary}
-                  className="mindmap-interactive pointer-events-auto absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border cursor-pointer"
-                  style={{ color: borderColor, borderColor: `${borderColor}66` }}
-                >
-                  {b.boundary.title}
-                </span>
-              )}
-            </div>
-          );
-        })}
+        {/* 2. 主树刚体分组层（边界/连线/概要/卡片/标注随容器整块 GPU 平移） */}
+        {renderRigidTreeGroup('main-tree-rigid', mainDragDelta, groupedTreeLayers.main)}
 
-        {/* 3. SVG 连线、概要括号与关联线图层 */}
+        {/* 3. 各自由主题子树刚体分组层 */}
+        {Array.from(groupedTreeLayers.floating.entries()).map(([fid, group]) =>
+          renderRigidTreeGroup(
+            `float-tree-rigid-${fid}`,
+            floatingDragDelta?.floatingId === fid
+              ? { dx: floatingDragDelta.dx, dy: floatingDragDelta.dy }
+              : null,
+            group
+          )
+        )}
+
+        {/* 4. 跨树关联线 & 交互橡皮筋预览图层 */}
         <svg
           className="absolute inset-0 overflow-visible pointer-events-none"
           style={{ width: '100%', height: '100%' }}
@@ -1017,44 +1358,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             </marker>
           </defs>
 
-          {/* 树分支连线 */}
-          {layoutResult.connections.map((conn) => {
-            const isRelatedToSelected =
-              effectiveSelectedSet.has(conn.from.node.id) ||
-              effectiveSelectedSet.has(conn.to.node.id);
-            const strokeColor = rainbowBranch
-              ? (conn.color ?? 'rgba(80,140,200,0.5)')
-              : (branchColor ?? 'rgba(80,140,200,0.35)');
-            return (
-              <path
-                key={conn.id}
-                d={conn.path}
-                fill="none"
-                stroke={isRelatedToSelected ? 'rgba(56, 189, 248, 0.85)' : strokeColor}
-                strokeWidth={isRelatedToSelected ? 2.5 : 1.8}
-                strokeLinecap="round"
-                className="transition-colors duration-150"
-              />
-            );
-          })}
-
-          {/* 概要括号路径 */}
-          {(layoutResult.summaries ?? []).map((sum) => (
-            <path
-              key={sum.id}
-              d={sum.bracketPath}
-              fill="none"
-              stroke={sum.summary.borderColor || 'rgba(56, 189, 248, 0.75)'}
-              strokeWidth={2}
-              strokeLinecap="round"
-            />
-          ))}
-
-          {/* 关联线 Relationships */}
+          {/* 关联线 Relationships（实时叠加拖动位移保持不断钩） */}
           {(relationships ?? []).map((rel) => {
-            const srcLayout = layoutById.get(rel.sourceId);
-            const dstLayout = layoutById.get(rel.targetId);
-            if (!srcLayout || !dstLayout) return null;
+            const rawSrc = layoutById.get(rel.sourceId);
+            const rawDst = layoutById.get(rel.targetId);
+            if (!rawSrc || !rawDst) return null;
+            const srcLayout = getEffectiveNodeRect(rawSrc);
+            const dstLayout = getEffectiveNodeRect(rawDst);
 
             const { sx, sy, tx, ty } = computeEdgeAnchors(srcLayout, dstLayout);
             const midX = (sx + tx) / 2;
@@ -1182,8 +1492,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
           {/* 关联线交互橡皮筋预览 */}
           {relationshipCreation?.sourceId && relPreviewCursor && (() => {
-            const srcLayout = layoutById.get(relationshipCreation.sourceId);
-            if (!srcLayout) return null;
+            const rawSrc = layoutById.get(relationshipCreation.sourceId);
+            if (!rawSrc) return null;
+            const srcLayout = getEffectiveNodeRect(rawSrc);
             const sx = srcLayout.x + srcLayout.width / 2;
             const sy = srcLayout.y + srcLayout.height / 2;
             const tx = relPreviewCursor.x;
@@ -1202,207 +1513,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               />
             );
           })()}
-
-          {/* 标注气泡指针连线 */}
-          {(layoutResult.callouts ?? []).map((cal: CalloutLayout) => (
-            <path
-              key={`tail-${cal.id}`}
-              d={cal.tailPath}
-              fill={cal.callout.background || 'rgba(245, 158, 11, 0.22)'}
-              stroke={
-                selectedCalloutId === cal.id
-                  ? '#38BDF8'
-                  : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'
-              }
-              strokeWidth={1.2}
-            />
-          ))}
         </svg>
-
-        {/* 4. 节点卡片图层 */}
-        {layoutResult.layouts.map((layout) => {
-          const ftWrap = layout.isFloatingRoot && layout.floatingId
-            ? floatingTopics?.find((f) => f.id === layout.floatingId)
-            : undefined;
-          const canDragTreeNode =
-            onDropNode &&
-            layout.depth > 0 &&
-            !layout.isSummaryTopic &&
-            !layout.isFloatingRoot;
-          const canDragFloatingRoot = Boolean(ftWrap && onMoveFloatingTopic);
-          const canDragMainRoot = Boolean(
-            onMoveMainTree &&
-              layout.depth === 0 &&
-              !layout.isFloatingRoot &&
-              !layout.isSummaryTopic
-          );
-
-          return (
-            <NodeCardItem
-              key={layout.node.id}
-              layout={layout}
-              isSelected={
-                effectiveSelectedSet.has(layout.node.id) ||
-                marqueePreviewSet.has(layout.node.id)
-              }
-              isEditing={editingId === layout.node.id}
-              isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
-              isActiveSearch={activeSearchId === layout.node.id}
-              isLeftBranch={
-                layout.side === 'left' ||
-                (layout.depth > 0 &&
-                  !layout.isFloatingRoot &&
-                  layout.x + layout.width / 2 < rootCenterX)
-              }
-              isDragged={dragVisual?.draggedId === layout.node.id}
-              dropZone={
-                dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
-              }
-              onStartNodeDrag={
-                canDragMainRoot
-                  ? (clientX, clientY) => {
-                      nodeDragCandidateRef.current = {
-                        nodeId: layout.node.id,
-                        title: layout.node.title,
-                        startX: clientX,
-                        startY: clientY,
-                        active: false,
-                        isMainRootDrag: true,
-                        origRootOffset: {
-                          x: rootOffsetRef.current?.x ?? 0,
-                          y: rootOffsetRef.current?.y ?? 0,
-                        },
-                      };
-                    }
-                  : canDragFloatingRoot && ftWrap
-                  ? (clientX, clientY) => {
-                      nodeDragCandidateRef.current = {
-                        nodeId: layout.node.id,
-                        title: layout.node.title,
-                        startX: clientX,
-                        startY: clientY,
-                        active: false,
-                        floatingId: ftWrap.id,
-                        origFloatX: ftWrap.x,
-                        origFloatY: ftWrap.y,
-                      };
-                    }
-                  : canDragTreeNode
-                  ? (clientX, clientY) => {
-                      nodeDragCandidateRef.current = {
-                        nodeId: layout.node.id,
-                        title: layout.node.title,
-                        startX: clientX,
-                        startY: clientY,
-                        active: false,
-                      };
-                    }
-                  : undefined
-              }
-              onSelect={(shiftOrCtrl) => {
-                if (didNodeDragRef.current) return;
-                if (relationshipCreation && onCompleteRelationshipCreation) {
-                  onCompleteRelationshipCreation(layout.node.id, undefined, shiftOrCtrl);
-                  return;
-                }
-                if (shiftOrCtrl && onSelectNodes) {
-                  const next = new Set(effectiveSelectedSet);
-                  if (next.has(layout.node.id)) {
-                    if (next.size > 1) next.delete(layout.node.id);
-                  } else {
-                    next.add(layout.node.id);
-                  }
-                  onSelectNodes(Array.from(next), { toggle: true });
-                } else {
-                  onSelectNode(layout.node.id);
-                }
-              }}
-              onStartEdit={() => onStartEdit(layout.node.id)}
-              onUpdateTitle={(val) => onUpdateTitle(layout.node.id, val)}
-              onToggleCollapse={
-                onToggleCollapse ? () => onToggleCollapse(layout.node.id) : undefined
-              }
-              onContextMenu={
-                onNodeContextMenu
-                  ? (cx, cy) => onNodeContextMenu(layout.node.id, cx, cy)
-                  : undefined
-              }
-              onOpenLink={onOpenLink}
-              onToggleTodo={onToggleTodo ? () => onToggleTodo(layout.node.id) : undefined}
-              onOpenPopover={
-                onOpenPopover ? (kind) => onOpenPopover(kind, layout.node.id) : undefined
-              }
-              onJumpTopicLink={onJumpTopicLink}
-              onFilterLabel={onFilterLabel}
-            />
-          );
-        })}
-
-        {/* 5. 标注气泡图层 (Callouts) */}
-        {(layoutResult.callouts ?? []).map((cal: CalloutLayout) => {
-          const isCSel = selectedCalloutId === cal.id;
-          const isCEdit = editingCalloutKey === cal.id;
-          return (
-            <div
-              key={cal.id}
-              style={{
-                left: `${cal.x}px`,
-                top: `${cal.y}px`,
-                width: `${cal.width}px`,
-                height: `${cal.height}px`,
-                backgroundColor: cal.callout.background || 'rgba(245, 158, 11, 0.22)',
-                borderColor: isCSel
-                  ? '#38BDF8'
-                  : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)',
-                color: cal.callout.color || '#FDE68A',
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectCallout?.(cal.hostNodeId, cal.id);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                onSelectCallout?.(cal.hostNodeId, cal.id);
-                setEditingCalloutKey(cal.id);
-                setCalloutDraft(cal.callout.title);
-              }}
-              className={`mindmap-interactive pointer-events-auto absolute rounded-full border px-2 flex items-center justify-center text-[11px] font-medium cursor-pointer shadow-md ${
-                isCSel ? 'ring-2 ring-sky-400' : ''
-              }`}
-            >
-              {isCEdit ? (
-                <input
-                  autoFocus
-                  value={calloutDraft}
-                  onChange={(e) => setCalloutDraft(e.target.value)}
-                  onBlur={() => {
-                    onUpdateCalloutTitle?.(
-                      cal.hostNodeId,
-                      cal.id,
-                      calloutDraft.trim() || cal.callout.title
-                    );
-                    setEditingCalloutKey(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      onUpdateCalloutTitle?.(
-                        cal.hostNodeId,
-                        cal.id,
-                        calloutDraft.trim() || cal.callout.title
-                      );
-                      setEditingCalloutKey(null);
-                    } else if (e.key === 'Escape') {
-                      setEditingCalloutKey(null);
-                    }
-                  }}
-                  className="w-full bg-transparent border-none text-center text-[11px] outline-none select-text"
-                />
-              ) : (
-                <span className="truncate">{cal.callout.title}</span>
-              )}
-            </div>
-          );
-        })}
 
         {/* 6. Shift 框选矩形 */}
         {marqueeBox && (
@@ -1625,7 +1736,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         e.stopPropagation();
         onContextMenu(e.clientX, e.clientY);
       }}
-      className={`mindmap-node-card pointer-events-auto absolute border px-2.5 py-1 flex flex-col items-center justify-center gap-1 transition-all duration-150 cursor-pointer ${shapeClass} ${baseStyle} ${highlightClass} ${
+      className={`mindmap-node-card pointer-events-auto absolute border px-2.5 py-1 flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${shapeClass} ${baseStyle} ${highlightClass} ${
         isDragged ? 'opacity-40' : ''
       }`}
     >

@@ -969,49 +969,69 @@ export const MindMapView: React.FC = () => {
     [viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
   );
 
-  const handleMoveFloatingTopic = useCallback(
-    (floatingId: string, x: number, y: number) => {
-      commitSnapshot((snap) => {
-        const ft = snap.floatingTopics.find((f) => f.id === floatingId);
-        if (!ft) return null;
-        ft.x = x;
-        ft.y = y;
-        return snap;
-      }, false);
-    },
-    [commitSnapshot]
-  );
-
-  const handleMoveMainTree = useCallback(
-    (offset: { x: number; y: number }, commitPrevOffset?: { x: number; y: number }) => {
+  const commitDocPositionMove = useCallback(
+    (
+      buildPrevSnap: ((snap: MindMapHistorySnapshot) => void) | null,
+      patchDoc: (doc: MindMapDocument) => Partial<MindMapDocument>
+    ) => {
       if (!activeDocId) return;
       setStorage((prev) => {
         const currentDoc = prev.documents.find((d) => d.id === activeDocId);
         if (!currentDoc) return prev;
-        if (
-          commitPrevOffset &&
-          (commitPrevOffset.x !== offset.x || commitPrevOffset.y !== offset.y)
-        ) {
+        if (buildPrevSnap) {
           const snap = createSnapshotFromDoc(currentDoc);
-          snap.rootOffset = { ...commitPrevOffset };
+          buildPrevSnap(snap);
           undoStackRef.current = [...undoStackRef.current.slice(-MAX_UNDO + 1), snap];
           redoStackRef.current = [];
         }
         return {
           ...prev,
           documents: prev.documents.map((d) =>
-            d.id === currentDoc.id
-              ? {
-                  ...d,
-                  rootOffset: { ...offset },
-                  updatedAt: Date.now(),
-                }
-              : d
+            d.id === currentDoc.id ? { ...d, ...patchDoc(d), updatedAt: Date.now() } : d
           ),
         };
       });
     },
     [activeDocId]
+  );
+
+  const handleMoveFloatingTopic = useCallback(
+    (floatingId: string, x: number, y: number, commitPrevPos?: { x: number; y: number }) => {
+      const shouldUndo = Boolean(commitPrevPos && (commitPrevPos.x !== x || commitPrevPos.y !== y));
+      commitDocPositionMove(
+        shouldUndo && commitPrevPos
+          ? (snap) => {
+              snap.floatingTopics = snap.floatingTopics.map((f) =>
+                f.id === floatingId ? { ...f, x: commitPrevPos.x, y: commitPrevPos.y } : f
+              );
+            }
+          : null,
+        (doc) => ({
+          floatingTopics: (doc.floatingTopics ?? []).map((f) =>
+            f.id === floatingId ? { ...f, x, y } : f
+          ),
+        })
+      );
+    },
+    [commitDocPositionMove]
+  );
+
+  const handleMoveMainTree = useCallback(
+    (offset: { x: number; y: number }, commitPrevOffset?: { x: number; y: number }) => {
+      const shouldUndo = Boolean(
+        commitPrevOffset &&
+          (commitPrevOffset.x !== offset.x || commitPrevOffset.y !== offset.y)
+      );
+      commitDocPositionMove(
+        shouldUndo && commitPrevOffset
+          ? (snap) => {
+              snap.rootOffset = { ...commitPrevOffset };
+            }
+          : null,
+        () => ({ rootOffset: { ...offset } })
+      );
+    },
+    [commitDocPositionMove]
   );
 
   const handleAddCallout = useCallback(() => {
