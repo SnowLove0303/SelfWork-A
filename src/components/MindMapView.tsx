@@ -904,9 +904,17 @@ export const MindMapView: React.FC = () => {
     [relationshipCreation, activeSnapshot, commitSnapshot, selectOnlyNodes, clearSecondarySelections]
   );
 
+  const summaryEligibleIds = useMemo(() => {
+    if (!activeSnapshot || selectedIds.length === 0) return [];
+    return selectedIds.filter((id) => {
+      const hit = findNodeInSnapshot(activeSnapshot, id);
+      return Boolean(hit && !hit.isTreeRoot && !hit.isSummaryTopic);
+    });
+  }, [activeSnapshot, selectedIds]);
+
   const handleInsertSummary = useCallback(() => {
-    if (!activeSnapshot) return;
-    const res = applyInsertSummary(activeSnapshot, selectedIds);
+    if (!activeSnapshot || summaryEligibleIds.length === 0) return;
+    const res = applyInsertSummary(activeSnapshot, summaryEligibleIds);
     if (!res.ok) return;
     commitSnapshot(() => res.value.snapshot);
     const firstNewTopic = res.value.createdTopicIds[0];
@@ -914,7 +922,7 @@ export const MindMapView: React.FC = () => {
       selectOnlyNodes([firstNewTopic]);
       setEditingId(firstNewTopic);
     }
-  }, [activeSnapshot, selectedIds, commitSnapshot, selectOnlyNodes]);
+  }, [activeSnapshot, summaryEligibleIds, commitSnapshot, selectOnlyNodes]);
 
   const handleInsertBoundary = useCallback(() => {
     if (!activeSnapshot) return;
@@ -1697,8 +1705,8 @@ export const MindMapView: React.FC = () => {
           <MindMapFloatingToolbar
             selectedCount={selectedIds.length}
             hasSingleNode={selectedIds.length === 1 && Boolean(selectedNode)}
-            canSummary={selectedIds.length >= 1 && Boolean(selectedNode) && !selectedNode?.isRoot}
-            canBoundary={selectedIds.length >= 1 && Boolean(selectedNode) && !selectedNode?.isRoot}
+            canSummary={summaryEligibleIds.length >= 1}
+            canBoundary={selectedIds.length >= 1 && Boolean(selectedNode)}
             canTask={selectedIds.length === 1 && Boolean(selectedNode)}
             isRelationshipMode={Boolean(relationshipCreation)}
             onRelationship={() =>
@@ -1850,6 +1858,12 @@ export const MindMapView: React.FC = () => {
             }}
             onSelectNodes={(ids) => {
               selectOnlyNodes(ids);
+              setEditingId(null);
+              setContextMenuTarget(null);
+            }}
+            onClearSelection={() => {
+              setSelectedIds([]);
+              clearSecondarySelections();
               setEditingId(null);
               setContextMenuTarget(null);
             }}

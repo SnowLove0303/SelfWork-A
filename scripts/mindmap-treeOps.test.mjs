@@ -316,4 +316,24 @@ test('regression: range remap on delete, dangling topicLinkId cleanup, and clone
   assert.notEqual(cloned.callouts[0].id, orig.callouts[0].id);
 });
 
+// 16. Partial marquee subset selection on siblings -> summary spans exact partial range & renders layout bracket
+test('partial sibling selection creates summary over exact selected slice', () => {
+  const snap = makeSnapshot();
+  const res = applyInsertSummary(snap, ['b2', 'b3']);
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.value.snapshot.root.summaries?.length, 1);
+  assert.equal(res.value.snapshot.root.summaries[0].rangeStart, 1);
+  assert.equal(res.value.snapshot.root.summaries[0].rangeEnd, 2);
+
+  const layout = calculateFullDocumentLayout({
+    root: res.value.snapshot.root,
+    floatingTopics: res.value.snapshot.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+  assert.equal(layout.summaries.length, 1);
+});
+
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

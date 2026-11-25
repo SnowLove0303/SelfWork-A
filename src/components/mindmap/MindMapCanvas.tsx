@@ -91,6 +91,7 @@ interface MindMapCanvasProps {
   editingId: string | null;
   onSelectNode: (id: string) => void;
   onSelectNodes?: (ids: string[], opts?: { toggle?: boolean }) => void;
+  onClearSelection?: () => void;
   onStartEdit: (id: string) => void;
   onUpdateTitle: (id: string, newTitle: string) => void;
   pan: { x: number; y: number };
@@ -158,6 +159,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   editingId,
   onSelectNode,
   onSelectNodes,
+  onClearSelection,
   onStartEdit,
   onUpdateTitle,
   pan,
@@ -373,12 +375,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const onUpdateZoneRef = useRef(onUpdateZone);
   onUpdateZoneRef.current = onUpdateZone;
 
-  // 框选矩形 (Shift + 空白左键拖拽)
+  // 框选矩形 (默认空白左键拖拽；按住 Shift/Ctrl/Meta 时与原选区叠加)
   const marqueeRef = useRef<{
     startX: number;
     startY: number;
     curX: number;
     curY: number;
+    additive: boolean;
+    baseSelectedIds: string[];
   } | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{
     x: number;
@@ -388,11 +392,39 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   } | null>(null);
   const onSelectNodesRef = useRef(onSelectNodes);
   onSelectNodesRef.current = onSelectNodes;
+  const onClearSelectionRef = useRef(onClearSelection);
+  onClearSelectionRef.current = onClearSelection;
+  const effectiveSelectedSetRef = useRef(effectiveSelectedSet);
+  effectiveSelectedSetRef.current = effectiveSelectedSet;
 
-  // 画布平移
-  const isDraggingCanvasRef = useRef(false);
-  const dragStartPosRef = useRef({ x: 0, y: 0 });
-  const panStartRef = useRef({ x: 0, y: 0 });
+  const marqueePreviewSet = useMemo(() => {
+    if (!marqueeBox || Math.hypot(marqueeBox.width, marqueeBox.height) <= 5) {
+      return new Set<string>();
+    }
+    const x1 = marqueeBox.x;
+    const y1 = marqueeBox.y;
+    const x2 = marqueeBox.x + marqueeBox.width;
+    const y2 = marqueeBox.y + marqueeBox.height;
+    const hits = new Set<string>();
+    for (const l of layoutResult.layouts) {
+      if (l.x < x2 && l.x + l.width > x1 && l.y < y2 && l.y + l.height > y1) {
+        hits.add(l.node.id);
+      }
+    }
+    return hits;
+  }, [marqueeBox, layoutResult]);
+
+  // 画布平移（右键拖拽 / 中键拖拽 / Alt + 左键拖拽）
+  const [isPanning, setIsPanning] = useState(false);
+  const panDragRef = useRef<{
+    button: number;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    active: boolean;
+  } | null>(null);
+  const didRightPanRef = useRef(false);
 
   useEffect(() => {
     const handlePointerMove = (e: MouseEvent) => {
@@ -518,13 +550,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return;
       }
 
-      // 5. 画布平移
-      if (isDraggingCanvasRef.current) {
-        const dx = e.clientX - dragStartPosRef.current.x;
-        const dy = e.clientY - dragStartPosRef.current.y;
+      // 5. 画布平移（右键拖拽 / 中键拖拽 / Alt + 左键拖拽）
+      const pDrag = panDragRef.current;
+      if (pDrag) {
+        const dx = e.clientX - pDrag.startX;
+        const dy = e.clientY - pDrag.startY;
+        if (!pDrag.active) {
+          if (Math.hypot(dx, dy) <= 5) return;
+          pDrag.active = true;
+          if (pDrag.button === 2) {
+            didRightPanRef.current = true;
+          }
+          setIsPanning(true);
+        }
         onPanChange({
-          x: panStartRef.current.x + dx,
-          y: panStartRef.current.y + dy,
+          x: pDrag.origPanX + dx,
+          y: pDrag.origPanY + dy,
         });
       }
     };
@@ -539,10 +580,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const y1 = Math.min(m.startY, m.curY);
         const x2 = Math.max(m.startX, m.curX);
         const y2 = Math.max(m.startY, m.curY);
+        const dist = Math.hypot(x2 - x1, y2 - y1);
         marqueeRef.current = null;
         setMarqueeBox(null);
 
-        if (x2 - x1 > 6 && y2 - y1 > 6 && onSelectNodesRef.current) {
+        if (dist > 5 && onSelectNodesRef.current) {
           const hits = layoutResultRef.current.layouts
             .filter(
               (l) =>
@@ -552,9 +594,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 l.y + l.height > y1
             )
             .map((l) => l.node.id);
-          if (hits.length > 0) {
+          if (m.additive) {
+            const merged = new Set(m.baseSelectedIds);
+            for (const id of hits) {
+              if (merged.has(id) && merged.size > 1) merged.delete(id);
+              else merged.add(id);
+            }
+            if (merged.size > 0) {
+              onSelectNodesRef.current(Array.from(merged), { toggle: true });
+            }
+          } else if (hits.length > 0) {
             onSelectNodesRef.current(hits);
+          } else {
+            onClearSelectionRef.current?.();
           }
+        } else if (dist <= 5 && !m.additive) {
+          onClearSelectionRef.current?.();
         }
       }
 
@@ -571,7 +626,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
       nodeDragCandidateRef.current = null;
       setDragVisual(null);
-      isDraggingCanvasRef.current = false;
+      if (panDragRef.current) {
+        const wasRightPan = panDragRef.current.button === 2 && panDragRef.current.active;
+        panDragRef.current = null;
+        setIsPanning(false);
+        if (wasRightPan) {
+          setTimeout(() => {
+            didRightPanRef.current = false;
+          }, 120);
+        }
+      }
 
       if (didNodeDragRef.current) {
         setTimeout(() => {
@@ -598,6 +662,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   };
 
   const handleMouseDownOnCanvas = (e: React.MouseEvent<HTMLDivElement>) => {
+    // 1. 中键拖拽 / 右键拖拽 / Alt + 左键拖拽 -> 画布平移
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
+      if ((e.target as HTMLElement).closest('input, textarea')) return;
+      if (e.button === 1) e.preventDefault();
+      if (e.button === 2) didRightPanRef.current = false;
+      const immediatePan = e.button === 1 || (e.button === 0 && e.altKey);
+      panDragRef.current = {
+        button: e.button,
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: pan.x,
+        origPanY: pan.y,
+        active: immediatePan,
+      };
+      if (immediatePan) setIsPanning(true);
+      return;
+    }
+
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('.mindmap-node-card, .mindmap-interactive')) {
       return;
@@ -610,16 +692,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       return;
     }
 
-    if (e.shiftKey && onSelectNodes) {
+    // 2. 空白左键拖拽 -> 默认启动矩形框选（按住 Shift/Ctrl/Meta 叠加已有选区）
+    if (onSelectNodes) {
       const pt = toCanvasCoords(e.clientX, e.clientY);
-      marqueeRef.current = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y };
+      marqueeRef.current = {
+        startX: pt.x,
+        startY: pt.y,
+        curX: pt.x,
+        curY: pt.y,
+        additive: e.shiftKey || e.ctrlKey || e.metaKey,
+        baseSelectedIds: Array.from(effectiveSelectedSetRef.current),
+      };
       setMarqueeBox({ x: pt.x, y: pt.y, width: 0, height: 0 });
-      return;
     }
-
-    isDraggingCanvasRef.current = true;
-    dragStartPosRef.current = { x: e.clientX, y: e.clientY };
-    panStartRef.current = { ...pan };
   };
 
   const [editingRelId, setEditingRelId] = useState<string | null>(null);
@@ -660,6 +745,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const pt = toCanvasCoords(e.clientX, e.clientY);
         onDoubleClickCanvas(Math.round(pt.x), Math.round(pt.y));
       }}
+      onContextMenuCapture={(e) => {
+        if (didRightPanRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          didRightPanRef.current = false;
+        }
+      }}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest('.mindmap-node-card, .mindmap-interactive')) return;
         if (!onCanvasContextMenu) return;
@@ -668,7 +760,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         onCanvasContextMenu(e.clientX, e.clientY, Math.round(pt.x), Math.round(pt.y));
       }}
       className={`relative flex-1 w-full h-full overflow-hidden select-none bg-canvas-default/20 ${
-        relationshipCreation ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+        relationshipCreation
+          ? 'cursor-crosshair'
+          : isPanning
+          ? 'cursor-grabbing'
+          : 'cursor-default'
       }`}
     >
       {/* 坐标纹理背景 */}
@@ -687,10 +783,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* 1. 分区框图层 (Zones) */}
+        {/* 1. 分区框图层 (Zones - 仅标题栏/边框热区/缩放柄可交互，内部透传框选) */}
         {(zones ?? []).map((z) => {
           const isZSel = selectedZoneId === z.id;
           const baseColor = z.color || '#38BDF8';
+          const startZoneMove = (e: React.MouseEvent) => {
+            if (e.button !== 0 || (e.target as HTMLElement).closest('input')) return;
+            e.stopPropagation();
+            onSelectZone?.(z.id);
+            zoneDragRef.current = {
+              zoneId: z.id,
+              mode: 'move',
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              origX: z.x,
+              origY: z.y,
+              origW: z.width,
+              origH: z.height,
+            };
+          };
           return (
             <div
               key={z.id}
@@ -702,31 +813,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 borderColor: isZSel ? '#38BDF8' : `${baseColor}66`,
                 backgroundColor: `${baseColor}14`,
               }}
-              onMouseDown={(e) => {
-                if (e.button !== 0 || (e.target as HTMLElement).closest('input')) return;
-                e.stopPropagation();
-                onSelectZone?.(z.id);
-                zoneDragRef.current = {
-                  zoneId: z.id,
-                  mode: 'move',
-                  startClientX: e.clientX,
-                  startClientY: e.clientY,
-                  origX: z.x,
-                  origY: z.y,
-                  origW: z.width,
-                  origH: z.height,
-                };
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setEditingZoneId(z.id);
-                setZoneDraft(z.title || '分区');
-              }}
-              className={`mindmap-interactive pointer-events-auto absolute rounded-xl border transition-colors ${
+              className={`pointer-events-none absolute rounded-xl border transition-colors ${
                 isZSel ? 'ring-2 ring-sky-400/60' : ''
               }`}
             >
-              <div className="px-2.5 py-1 text-[11px] font-medium text-slate-300/90 inline-block">
+              {/* 边框四周 6px 热区 */}
+              <div
+                onMouseDown={startZoneMove}
+                className="mindmap-interactive pointer-events-auto absolute -top-1 inset-x-2 h-2 cursor-move"
+              />
+              <div
+                onMouseDown={startZoneMove}
+                className="mindmap-interactive pointer-events-auto absolute -bottom-1 inset-x-2 h-2 cursor-move"
+              />
+              <div
+                onMouseDown={startZoneMove}
+                className="mindmap-interactive pointer-events-auto absolute inset-y-2 -left-1 w-2 cursor-move"
+              />
+              <div
+                onMouseDown={startZoneMove}
+                className="mindmap-interactive pointer-events-auto absolute inset-y-2 -right-1 w-2 cursor-move"
+              />
+              <div
+                onMouseDown={startZoneMove}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingZoneId(z.id);
+                  setZoneDraft(z.title || '分区');
+                }}
+                className="mindmap-interactive pointer-events-auto px-2.5 py-1 text-[11px] font-medium text-slate-300/90 inline-block cursor-move"
+              >
                 {editingZoneId === z.id ? (
                   <input
                     autoFocus
@@ -765,18 +881,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       origH: z.height,
                     };
                   }}
-                  className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-sky-400 border border-slate-900 cursor-nwse-resize"
+                  className="mindmap-interactive pointer-events-auto absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-sky-400 border border-slate-900 cursor-nwse-resize"
                 />
               )}
             </div>
           );
         })}
 
-        {/* 2. 外框图层 (Boundaries) */}
+        {/* 2. 外框图层 (Boundaries - 仅边框线与标题徽章可点，内部透传框选) */}
         {(layoutResult.boundaries ?? []).map((b: BoundaryLayout) => {
           const isBSel = selectedBoundaryId === b.id;
           const borderColor = b.boundary.borderColor || '#38BDF8';
           const bg = b.boundary.background || `${borderColor}14`;
+          const handleSelectBoundary = (e: React.MouseEvent) => {
+            e.stopPropagation();
+            onSelectBoundary?.(b.hostNodeId, b.id);
+          };
           return (
             <div
               key={b.id}
@@ -789,17 +909,30 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 backgroundColor: bg,
                 borderStyle: b.boundary.dashed === false ? 'solid' : 'dashed',
               }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectBoundary?.(b.hostNodeId, b.id);
-              }}
-              className={`mindmap-interactive pointer-events-auto absolute rounded-xl border-2 transition-colors ${
+              className={`pointer-events-none absolute rounded-xl border-2 transition-colors ${
                 isBSel ? 'ring-2 ring-amber-400/50' : ''
               }`}
             >
+              <div
+                onClick={handleSelectBoundary}
+                className="mindmap-interactive pointer-events-auto absolute -top-1 inset-x-0 h-2 cursor-pointer"
+              />
+              <div
+                onClick={handleSelectBoundary}
+                className="mindmap-interactive pointer-events-auto absolute -bottom-1 inset-x-0 h-2 cursor-pointer"
+              />
+              <div
+                onClick={handleSelectBoundary}
+                className="mindmap-interactive pointer-events-auto absolute inset-y-0 -left-1 w-2 cursor-pointer"
+              />
+              <div
+                onClick={handleSelectBoundary}
+                className="mindmap-interactive pointer-events-auto absolute inset-y-0 -right-1 w-2 cursor-pointer"
+              />
               {b.boundary.title && (
                 <span
-                  className="absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border"
+                  onClick={handleSelectBoundary}
+                  className="mindmap-interactive pointer-events-auto absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border cursor-pointer"
                   style={{ color: borderColor, borderColor: `${borderColor}66` }}
                 >
                   {b.boundary.title}
@@ -1055,7 +1188,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             <NodeCardItem
               key={layout.node.id}
               layout={layout}
-              isSelected={effectiveSelectedSet.has(layout.node.id)}
+              isSelected={
+                effectiveSelectedSet.has(layout.node.id) ||
+                marqueePreviewSet.has(layout.node.id)
+              }
               isEditing={editingId === layout.node.id}
               isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
               isActiveSearch={activeSearchId === layout.node.id}
@@ -1402,10 +1538,10 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           : {}),
       }}
       onMouseDown={(e) => {
-        if (e.button !== 0 || isEditing || !onStartNodeDrag) return;
+        if (e.button !== 0 || isEditing) return;
         if ((e.target as HTMLElement).closest('button, input')) return;
         e.stopPropagation();
-        onStartNodeDrag(e.clientX, e.clientY);
+        onStartNodeDrag?.(e.clientX, e.clientY);
       }}
       onClick={(e) => {
         e.stopPropagation();
