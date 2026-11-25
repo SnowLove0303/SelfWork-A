@@ -22,6 +22,7 @@ import {
   findSiblingNodeIds,
   pickVisualStyle,
   resolveEffectiveNodeStyle,
+  resolveMultiSelectionStyleSummary,
 } from '../src/components/mindmap/styleEngine.ts';
 
 function makeSnapshot() {
@@ -572,6 +573,42 @@ test('SummaryLayout supports square bracketShape and diamond shape expands dimen
   const dDiamond = getNodeDimensions(2, 'Node', { id: 'x', title: 'Node', style: { shape: 'diamond' } });
   assert.equal(dDiamond.width > dRound.width, true);
   assert.equal(dDiamond.height > dRound.height, true);
+});
+
+// 26. Multi-selection mixed-state detection (consistent, mixed conflicts, and empty guard)
+test('resolveMultiSelectionStyleSummary detects uniform values, mixed conflicts, and empty input', () => {
+  assert.equal(
+    resolveMultiSelectionStyleSummary([], { depth: 2, branchColor: '#38BDF8' }),
+    null
+  );
+
+  const uniform = resolveMultiSelectionStyleSummary(
+    [
+      { id: 'n1', title: 'A', style: { shape: 'pill', background: '#4F87FF', fontSize: 14 } },
+      { id: 'n2', title: 'B', style: { shape: 'pill', background: '#4F87FF', fontSize: 14 } },
+    ],
+    { depth: 2, branchColor: '#38BDF8' }
+  );
+  assert.ok(uniform);
+  assert.equal(uniform.shape.mixed, false);
+  assert.equal(uniform.shape.value, 'pill');
+  assert.equal(uniform.localBackground.mixed, false);
+  assert.equal(uniform.localBackground.value, '#4F87FF');
+  assert.equal(uniform.fontSize.mixed, false);
+  assert.equal(uniform.fontSize.value, 14);
+
+  const conflicted = resolveMultiSelectionStyleSummary(
+    [
+      { id: 'n1', title: 'A', style: { shape: 'pill', background: '#4F87FF', bold: true } },
+      { id: 'n2', title: 'B', style: { shape: 'diamond', background: '#FF6B6B', bold: false } },
+    ],
+    { depth: 2, branchColor: '#38BDF8' }
+  );
+  assert.ok(conflicted);
+  assert.equal(conflicted.shape.mixed, true);
+  assert.equal(conflicted.localBackground.mixed, true);
+  assert.equal(conflicted.bold.mixed, true);
+  assert.equal(conflicted.italic.mixed, false);
 });
 
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

@@ -21,7 +21,6 @@ import {
   DEFAULT_PARTITION_ID,
   RECYCLE_BIN_PARTITION_ID,
   INITIAL_MINDMAP,
-  MINDMAP_MARKER_PRESETS,
 } from '../types/mindmap.ts';
 import {
   loadMindMapStorage,
@@ -170,8 +169,7 @@ export const MindMapView: React.FC = () => {
     height: 0,
   });
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTarget | null>(null);
-  const [isInspectorOpen, setIsInspectorOpen] = useState(true);
-  const [isMarkerMenuOpen, setIsMarkerMenuOpen] = useState(false);
+  const [rightPanelMode, setRightPanelMode] = useState<'closed' | 'format' | 'marker'>('format');
   const [autoEditCalloutKey, setAutoEditCalloutKey] = useState<{
     id: string;
     seq: number;
@@ -180,7 +178,6 @@ export const MindMapView: React.FC = () => {
     id: string;
     seq: number;
   } | null>(null);
-  const markerMenuRef = useRef<HTMLDivElement>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIdx, setSearchMatchIdx] = useState(0);
@@ -189,24 +186,6 @@ export const MindMapView: React.FC = () => {
   const hiddenImageInputRef = useRef<HTMLInputElement>(null);
   const imageTargetNodeIdRef = useRef<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
-
-  useEffect(() => {
-    if (!isMarkerMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (markerMenuRef.current && !markerMenuRef.current.contains(e.target as Node)) {
-        setIsMarkerMenuOpen(false);
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsMarkerMenuOpen(false);
-    };
-    window.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleEsc);
-    return () => {
-      window.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleEsc);
-    };
-  }, [isMarkerMenuOpen]);
 
   // 文档级完整历史快照撤销栈
   const undoStackRef = useRef<MindMapHistorySnapshot[]>([]);
@@ -2169,18 +2148,17 @@ export const MindMapView: React.FC = () => {
             }
           />
 
-          {/* 右上角快捷标记与检查器展开胶囊 */}
-          <div
-            ref={markerMenuRef}
-            className="absolute top-3.5 right-3.5 z-40 flex items-center gap-0.5 p-1 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/10 shadow-lg"
-          >
+          {/* 右上角互斥面板切换胶囊（标记 Marker | 格式 Format，对齐 Xmind 面板机制） */}
+          <div className="absolute top-3.5 right-3.5 z-40 flex items-center gap-0.5 p-1 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/10 shadow-lg">
             <button
               type="button"
-              aria-expanded={isMarkerMenuOpen}
-              onClick={() => setIsMarkerMenuOpen((v) => !v)}
-              title="预设标记"
+              aria-pressed={rightPanelMode === 'marker'}
+              onClick={() =>
+                setRightPanelMode((m) => (m === 'marker' ? 'closed' : 'marker'))
+              }
+              title={rightPanelMode === 'marker' ? '收起标记面板' : '展开标记面板'}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                isMarkerMenuOpen
+                rightPanelMode === 'marker'
                   ? 'bg-sky-500/20 text-sky-300'
                   : 'text-slate-300 hover:bg-white/10 hover:text-white'
               }`}
@@ -2190,56 +2168,19 @@ export const MindMapView: React.FC = () => {
             <div className="w-px h-4 bg-white/10 mx-0.5" />
             <button
               type="button"
-              aria-pressed={isInspectorOpen}
-              onClick={() => setIsInspectorOpen((v) => !v)}
-              title={isInspectorOpen ? '收起格式面板' : '展开格式面板'}
+              aria-pressed={rightPanelMode === 'format'}
+              onClick={() =>
+                setRightPanelMode((m) => (m === 'format' ? 'closed' : 'format'))
+              }
+              title={rightPanelMode === 'format' ? '收起格式面板' : '展开格式面板'}
               className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                isInspectorOpen
+                rightPanelMode === 'format'
                   ? 'bg-sky-500/20 text-sky-300'
                   : 'text-slate-300 hover:bg-white/10 hover:text-white'
               }`}
             >
               <PanelRight className="w-4 h-4" />
             </button>
-
-            {isMarkerMenuOpen && (
-              <div className="absolute top-full right-0 mt-1.5 w-48 p-2 rounded-xl bg-slate-900/95 backdrop-blur-xl border border-white/15 shadow-2xl">
-                {selectedNode ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {MINDMAP_MARKER_PRESETS.map((m) => {
-                      const active = (selectedNode.markers ?? []).includes(m.id);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => handleToggleMarker(selectedNode.id, m.id)}
-                          className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
-                            active
-                              ? 'ring-1 ring-white/40'
-                              : 'bg-white/[0.03] border-white/10 opacity-75 hover:opacity-100'
-                          }`}
-                          style={
-                            active
-                              ? {
-                                  color: m.color,
-                                  borderColor: `${m.color}88`,
-                                  backgroundColor: `${m.color}24`,
-                                }
-                              : { color: m.color }
-                          }
-                        >
-                          {m.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="px-1 py-1 text-[11px] text-slate-500 text-center">
-                    请先选中节点
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           {/* 关联线交互态极简取消胶囊 */}
@@ -2503,9 +2444,10 @@ export const MindMapView: React.FC = () => {
           </div>
         </div>
 
-        {/* 右侧属性与任务/画布检查器 */}
-        {isInspectorOpen && (
+        {/* 右侧正交检查器（格式 Format / 标记 Marker 互斥共享 268px 抽屉） */}
+        {rightPanelMode !== 'closed' && (
           <MindMapStylePanel
+            panelMode={rightPanelMode}
             selectedNode={selectedNode}
             selectedNodes={selectedNodes}
             selectedNodeMeta={selectedNodeMeta}
@@ -2537,9 +2479,6 @@ export const MindMapView: React.FC = () => {
             onInsertSummaryFromSelection={handleInsertSummary}
             onToggleMarker={handleToggleMarker}
             onUpdateLabels={handleUpdateLabels}
-            onUpdateNodeLink={handleUpdateNodeLink}
-            onToggleTodo={handleToggleTodoPresence}
-            onUpdateTask={handleUpdateTask}
             onUpdateImage={handleUpdateImage}
             onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
             onUpdateSummary={handleUpdateSummary}
@@ -2648,7 +2587,7 @@ export const MindMapView: React.FC = () => {
           onRecenter={handleResetViewAndRecenter}
           onExpandAll={handleExpandAll}
           onCollapseAll={handleCollapseAll}
-          onEditRelLabel={() => setIsInspectorOpen(true)}
+          onEditRelLabel={() => setRightPanelMode('format')}
           onToggleRelStyle={(rel) =>
             handleUpdateRelationship(rel.id, {
               style: rel.style === 'straight' ? 'curve' : 'straight',
@@ -2669,7 +2608,7 @@ export const MindMapView: React.FC = () => {
             }));
             setSelectedRelationshipId(null);
           }}
-          onRenameZone={() => setIsInspectorOpen(true)}
+          onRenameZone={() => setRightPanelMode('format')}
           onDeleteZone={(id) => {
             commitSnapshot((snap) => ({
               ...snap,
@@ -2677,7 +2616,7 @@ export const MindMapView: React.FC = () => {
             }));
             setSelectedZoneId(null);
           }}
-          onEditBoundaryTitle={() => setIsInspectorOpen(true)}
+          onEditBoundaryTitle={() => setRightPanelMode('format')}
           onDeleteBoundary={(hostNodeId, boundaryId) => {
             mutateNode(hostNodeId, (node) => {
               node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);

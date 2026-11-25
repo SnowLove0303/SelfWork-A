@@ -3,15 +3,12 @@ import {
   X,
   Trash2,
   ImagePlus,
-  Sigma,
   Copy,
   ClipboardPaste,
-  RotateCcw,
-  Sparkles,
   Layers,
-  Users,
   Plus,
-  ChevronDown,
+  Check,
+  RotateCcw,
 } from 'lucide-react';
 import {
   MindMapBoundary,
@@ -30,7 +27,6 @@ import {
   MindMapRelationship,
   MindMapSummary,
   MindMapSummaryShape,
-  MindMapTask,
   MindMapZone,
   MINDMAP_COLOR_THEMES,
   MINDMAP_MARKER_PRESETS,
@@ -38,32 +34,22 @@ import {
 import {
   FONT_FAMILY_OPTIONS,
   MindMapNodeRole,
-  QUICK_STYLE_PRESETS,
   resolveEffectiveNodeStyle,
+  resolveMultiSelectionStyleSummary,
   XMIND_NODE_SHAPES,
 } from './styleEngine.ts';
-
-const FILL_COLORS: string[] = [
-  '#4F87FF',
-  '#FF6B6B',
-  '#FFD93D',
-  '#6BCB77',
-  '#C77DFF',
-  '#FF9A3C',
-  '#FFFFFF',
-  'transparent',
-];
-
-const TEXT_COLORS: string[] = [
-  'transparent',
-  '#F8FAFC',
-  '#38BDF8',
-  '#6BCB77',
-  '#FFD93D',
-  '#FF9A3C',
-  '#FF6B6B',
-  '#C77DFF',
-];
+import {
+  ColorWell,
+  CompactTriggerPopover,
+  DividerLine,
+  PanelField,
+  QuickStylePopover,
+  SectionCollapse,
+  ShapeGroupPopover,
+  ShapeOptionItem,
+  StylePopoverRoot,
+  UpdateStylePopover,
+} from './MindMapStylePrimitives.tsx';
 
 const BOUNDARY_PRESETS: Array<{
   id: string;
@@ -120,26 +106,6 @@ const BOUNDARY_PRESETS: Array<{
   },
 ];
 
-const BOUNDARY_BORDER_COLORS = [
-  '#38BDF8',
-  '#F59E0B',
-  '#F43F5E',
-  '#10B981',
-  '#C77DFF',
-  '#F8FAFC',
-];
-
-const BOUNDARY_FILL_COLORS = [
-  'transparent',
-  'rgba(56,189,248,0.10)',
-  'rgba(245,158,11,0.12)',
-  'rgba(244,63,94,0.12)',
-  'rgba(16,185,129,0.12)',
-  'rgba(199,125,255,0.12)',
-];
-
-const CANVAS_BG_SWATCHES = ['#0B111E', '#0F172A', '#131620', '#18181B', '#0B1E1A'];
-
 const ROLE_BADGE_MAP: Record<MindMapNodeRole, { label: string; cls: string }> = {
   central: { label: '中心主题', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/40' },
   main: { label: '主分支', cls: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40' },
@@ -147,6 +113,36 @@ const ROLE_BADGE_MAP: Record<MindMapNodeRole, { label: string; cls: string }> = 
   floating: { label: '自由主题', cls: 'bg-violet-500/20 text-violet-200 border-violet-400/40' },
   summary: { label: '概要主题', cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40' },
 };
+
+const TOPIC_SHAPE_OPTIONS: Array<ShapeOptionItem<NonNullable<MindMapNodeStyle['shape']>>> =
+  XMIND_NODE_SHAPES.map((s) => ({ value: s.v, label: s.label, symbol: s.symbol }));
+
+const SUMMARY_BRACKET_OPTIONS: Array<ShapeOptionItem<MindMapSummaryShape>> = [
+  { value: 'brace', label: '花括号', symbol: '{' },
+  { value: 'square', label: '方括号', symbol: '[' },
+  { value: 'straight', label: '折线', symbol: '<' },
+];
+
+const BOUNDARY_SHAPE_OPTIONS: Array<ShapeOptionItem<MindMapBoundaryShape>> = [
+  { value: 'rounded', label: '圆角', symbol: '⌐' },
+  { value: 'rect', label: '直角', symbol: '□' },
+  { value: 'pill', label: '胶囊', symbol: '( )' },
+  { value: 'cloud', label: '云朵', symbol: '☁' },
+];
+
+const CALLOUT_SHAPE_OPTIONS: Array<ShapeOptionItem<MindMapCalloutShape>> = [
+  { value: 'pill', label: '胶囊', symbol: '( )' },
+  { value: 'rounded', label: '圆角', symbol: '⌐' },
+  { value: 'rect', label: '直角', symbol: '□' },
+];
+
+const REL_STYLE_OPTIONS: Array<ShapeOptionItem<'curve' | 'straight'>> = [
+  { value: 'curve', label: '曲线', symbol: '∿' },
+  { value: 'straight', label: '直线', symbol: '╱' },
+];
+
+const PANEL_WRAP_CLS =
+  'flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto';
 
 export interface SelectedNodeInspectorMeta {
   role: MindMapNodeRole;
@@ -156,6 +152,7 @@ export interface SelectedNodeInspectorMeta {
 }
 
 interface MindMapStylePanelProps {
+  panelMode?: 'format' | 'marker';
   selectedNode: MindMapNode | null;
   selectedNodes?: MindMapNode[];
   selectedNodeMeta?: SelectedNodeInspectorMeta | null;
@@ -191,9 +188,6 @@ interface MindMapStylePanelProps {
   onInsertSummaryFromSelection?: () => void;
   onToggleMarker: (nodeId: string, markerId: string) => void;
   onUpdateLabels?: (nodeId: string, labels: string[]) => void;
-  onUpdateNodeLink: (nodeId: string, link: string) => void;
-  onToggleTodo?: (nodeId: string) => void;
-  onUpdateTask?: (nodeId: string, task?: MindMapTask) => void;
   onUpdateImage?: (nodeId: string, image?: MindMapNodeImage) => void;
   onOpenPopover?: (
     kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment',
@@ -235,7 +229,6 @@ interface MindMapStylePanelProps {
   onApplyColorTheme?: (theme: MindMapColorThemePreset) => void;
   onSaveCustomTheme?: (label: string) => void;
   onDeleteCustomTheme?: (themeId: string) => void;
-  focusLinkSignal?: number;
   onResetNodeStyle: (nodeId: string) => void;
 }
 
@@ -243,12 +236,13 @@ const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void }> = (
   checked,
   onChange,
 }) => (
-  <div
+  <button
+    type="button"
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="relative cursor-pointer shrink-0"
-    style={{ width: 32, height: 18 }}
+    className="relative cursor-pointer shrink-0 rounded-full transition-colors"
+    style={{ width: 30, height: 17 }}
   >
     <div
       className={`absolute inset-0 rounded-full transition-colors duration-150 ${
@@ -256,69 +250,49 @@ const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void }> = (
       }`}
     />
     <div
-      className="absolute top-0.5 rounded-full bg-white shadow transition-transform duration-150"
+      className="absolute top-[2px] rounded-full bg-white shadow transition-transform duration-150"
       style={{
-        width: 14,
-        height: 14,
-        transform: checked ? 'translateX(16px)' : 'translateX(2px)',
+        width: 13,
+        height: 13,
+        transform: checked ? 'translateX(15px)' : 'translateX(2px)',
       }}
     />
-  </div>
+  </button>
 );
 
-const Section: React.FC<{ label: string; rightHint?: string; children: React.ReactNode }> = ({
-  label,
-  rightHint,
-  children,
-}) => (
-  <div className="px-3 py-2.5 border-t border-white/5">
-    <div className="flex items-center justify-between mb-2">
-      <p className="text-[10px] text-slate-500 tracking-wider">{label}</p>
-      {rightHint && <span className="text-[9px] text-slate-500">{rightHint}</span>}
-    </div>
-    {children}
-  </div>
-);
+interface MixedState {
+  quickStyle?: boolean;
+  shape?: boolean;
+  background?: boolean;
+  borderColor?: boolean;
+  lineStyle?: boolean;
+  borderWidth?: boolean;
+  shadow?: boolean;
+  fontFamily?: boolean;
+  fontSize?: boolean;
+  bold?: boolean;
+  italic?: boolean;
+  strikethrough?: boolean;
+  underline?: boolean;
+  textAlign?: boolean;
+  color?: boolean;
+}
 
-const ColorSwatch: React.FC<{
-  color: string;
-  isActive: boolean;
-  emptyTitle?: string;
-  onClick: () => void;
-}> = ({ color, isActive, emptyTitle = '默认', onClick }) => {
-  const isTransparent = color === 'transparent';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={isTransparent ? emptyTitle : color}
-      className={`w-5 h-5 rounded border transition-all shrink-0 ${
-        isActive
-          ? 'ring-2 ring-sky-400 ring-offset-1 ring-offset-slate-900'
-          : 'border-white/15 hover:border-white/40'
-      }`}
-      style={{
-        background: isTransparent
-          ? 'repeating-linear-gradient(45deg,#555 0,#555 2px,transparent 0,transparent 50%) 0/8px 8px'
-          : color,
-      }}
-    />
-  );
-};
-
-interface TopicVisualSectionsProps {
+const TopicVisualSections: React.FC<{
   representativeNode: MindMapNode;
   role: MindMapNodeRole;
   globalFontFamily: MindMapFontFamily;
   branchColor: string;
+  showQuickStyle?: boolean;
+  mixed?: MixedState;
   onPatchStyle: (patch: Partial<MindMapNodeStyle>) => void;
-}
-
-const TopicVisualSections: React.FC<TopicVisualSectionsProps> = ({
+}> = ({
   representativeNode,
   role,
   globalFontFamily,
   branchColor,
+  showQuickStyle = true,
+  mixed = {},
   onPatchStyle,
 }) => {
   const style = representativeNode.style ?? {};
@@ -330,319 +304,269 @@ const TopicVisualSections: React.FC<TopicVisualSectionsProps> = ({
     globalFontFamily,
     branchColor,
   });
+  const activeFontLabel = mixed.fontFamily
+    ? '多选混合'
+    : FONT_FAMILY_OPTIONS.find((f) => f.id === resolved.fontFamily)?.label ?? '默认';
 
   return (
     <>
-      <Section label="快速样式" rightHint="一键重点">
-        <div className="grid grid-cols-3 gap-1">
-          {QUICK_STYLE_PRESETS.map((qp) => {
-            const active = style.quickStyleId === qp.id;
-            return (
-              <button
-                key={qp.id}
-                type="button"
-                onClick={() => onPatchStyle(qp.style)}
-                className={`px-1.5 py-1 rounded text-[10px] font-medium border truncate transition-all ${
-                  active ? 'ring-1 ring-white/60' : 'opacity-85 hover:opacity-100'
-                }`}
-                style={{
-                  backgroundColor: qp.swatchBg,
-                  borderColor: qp.swatchBorder,
-                  color: qp.swatchText,
-                }}
-              >
-                {qp.label}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() =>
-              onPatchStyle({
-                quickStyleId: undefined,
-                strikethrough: undefined,
-                shadow: undefined,
-              })
-            }
-            className="px-1.5 py-1 rounded text-[10px] border border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-200"
-          >
-            默认
-          </button>
-        </div>
-      </Section>
+      {showQuickStyle && (
+        <>
+          <QuickStylePopover
+            id="topic-quick-style"
+            activeQuickStyleId={style.quickStyleId}
+            mixed={mixed.quickStyle}
+            onSelect={onPatchStyle}
+          />
+          <DividerLine />
+        </>
+      )}
 
-      <Section label="形状与边框">
-        <div className="grid grid-cols-4 gap-1 mb-2.5">
-          {XMIND_NODE_SHAPES.map(({ v, label, symbol }) => (
-            <button
-              key={v}
-              type="button"
-              title={label}
-              onClick={() => onPatchStyle({ shape: v })}
-              className={`py-1 rounded text-[10px] border transition-colors flex flex-col items-center leading-tight ${
-                resolved.shape === v
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-              }`}
-            >
-              <span className="font-mono text-[11px]">{symbol}</span>
-              <span className="text-[9px] opacity-80">{label}</span>
-            </button>
-          ))}
-        </div>
+      <SectionCollapse
+        title="形状与外观"
+        rightSlot={
+          <ShapeGroupPopover
+            id="topic-shape"
+            title="主题形状"
+            value={resolved.shape}
+            mixed={mixed.shape}
+            options={TOPIC_SHAPE_OPTIONS}
+            columns={4}
+            popoverWidth={232}
+            onChange={(shape) => onPatchStyle({ shape })}
+          />
+        }
+      >
+        <PanelField label="填充" inline>
+          <ColorWell
+            id="topic-fill-color"
+            title="填充色"
+            emptyLabel="默认填充"
+            value={style.background ?? resolved.background}
+            mixed={mixed.background}
+            onChange={(val) => onPatchStyle({ background: val ?? 'transparent' })}
+          />
+        </PanelField>
 
-        <div className="flex gap-1 mb-2">
-          {(
-            [
-              { v: 'solid', label: '实线' },
-              { v: 'dashed', label: '虚线' },
-              { v: 'dotted', label: '点线' },
-            ] as const
-          ).map(({ v, label }) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => onPatchStyle({ lineStyle: v })}
-              className={`flex-1 py-1 rounded text-[10px] border ${
-                resolved.lineStyle === v
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <PanelField label="边框" inline>
+          <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+            {(
+              [
+                { v: 'solid', label: '实' },
+                { v: 'dashed', label: '虚' },
+                { v: 'dotted', label: '点' },
+              ] as const
+            ).map(({ v, label }) => {
+              const active = !mixed.lineStyle && resolved.lineStyle === v;
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => onPatchStyle({ lineStyle: v })}
+                  className={`px-1.5 py-0.5 rounded text-[10px] transition-colors cursor-pointer ${
+                    active ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <ColorWell
+            id="topic-border-color"
+            title="边框色"
+            emptyLabel="默认边框"
+            value={style.borderColor ?? resolved.borderColor}
+            mixed={mixed.borderColor}
+            onChange={(val) => onPatchStyle({ borderColor: val ?? 'transparent' })}
+          />
+        </PanelField>
 
-        <div className="flex items-center gap-1">
-          {([1, 2, 3] as const).map((bw) => (
-            <button
-              key={bw}
-              type="button"
-              onClick={() => onPatchStyle({ borderWidth: bw })}
-              className={`flex-1 py-1 rounded text-[10px] font-mono border ${
-                resolved.borderWidth === bw
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-              }`}
-            >
-              {bw}px
-            </button>
-          ))}
+        <PanelField label="粗细与投影" inline>
+          <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+            {([1, 2, 3] as const).map((bw) => {
+              const active = !mixed.borderWidth && resolved.borderWidth === bw;
+              return (
+                <button
+                  key={bw}
+                  type="button"
+                  onClick={() => onPatchStyle({ borderWidth: bw })}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                    active ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {bw}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => onPatchStyle({ shadow: !resolved.shadow })}
-            className={`px-2 py-1 rounded text-[10px] border ${
-              resolved.shadow
-                ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
-                : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
+            className={`h-6 px-2 rounded-md text-[10px] border transition-colors cursor-pointer ${
+              !mixed.shadow && resolved.shadow
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-slate-200'
             }`}
           >
             投影
           </button>
-        </div>
-      </Section>
+        </PanelField>
+      </SectionCollapse>
 
-      <Section label="填充与边框色">
-        <div className="mb-2">
-          <div className="text-[9px] text-slate-500 mb-1">填充</div>
-          <div className="flex flex-wrap gap-1.5 items-center">
-            {FILL_COLORS.map((c) => (
-              <ColorSwatch
-                key={`bg-${c}`}
-                color={c}
-                emptyTitle="无填充"
-                isActive={(style.background ?? 'transparent') === c}
-                onClick={() => onPatchStyle({ background: c })}
-              />
-            ))}
-            <label
-              title="自定义填充色"
-              className="w-5 h-5 rounded border border-white/15 hover:border-white/40 cursor-pointer overflow-hidden"
-            >
-              <input
-                type="color"
-                className="w-6 h-6 opacity-0 cursor-pointer -ml-0.5 -mt-0.5"
-                value={
-                  style.background && style.background.startsWith('#')
-                    ? style.background.slice(0, 7)
-                    : '#4F87FF'
-                }
-                onChange={(e) => onPatchStyle({ background: e.target.value })}
-              />
-            </label>
-          </div>
-        </div>
+      <DividerLine />
 
-        <div>
-          <div className="text-[9px] text-slate-500 mb-1">边框色</div>
-          <div className="flex flex-wrap gap-1.5 items-center">
-            {FILL_COLORS.map((c) => (
-              <ColorSwatch
-                key={`bd-${c}`}
-                color={c}
-                emptyTitle="默认边框"
-                isActive={(style.borderColor ?? 'transparent') === c}
-                onClick={() => onPatchStyle({ borderColor: c })}
-              />
-            ))}
-            <label
-              title="自定义边框色"
-              className="w-5 h-5 rounded border border-white/15 hover:border-white/40 cursor-pointer overflow-hidden"
-            >
-              <input
-                type="color"
-                className="w-6 h-6 opacity-0 cursor-pointer -ml-0.5 -mt-0.5"
-                value={
-                  style.borderColor && style.borderColor.startsWith('#')
-                    ? style.borderColor.slice(0, 7)
-                    : '#4F87FF'
-                }
-                onChange={(e) => onPatchStyle({ borderColor: e.target.value })}
-              />
-            </label>
-          </div>
-        </div>
-      </Section>
+      <SectionCollapse title="文本">
+        <div className="flex items-center gap-1.5">
+          <CompactTriggerPopover
+            id="topic-font-family"
+            label={activeFontLabel}
+            title="字体"
+            className="flex-1 min-w-0"
+            popoverWidth={186}
+          >
+            {(close) => (
+              <div className="p-1.5 space-y-0.5">
+                {FONT_FAMILY_OPTIONS.map((f) => {
+                  const active = !mixed.fontFamily && resolved.fontFamily === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        onPatchStyle({ fontFamily: f.id });
+                        close();
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-md text-left text-[11px] flex items-center justify-between cursor-pointer ${
+                        active
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{f.label}</span>
+                      {active && <Check className="w-3 h-3 text-sky-300" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </CompactTriggerPopover>
 
-      <Section label="文本排印">
-        <div className="flex flex-wrap gap-1 mb-2">
-          {FONT_FAMILY_OPTIONS.map((f) => (
+          <div className="flex items-center h-6 rounded-md border border-white/15 bg-white/[0.04] shrink-0">
             <button
-              key={f.id}
               type="button"
-              onClick={() => onPatchStyle({ fontFamily: f.id })}
-              className={`px-1.5 py-0.5 rounded text-[10px] border ${
-                resolved.fontFamily === f.id
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
+              title="减小字号"
+              onClick={() => onPatchStyle({ fontSize: Math.max(11, resolved.fontSize - 1) })}
+              className="w-5 h-full text-[11px] text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              -
+            </button>
+            <span className="w-7 text-center text-[10px] font-mono tabular-nums text-slate-200">
+              {mixed.fontSize ? '—' : resolved.fontSize}
+            </span>
+            <button
+              type="button"
+              title="增大字号"
+              onClick={() => onPatchStyle({ fontSize: Math.min(34, resolved.fontSize + 1) })}
+              className="w-5 h-full text-[11px] text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        <PanelField label="样式" inline>
+          <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+            <button
+              type="button"
+              title="加粗"
+              onClick={() => onPatchStyle({ bold: !resolved.bold })}
+              className={`w-6 h-5 rounded text-[11px] font-bold cursor-pointer ${
+                !mixed.bold && resolved.bold
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {f.label}
+              B
             </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap gap-1.5 items-center mb-2">
-          {TEXT_COLORS.map((c) => (
-            <ColorSwatch
-              key={c}
-              color={c}
-              emptyTitle="默认文字色"
-              isActive={(style.color || 'transparent') === c}
-              onClick={() => onPatchStyle({ color: c === 'transparent' ? undefined : c })}
-            />
-          ))}
-          <label
-            title="自定义文字色"
-            className="w-5 h-5 rounded border border-white/15 hover:border-white/40 cursor-pointer overflow-hidden"
-          >
-            <input
-              type="color"
-              className="w-6 h-6 opacity-0 cursor-pointer -ml-0.5 -mt-0.5"
-              value={style.color && style.color.startsWith('#') ? style.color : '#F8FAFC'}
-              onChange={(e) => onPatchStyle({ color: e.target.value })}
-            />
-          </label>
-        </div>
-
-        <div className="flex items-center gap-2 mb-2">
-          <span className="text-[10px] text-slate-500 w-7 shrink-0">字号</span>
-          <input
-            type="range"
-            min={11}
-            max={34}
-            step={1}
-            value={resolved.fontSize}
-            onChange={(e) => onPatchStyle({ fontSize: Number(e.target.value) })}
-            className="flex-1 accent-sky-500"
+            <button
+              type="button"
+              title="斜体"
+              onClick={() => onPatchStyle({ italic: !resolved.italic })}
+              className={`w-6 h-5 rounded text-[11px] italic cursor-pointer ${
+                !mixed.italic && resolved.italic
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              I
+            </button>
+            <button
+              type="button"
+              title="删除线"
+              onClick={() => onPatchStyle({ strikethrough: !resolved.strikethrough })}
+              className={`w-6 h-5 rounded text-[11px] line-through cursor-pointer ${
+                !mixed.strikethrough && resolved.strikethrough
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              S
+            </button>
+            <button
+              type="button"
+              title="下划线"
+              onClick={() => onPatchStyle({ underline: !resolved.underline })}
+              className={`w-6 h-5 rounded text-[11px] underline cursor-pointer ${
+                !mixed.underline && resolved.underline
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              U
+            </button>
+          </div>
+          <ColorWell
+            id="topic-text-color"
+            title="文字颜色"
+            emptyLabel="默认字色"
+            value={style.color ?? resolved.color}
+            mixed={mixed.color}
+            onChange={(val) => onPatchStyle({ color: val })}
           />
-          <span className="text-[10px] text-slate-300 w-5 text-right shrink-0 font-mono">
-            {resolved.fontSize}
-          </span>
-        </div>
+        </PanelField>
 
-        <div className="grid grid-cols-4 gap-1 mb-1.5">
-          <button
-            type="button"
-            title="加粗"
-            onClick={() => onPatchStyle({ bold: !resolved.bold })}
-            className={`py-1 rounded text-xs font-bold border ${
-              resolved.bold
-                ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-            }`}
-          >
-            B
-          </button>
-          <button
-            type="button"
-            title="斜体"
-            onClick={() => onPatchStyle({ italic: !resolved.italic })}
-            className={`py-1 rounded text-xs italic border ${
-              resolved.italic
-                ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-            }`}
-          >
-            I
-          </button>
-          <button
-            type="button"
-            title="删除线"
-            onClick={() => onPatchStyle({ strikethrough: !resolved.strikethrough })}
-            className={`py-1 rounded text-xs line-through border ${
-              resolved.strikethrough
-                ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-            }`}
-          >
-            S
-          </button>
-          <button
-            type="button"
-            title="下划线"
-            onClick={() => onPatchStyle({ underline: !resolved.underline })}
-            className={`py-1 rounded text-xs underline border ${
-              resolved.underline
-                ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-            }`}
-          >
-            U
-          </button>
-        </div>
-
-        <div className="flex gap-1">
-          {(
-            [
-              { v: 'left', label: '左' },
-              { v: 'center', label: '中' },
-              { v: 'right', label: '右' },
-            ] as const
-          ).map(({ v, label }) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => onPatchStyle({ textAlign: v })}
-              className={`flex-1 py-0.5 rounded text-[10px] border ${
-                resolved.textAlign === v
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </Section>
+        <PanelField label="对齐" inline>
+          <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+            {(
+              [
+                { v: 'left', label: '左' },
+                { v: 'center', label: '中' },
+                { v: 'right', label: '右' },
+              ] as const
+            ).map(({ v, label }) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => onPatchStyle({ textAlign: v })}
+                className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                  !mixed.textAlign && resolved.textAlign === v
+                    ? 'bg-sky-500/25 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </PanelField>
+      </SectionCollapse>
     </>
   );
 };
 
-type PanelTab = 'style' | 'task' | 'canvas';
-
 export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
+  panelMode = 'format',
   selectedNode,
   selectedNodes = [],
   selectedNodeMeta,
@@ -674,9 +598,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onInsertSummaryFromSelection,
   onToggleMarker,
   onUpdateLabels,
-  onUpdateNodeLink,
-  onToggleTodo,
-  onUpdateTask,
   onUpdateImage,
   onOpenPopover,
   onUpdateSummary,
@@ -703,1654 +624,178 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onApplyColorTheme,
   onSaveCustomTheme,
   onDeleteCustomTheme,
-  focusLinkSignal = 0,
   onResetNodeStyle,
 }) => {
-  const [activeTab, setActiveTab] = useState<PanelTab>('style');
+  const [formatView, setFormatView] = useState<'object' | 'map'>('object');
   const [isAddingTheme, setIsAddingTheme] = useState(false);
   const [themeDraftName, setThemeDraftName] = useState('');
   const imgInputRef = useRef<HTMLInputElement>(null);
-  const linkInputRef = useRef<HTMLInputElement>(null);
+
+  const selectionSignature =
+    selectedNodes.map((n) => n.id).join(',') ||
+    selectedSummary?.summary.id ||
+    selectedRelationship?.id ||
+    selectedBoundary?.boundary.id ||
+    selectedZone?.id ||
+    selectedCallout?.callout.id ||
+    '';
 
   useEffect(() => {
-    if (focusLinkSignal > 0 && selectedNode) {
-      setActiveTab('style');
-      requestAnimationFrame(() => {
-        linkInputRef.current?.focus();
-        linkInputRef.current?.select();
-      });
+    if (selectionSignature) {
+      setFormatView('object');
     }
-  }, [focusLinkSignal, selectedNode]);
+  }, [selectionSignature]);
 
-  const panelWrapCls =
-    'flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto';
+  const panelSizeStyle: React.CSSProperties = { width: 268, minWidth: 268 };
 
-  // ==================== 1. 概要括号条件检查器 ====================
-  if (selectedSummary && !selectedNode) {
-    const { hostNodeId, summary } = selectedSummary;
-    const curShape: MindMapSummaryShape = summary.bracketShape ?? 'brace';
-    const curWidth = summary.lineWidth ?? 2;
-    const curColor = summary.borderColor || '#38BDF8';
+  // ==================== A. 独立右栏「标记 Marker」视图（对齐 Xmind IMAGE 抽屉） ====================
+  if (panelMode === 'marker') {
+    const activeMarkers = selectedNode?.markers ?? [];
     return (
-      <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-        <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-200">概要</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
-            #{summary.rangeStart + 1}-#{summary.rangeEnd + 1}
-          </span>
-        </div>
-
-        <Section label="括号造型">
-          <div className="grid grid-cols-3 gap-1">
-            {(
-              [
-                { v: 'brace', label: '{ 花括号' },
-                { v: 'square', label: '[ 方括号' },
-                { v: 'straight', label: '< 折线' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => onUpdateSummary?.(hostNodeId, summary.id, { bracketShape: v })}
-                className={`py-1 rounded text-[10px] border ${
-                  curShape === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section label="线宽">
-          <div className="flex gap-1">
-            {(
-              [
-                { v: 1.5, label: '细' },
-                { v: 2, label: '中' },
-                { v: 3, label: '粗' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => onUpdateSummary?.(hostNodeId, summary.id, { lineWidth: v })}
-                className={`flex-1 py-1 rounded text-[11px] border ${
-                  curWidth === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section label="颜色">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {BOUNDARY_BORDER_COLORS.map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                isActive={curColor.toLowerCase() === c.toLowerCase()}
-                onClick={() => onUpdateSummary?.(hostNodeId, summary.id, { borderColor: c })}
-              />
-            ))}
-            <input
-              type="color"
-              value={/^#[0-9a-f]{6}$/i.test(curColor) ? curColor : '#38BDF8'}
-              onChange={(e) =>
-                onUpdateSummary?.(hostNodeId, summary.id, { borderColor: e.target.value })
-              }
-              className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
-            />
-          </div>
-        </Section>
-
-        <div className="mt-auto px-3 py-3 border-t border-white/5 space-y-2">
-          {onSelectSummaryTopic && (
-            <button
-              type="button"
-              onClick={() => onSelectSummaryTopic(summary.topic.id)}
-              className="w-full py-1.5 rounded text-[11px] text-sky-300 border border-sky-500/30 hover:bg-sky-500/15"
-            >
-              选中概要主题卡片
-            </button>
+      <div className={PANEL_WRAP_CLS} style={panelSizeStyle}>
+        <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+          <span className="text-xs font-semibold text-slate-100">标记</span>
+          {selectedNode && (
+            <span className="text-[10px] text-slate-400 truncate max-w-[140px]">
+              {selectedNode.title || '未命名'}
+            </span>
           )}
-          <button
-            type="button"
-            onClick={() => onDeleteSummary?.(hostNodeId, summary.id)}
-            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>删除概要</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ==================== 2. 关联线条件检查器 ====================
-  if (selectedRelationship && !selectedNode) {
-    const relLineStyle: MindMapNodeLineStyle =
-      selectedRelationship.lineStyle ??
-      (selectedRelationship.dashed === false ? 'solid' : 'dashed');
-    const relWidth = selectedRelationship.lineWidth ?? 1.8;
-    return (
-      <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
-          关联线
-        </div>
-        <Section label="线型与虚实">
-          <div className="flex gap-1.5 mb-2">
-            {(
-              [
-                { v: 'curve', label: '曲线' },
-                { v: 'straight', label: '直线' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() =>
-                  onUpdateRelationship?.(selectedRelationship.id, { style: v })
-                }
-                className={`flex-1 py-1 rounded text-[11px] border ${
-                  (selectedRelationship.style ?? 'curve') === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1 mb-2">
-            {(
-              [
-                { v: 'dashed', label: '虚线' },
-                { v: 'dotted', label: '点线' },
-                { v: 'solid', label: '实线' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() =>
-                  onUpdateRelationship?.(selectedRelationship.id, {
-                    lineStyle: v,
-                    dashed: v !== 'solid',
-                  })
-                }
-                className={`flex-1 py-1 rounded text-[10px] border ${
-                  relLineStyle === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1">
-            {([1.5, 2, 3] as const).map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() =>
-                  onUpdateRelationship?.(selectedRelationship.id, { lineWidth: w })
-                }
-                className={`flex-1 py-1 rounded text-[10px] font-mono border ${
-                  relWidth === w
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {w}px
-              </button>
-            ))}
-          </div>
-        </Section>
-        <Section label="箭头">
-          <div className="flex gap-1">
-            {(
-              [
-                {
-                  id: 'end',
-                  label: '单向 →',
-                  arrowStart: 'none' as const,
-                  arrowEnd: 'arrow' as const,
-                },
-                {
-                  id: 'both',
-                  label: '双向 ↔',
-                  arrowStart: 'arrow' as const,
-                  arrowEnd: 'arrow' as const,
-                },
-                {
-                  id: 'none',
-                  label: '无 —',
-                  arrowStart: 'none' as const,
-                  arrowEnd: 'none' as const,
-                },
-              ] as const
-            ).map((opt) => {
-              const curStart = selectedRelationship.arrowStart ?? 'none';
-              const curEnd = selectedRelationship.arrowEnd ?? 'arrow';
-              const active = curStart === opt.arrowStart && curEnd === opt.arrowEnd;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateRelationship?.(selectedRelationship.id, {
-                      arrowStart: opt.arrowStart,
-                      arrowEnd: opt.arrowEnd,
-                    })
-                  }
-                  className={`flex-1 py-1 rounded text-[10px] border ${
-                    active
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </Section>
-        <Section label="说明文字">
-          <input
-            type="text"
-            value={selectedRelationship.label ?? ''}
-            onChange={(e) =>
-              onUpdateRelationship?.(selectedRelationship.id, {
-                label: e.target.value || undefined,
-              })
-            }
-            placeholder="关联说明"
-            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
-          />
-          {selectedRelationship.label && (
-            <div className="flex gap-1 mt-2">
-              {([10, 12, 14] as const).map((fs) => (
-                <button
-                  key={fs}
-                  type="button"
-                  onClick={() =>
-                    onUpdateRelationship?.(selectedRelationship.id, { fontSize: fs })
-                  }
-                  className={`flex-1 py-0.5 rounded text-[10px] font-mono border ${
-                    (selectedRelationship.fontSize ?? 10) === fs
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400'
-                  }`}
-                >
-                  {fs}px
-                </button>
-              ))}
-            </div>
-          )}
-        </Section>
-        <Section label="颜色">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {['#F59E0B', '#38BDF8', '#F43F5E', '#10B981', '#C77DFF', '#F8FAFC'].map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                isActive={(selectedRelationship.color || '#F59E0B') === c}
-                onClick={() => onUpdateRelationship?.(selectedRelationship.id, { color: c })}
-              />
-            ))}
-            <input
-              type="color"
-              value={
-                /^#[0-9a-f]{6}$/i.test(selectedRelationship.color || '')
-                  ? selectedRelationship.color
-                  : '#F59E0B'
-              }
-              onChange={(e) =>
-                onUpdateRelationship?.(selectedRelationship.id, { color: e.target.value })
-              }
-              className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
-            />
-          </div>
-        </Section>
-        <div className="mt-auto px-3 py-3 border-t border-white/5 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateRelationship?.(selectedRelationship.id, {
-                controlOffset: undefined,
-                control2Offset: undefined,
-                sourceAnchor: 'auto',
-                targetAnchor: 'auto',
-              })
-            }
-            className="w-full py-1.5 rounded text-[11px] text-slate-300 border border-white/10 hover:bg-white/5"
-          >
-            复位默认曲线
-          </button>
-          <button
-            type="button"
-            onClick={() => onDeleteRelationship?.(selectedRelationship.id)}
-            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>删除联系线</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ==================== 3. 外框条件检查器 ====================
-  if (selectedBoundary && !selectedNode) {
-    const { hostNodeId, boundary } = selectedBoundary;
-    const curShape: MindMapBoundaryShape = boundary.shape ?? 'rounded';
-    const curLineStyle: MindMapBoundaryLineStyle =
-      boundary.lineStyle ?? (boundary.dashed === false ? 'solid' : 'dashed');
-    const curLineWidth = boundary.lineWidth ?? 2;
-    const curBorderColor = boundary.borderColor || '#38BDF8';
-    const curFill =
-      boundary.background !== undefined ? boundary.background : `${curBorderColor}14`;
-
-    return (
-      <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-        <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-200">外框</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
-            {boundary.rangeType === 'parent'
-              ? '整枝'
-              : `#${boundary.rangeStart + 1}-#${boundary.rangeEnd + 1}`}
-          </span>
         </div>
 
-        <Section label="快速风格">
-          <div className="grid grid-cols-2 gap-1.5">
-            {BOUNDARY_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, preset.patch)}
-                className="px-2 py-1 rounded text-[11px] border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 flex items-center gap-1.5 text-left"
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-sm shrink-0 border"
-                  style={{
-                    borderColor: preset.patch.borderColor,
-                    backgroundColor: preset.patch.background,
-                  }}
-                />
-                <span className="truncate">{preset.label}</span>
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section label="标题" rightHint={boundary.title ? '样式已解锁' : undefined}>
-          <input
-            type="text"
-            value={boundary.title ?? ''}
-            onChange={(e) =>
-              onUpdateBoundary?.(hostNodeId, boundary.id, {
-                title: e.target.value || undefined,
-              })
-            }
-            placeholder="外框标题 (Enter/Space 编辑)"
-            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
-          />
-          {boundary.title && (
-            <div className="mt-2 space-y-1.5">
-              <div className="flex gap-1">
-                {([10, 12, 14] as const).map((fs) => (
-                  <button
-                    key={fs}
-                    type="button"
-                    onClick={() =>
-                      onUpdateBoundary?.(hostNodeId, boundary.id, { titleFontSize: fs })
-                    }
-                    className={`flex-1 py-0.5 rounded text-[10px] font-mono border ${
-                      (boundary.titleFontSize ?? 10) === fs
-                        ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                        : 'bg-white/5 border-white/10 text-slate-400'
-                    }`}
-                  >
-                    {fs}px
-                  </button>
-                ))}
-              </div>
+        {selectedNode ? (
+          <>
+            <SectionCollapse title="预设标记">
               <div className="flex flex-wrap gap-1.5">
-                {BOUNDARY_BORDER_COLORS.map((c) => (
-                  <ColorSwatch
-                    key={`tc-${c}`}
-                    color={c}
-                    isActive={(boundary.titleColor || curBorderColor) === c}
-                    onClick={() =>
-                      onUpdateBoundary?.(hostNodeId, boundary.id, { titleColor: c })
-                    }
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </Section>
-
-        <Section label="造型">
-          <div className="grid grid-cols-4 gap-1">
-            {(
-              [
-                { v: 'rounded', label: '圆角' },
-                { v: 'rect', label: '直角' },
-                { v: 'pill', label: '胶囊' },
-                { v: 'cloud', label: '云朵' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { shape: v })}
-                className={`py-1 rounded text-[11px] border ${
-                  curShape === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section label="线条与粗细">
-          <div className="flex gap-1 mb-2">
-            {(
-              [
-                { v: 'dashed', label: '虚线' },
-                { v: 'dotted', label: '点线' },
-                { v: 'solid', label: '实线' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() =>
-                  onUpdateBoundary?.(hostNodeId, boundary.id, {
-                    lineStyle: v,
-                    dashed: v !== 'solid',
-                  })
-                }
-                className={`flex-1 py-1 rounded text-[11px] border ${
-                  curLineStyle === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1">
-            {(
-              [
-                { v: 1.5, label: '细' },
-                { v: 2, label: '中' },
-                { v: 3, label: '粗' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { lineWidth: v })}
-                className={`flex-1 py-1 rounded text-[11px] border ${
-                  curLineWidth === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section label="边框色">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {BOUNDARY_BORDER_COLORS.map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                isActive={curBorderColor.toLowerCase() === c.toLowerCase()}
-                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { borderColor: c })}
-              />
-            ))}
-            <input
-              type="color"
-              title="自定义边框色"
-              value={/^#[0-9a-f]{6}$/i.test(curBorderColor) ? curBorderColor : '#38BDF8'}
-              onChange={(e) =>
-                onUpdateBoundary?.(hostNodeId, boundary.id, { borderColor: e.target.value })
-              }
-              className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
-            />
-          </div>
-        </Section>
-
-        <Section label="填充背景">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {BOUNDARY_FILL_COLORS.map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                emptyTitle="无填充"
-                isActive={curFill === c}
-                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { background: c })}
-              />
-            ))}
-            <input
-              type="color"
-              title="自定义填充色"
-              value={/^#[0-9a-f]{6}/i.test(curFill) ? curFill.slice(0, 7) : '#38BDF8'}
-              onChange={(e) =>
-                onUpdateBoundary?.(hostNodeId, boundary.id, {
-                  background: `${e.target.value}1F`,
-                })
-              }
-              className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
-            />
-          </div>
-        </Section>
-
-        <div className="mt-auto px-3 py-3 border-t border-white/5 space-y-2">
-          {boundary.rangeType === 'children' && onAddSummaryForBoundary && (
-            <button
-              type="button"
-              onClick={() => onAddSummaryForBoundary(hostNodeId, boundary)}
-              className="w-full py-1.5 rounded text-[11px] text-sky-300 border border-sky-500/30 hover:bg-sky-500/15"
-            >
-              为此范围添加概要
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onDeleteBoundary?.(hostNodeId, boundary.id)}
-            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>删除外框</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ==================== 4. 分区框条件检查器 ====================
-  if (selectedZone && !selectedNode) {
-    return (
-      <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
-          分区框
-        </div>
-        <Section label="标题">
-          <input
-            type="text"
-            value={selectedZone.title ?? ''}
-            onChange={(e) =>
-              onUpdateZone?.(selectedZone.id, { title: e.target.value })
-            }
-            placeholder="分区名称"
-            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
-          />
-        </Section>
-        <Section label="颜色">
-          <div className="flex flex-wrap gap-1.5">
-            {['#38BDF8', '#A855F7', '#10B981', '#F59E0B', '#F43F5E', '#94A3B8'].map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                isActive={(selectedZone.color || '#38BDF8') === c}
-                onClick={() => onUpdateZone?.(selectedZone.id, { color: c })}
-              />
-            ))}
-          </div>
-        </Section>
-        <Section label="边框与填充透明度">
-          <div className="flex gap-1 mb-2">
-            {(
-              [
-                { dashed: false, label: '实线' },
-                { dashed: true, label: '虚线' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => onUpdateZone?.(selectedZone.id, { dashed: opt.dashed })}
-                className={`flex-1 py-1 rounded text-[10px] border ${
-                  Boolean(selectedZone.dashed) === opt.dashed
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1">
-            {(
-              [
-                { v: 0.08, label: '浅 8%' },
-                { v: 0.16, label: '中 16%' },
-                { v: 0.28, label: '浓 28%' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => onUpdateZone?.(selectedZone.id, { fillOpacity: opt.v })}
-                className={`flex-1 py-1 rounded text-[10px] border ${
-                  (selectedZone.fillOpacity ?? 0.08) === opt.v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </Section>
-        <Section label="位置与尺寸">
-          <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-            <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1.5 py-1">
-              <span className="text-slate-500">W</span>
-              <input
-                type="number"
-                min={120}
-                max={2400}
-                value={Math.round(selectedZone.width)}
-                onChange={(e) => {
-                  const val = Math.max(120, Number(e.target.value) || 120);
-                  onUpdateZone?.(selectedZone.id, { width: val });
-                }}
-                className="w-full bg-transparent text-slate-200 font-mono outline-none select-text"
-              />
-            </label>
-            <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1.5 py-1">
-              <span className="text-slate-500">H</span>
-              <input
-                type="number"
-                min={80}
-                max={2400}
-                value={Math.round(selectedZone.height)}
-                onChange={(e) => {
-                  const val = Math.max(80, Number(e.target.value) || 80);
-                  onUpdateZone?.(selectedZone.id, { height: val });
-                }}
-                className="w-full bg-transparent text-slate-200 font-mono outline-none select-text"
-              />
-            </label>
-          </div>
-        </Section>
-        <div className="mt-auto px-3 py-3 border-t border-white/5">
-          <button
-            type="button"
-            onClick={() => onDeleteZone?.(selectedZone.id)}
-            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>删除分区框</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ==================== 5. 标注气泡条件检查器 ====================
-  if (selectedCallout && !selectedNode) {
-    const { hostNodeId, callout } = selectedCallout;
-    const calShape: MindMapCalloutShape = callout.shape ?? 'pill';
-    return (
-      <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
-          标注气泡
-        </div>
-        <Section label="文字与排印">
-          <input
-            type="text"
-            value={callout.title}
-            onChange={(e) =>
-              onUpdateCallout?.(hostNodeId, callout.id, { title: e.target.value })
-            }
-            placeholder="标注内容"
-            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text mb-2"
-          />
-          <div className="flex gap-1">
-            {([10, 11, 13] as const).map((fs) => (
-              <button
-                key={fs}
-                type="button"
-                onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { fontSize: fs })}
-                className={`flex-1 py-0.5 rounded text-[10px] font-mono border ${
-                  (callout.fontSize ?? 11) === fs
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {fs}px
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateCallout?.(hostNodeId, callout.id, { bold: !callout.bold })
-              }
-              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                callout.bold
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400'
-              }`}
-            >
-              B
-            </button>
-          </div>
-        </Section>
-        <Section label="造型与边框">
-          <div className="flex gap-1 mb-2">
-            {(
-              [
-                { v: 'pill', label: '胶囊' },
-                { v: 'rounded', label: '圆角' },
-                { v: 'rect', label: '直角' },
-              ] as const
-            ).map(({ v, label }) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { shape: v })}
-                className={`flex-1 py-1 rounded text-[10px] border ${
-                  calShape === v
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1">
-            <button
-              type="button"
-              onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { dashed: false })}
-              className={`flex-1 py-0.5 rounded text-[10px] border ${
-                !callout.dashed
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400'
-              }`}
-            >
-              实线
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { dashed: true })}
-              className={`flex-1 py-0.5 rounded text-[10px] border ${
-                callout.dashed
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400'
-              }`}
-            >
-              虚线
-            </button>
-            {([1, 2] as const).map((lw) => (
-              <button
-                key={lw}
-                type="button"
-                onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { lineWidth: lw })}
-                className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
-                  (callout.lineWidth ?? 1) === lw
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400'
-                }`}
-              >
-                {lw}px
-              </button>
-            ))}
-          </div>
-        </Section>
-        <Section label="配色">
-          <div className="flex flex-wrap gap-1.5">
-            {['#F59E0B', '#38BDF8', '#10B981', '#F43F5E', '#A855F7', '#F8FAFC'].map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                isActive={(callout.borderColor || '#F59E0B') === c}
-                onClick={() =>
-                  onUpdateCallout?.(hostNodeId, callout.id, {
-                    borderColor: c,
-                    background: `${c}33`,
-                    color: c === '#F8FAFC' ? '#F8FAFC' : undefined,
-                  })
-                }
-              />
-            ))}
-          </div>
-        </Section>
-        <div className="mt-auto px-3 py-3 border-t border-white/5 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateCallout?.(hostNodeId, callout.id, { offsetX: 0, offsetY: 0 })
-            }
-            className="w-full py-1.5 rounded text-[11px] text-slate-300 border border-white/10 hover:bg-white/5"
-          >
-            复位默认位置
-          </button>
-          <button
-            type="button"
-            onClick={() => onDeleteCallout?.(hostNodeId, callout.id)}
-            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>删除标注气泡</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ==================== 6. 多选主题批量样式模式 ====================
-  if (selectedNodes.length >= 2) {
-    const targetIds = selectedNodes.map((n) => n.id);
-    return (
-      <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-        <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-sky-400" />
-            <span>批量样式</span>
-          </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30">
-            已选 {selectedNodes.length} 个主题
-          </span>
-        </div>
-
-        <div className="px-3 py-2 flex gap-1.5 border-b border-white/5">
-          {onCopyStyle && (
-            <button
-              type="button"
-              onClick={onCopyStyle}
-              className="flex-1 py-1 rounded text-[10px] bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 flex items-center justify-center gap-1"
-            >
-              <Copy className="w-3 h-3" />
-              <span>复制首项</span>
-            </button>
-          )}
-          {onPasteStyle && (
-            <button
-              type="button"
-              disabled={!copiedStyle}
-              onClick={onPasteStyle}
-              className={`flex-1 py-1 rounded text-[10px] border flex items-center justify-center gap-1 ${
-                copiedStyle
-                  ? 'bg-sky-500/15 border-sky-400/40 text-sky-200 hover:bg-sky-500/25'
-                  : 'bg-white/[0.02] border-white/5 text-slate-600 cursor-not-allowed'
-              }`}
-            >
-              <ClipboardPaste className="w-3 h-3" />
-              <span>粘贴全部</span>
-            </button>
-          )}
-        </div>
-
-        {canGroupSelectionAsOverlay && (
-          <Section label="选区组合" rightHint="同级连续分支">
-            <div className="flex gap-1.5">
-              {onInsertBoundaryFromSelection && (
-                <button
-                  type="button"
-                  onClick={onInsertBoundaryFromSelection}
-                  className="flex-1 py-1 rounded text-[10px] border border-sky-500/30 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
-                >
-                  + 外框
-                </button>
-              )}
-              {onInsertSummaryFromSelection && (
-                <button
-                  type="button"
-                  onClick={onInsertSummaryFromSelection}
-                  className="flex-1 py-1 rounded text-[10px] border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
-                >
-                  + 概要
-                </button>
-              )}
-            </div>
-          </Section>
-        )}
-
-        <TopicVisualSections
-          representativeNode={selectedNodes[0]}
-          role="sub"
-          globalFontFamily={globalFontFamily}
-          branchColor={branchColor}
-          onPatchStyle={(s) => onBatchUpdateNodeStyle?.(targetIds, s)}
-        />
-
-        <div className="mt-auto px-3 py-3 border-t border-white/5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onResetBatchStyles?.(targetIds)}
-            className="w-full py-1.5 rounded text-[11px] text-slate-400 border border-white/10 hover:border-white/25 hover:text-slate-200 transition-colors"
-          >
-            重设全部选中样式
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const effectiveTab: PanelTab = selectedNode ? activeTab : 'canvas';
-  const style = selectedNode?.style ?? {};
-  const nodeId = selectedNode?.id ?? '';
-  const patch = (s: Partial<MindMapNodeStyle>) => {
-    if (!nodeId) return;
-    onUpdateNodeStyle(nodeId, s);
-  };
-  const activeMarkers = selectedNode?.markers ?? [];
-  const task: MindMapTask = selectedNode?.task ?? { status: 'todo', progress: 0 };
-  const role: MindMapNodeRole =
-    selectedNodeMeta?.role ?? (selectedNode?.isRoot ? 'central' : 'sub');
-  const siblingCount = selectedNodeMeta?.siblingIds.length ?? 0;
-  const sameDepthCount = selectedNodeMeta?.sameDepthIds.length ?? 0;
-  const relatedSummary = selectedNodeMeta?.relatedSummary ?? null;
-  const extraContentCount =
-    (selectedNode?.markers?.length ?? 0) +
-    (selectedNode?.labels?.length ?? 0) +
-    (selectedNode?.link ? 1 : 0) +
-    (selectedNode?.image ? 1 : 0) +
-    (selectedNode?.equation ? 1 : 0);
-
-  const handlePickImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !onUpdateImage || !nodeId) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      const img = new Image();
-      img.onload = () => {
-        const ratio = Math.min(180 / Math.max(1, img.width), 116 / Math.max(1, img.height), 1);
-        onUpdateImage(nodeId, {
-          dataUrl,
-          width: Math.max(48, Math.round(img.width * ratio)),
-          height: Math.max(36, Math.round(img.height * ratio)),
-          name: file.name,
-        });
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
-  const tabs: { id: PanelTab; label: string; disabled?: boolean }[] = [
-    { id: 'style', label: '样式', disabled: !selectedNode },
-    { id: 'task', label: '任务', disabled: !selectedNode },
-    { id: 'canvas', label: '画布' },
-  ];
-
-  const allThemes = [...MINDMAP_COLOR_THEMES, ...customThemes];
-
-  return (
-    <div className={panelWrapCls} style={{ width: 236, minWidth: 236 }}>
-      <div className="flex shrink-0 border-b border-white/5">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            disabled={t.disabled}
-            onClick={() => setActiveTab(t.id)}
-            className={`flex-1 py-2 text-[11px] font-medium transition-colors ${
-              t.disabled
-                ? 'text-slate-600 cursor-not-allowed'
-                : effectiveTab === t.id
-                  ? 'text-sky-400 border-b-2 border-sky-400 cursor-pointer'
-                  : 'text-slate-400 hover:text-slate-200 cursor-pointer'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* ==================== 7. 单节点上下文条件样式面板 ==================== */}
-      {effectiveTab === 'style' && selectedNode && (
-        <>
-          <div className="px-3 py-2 border-b border-white/5 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span
-                className={`text-[10px] px-1.5 py-0.5 rounded border ${ROLE_BADGE_MAP[role].cls}`}
-              >
-                {ROLE_BADGE_MAP[role].label}
-              </span>
-              <div className="flex items-center gap-1">
-                {onCopyStyle && (
-                  <button
-                    type="button"
-                    title="复制样式 (Ctrl+Alt+C)"
-                    onClick={onCopyStyle}
-                    className="p-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300"
-                  >
-                    <Copy className="w-3 h-3" />
-                  </button>
-                )}
-                {onPasteStyle && (
-                  <button
-                    type="button"
-                    disabled={!copiedStyle}
-                    title="粘贴样式 (Ctrl+Alt+V)"
-                    onClick={onPasteStyle}
-                    className={`p-1 rounded border ${
-                      copiedStyle
-                        ? 'bg-sky-500/15 border-sky-400/40 text-sky-200 hover:bg-sky-500/25'
-                        : 'bg-white/[0.02] border-white/5 text-slate-600 cursor-not-allowed'
-                    }`}
-                  >
-                    <ClipboardPaste className="w-3 h-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  title="重设主题样式"
-                  onClick={() => onResetNodeStyle(nodeId)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-400 hover:text-slate-200"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-
-            {(siblingCount >= 2 || sameDepthCount >= 2) && (
-              <div className="flex gap-1">
-                {siblingCount >= 2 && onSyncStyleToSiblings && (
-                  <button
-                    type="button"
-                    onClick={onSyncStyleToSiblings}
-                    className="flex-1 py-1 rounded text-[10px] bg-white/[0.04] hover:bg-sky-500/15 border border-white/10 hover:border-sky-400/40 text-slate-300 flex items-center justify-center gap-1"
-                  >
-                    <Users className="w-3 h-3 text-sky-400" />
-                    <span>同步同级({siblingCount})</span>
-                  </button>
-                )}
-                {sameDepthCount >= 2 && onSyncStyleToSameDepth && (
-                  <button
-                    type="button"
-                    onClick={onSyncStyleToSameDepth}
-                    className="flex-1 py-1 rounded text-[10px] bg-white/[0.04] hover:bg-indigo-500/15 border border-white/10 hover:border-indigo-400/40 text-slate-300 flex items-center justify-center gap-1"
-                  >
-                    <Sparkles className="w-3 h-3 text-indigo-300" />
-                    <span>同层级({sameDepthCount})</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <TopicVisualSections
-            representativeNode={selectedNode}
-            role={role}
-            globalFontFamily={globalFontFamily}
-            branchColor={branchColor}
-            onPatchStyle={patch}
-          />
-
-          {/* 条件区: 中心主题 -> 方向快捷结构 */}
-          {role === 'central' && (
-            <Section label="中心结构" rightHint="仅中心主题">
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onLayoutDirectionChange('right')}
-                  className={`flex-1 py-1 rounded text-[10px] border ${
-                    layoutDirection === 'right'
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400'
-                  }`}
-                >
-                  → 向右导图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onLayoutDirectionChange('both')}
-                  className={`flex-1 py-1 rounded text-[10px] border ${
-                    layoutDirection === 'both'
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400'
-                  }`}
-                >
-                  ↔ 双向平衡
-                </button>
-              </div>
-            </Section>
-          )}
-
-          {/* 条件区: 主分支/子分支 -> 连入分支线条覆写 */}
-          {(role === 'main' || role === 'sub') && (
-            <Section label="连入分支线条" rightHint="仅非根分支">
-              <div className="flex gap-1 mb-2">
-                {(
-                  [
-                    { v: undefined, label: '跟随' },
-                    { v: 'curve' as const, label: '曲线' },
-                    { v: 'elbow' as const, label: '折线' },
-                    { v: 'straight' as const, label: '直线' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => patch({ branchLineStyle: opt.v })}
-                    className={`flex-1 py-1 rounded text-[10px] border ${
-                      style.branchLineStyle === opt.v
-                        ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                        : 'bg-white/5 border-white/10 text-slate-400'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <div className="flex gap-1 flex-1">
-                  {([1.5, 2, 3] as const).map((bw) => (
+                {MINDMAP_MARKER_PRESETS.map((m) => {
+                  const active = activeMarkers.includes(m.id);
+                  return (
                     <button
-                      key={bw}
+                      key={m.id}
                       type="button"
-                      onClick={() => patch({ branchLineWidth: bw })}
-                      className={`flex-1 py-0.5 rounded text-[10px] font-mono border ${
-                        style.branchLineWidth === bw
-                          ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                          : 'bg-white/5 border-white/10 text-slate-400'
+                      onClick={() => onToggleMarker(selectedNode.id, m.id)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-all cursor-pointer ${
+                        active
+                          ? 'ring-1 ring-white/50'
+                          : 'bg-white/[0.03] border-white/10 opacity-75 hover:opacity-100'
                       }`}
+                      style={
+                        active
+                          ? {
+                              color: m.color,
+                              borderColor: `${m.color}88`,
+                              backgroundColor: `${m.color}24`,
+                            }
+                          : { color: m.color }
+                      }
                     >
-                      {bw}
+                      {m.label}
                     </button>
-                  ))}
-                </div>
-                <input
-                  type="color"
-                  title="分支颜色覆写"
-                  value={
-                    style.branchColor && style.branchColor.startsWith('#')
-                      ? style.branchColor
-                      : branchColor || '#4F87FF'
-                  }
-                  onChange={(e) => patch({ branchColor: e.target.value })}
-                  className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15 shrink-0"
-                />
-                {(style.branchColor || style.branchLineStyle || style.branchLineWidth) && (
-                  <button
-                    type="button"
-                    title="还原继承"
-                    onClick={() =>
-                      patch({
-                        branchColor: undefined,
-                        branchLineStyle: undefined,
-                        branchLineWidth: undefined,
-                      })
-                    }
-                    className="p-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                  );
+                })}
+              </div>
+            </SectionCollapse>
+
+            <DividerLine />
+
+            <SectionCollapse title="标签">
+              <div className="flex flex-wrap gap-1.5 items-center">
+                {(selectedNode.labels ?? []).map((lbl) => (
+                  <span
+                    key={lbl}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-sky-500/15 text-sky-200 border border-sky-500/35"
                   >
-                    <RotateCcw className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            </Section>
-          )}
-
-          {/* 条件区: 概要主题 -> 关联概要括号快捷调节 */}
-          {role === 'summary' && relatedSummary && onUpdateSummary && (
-            <Section label="关联概要括号" rightHint="随概要主题出现">
-              <div className="flex gap-1 mb-1.5">
-                {(
-                  [
-                    { v: 'brace', label: '{' },
-                    { v: 'square', label: '[' },
-                    { v: 'straight', label: '<' },
-                  ] as const
-                ).map(({ v, label }) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() =>
-                      onUpdateSummary(relatedSummary.hostNodeId, relatedSummary.summary.id, {
-                        bracketShape: v,
-                      })
-                    }
-                    className={`flex-1 py-0.5 rounded text-[11px] font-mono border ${
-                      (relatedSummary.summary.bracketShape ?? 'brace') === v
-                        ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                        : 'bg-white/5 border-white/10 text-slate-400'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <input
-                  type="color"
-                  value={relatedSummary.summary.borderColor || '#38BDF8'}
-                  onChange={(e) =>
-                    onUpdateSummary(relatedSummary.hostNodeId, relatedSummary.summary.id, {
-                      borderColor: e.target.value,
-                    })
-                  }
-                  className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
-                />
-              </div>
-            </Section>
-          )}
-
-          {/* 条件区: 节点已插入图片 -> 图片尺寸精确调节 */}
-          {selectedNode.image && (
-            <Section label="图片尺寸" rightHint="有图时解锁">
-              <div className="grid grid-cols-2 gap-1.5 mb-2 text-[10px]">
-                <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1.5 py-1">
-                  <span className="text-slate-500">W</span>
-                  <input
-                    type="number"
-                    min={48}
-                    max={360}
-                    value={Math.round(selectedNode.image.width)}
-                    onChange={(e) => {
-                      const nw = Math.max(48, Math.min(360, Number(e.target.value) || 48));
-                      onUpdateImage?.(nodeId, { ...selectedNode.image!, width: nw });
-                    }}
-                    className="w-full bg-transparent text-slate-200 font-mono outline-none select-text"
-                  />
-                </label>
-                <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1.5 py-1">
-                  <span className="text-slate-500">H</span>
-                  <input
-                    type="number"
-                    min={36}
-                    max={280}
-                    value={Math.round(selectedNode.image.height)}
-                    onChange={(e) => {
-                      const nh = Math.max(36, Math.min(280, Number(e.target.value) || 36));
-                      onUpdateImage?.(nodeId, { ...selectedNode.image!, height: nh });
-                    }}
-                    className="w-full bg-transparent text-slate-200 font-mono outline-none select-text"
-                  />
-                </label>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => imgInputRef.current?.click()}
-                  className="flex-1 py-1 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25"
-                >
-                  更换图片
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateImage?.(nodeId, undefined)}
-                  className="px-2 py-1 rounded text-[10px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15"
-                >
-                  移除图片
-                </button>
-              </div>
-            </Section>
-          )}
-
-          {/* 隐藏的图片拾取 Input，保留单节点快捷换图/插图 */}
-          <input
-            ref={imgInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handlePickImageFile}
-            className="hidden"
-          />
-
-          {/* 内容附加能力折叠收口：聚焦样式主线同时 100% 保留标记/标签/链接/图片/公式入口 */}
-          <details className="border-t border-white/5 group">
-            <summary className="px-3 py-2 text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-between list-none">
-              <span>
-                内容附加（标记·标签·链接·媒体）
-                {extraContentCount > 0 ? ` · ${extraContentCount}` : ''}
-              </span>
-              <ChevronDown className="w-3 h-3 transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="px-3 pb-3 space-y-2.5">
-              <div>
-                <div className="text-[9px] text-slate-500 mb-1">标记</div>
-                <div className="flex flex-wrap gap-1">
-                  {MINDMAP_MARKER_PRESETS.map((m) => {
-                    const active = activeMarkers.includes(m.id);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onToggleMarker(nodeId, m.id)}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
-                          active
-                            ? 'ring-1 ring-white/40'
-                            : 'bg-white/[0.03] border-white/10 opacity-70 hover:opacity-100'
-                        }`}
-                        style={
-                          active
-                            ? {
-                                color: m.color,
-                                borderColor: `${m.color}88`,
-                                backgroundColor: `${m.color}24`,
-                              }
-                            : { color: m.color }
-                        }
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[9px] text-slate-500 mb-1">标签</div>
-                <div className="flex flex-wrap gap-1 items-center">
-                  {(selectedNode.labels ?? []).map((lbl) => (
-                    <span
-                      key={lbl}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] bg-sky-500/15 text-sky-200 border border-sky-500/35"
-                    >
-                      <span>{lbl}</span>
-                      <button
-                        type="button"
-                        title="移除标签"
-                        onClick={() =>
-                          onUpdateLabels?.(
-                            nodeId,
-                            (selectedNode.labels ?? []).filter((x) => x !== lbl)
-                          )
-                        }
-                        className="hover:text-rose-300 cursor-pointer"
-                      >
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    </span>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => onOpenPopover?.('label', nodeId)}
-                    className="px-2 py-0.5 rounded-full text-[10px] bg-white/5 border border-white/15 text-slate-300 hover:border-white/35"
-                  >
-                    + 标签
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[9px] text-slate-500 mb-1">链接 / 媒体</div>
-                <div className="flex items-center gap-1 mb-1.5">
-                  <input
-                    ref={linkInputRef}
-                    type="text"
-                    value={selectedNode.link ?? ''}
-                    onChange={(e) => onUpdateNodeLink(nodeId, e.target.value)}
-                    placeholder="https:// 或本地路径"
-                    className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-white/10 text-[10px] font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
-                  />
-                  {selectedNode.link && (
+                    <span>{lbl}</span>
                     <button
                       type="button"
-                      title="清除链接"
-                      onClick={() => onUpdateNodeLink(nodeId, '')}
-                      className="p-1 rounded text-slate-500 hover:text-rose-300 hover:bg-white/10 shrink-0"
+                      title="移除标签"
+                      onClick={() =>
+                        onUpdateLabels?.(
+                          selectedNode.id,
+                          (selectedNode.labels ?? []).filter((x) => x !== lbl)
+                        )
+                      }
+                      className="hover:text-rose-300 cursor-pointer"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-2.5 h-2.5" />
                     </button>
-                  )}
-                </div>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => imgInputRef.current?.click()}
-                    className="flex-1 py-1 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1"
-                  >
-                    <ImagePlus className="w-3 h-3" />
-                    <span>{selectedNode.image ? '换图' : '图片'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenPopover?.('equation', nodeId)}
-                    className="flex-1 py-1 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1"
-                  >
-                    <Sigma className="w-3 h-3" />
-                    <span>公式</span>
-                  </button>
-                </div>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onOpenPopover?.('label', selectedNode.id)}
+                  className="px-2 py-0.5 rounded-full text-[10px] bg-white/5 border border-white/15 text-slate-300 hover:border-white/35 cursor-pointer"
+                >
+                  + 标签
+                </button>
               </div>
-            </div>
-          </details>
-
-          <div className="mt-auto px-3 py-3 border-t border-white/5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onResetNodeStyle(nodeId)}
-              className="w-full py-1.5 rounded text-[11px] text-slate-400 border border-white/10 hover:border-white/25 hover:text-slate-200 transition-colors"
-            >
-              重设主题样式
-            </button>
+            </SectionCollapse>
+          </>
+        ) : (
+          <div className="px-4 py-10 text-center text-[11px] text-slate-500">
+            请在画布中选中节点后添加标记
           </div>
-        </>
-      )}
+        )}
+      </div>
+    );
+  }
 
-      {/* ==================== 任务页 ==================== */}
-      {effectiveTab === 'task' && selectedNode && (
-        <>
-          <Section label="待办复选">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-300">启用待办框</span>
-              <Toggle checked={Boolean(selectedNode.todo)} onChange={() => onToggleTodo?.(nodeId)} />
-            </div>
-          </Section>
+  // ==================== B. 纯净右栏「格式 Format / 画布 Theme」视图 ====================
+  const hasSelectedObject = Boolean(
+    selectedSummary ||
+      selectedRelationship ||
+      selectedBoundary ||
+      selectedZone ||
+      selectedCallout ||
+      selectedNodes.length >= 2 ||
+      selectedNode
+  );
+  const showMapPanel = !hasSelectedObject || formatView === 'map';
 
-          <Section label="状态与优先级">
-            <div className="grid grid-cols-3 gap-1.5 mb-2.5">
-              {(
-                [
-                  { id: 'todo', label: '待办' },
-                  { id: 'doing', label: '进行' },
-                  { id: 'done', label: '完成' },
-                ] as const
-              ).map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateTask?.(nodeId, {
-                      ...task,
-                      status: st.id,
-                      progress: st.id === 'done' ? 100 : task.progress ?? 0,
-                    })
-                  }
-                  className={`py-1 rounded text-[10px] border ${
-                    selectedNode.task?.status === st.id
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400'
-                  }`}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
+  const renderCanvasMapPanel = () => {
+    const allThemes = [...MINDMAP_COLOR_THEMES, ...customThemes];
+    const activeTheme =
+      allThemes.find(
+        (theme) =>
+          rainbowBranch === theme.rainbowBranch &&
+          canvasBg === theme.canvasBg &&
+          (theme.rainbowBranch ||
+            branchColor.toLowerCase() === theme.branchColor.toLowerCase())
+      ) ?? allThemes[0];
+    const activeGlobalFontLabel =
+      FONT_FAMILY_OPTIONS.find((f) => f.id === globalFontFamily)?.label ?? '默认';
 
-            <div className="grid grid-cols-7 gap-1 mb-2.5">
-              {([1, 2, 3, 4, 5, 6, 7] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() =>
-                    onUpdateTask?.(nodeId, {
-                      ...task,
-                      priority: selectedNode.task?.priority === p ? undefined : p,
-                    })
-                  }
-                  className={`py-1 rounded text-[10px] font-mono border ${
-                    selectedNode.task?.priority === p
-                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                      : 'bg-white/5 border-white/10 text-slate-400'
-                  }`}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-slate-500 w-7 shrink-0">进度</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={10}
-                value={selectedNode.task?.progress ?? 0}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  onUpdateTask?.(nodeId, {
-                    ...task,
-                    progress: val,
-                    status: val === 100 ? 'done' : val > 0 ? 'doing' : 'todo',
-                  });
-                }}
-                className="flex-1 accent-sky-500"
-              />
-              <span className="text-[10px] font-mono text-slate-300 w-7 text-right">
-                {selectedNode.task?.progress ?? 0}%
-              </span>
-            </div>
-          </Section>
-
-          <Section label="排期与负责人">
-            <div className="flex flex-col gap-2">
-              <input
-                type="date"
-                value={selectedNode.task?.startDate ?? ''}
-                onChange={(e) =>
-                  onUpdateTask?.(nodeId, {
-                    ...task,
-                    startDate: e.target.value || undefined,
-                  })
-                }
-                className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
-              />
-              <input
-                type="date"
-                value={selectedNode.task?.endDate ?? ''}
-                onChange={(e) =>
-                  onUpdateTask?.(nodeId, {
-                    ...task,
-                    endDate: e.target.value || undefined,
-                  })
-                }
-                className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
-              />
-              <input
-                type="text"
-                value={selectedNode.task?.assignee ?? ''}
-                onChange={(e) =>
-                  onUpdateTask?.(nodeId, {
-                    ...task,
-                    assignee: e.target.value || undefined,
-                  })
-                }
-                placeholder="负责人"
-                className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 placeholder:text-slate-600 select-text"
-              />
-            </div>
-          </Section>
-
-          {selectedNode.task && (
-            <div className="mt-auto px-3 py-3 border-t border-white/5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onUpdateTask?.(nodeId, undefined)}
-                className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15"
-              >
-                清除任务属性
-              </button>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ==================== 8. 无选区 / 画布与全局导图风格 ==================== */}
-      {effectiveTab === 'canvas' && (
-        <>
-          <Section label="结构与高级布局">
-            <div className="flex gap-2 mb-2.5">
+    return (
+      <>
+        <SectionCollapse title="结构与分支">
+          <PanelField label="导图方向" inline>
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
               <button
                 type="button"
                 onClick={() => onLayoutDirectionChange('right')}
-                className={`flex-1 py-1.5 rounded text-[11px] border transition-colors flex items-center justify-center gap-1 ${
+                className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
                   layoutDirection === 'right'
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
+                    ? 'bg-sky-500/25 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <span>→</span>
-                <span>向右</span>
+                → 向右
               </button>
               <button
                 type="button"
                 onClick={() => onLayoutDirectionChange('both')}
-                className={`flex-1 py-1.5 rounded text-[11px] border transition-colors flex items-center justify-center gap-1 ${
+                className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
                   layoutDirection === 'both'
-                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                    : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
+                    ? 'bg-sky-500/25 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <span>↔</span>
-                <span>双向</span>
+                ↔ 双向
               </button>
             </div>
-            <div className="space-y-2">
-              {onCompactLayoutChange && (
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-slate-300">紧凑导图</span>
-                  <Toggle checked={compactLayout} onChange={onCompactLayoutChange} />
-                </div>
-              )}
-              {onTaperedBranchChange && (
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-slate-300">分支渐细</span>
-                  <Toggle checked={taperedBranch} onChange={onTaperedBranchChange} />
-                </div>
-              )}
-            </div>
-          </Section>
+          </PanelField>
 
-          <Section label="全局字体">
-            <div className="flex flex-wrap gap-1">
-              {FONT_FAMILY_OPTIONS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => onGlobalFontFamilyChange?.(f.id)}
-                  className={`px-2 py-1 rounded text-[10px] border ${
-                    globalFontFamily === f.id
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </Section>
-
-          <Section label="分支">
-            <div className="flex gap-1.5 mb-3">
+          <PanelField label="分支线条" inline>
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
               {(
                 [
                   { v: 'curve', label: '曲线' },
@@ -2362,58 +807,98 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   key={v}
                   type="button"
                   onClick={() => onBranchStyleChange(v)}
-                  className={`flex-1 py-1 rounded text-[10px] border transition-colors ${
+                  className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
                     branchStyle === v
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
+                      ? 'bg-sky-500/25 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {label}
                 </button>
               ))}
             </div>
+          </PanelField>
 
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] text-slate-300">彩虹分支</span>
-              <Toggle checked={rainbowBranch} onChange={onRainbowBranchChange} />
-            </div>
+          <PanelField label="彩虹分支" inline>
+            <Toggle checked={rainbowBranch} onChange={onRainbowBranchChange} />
+          </PanelField>
 
-            {!rainbowBranch && (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-400">主色</span>
-                <label className="flex-1 h-6 rounded border border-white/15 hover:border-white/40 cursor-pointer overflow-hidden">
-                  <div
-                    className="w-full h-full"
-                    style={{ background: branchColor || '#4F87FF' }}
-                  />
-                  <input
-                    type="color"
-                    className="sr-only"
-                    value={branchColor || '#4F87FF'}
-                    onChange={(e) => onBranchColorChange(e.target.value)}
-                  />
-                </label>
-              </div>
-            )}
-          </Section>
+          {!rainbowBranch && (
+            <PanelField label="分支主色" inline>
+              <ColorWell
+                id="map-branch-color"
+                title="分支主色"
+                allowClear={false}
+                value={branchColor || '#4F87FF'}
+                onChange={(val) => val && onBranchColorChange(val)}
+              />
+            </PanelField>
+          )}
 
-          <Section label="背景与底色">
-            <div className="flex gap-1.5 mb-2.5">
+          {onCompactLayoutChange && (
+            <PanelField label="紧凑导图" inline>
+              <Toggle checked={compactLayout} onChange={onCompactLayoutChange} />
+            </PanelField>
+          )}
+          {onTaperedBranchChange && (
+            <PanelField label="分支渐细" inline>
+              <Toggle checked={taperedBranch} onChange={onTaperedBranchChange} />
+            </PanelField>
+          )}
+        </SectionCollapse>
+
+        <DividerLine />
+
+        <SectionCollapse title="全局与背景">
+          <PanelField label="全局字体" inline>
+            <CompactTriggerPopover
+              id="map-global-font"
+              label={activeGlobalFontLabel}
+              popoverWidth={184}
+              className="min-w-[96px]"
+            >
+              {(close) => (
+                <div className="p-1.5 space-y-0.5">
+                  {FONT_FAMILY_OPTIONS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        onGlobalFontFamilyChange?.(f.id);
+                        close();
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-md text-left text-[11px] flex items-center justify-between cursor-pointer ${
+                        globalFontFamily === f.id
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{f.label}</span>
+                      {globalFontFamily === f.id && <Check className="w-3 h-3 text-sky-300" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </CompactTriggerPopover>
+          </PanelField>
+
+          <PanelField label="背景" inline>
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
               {(
                 [
                   { v: 'dots', label: '点阵' },
                   { v: 'grid', label: '网格' },
-                  { v: 'plain', label: '纯净' },
+                  { v: 'plain', label: '纯色' },
                 ] as const
               ).map(({ v, label }) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => onCanvasBgChange(v)}
-                  className={`flex-1 py-1 rounded text-[10px] border transition-colors ${
+                  className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
                     canvasBg === v
-                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                      : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/25'
+                      ? 'bg-sky-500/25 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {label}
@@ -2421,136 +906,1361 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               ))}
             </div>
             {onCanvasBgColorChange && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <ColorSwatch
-                  color="transparent"
-                  emptyTitle="默认画布背景"
-                  isActive={!canvasBgColor}
-                  onClick={() => onCanvasBgColorChange(undefined)}
-                />
-                {CANVAS_BG_SWATCHES.map((c) => (
-                  <ColorSwatch
-                    key={`cbg-${c}`}
-                    color={c}
-                    isActive={canvasBgColor?.toLowerCase() === c.toLowerCase()}
-                    onClick={() => onCanvasBgColorChange(c)}
-                  />
-                ))}
-                <input
-                  type="color"
-                  title="自定义画布底色"
-                  value={canvasBgColor || '#0B111E'}
-                  onChange={(e) => onCanvasBgColorChange(e.target.value)}
-                  className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
-                />
+              <ColorWell
+                id="map-canvas-bg-color"
+                title="画布底色"
+                emptyLabel="默认深空"
+                value={canvasBgColor}
+                swatches={[
+                  '#0B111E',
+                  '#0F172A',
+                  '#131620',
+                  '#18181B',
+                  '#0B1E1A',
+                  '#111827',
+                  '#1E1B4B',
+                  '#172554',
+                  '#09090B',
+                ]}
+                onChange={(val) => onCanvasBgColorChange(val)}
+              />
+            )}
+          </PanelField>
+        </SectionCollapse>
+
+        <DividerLine />
+
+        <SectionCollapse title="颜色主题">
+          <CompactTriggerPopover
+            id="map-color-theme-popover"
+            popoverWidth={240}
+            maxHeight={340}
+            className="w-full h-9 px-2.5"
+            label={
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-0.5">
+                  {activeTheme.swatches.slice(0, 4).map((sw, idx) => (
+                    <span
+                      key={idx}
+                      className="w-2.5 h-2.5 rounded-[2px] border border-white/15"
+                      style={{ backgroundColor: sw }}
+                    />
+                  ))}
+                </div>
+                <span className="text-[11px] truncate">{activeTheme.label}</span>
+              </div>
+            }
+          >
+            {(close) => (
+              <div className="p-2.5 space-y-2">
+                <div className="text-[10px] text-slate-400 px-0.5">导图配色主题</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {allThemes.map((theme) => {
+                    const isCustom = theme.id.startsWith('custom-');
+                    const isActive = theme.id === activeTheme.id;
+                    return (
+                      <div
+                        key={theme.id}
+                        className={`relative group rounded-lg border p-2 transition-colors ${
+                          isActive
+                            ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                            : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onApplyColorTheme) {
+                              onApplyColorTheme(theme);
+                            } else {
+                              onRainbowBranchChange(theme.rainbowBranch);
+                              if (!theme.rainbowBranch) onBranchColorChange(theme.branchColor);
+                              onCanvasBgChange(theme.canvasBg);
+                            }
+                            close();
+                          }}
+                          className="w-full text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1 mb-1">
+                            {theme.swatches.slice(0, 4).map((sw, idx) => (
+                              <span
+                                key={`${theme.id}-${idx}`}
+                                className="w-2.5 h-2.5 rounded-[2px] border border-white/15 shrink-0"
+                                style={{ backgroundColor: sw }}
+                              />
+                            ))}
+                          </div>
+                          <div className="text-[10px] font-medium truncate">{theme.label}</div>
+                        </button>
+                        {isCustom && onDeleteCustomTheme && (
+                          <button
+                            type="button"
+                            title="删除自定义主题"
+                            onClick={() => onDeleteCustomTheme(theme.id)}
+                            className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
-          </Section>
+          </CompactTriggerPopover>
 
-          <Section label="导图颜色主题">
-            <div className="grid grid-cols-2 gap-1.5 mb-2">
-              {allThemes.map((theme) => {
-                const isCustom = theme.id.startsWith('custom-');
-                const isActive =
-                  rainbowBranch === theme.rainbowBranch &&
-                  canvasBg === theme.canvasBg &&
-                  (theme.rainbowBranch ||
-                    branchColor.toLowerCase() === theme.branchColor.toLowerCase());
-                return (
-                  <div
-                    key={theme.id}
-                    className={`relative group flex flex-col gap-1.5 p-2 rounded-md border text-left transition-colors ${
-                      isActive
-                        ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
-                        : 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-white/25'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onApplyColorTheme) {
-                          onApplyColorTheme(theme);
-                        } else {
-                          onRainbowBranchChange(theme.rainbowBranch);
-                          if (!theme.rainbowBranch) onBranchColorChange(theme.branchColor);
-                          onCanvasBgChange(theme.canvasBg);
-                        }
-                      }}
-                      className="text-left w-full"
-                    >
-                      <div className="flex items-center gap-1 mb-1">
-                        {theme.swatches.slice(0, 4).map((sw, idx) => (
-                          <span
-                            key={`${theme.id}-${idx}`}
-                            className="w-3 h-3 rounded-sm border border-white/15 shrink-0"
-                            style={{ backgroundColor: sw }}
-                          />
-                        ))}
-                      </div>
-                      <div className="text-[10px] font-medium truncate">{theme.label}</div>
-                    </button>
-                    {isCustom && onDeleteCustomTheme && (
-                      <button
-                        type="button"
-                        title="删除自定义主题"
-                        onClick={() => onDeleteCustomTheme(theme.id)}
-                        className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-rose-300"
-                      >
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {onSaveCustomTheme &&
-              (isAddingTheme ? (
-                <div className="flex gap-1">
-                  <input
-                    autoFocus
-                    type="text"
-                    value={themeDraftName}
-                    onChange={(e) => setThemeDraftName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && themeDraftName.trim()) {
-                        onSaveCustomTheme(themeDraftName.trim());
-                        setThemeDraftName('');
-                        setIsAddingTheme(false);
-                      } else if (e.key === 'Escape') {
-                        setIsAddingTheme(false);
-                      }
-                    }}
-                    placeholder="主题名称"
-                    className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-sky-400/60 text-[10px] text-slate-100 outline-none select-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (themeDraftName.trim()) {
-                        onSaveCustomTheme(themeDraftName.trim());
-                        setThemeDraftName('');
-                      }
+          {onSaveCustomTheme &&
+            (isAddingTheme ? (
+              <div className="flex gap-1 pt-1">
+                <input
+                  autoFocus
+                  type="text"
+                  value={themeDraftName}
+                  onChange={(e) => setThemeDraftName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && themeDraftName.trim()) {
+                      onSaveCustomTheme(themeDraftName.trim());
+                      setThemeDraftName('');
                       setIsAddingTheme(false);
-                    }}
-                    className="px-2 py-1 rounded text-[10px] bg-sky-500/20 border border-sky-400/50 text-sky-200"
-                  >
-                    保存
-                  </button>
-                </div>
-              ) : (
+                    } else if (e.key === 'Escape') {
+                      setIsAddingTheme(false);
+                    }
+                  }}
+                  placeholder="主题名称"
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-sky-400/60 text-[10px] text-slate-100 outline-none select-text"
+                />
                 <button
                   type="button"
-                  onClick={() => setIsAddingTheme(true)}
-                  className="w-full py-1 rounded text-[10px] border border-dashed border-white/15 hover:border-sky-400/50 text-slate-400 hover:text-sky-200 flex items-center justify-center gap-1"
+                  onClick={() => {
+                    if (themeDraftName.trim()) {
+                      onSaveCustomTheme(themeDraftName.trim());
+                      setThemeDraftName('');
+                    }
+                    setIsAddingTheme(false);
+                  }}
+                  className="px-2 py-1 rounded text-[10px] bg-sky-500/20 border border-sky-400/50 text-sky-200 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>存为自定义主题</span>
+                  保存
                 </button>
-              ))}
-          </Section>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsAddingTheme(true)}
+                className="w-full h-7 rounded-md text-[10px] border border-dashed border-white/15 hover:border-sky-400/50 text-slate-400 hover:text-sky-200 flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>存为自定义主题</span>
+              </button>
+            ))}
+        </SectionCollapse>
+      </>
+    );
+  };
+
+  const renderPanelHeader = (objectLabel: string) => {
+    if (!hasSelectedObject) {
+      return (
+        <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+          <span className="text-xs font-semibold text-slate-100">画布与主题</span>
+        </div>
+      );
+    }
+    return (
+      <div className="flex shrink-0 border-b border-white/[0.08]">
+        <button
+          type="button"
+          onClick={() => setFormatView('object')}
+          className={`flex-1 py-2.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            formatView === 'object'
+              ? 'text-sky-400 border-b-2 border-sky-400'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          {objectLabel}
+        </button>
+        <button
+          type="button"
+          onClick={() => setFormatView('map')}
+          className={`flex-1 py-2.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            formatView === 'map'
+              ? 'text-sky-400 border-b-2 border-sky-400'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          画布
+        </button>
+      </div>
+    );
+  };
+
+  const renderObjectPanel = () => {
+    // 1. 概要括号
+    if (selectedSummary && !selectedNode) {
+      const { hostNodeId, summary } = selectedSummary;
+      const curShape: MindMapSummaryShape = summary.bracketShape ?? 'brace';
+      const curWidth = summary.lineWidth ?? 2;
+      const curColor = summary.borderColor || '#38BDF8';
+      return (
+        <>
+          <SectionCollapse
+            title="概要括号"
+            rightSlot={
+              <ShapeGroupPopover
+                id="summary-bracket-shape"
+                title="括号造型"
+                value={curShape}
+                options={SUMMARY_BRACKET_OPTIONS}
+                columns={3}
+                popoverWidth={198}
+                onChange={(bracketShape) =>
+                  onUpdateSummary?.(hostNodeId, summary.id, { bracketShape })
+                }
+              />
+            }
+          >
+            <PanelField label="线宽" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {(
+                  [
+                    { v: 1.5, label: '细' },
+                    { v: 2, label: '中' },
+                    { v: 3, label: '粗' },
+                  ] as const
+                ).map(({ v, label }) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => onUpdateSummary?.(hostNodeId, summary.id, { lineWidth: v })}
+                    className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                      curWidth === v
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <ColorWell
+                id="summary-color"
+                title="括号颜色"
+                allowClear={false}
+                value={curColor}
+                onChange={(val) => val && onUpdateSummary?.(hostNodeId, summary.id, { borderColor: val })}
+              />
+            </PanelField>
+          </SectionCollapse>
+
+          <div className="mt-auto px-4 py-3 border-t border-white/[0.08] space-y-2 shrink-0">
+            {onSelectSummaryTopic && (
+              <button
+                type="button"
+                onClick={() => onSelectSummaryTopic(summary.topic.id)}
+                className="w-full h-7 rounded-md text-[11px] text-sky-300 border border-sky-500/30 hover:bg-sky-500/15 cursor-pointer"
+              >
+                选中概要主题卡片
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDeleteSummary?.(hostNodeId, summary.id)}
+              className="w-full h-7 rounded-md text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>删除概要</span>
+            </button>
+          </div>
         </>
-      )}
-    </div>
+      );
+    }
+
+    // 2. 联系线
+    if (selectedRelationship && !selectedNode) {
+      const relLineStyle: MindMapNodeLineStyle =
+        selectedRelationship.lineStyle ??
+        (selectedRelationship.dashed === false ? 'solid' : 'dashed');
+      const relWidth = selectedRelationship.lineWidth ?? 1.8;
+      return (
+        <>
+          <SectionCollapse
+            title="线条"
+            rightSlot={
+              <ShapeGroupPopover
+                id="rel-shape"
+                title="连线路径"
+                value={selectedRelationship.style ?? 'curve'}
+                options={REL_STYLE_OPTIONS}
+                columns={2}
+                popoverWidth={160}
+                onChange={(style) => onUpdateRelationship?.(selectedRelationship.id, { style })}
+              />
+            }
+          >
+            <PanelField label="样式与颜色" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {(
+                  [
+                    { v: 'dashed', label: '虚' },
+                    { v: 'dotted', label: '点' },
+                    { v: 'solid', label: '实' },
+                  ] as const
+                ).map(({ v, label }) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() =>
+                      onUpdateRelationship?.(selectedRelationship.id, {
+                        lineStyle: v,
+                        dashed: v !== 'solid',
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                      relLineStyle === v
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <ColorWell
+                id="rel-color"
+                title="联系线颜色"
+                allowClear={false}
+                value={selectedRelationship.color || '#F59E0B'}
+                onChange={(val) =>
+                  val && onUpdateRelationship?.(selectedRelationship.id, { color: val })
+                }
+              />
+            </PanelField>
+
+            <PanelField label="粗细" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {([1.5, 2, 3] as const).map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() =>
+                      onUpdateRelationship?.(selectedRelationship.id, { lineWidth: w })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                      relWidth === w
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {w}
+                  </button>
+                ))}
+              </div>
+            </PanelField>
+
+            <PanelField label="箭头" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {(
+                  [
+                    { id: 'end', label: '→', arrowStart: 'none' as const, arrowEnd: 'arrow' as const },
+                    { id: 'both', label: '↔', arrowStart: 'arrow' as const, arrowEnd: 'arrow' as const },
+                    { id: 'none', label: '—', arrowStart: 'none' as const, arrowEnd: 'none' as const },
+                  ] as const
+                ).map((opt) => {
+                  const active =
+                    (selectedRelationship.arrowStart ?? 'none') === opt.arrowStart &&
+                    (selectedRelationship.arrowEnd ?? 'arrow') === opt.arrowEnd;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateRelationship?.(selectedRelationship.id, {
+                          arrowStart: opt.arrowStart,
+                          arrowEnd: opt.arrowEnd,
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                        active
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </PanelField>
+          </SectionCollapse>
+
+          <DividerLine />
+
+          <SectionCollapse title="说明文字">
+            <input
+              type="text"
+              value={selectedRelationship.label ?? ''}
+              onChange={(e) =>
+                onUpdateRelationship?.(selectedRelationship.id, {
+                  label: e.target.value || undefined,
+                })
+              }
+              placeholder="关联说明"
+              className="w-full px-2.5 py-1 rounded-md bg-black/40 border border-white/10 text-[11px] text-slate-200 outline-none focus:border-sky-400/60 select-text"
+            />
+            {selectedRelationship.label && (
+              <PanelField label="字号" inline>
+                <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                  {([10, 12, 14] as const).map((fs) => (
+                    <button
+                      key={fs}
+                      type="button"
+                      onClick={() =>
+                        onUpdateRelationship?.(selectedRelationship.id, { fontSize: fs })
+                      }
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                        (selectedRelationship.fontSize ?? 10) === fs
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {fs}
+                    </button>
+                  ))}
+                </div>
+              </PanelField>
+            )}
+          </SectionCollapse>
+
+          <div className="mt-auto px-4 py-3 border-t border-white/[0.08] space-y-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateRelationship?.(selectedRelationship.id, {
+                  controlOffset: undefined,
+                  control2Offset: undefined,
+                  sourceAnchor: 'auto',
+                  targetAnchor: 'auto',
+                })
+              }
+              className="w-full h-7 rounded-md text-[11px] text-slate-300 border border-white/10 hover:bg-white/5 cursor-pointer"
+            >
+              复位默认曲线
+            </button>
+            <button
+              type="button"
+              onClick={() => onDeleteRelationship?.(selectedRelationship.id)}
+              className="w-full h-7 rounded-md text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>删除联系线</span>
+            </button>
+          </div>
+        </>
+      );
+    }
+
+    // 3. 外框
+    if (selectedBoundary && !selectedNode) {
+      const { hostNodeId, boundary } = selectedBoundary;
+      const curShape: MindMapBoundaryShape = boundary.shape ?? 'rounded';
+      const curLineStyle: MindMapBoundaryLineStyle =
+        boundary.lineStyle ?? (boundary.dashed === false ? 'solid' : 'dashed');
+      const curLineWidth = boundary.lineWidth ?? 2;
+      const curBorderColor = boundary.borderColor || '#38BDF8';
+      const curFill =
+        boundary.background !== undefined ? boundary.background : `${curBorderColor}14`;
+
+      return (
+        <>
+          <div className="px-4 pt-3 pb-1">
+            <CompactTriggerPopover
+              id="boundary-quick-preset"
+              label="快速风格预设"
+              className="w-full h-8 px-2.5"
+              popoverWidth={208}
+            >
+              {(close) => (
+                <div className="p-1.5 space-y-1">
+                  {BOUNDARY_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateBoundary?.(hostNodeId, boundary.id, preset.patch);
+                        close();
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-md border border-white/10 bg-white/[0.03] hover:bg-white/10 text-[11px] text-slate-200 flex items-center gap-2 cursor-pointer"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-sm border shrink-0"
+                        style={{
+                          borderColor: preset.patch.borderColor,
+                          backgroundColor: preset.patch.background,
+                        }}
+                      />
+                      <span>{preset.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </CompactTriggerPopover>
+          </div>
+
+          <DividerLine />
+
+          <SectionCollapse
+            title="造型与外观"
+            rightSlot={
+              <ShapeGroupPopover
+                id="boundary-shape"
+                title="外框造型"
+                value={curShape}
+                options={BOUNDARY_SHAPE_OPTIONS}
+                columns={4}
+                popoverWidth={220}
+                onChange={(shape) => onUpdateBoundary?.(hostNodeId, boundary.id, { shape })}
+              />
+            }
+          >
+            <PanelField label="填充" inline>
+              <ColorWell
+                id="boundary-fill-color"
+                title="外框填充"
+                emptyLabel="透明无填充"
+                value={curFill}
+                onChange={(val) =>
+                  onUpdateBoundary?.(hostNodeId, boundary.id, {
+                    background: val ? `${val.slice(0, 7)}1F` : 'transparent',
+                  })
+                }
+              />
+            </PanelField>
+
+            <PanelField label="边框" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {(
+                  [
+                    { v: 'solid', label: '实' },
+                    { v: 'dashed', label: '虚' },
+                    { v: 'dotted', label: '点' },
+                  ] as const
+                ).map(({ v, label }) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() =>
+                      onUpdateBoundary?.(hostNodeId, boundary.id, {
+                        lineStyle: v,
+                        dashed: v !== 'solid',
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                      curLineStyle === v
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <ColorWell
+                id="boundary-border-color"
+                title="外框边框色"
+                allowClear={false}
+                value={curBorderColor}
+                onChange={(val) =>
+                  val && onUpdateBoundary?.(hostNodeId, boundary.id, { borderColor: val })
+                }
+              />
+            </PanelField>
+
+            <PanelField label="粗细" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {([1, 2, 3] as const).map((lw) => (
+                  <button
+                    key={lw}
+                    type="button"
+                    onClick={() =>
+                      onUpdateBoundary?.(hostNodeId, boundary.id, { lineWidth: lw })
+                    }
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                      curLineWidth === lw
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {lw}
+                  </button>
+                ))}
+              </div>
+            </PanelField>
+          </SectionCollapse>
+
+          <DividerLine />
+
+          <SectionCollapse title="外框标题">
+            <input
+              type="text"
+              value={boundary.title ?? ''}
+              onChange={(e) =>
+                onUpdateBoundary?.(hostNodeId, boundary.id, {
+                  title: e.target.value || undefined,
+                })
+              }
+              placeholder="外框标题 (Enter/Space)"
+              className="w-full px-2.5 py-1 rounded-md bg-black/40 border border-white/10 text-[11px] text-slate-200 outline-none focus:border-sky-400/60 select-text"
+            />
+            {boundary.title && (
+              <PanelField label="字号与字色" inline>
+                <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                  {([10, 12, 14] as const).map((fs) => (
+                    <button
+                      key={fs}
+                      type="button"
+                      onClick={() =>
+                        onUpdateBoundary?.(hostNodeId, boundary.id, { titleFontSize: fs })
+                      }
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                        (boundary.titleFontSize ?? 10) === fs
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {fs}
+                    </button>
+                  ))}
+                </div>
+                <ColorWell
+                  id="boundary-title-color"
+                  title="标题文字色"
+                  value={boundary.titleColor || curBorderColor}
+                  onChange={(val) =>
+                    onUpdateBoundary?.(hostNodeId, boundary.id, { titleColor: val })
+                  }
+                />
+              </PanelField>
+            )}
+          </SectionCollapse>
+
+          <div className="mt-auto px-4 py-3 border-t border-white/[0.08] space-y-2 shrink-0">
+            {boundary.rangeType === 'children' && onAddSummaryForBoundary && (
+              <button
+                type="button"
+                onClick={() => onAddSummaryForBoundary(hostNodeId, boundary)}
+                className="w-full h-7 rounded-md text-[11px] text-sky-300 border border-sky-500/30 hover:bg-sky-500/15 cursor-pointer"
+              >
+                为此范围添加概要
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDeleteBoundary?.(hostNodeId, boundary.id)}
+              className="w-full h-7 rounded-md text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>删除外框</span>
+            </button>
+          </div>
+        </>
+      );
+    }
+
+    // 4. 分区框
+    if (selectedZone && !selectedNode) {
+      return (
+        <>
+          <SectionCollapse
+            title="分区外观"
+            rightSlot={
+              <ColorWell
+                id="zone-color"
+                title="分区色调"
+                allowClear={false}
+                value={selectedZone.color || '#38BDF8'}
+                onChange={(val) => val && onUpdateZone?.(selectedZone.id, { color: val })}
+              />
+            }
+          >
+            <input
+              type="text"
+              value={selectedZone.title ?? ''}
+              onChange={(e) => onUpdateZone?.(selectedZone.id, { title: e.target.value })}
+              placeholder="分区名称"
+              className="w-full px-2.5 py-1 rounded-md bg-black/40 border border-white/10 text-[11px] text-slate-200 outline-none focus:border-sky-400/60 select-text"
+            />
+            <PanelField label="边框" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {(
+                  [
+                    { dashed: false, label: '实线' },
+                    { dashed: true, label: '虚线' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onUpdateZone?.(selectedZone.id, { dashed: opt.dashed })}
+                    className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                      Boolean(selectedZone.dashed) === opt.dashed
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </PanelField>
+            <PanelField label="填充浓度" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {(
+                  [
+                    { v: 0.08, label: '8%' },
+                    { v: 0.16, label: '16%' },
+                    { v: 0.28, label: '28%' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onUpdateZone?.(selectedZone.id, { fillOpacity: opt.v })}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                      (selectedZone.fillOpacity ?? 0.08) === opt.v
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </PanelField>
+          </SectionCollapse>
+
+          <DividerLine />
+
+          <SectionCollapse title="尺寸">
+            <div className="grid grid-cols-2 gap-2 text-[10px]">
+              <label className="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-md px-2 py-1">
+                <span className="text-slate-500">W</span>
+                <input
+                  type="number"
+                  min={120}
+                  max={2400}
+                  value={Math.round(selectedZone.width)}
+                  onChange={(e) => {
+                    const val = Math.max(120, Number(e.target.value) || 120);
+                    onUpdateZone?.(selectedZone.id, { width: val });
+                  }}
+                  className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-md px-2 py-1">
+                <span className="text-slate-500">H</span>
+                <input
+                  type="number"
+                  min={80}
+                  max={2400}
+                  value={Math.round(selectedZone.height)}
+                  onChange={(e) => {
+                    const val = Math.max(80, Number(e.target.value) || 80);
+                    onUpdateZone?.(selectedZone.id, { height: val });
+                  }}
+                  className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
+                />
+              </label>
+            </div>
+          </SectionCollapse>
+
+          <div className="mt-auto px-4 py-3 border-t border-white/[0.08] shrink-0">
+            <button
+              type="button"
+              onClick={() => onDeleteZone?.(selectedZone.id)}
+              className="w-full h-7 rounded-md text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>删除分区框</span>
+            </button>
+          </div>
+        </>
+      );
+    }
+
+    // 5. 标注气泡
+    if (selectedCallout && !selectedNode) {
+      const { hostNodeId, callout } = selectedCallout;
+      const calShape: MindMapCalloutShape = callout.shape ?? 'pill';
+      return (
+        <>
+          <SectionCollapse
+            title="气泡外观"
+            rightSlot={
+              <ShapeGroupPopover
+                id="callout-shape"
+                title="气泡造型"
+                value={calShape}
+                options={CALLOUT_SHAPE_OPTIONS}
+                columns={3}
+                popoverWidth={184}
+                onChange={(shape) => onUpdateCallout?.(hostNodeId, callout.id, { shape })}
+              />
+            }
+          >
+            <PanelField label="配色" inline>
+              <ColorWell
+                id="callout-color"
+                title="标注配色"
+                allowClear={false}
+                value={callout.borderColor || '#F59E0B'}
+                onChange={(val) =>
+                  val &&
+                  onUpdateCallout?.(hostNodeId, callout.id, {
+                    borderColor: val,
+                    background: `${val.slice(0, 7)}33`,
+                    color: val.toUpperCase() === '#FFFFFF' ? '#F8FAFC' : undefined,
+                  })
+                }
+              />
+            </PanelField>
+            <PanelField label="边框" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { dashed: false })}
+                  className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                    !callout.dashed
+                      ? 'bg-sky-500/25 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  实
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { dashed: true })}
+                  className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                    callout.dashed
+                      ? 'bg-sky-500/25 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  虚
+                </button>
+              </div>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {([1, 2] as const).map((lw) => (
+                  <button
+                    key={lw}
+                    type="button"
+                    onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { lineWidth: lw })}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono cursor-pointer ${
+                      (callout.lineWidth ?? 1) === lw
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {lw}
+                  </button>
+                ))}
+              </div>
+            </PanelField>
+          </SectionCollapse>
+
+          <DividerLine />
+
+          <SectionCollapse title="文本">
+            <input
+              type="text"
+              value={callout.title}
+              onChange={(e) =>
+                onUpdateCallout?.(hostNodeId, callout.id, { title: e.target.value })
+              }
+              placeholder="标注内容"
+              className="w-full px-2.5 py-1 rounded-md bg-black/40 border border-white/10 text-[11px] text-slate-200 outline-none focus:border-sky-400/60 select-text"
+            />
+            <PanelField label="字号与粗体" inline>
+              <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                {([10, 11, 13] as const).map((fs) => (
+                  <button
+                    key={fs}
+                    type="button"
+                    onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { fontSize: fs })}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                      (callout.fontSize ?? 11) === fs
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {fs}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateCallout?.(hostNodeId, callout.id, { bold: !callout.bold })}
+                className={`w-6 h-6 rounded-md text-[11px] font-bold border cursor-pointer ${
+                  callout.bold
+                    ? 'bg-sky-500/25 border-sky-400/60 text-sky-300'
+                    : 'bg-white/[0.04] border-white/10 text-slate-400'
+                }`}
+              >
+                B
+              </button>
+            </PanelField>
+          </SectionCollapse>
+
+          <div className="mt-auto px-4 py-3 border-t border-white/[0.08] space-y-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateCallout?.(hostNodeId, callout.id, { offsetX: 0, offsetY: 0 })
+              }
+              className="w-full h-7 rounded-md text-[11px] text-slate-300 border border-white/10 hover:bg-white/5 cursor-pointer"
+            >
+              复位默认位置
+            </button>
+            <button
+              type="button"
+              onClick={() => onDeleteCallout?.(hostNodeId, callout.id)}
+              className="w-full h-7 rounded-md text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>删除标注气泡</span>
+            </button>
+          </div>
+        </>
+      );
+    }
+
+    // 6. 多选主题批量样式模式（含 mixed 混合态检出）
+    if (selectedNodes.length >= 2) {
+      const targetIds = selectedNodes.map((n) => n.id);
+      const summary = resolveMultiSelectionStyleSummary(selectedNodes, {
+        depth: 2,
+        globalFontFamily,
+        branchColor,
+      });
+      const mixedState: MixedState = summary
+        ? {
+            quickStyle: summary.quickStyleId.mixed,
+            shape: summary.shape.mixed,
+            background: summary.localBackground.mixed || summary.background.mixed,
+            borderColor: summary.localBorderColor.mixed || summary.borderColor.mixed,
+            lineStyle: summary.lineStyle.mixed,
+            borderWidth: summary.borderWidth.mixed,
+            shadow: summary.shadow.mixed,
+            fontFamily: summary.fontFamily.mixed,
+            fontSize: summary.fontSize.mixed,
+            bold: summary.bold.mixed,
+            italic: summary.italic.mixed,
+            strikethrough: summary.strikethrough.mixed,
+            underline: summary.underline.mixed,
+            textAlign: summary.textAlign.mixed,
+            color: summary.localColor.mixed || summary.color.mixed,
+          }
+        : {};
+
+      return (
+        <>
+          <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30 tabular-nums">
+              <Layers className="w-3 h-3" />
+              <span>已选 {selectedNodes.length} 主题</span>
+            </span>
+            <div className="flex items-center gap-1">
+              {onCopyStyle && (
+                <button
+                  type="button"
+                  title="复制首项样式 (Ctrl+Alt+C)"
+                  onClick={onCopyStyle}
+                  className="p-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+              )}
+              {onPasteStyle && (
+                <button
+                  type="button"
+                  disabled={!copiedStyle}
+                  title="粘贴到全部选中 (Ctrl+Alt+V)"
+                  onClick={onPasteStyle}
+                  className={`p-1 rounded border ${
+                    copiedStyle
+                      ? 'bg-sky-500/15 border-sky-400/40 text-sky-200 hover:bg-sky-500/25 cursor-pointer'
+                      : 'bg-white/[0.02] border-white/5 text-slate-600 cursor-not-allowed'
+                  }`}
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <TopicVisualSections
+            representativeNode={selectedNodes[0]}
+            role="sub"
+            globalFontFamily={globalFontFamily}
+            branchColor={branchColor}
+            mixed={mixedState}
+            onPatchStyle={(s) => onBatchUpdateNodeStyle?.(targetIds, s)}
+          />
+
+          {canGroupSelectionAsOverlay && (
+            <>
+              <DividerLine />
+              <SectionCollapse title="选区组合">
+                <div className="flex gap-1.5">
+                  {onInsertBoundaryFromSelection && (
+                    <button
+                      type="button"
+                      onClick={onInsertBoundaryFromSelection}
+                      className="flex-1 h-7 rounded-md text-[10px] border border-sky-500/30 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+                    >
+                      + 外框
+                    </button>
+                  )}
+                  {onInsertSummaryFromSelection && (
+                    <button
+                      type="button"
+                      onClick={onInsertSummaryFromSelection}
+                      className="flex-1 h-7 rounded-md text-[10px] border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+                    >
+                      + 概要
+                    </button>
+                  )}
+                </div>
+              </SectionCollapse>
+            </>
+          )}
+
+          <div className="mt-auto shrink-0 pb-3">
+            <DividerLine />
+            <div className="px-4 pt-1">
+              <button
+                type="button"
+                onClick={() => onResetBatchStyles?.(targetIds)}
+                className="w-full h-7 rounded-md text-[11px] text-slate-400 border border-white/10 hover:border-white/25 hover:text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>重设全部样式</span>
+              </button>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    // 7. 单节点上下文条件样式面板
+    if (selectedNode) {
+      const style = selectedNode.style ?? {};
+      const nodeId = selectedNode.id;
+      const patch = (s: Partial<MindMapNodeStyle>) => onUpdateNodeStyle(nodeId, s);
+      const role: MindMapNodeRole =
+        selectedNodeMeta?.role ?? (selectedNode.isRoot ? 'central' : 'sub');
+      const siblingCount = selectedNodeMeta?.siblingIds.length ?? 0;
+      const sameDepthCount = selectedNodeMeta?.sameDepthIds.length ?? 0;
+      const relatedSummary = selectedNodeMeta?.relatedSummary ?? null;
+
+      return (
+        <>
+          <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between">
+            <span className={`text-[10px] px-1.5 py-0.5 rounded border ${ROLE_BADGE_MAP[role].cls}`}>
+              {ROLE_BADGE_MAP[role].label}
+            </span>
+            <div className="flex items-center gap-1">
+              {onCopyStyle && (
+                <button
+                  type="button"
+                  title="复制样式 (Ctrl+Alt+C)"
+                  onClick={onCopyStyle}
+                  className="p-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+              )}
+              {onPasteStyle && (
+                <button
+                  type="button"
+                  disabled={!copiedStyle}
+                  title="粘贴样式 (Ctrl+Alt+V)"
+                  onClick={onPasteStyle}
+                  className={`p-1 rounded border ${
+                    copiedStyle
+                      ? 'bg-sky-500/15 border-sky-400/40 text-sky-200 hover:bg-sky-500/25 cursor-pointer'
+                      : 'bg-white/[0.02] border-white/5 text-slate-600 cursor-not-allowed'
+                  }`}
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <TopicVisualSections
+            representativeNode={selectedNode}
+            role={role}
+            globalFontFamily={globalFontFamily}
+            branchColor={branchColor}
+            showQuickStyle={role !== 'central'}
+            onPatchStyle={patch}
+          />
+
+          {role === 'central' && (
+            <>
+              <DividerLine />
+              <SectionCollapse title="中心结构">
+                <PanelField label="分布方向" inline>
+                  <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => onLayoutDirectionChange('right')}
+                      className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                        layoutDirection === 'right'
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      → 向右
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onLayoutDirectionChange('both')}
+                      className={`px-2 py-0.5 rounded text-[10px] cursor-pointer ${
+                        layoutDirection === 'both'
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      ↔ 双向
+                    </button>
+                  </div>
+                </PanelField>
+              </SectionCollapse>
+            </>
+          )}
+
+          {(role === 'main' || role === 'sub') && (
+            <>
+              <DividerLine />
+              <SectionCollapse
+                title="分支"
+                rightSlot={
+                  <ColorWell
+                    id="topic-branch-color"
+                    title="分支颜色覆写"
+                    emptyLabel="继承主题色"
+                    value={style.branchColor ?? branchColor}
+                    onChange={(val) => patch({ branchColor: val })}
+                  />
+                }
+              >
+                <PanelField label="线型" inline>
+                  <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                    {(
+                      [
+                        { v: undefined, label: '跟随' },
+                        { v: 'curve' as const, label: '曲' },
+                        { v: 'elbow' as const, label: '折' },
+                        { v: 'straight' as const, label: '直' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => patch({ branchLineStyle: opt.v })}
+                        className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                          style.branchLineStyle === opt.v
+                            ? 'bg-sky-500/25 text-sky-300'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </PanelField>
+                <PanelField label="粗细" inline>
+                  <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-md border border-white/10">
+                    {([1.5, 2, 3] as const).map((bw) => (
+                      <button
+                        key={bw}
+                        type="button"
+                        onClick={() => patch({ branchLineWidth: bw })}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums cursor-pointer ${
+                          style.branchLineWidth === bw
+                            ? 'bg-sky-500/25 text-sky-300'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {bw}
+                      </button>
+                    ))}
+                  </div>
+                </PanelField>
+              </SectionCollapse>
+            </>
+          )}
+
+          {role === 'summary' && relatedSummary && onUpdateSummary && (
+            <>
+              <DividerLine />
+              <SectionCollapse
+                title="关联括号"
+                rightSlot={
+                  <ShapeGroupPopover
+                    id="topic-rel-summary-bracket"
+                    title="概要括号"
+                    value={relatedSummary.summary.bracketShape ?? 'brace'}
+                    options={SUMMARY_BRACKET_OPTIONS}
+                    columns={3}
+                    popoverWidth={198}
+                    onChange={(bracketShape) =>
+                      onUpdateSummary(relatedSummary.hostNodeId, relatedSummary.summary.id, {
+                        bracketShape,
+                      })
+                    }
+                  />
+                }
+              >
+                <PanelField label="括号色" inline>
+                  <ColorWell
+                    id="topic-rel-summary-color"
+                    title="括号颜色"
+                    allowClear={false}
+                    value={relatedSummary.summary.borderColor || '#38BDF8'}
+                    onChange={(val) =>
+                      val &&
+                      onUpdateSummary(relatedSummary.hostNodeId, relatedSummary.summary.id, {
+                        borderColor: val,
+                      })
+                    }
+                  />
+                </PanelField>
+              </SectionCollapse>
+            </>
+          )}
+
+          {selectedNode.image && (
+            <>
+              <DividerLine />
+              <SectionCollapse title="图片尺寸">
+                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                  <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-md px-2 py-1">
+                    <span className="text-slate-500">W</span>
+                    <input
+                      type="number"
+                      min={48}
+                      max={360}
+                      value={Math.round(selectedNode.image.width)}
+                      onChange={(e) => {
+                        const nw = Math.max(48, Math.min(360, Number(e.target.value) || 48));
+                        onUpdateImage?.(nodeId, { ...selectedNode.image!, width: nw });
+                      }}
+                      className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-md px-2 py-1">
+                    <span className="text-slate-500">H</span>
+                    <input
+                      type="number"
+                      min={36}
+                      max={280}
+                      value={Math.round(selectedNode.image.height)}
+                      onChange={(e) => {
+                        const nh = Math.max(36, Math.min(280, Number(e.target.value) || 36));
+                        onUpdateImage?.(nodeId, { ...selectedNode.image!, height: nh });
+                      }}
+                      className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
+                    />
+                  </label>
+                </div>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => imgInputRef.current?.click()}
+                    className="flex-1 h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <ImagePlus className="w-3 h-3" />
+                    <span>换图</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateImage?.(nodeId, undefined)}
+                    className="px-2 h-6 rounded-md text-[10px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 cursor-pointer"
+                  >
+                    移除
+                  </button>
+                </div>
+              </SectionCollapse>
+            </>
+          )}
+
+          <input
+            ref={imgInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file || !onUpdateImage) return;
+              const reader = new FileReader();
+              reader.onload = () => {
+                const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                if (!dataUrl) return;
+                const img = new Image();
+                img.onload = () => {
+                  const ratio = Math.min(180 / Math.max(1, img.width), 116 / Math.max(1, img.height), 1);
+                  onUpdateImage(nodeId, {
+                    dataUrl,
+                    width: Math.max(48, Math.round(img.width * ratio)),
+                    height: Math.max(36, Math.round(img.height * ratio)),
+                    name: file.name,
+                  });
+                };
+                img.src = dataUrl;
+              };
+              reader.readAsDataURL(file);
+              e.target.value = '';
+            }}
+          />
+
+          <UpdateStylePopover
+            id="topic-update-style"
+            siblingCount={siblingCount}
+            sameDepthCount={sameDepthCount}
+            onSyncSiblings={onSyncStyleToSiblings}
+            onSyncSameDepth={onSyncStyleToSameDepth}
+            onReset={() => onResetNodeStyle(nodeId)}
+          />
+        </>
+      );
+    }
+
+    return null;
+  };
+
+  const objectTabTitle = selectedSummary
+    ? '概要'
+    : selectedRelationship
+      ? '联系线'
+      : selectedBoundary
+        ? '外框'
+        : selectedZone
+          ? '分区'
+          : selectedCallout
+            ? '标注'
+            : selectedNodes.length >= 2
+              ? '批量样式'
+              : '样式';
+
+  return (
+    <StylePopoverRoot>
+      <div className={PANEL_WRAP_CLS} style={panelSizeStyle}>
+        {renderPanelHeader(objectTabTitle)}
+        {showMapPanel ? renderCanvasMapPanel() : renderObjectPanel()}
+      </div>
+    </StylePopoverRoot>
   );
 };

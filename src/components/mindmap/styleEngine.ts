@@ -496,3 +496,74 @@ export function applyResetNodeStyles(
     node.style = {};
   });
 }
+
+export interface MultiSelectionFieldState<T> {
+  mixed: boolean;
+  value: T;
+}
+
+export interface MultiSelectionStyleSummary {
+  count: number;
+  quickStyleId: MultiSelectionFieldState<MindMapQuickStyleId | undefined>;
+  shape: MultiSelectionFieldState<MindMapNodeShape>;
+  background: MultiSelectionFieldState<string>;
+  borderColor: MultiSelectionFieldState<string>;
+  lineStyle: MultiSelectionFieldState<MindMapNodeLineStyle>;
+  borderWidth: MultiSelectionFieldState<number>;
+  shadow: MultiSelectionFieldState<boolean>;
+  fontFamily: MultiSelectionFieldState<MindMapFontFamily>;
+  fontSize: MultiSelectionFieldState<number>;
+  bold: MultiSelectionFieldState<boolean>;
+  italic: MultiSelectionFieldState<boolean>;
+  strikethrough: MultiSelectionFieldState<boolean>;
+  underline: MultiSelectionFieldState<boolean>;
+  textAlign: MultiSelectionFieldState<MindMapTextAlign>;
+  color: MultiSelectionFieldState<string>;
+  localBackground: MultiSelectionFieldState<string | undefined>;
+  localBorderColor: MultiSelectionFieldState<string | undefined>;
+  localColor: MultiSelectionFieldState<string | undefined>;
+}
+
+function summarizeField<T>(values: T[]): MultiSelectionFieldState<T> {
+  const first = values[0];
+  for (let i = 1; i < values.length; i += 1) {
+    if (values[i] !== first) {
+      return { mixed: true, value: first };
+    }
+  }
+  return { mixed: false, value: first };
+}
+
+/**
+ * 解析多选节点集合的共同外观或混合冲突态（对应 Xmind isMultiple 机制）
+ */
+export function resolveMultiSelectionStyleSummary(
+  nodes: MindMapNode[],
+  resolveCtx: StyleResolutionContext | ((node: MindMapNode) => StyleResolutionContext)
+): MultiSelectionStyleSummary | null {
+  if (nodes.length === 0) return null;
+  const resolvedList = nodes.map((n) =>
+    resolveEffectiveNodeStyle(n, typeof resolveCtx === 'function' ? resolveCtx(n) : resolveCtx)
+  );
+  return {
+    count: nodes.length,
+    quickStyleId: summarizeField(resolvedList.map((r) => r.quickStyleId)),
+    shape: summarizeField(resolvedList.map((r) => r.shape)),
+    background: summarizeField(resolvedList.map((r) => r.background)),
+    borderColor: summarizeField(resolvedList.map((r) => r.borderColor)),
+    lineStyle: summarizeField(resolvedList.map((r) => r.lineStyle)),
+    borderWidth: summarizeField(resolvedList.map((r) => r.borderWidth)),
+    shadow: summarizeField(resolvedList.map((r) => r.shadow)),
+    fontFamily: summarizeField(resolvedList.map((r) => r.fontFamily)),
+    fontSize: summarizeField(resolvedList.map((r) => r.fontSize)),
+    bold: summarizeField(resolvedList.map((r) => r.bold)),
+    italic: summarizeField(resolvedList.map((r) => r.italic)),
+    strikethrough: summarizeField(resolvedList.map((r) => r.strikethrough)),
+    underline: summarizeField(resolvedList.map((r) => r.underline)),
+    textAlign: summarizeField(resolvedList.map((r) => r.textAlign)),
+    color: summarizeField(resolvedList.map((r) => r.color)),
+    localBackground: summarizeField(nodes.map((n) => n.style?.background)),
+    localBorderColor: summarizeField(nodes.map((n) => n.style?.borderColor)),
+    localColor: summarizeField(nodes.map((n) => n.style?.color)),
+  };
+}
