@@ -4,7 +4,7 @@ import { Check, ChevronDown, Pipette, RefreshCw, RotateCcw } from 'lucide-react'
 import { MindMapNodeStyle, MindMapQuickStyleId } from '../../types/mindmap.ts';
 import { QUICK_STYLE_PRESETS } from './styleEngine.ts';
 
-/** Xmind 风格精简 9 列弹出色板墙 */
+/** Xmind 风格 9 列弹出色板墙 */
 export const XMIND_DEFAULT_COLOR_WALL: string[] = [
   '#FFFFFF', '#E2E8F0', '#94A3B8', '#475569', '#1E293B', '#0F172A', '#38BDF8', '#4F87FF', '#6366F1',
   '#8B5CF6', '#C77DFF', '#EC4899', '#F43F5E', '#FF6B6B', '#FF9A3C', '#F59E0B', '#FFD93D', '#6BCB77',
@@ -30,6 +30,8 @@ const PopoverContext = createContext<PopoverContextValue>({
   togglePopover: () => {},
   closePopover: () => {},
 });
+
+const ActivePopoverRectContext = createContext<ActivePopoverState | null>(null);
 
 export function useStylePopover(): PopoverContextValue {
   return useContext(PopoverContext);
@@ -100,8 +102,6 @@ export const StylePopoverRoot: React.FC<{
   );
 };
 
-const ActivePopoverRectContext = createContext<ActivePopoverState | null>(null);
-
 export const StylePopoverPortal: React.FC<{
   id: string;
   children: (close: () => void) => React.ReactNode;
@@ -149,12 +149,12 @@ export const StylePopoverPortal: React.FC<{
   );
 };
 
-/** 对应 Xmind 2475.js hr.vk-divider-on-surface (margin: 8px 20px) */
+/** 对应 Xmind vana.css: hr.vk-divider-on-surface (margin: 8px 20px) */
 export const DividerLine: React.FC = () => (
   <div className="mx-5 my-2 h-px bg-white/[0.08] shrink-0" />
 );
 
-/** 对应 Xmind section-collapse：可折叠标题行 + 同行右侧主控件插槽 */
+/** 对应 Xmind section-collapse: padding 12px 20px，折叠箭头 + 标题 + 右侧同行 72px 插槽 */
 export const SectionCollapse: React.FC<{
   title: string;
   defaultOpen?: boolean;
@@ -163,32 +163,43 @@ export const SectionCollapse: React.FC<{
 }> = ({ title, defaultOpen = true, rightSlot, children }) => {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="px-4 py-1.5">
-      <div className="flex items-center justify-between min-h-[26px]">
+    <div className="px-5 py-3">
+      <div className="flex items-center justify-between min-h-[24px]">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex items-center gap-1.5 text-left text-[11px] font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 text-left text-[12px] font-semibold text-slate-100 hover:text-white transition-colors cursor-pointer"
         >
           <ChevronDown
-            className={`w-3 h-3 text-slate-400 transition-transform duration-150 ${
+            className={`w-3 h-3 text-slate-400 transition-transform duration-150 -ml-1 ${
               open ? 'rotate-0' : '-rotate-90'
             }`}
           />
           <span>{title}</span>
         </button>
         {rightSlot && (
-          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
             {rightSlot}
           </div>
         )}
       </div>
-      {open && <div className="pt-2 space-y-2">{children}</div>}
+      {open && <div className="mt-3 space-y-3">{children}</div>}
     </div>
   );
 };
 
-/** 对应 Xmind panel-field：简洁属性行 */
+/** 对应 Xmind uk-format-panel-sub-section：左标签 + 右控件行 */
+export const XmindFieldRow: React.FC<{
+  label: string;
+  children: React.ReactNode;
+}> = ({ label, children }) => (
+  <div className="flex items-center justify-between gap-2 min-h-[24px]">
+    <span className="text-[11px] text-slate-400 truncate shrink-0">{label}</span>
+    <div className="flex items-center gap-2 shrink-0">{children}</div>
+  </div>
+);
+
+/** 对应 Xmind panel-field（上标小标签 + 控件） */
 export const PanelField: React.FC<{
   label: string;
   rightLabel?: React.ReactNode;
@@ -197,9 +208,9 @@ export const PanelField: React.FC<{
 }> = ({ label, rightLabel, inline = false, children }) => {
   if (inline) {
     return (
-      <div className="flex items-center justify-between gap-2 min-h-[26px]">
+      <div className="flex items-center justify-between gap-2 min-h-[24px]">
         <span className="text-[11px] text-slate-400 shrink-0">{label}</span>
-        <div className="flex items-center gap-1.5 min-w-0">{children}</div>
+        <div className="flex items-center gap-2 min-w-0">{children}</div>
       </div>
     );
   }
@@ -215,8 +226,235 @@ export const PanelField: React.FC<{
 };
 
 /**
- * 对应 Xmind color-well + color-wall：
- * 面板仅占 1 个紧凑色块触发器，点击向左弹出 9 列色板墙 + 无色 + Hex/自定义取色
+ * 对应 Xmind .vk-select-base / drop-down (`24px` 高，支持 `72px` / `148px` / `flex-1` / `w-full`)
+ * 彻底替代面板内的横向分段小按钮排墙
+ */
+export interface SelectDropdownOption<T> {
+  value: T;
+  label: string;
+  icon?: React.ReactNode;
+  subtitle?: string;
+}
+
+export function SelectDropdown<T extends string | number | undefined>({
+  id,
+  value,
+  options,
+  mixed = false,
+  disabled = false,
+  title,
+  placeholder = '默认',
+  widthClass = 'w-[72px]',
+  popoverWidth = 176,
+  onChange,
+}: {
+  id: string;
+  value: T;
+  options: Array<SelectDropdownOption<T>>;
+  mixed?: boolean;
+  disabled?: boolean;
+  title?: string;
+  placeholder?: string;
+  widthClass?: string;
+  popoverWidth?: number;
+  onChange: (value: T) => void;
+}) {
+  const { openId, togglePopover } = useStylePopover();
+  const isOpen = openId === id;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const current = !mixed ? options.find((o) => o.value === value) : undefined;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        title={mixed ? `${title || ''}（多选混合）` : title || current?.label}
+        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 280)}
+        className={`h-6 px-2 rounded-md border flex items-center justify-between gap-1 text-[11px] transition-colors shrink-0 ${widthClass} ${
+          disabled
+            ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02] text-slate-500'
+            : isOpen
+              ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 cursor-pointer'
+              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
+        }`}
+      >
+        <span className="flex items-center gap-1.5 min-w-0 truncate">
+          {mixed ? (
+            <span className="text-slate-400">多值</span>
+          ) : current?.icon ? (
+            <span className="shrink-0 flex items-center">{current.icon}</span>
+          ) : null}
+          {!mixed && (
+            <span className="truncate">{current ? current.label : placeholder}</span>
+          )}
+        </span>
+        <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+      </button>
+
+      <StylePopoverPortal id={id}>
+        {(close) => (
+          <div className="p-1.5 space-y-0.5">
+            {options.map((opt, idx) => {
+              const selected = !mixed && opt.value === value;
+              return (
+                <button
+                  key={`${idx}-${String(opt.value)}`}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    close();
+                  }}
+                  className={`w-full px-2.5 py-1.5 rounded-md text-left text-[11px] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-sky-500/20 text-sky-200'
+                      : 'text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    {opt.icon && <span className="shrink-0 flex items-center">{opt.icon}</span>}
+                    <span className="truncate">{opt.label}</span>
+                  </span>
+                  {selected && <Check className="w-3 h-3 text-sky-300 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </StylePopoverPortal>
+    </>
+  );
+}
+
+/** 对应 Xmind font-size combo-box (`w-[72px] h-6`，预设下拉 + 可编辑输入) */
+const XMIND_FONT_SIZE_PRESETS = [10, 12, 14, 16, 18, 22, 26, 32];
+
+export const FontSizeCombo: React.FC<{
+  id: string;
+  value: number;
+  mixed?: boolean;
+  onChange: (size: number) => void;
+}> = ({ id, value, mixed = false, onChange }) => {
+  const { openId, togglePopover } = useStylePopover();
+  const isOpen = openId === id;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState(mixed ? '' : String(value));
+
+  useEffect(() => {
+    setDraft(mixed ? '' : String(value));
+  }, [value, mixed]);
+
+  const commit = (raw: string) => {
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) {
+      setDraft(mixed ? '' : String(value));
+      return;
+    }
+    const clamped = Math.max(8, Math.min(60, parsed));
+    setDraft(String(clamped));
+    onChange(clamped);
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`w-[72px] h-6 rounded-md border flex items-center overflow-hidden shrink-0 transition-colors ${
+        isOpen
+          ? 'border-sky-400/70 bg-sky-500/15'
+          : 'border-white/15 bg-white/[0.05] hover:border-white/30'
+      }`}
+    >
+      <input
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        placeholder={mixed ? '多值' : undefined}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => commit(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commit(draft);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        className="w-full min-w-0 h-full pl-2 pr-1 bg-transparent text-[11px] font-mono tabular-nums text-slate-200 outline-none select-text"
+      />
+      <button
+        type="button"
+        title="字号预设"
+        onClick={() => wrapRef.current && togglePopover(id, wrapRef.current, 124, 260)}
+        className="h-full px-1.5 text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
+      >
+        <ChevronDown className="w-2.5 h-2.5" />
+      </button>
+
+      <StylePopoverPortal id={id}>
+        {(close) => (
+          <div className="p-1.5 space-y-0.5">
+            {XMIND_FONT_SIZE_PRESETS.map((sz) => {
+              const selected = !mixed && value === sz;
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => {
+                    onChange(sz);
+                    close();
+                  }}
+                  className={`w-full px-2.5 py-1 rounded-md text-left text-[11px] font-mono tabular-nums flex items-center justify-between cursor-pointer ${
+                    selected
+                      ? 'bg-sky-500/20 text-sky-200'
+                      : 'text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <span>{sz}</span>
+                  {selected && <Check className="w-3 h-3 text-sky-300" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </StylePopoverPortal>
+    </div>
+  );
+};
+
+/**
+ * 对应 Xmind .vk-segment-button-group.is-expand（全宽 228px，高度 24px，仅用于 B/I/S/U 与对齐条）
+ */
+export interface SegmentBarItem {
+  key: string;
+  label: React.ReactNode;
+  title?: string;
+  active: boolean;
+  onClick: () => void;
+}
+
+export const SegmentBar: React.FC<{
+  items: SegmentBarItem[];
+}> = ({ items }) => (
+  <div className="w-full h-6 rounded-md border border-white/15 bg-white/[0.04] flex items-stretch overflow-hidden divide-x divide-white/10">
+    {items.map((item) => (
+      <button
+        key={item.key}
+        type="button"
+        title={item.title}
+        onClick={item.onClick}
+        className={`flex-1 flex items-center justify-center text-[11px] transition-colors cursor-pointer ${
+          item.active
+            ? 'bg-sky-500/22 text-sky-300'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.05]'
+        }`}
+      >
+        {item.label}
+      </button>
+    ))}
+  </div>
+);
+
+/**
+ * 对应 Xmind color-well + color-wall：高度 24px，标准宽 72px
  */
 export const ColorWell: React.FC<{
   id: string;
@@ -228,6 +466,7 @@ export const ColorWell: React.FC<{
   emptyLabel?: string;
   swatches?: string[];
   allowClear?: boolean;
+  widthClass?: string;
   onChange: (color: string | undefined) => void;
 }> = ({
   id,
@@ -236,9 +475,10 @@ export const ColorWell: React.FC<{
   mixed = false,
   disabled = false,
   title = '选择颜色',
-  emptyLabel = '默认/无填充',
+  emptyLabel = '无填充',
   swatches = XMIND_DEFAULT_COLOR_WALL,
   allowClear = true,
+  widthClass = 'w-[72px]',
   onChange,
 }) => {
   const { openId, togglePopover } = useStylePopover();
@@ -273,7 +513,7 @@ export const ColorWell: React.FC<{
         disabled={disabled}
         title={mixed ? `${title}（多选混合态）` : title}
         onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 224, 260)}
-        className={`h-6 px-1.5 rounded-md border flex items-center gap-1 transition-colors shrink-0 ${
+        className={`h-6 p-1 rounded-md border flex items-center gap-1 transition-colors shrink-0 ${widthClass} ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02]'
             : isOpen
@@ -282,7 +522,7 @@ export const ColorWell: React.FC<{
         }`}
       >
         <span
-          className="w-4 h-3.5 rounded-[3px] border border-white/25 shrink-0"
+          className="flex-1 h-full rounded-[3px] border border-white/20 min-w-0"
           style={previewStyle}
         />
         <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
@@ -365,7 +605,7 @@ export const ColorWell: React.FC<{
   );
 };
 
-/** 对应 Xmind shape-group-popover：侧栏只放 1 个当前形状触发按钮 */
+/** 对应 Xmind shape-group-popover：侧栏占 72px x 24px 触发按钮 */
 export interface ShapeOptionItem<T extends string> {
   value: T;
   label: string;
@@ -381,6 +621,7 @@ export function ShapeGroupPopover<T extends string>({
   options,
   columns = 4,
   popoverWidth = 228,
+  widthClass = 'w-[72px]',
   onChange,
 }: {
   id: string;
@@ -391,6 +632,7 @@ export function ShapeGroupPopover<T extends string>({
   options: Array<ShapeOptionItem<T>>;
   columns?: number;
   popoverWidth?: number;
+  widthClass?: string;
   onChange: (value: T) => void;
 }) {
   const { openId, togglePopover } = useStylePopover();
@@ -406,19 +648,16 @@ export function ShapeGroupPopover<T extends string>({
         disabled={disabled}
         title={mixed ? `${title}（混合态）` : `${title}: ${current?.label ?? ''}`}
         onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 240)}
-        className={`h-6 px-2 rounded-md border flex items-center gap-1.5 text-[11px] transition-colors shrink-0 ${
+        className={`h-6 px-2 rounded-md border flex items-center justify-between gap-1 text-[11px] transition-colors shrink-0 ${widthClass} ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02]'
             : isOpen
               ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 cursor-pointer'
-              : 'border-white/15 bg-white/[0.05] hover:border-white/35 text-slate-200 cursor-pointer'
+              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
         }`}
       >
-        <span className="font-mono text-[11px] leading-none">
-          {mixed ? '—' : current?.symbol}
-        </span>
-        <span className="text-[10px] text-slate-300 truncate max-w-[60px]">
-          {mixed ? '多值' : current?.label}
+        <span className="font-mono text-[11px] leading-none truncate">
+          {mixed ? '多值' : current?.symbol}
         </span>
         <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
       </button>
@@ -460,7 +699,7 @@ export function ShapeGroupPopover<T extends string>({
   );
 }
 
-/** 对应 Xmind topic-quick-style：侧栏顶部仅渲染 1 个当前快速样式预览触发器 */
+/** 对应 Xmind topic-quick-style：全宽大预览触发条 + 弹出候选样式 */
 export const QuickStylePopover: React.FC<{
   id: string;
   activeQuickStyleId?: MindMapQuickStyleId;
@@ -475,12 +714,12 @@ export const QuickStylePopover: React.FC<{
     : undefined;
 
   return (
-    <div className="px-4 pt-3 pb-1">
+    <div className="px-5 pt-3 pb-1">
       <button
         ref={triggerRef}
         type="button"
         onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 212, 310)}
-        className={`w-full h-9 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
+        className={`w-full h-11 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
           isOpen ? 'border-sky-400/70 ring-1 ring-sky-400/40' : 'border-white/15 hover:border-white/30'
         }`}
         style={
@@ -493,12 +732,9 @@ export const QuickStylePopover: React.FC<{
             : { backgroundColor: 'rgba(255,255,255,0.04)', color: '#CBD5E1' }
         }
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[10px] text-slate-400 shrink-0">快速样式</span>
-          <span className="text-[11px] font-medium truncate">
-            {mixed ? '混合' : current ? current.label : '默认样式'}
-          </span>
-        </div>
+        <span className="text-[11px] font-medium truncate">
+          {mixed ? '多选混合样式' : current ? current.label : '主题快速样式'}
+        </span>
         <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
       </button>
 
@@ -556,7 +792,7 @@ export const QuickStylePopover: React.FC<{
   );
 };
 
-/** 通用紧凑弹层按钮（用于字体族、颜色主题等） */
+/** 通用自定义触发器弹层（配色主题大预览卡片等） */
 export const CompactTriggerPopover: React.FC<{
   id: string;
   label: React.ReactNode;
@@ -595,10 +831,10 @@ export const CompactTriggerPopover: React.FC<{
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02] text-slate-500'
             : isOpen
               ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 cursor-pointer'
-              : 'border-white/15 bg-white/[0.05] hover:border-white/35 text-slate-200 cursor-pointer'
+              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
         } ${className}`}
       >
-        <span className="truncate">{label}</span>
+        <span className="truncate flex-1 text-left">{label}</span>
         <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
       </button>
 
@@ -635,7 +871,7 @@ export const UpdateStylePopover: React.FC<{
   return (
     <div className="mt-auto shrink-0 pb-3">
       <DividerLine />
-      <div className="px-4 pt-1 flex items-center gap-2">
+      <div className="px-5 pt-1 flex items-center gap-2">
         {canUpdate && (
           <>
             <button

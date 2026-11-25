@@ -22,3 +22,6 @@
 
 - [x] **Task 4: 实机/渲染回归验证、VS Code 原生 Diff 检阅与发布更新 (`style:verify-and-release`)**
   - **实测验证**：`pnpm build` Exit 0、`pnpm tauri build --no-bundle` Exit 0（如用户需要更新 `.exe`），确认运行零报错，完成 OpenSpec 校验并归档。
+
+- [x] **Task 5: 依据 Xmind `2475.js` + `vana.css` 深度逆向实测清除全部剩余横向分段按钮墙 (`style:xmind-select-parity`)**
+  - **实测验证**：`node "scripts/mindmap-treeOps.test.mjs"` (`26 passed, 0 failed`)、`pnpm check` Exit 0、`pnpm tauri build --no-bundle` Exit 0、`openspec validate --strict` Exit 0。
