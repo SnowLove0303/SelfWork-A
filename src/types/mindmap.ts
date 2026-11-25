@@ -26,6 +26,94 @@ export interface MindMapNodeStyle {
   shape?: 'rounded' | 'rect' | 'pill';
 }
 
+export interface MindMapTodo {
+  checked: boolean;
+}
+
+export interface MindMapTask {
+  status: 'todo' | 'doing' | 'done';
+  priority?: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  progress?: number;
+  startDate?: string;
+  endDate?: string;
+  assignee?: string;
+}
+
+export interface MindMapNodeImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+  name?: string;
+}
+
+export interface MindMapAttachment {
+  id: string;
+  name: string;
+  pathOrUrl: string;
+  size?: number;
+}
+
+export interface MindMapCallout {
+  id: string;
+  title: string;
+  background?: string;
+  borderColor?: string;
+  color?: string;
+}
+
+export interface MindMapSummary {
+  id: string;
+  rangeStart: number;
+  rangeEnd: number;
+  topic: MindMapNode;
+  borderColor?: string;
+}
+
+export interface MindMapBoundary {
+  id: string;
+  rangeStart: number;
+  rangeEnd: number;
+  rangeType: 'children' | 'parent';
+  title?: string;
+  background?: string;
+  borderColor?: string;
+  dashed?: boolean;
+}
+
+export interface MindMapRelationship {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  label?: string;
+  style?: 'curve' | 'straight';
+  color?: string;
+  controlOffset?: { dx: number; dy: number };
+}
+
+export interface MindMapFloatingNode {
+  id: string;
+  x: number;
+  y: number;
+  node: MindMapNode;
+}
+
+export interface MindMapZone {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title?: string;
+  color?: string;
+}
+
+export interface MindMapHistorySnapshot {
+  root: MindMapNode;
+  relationships: MindMapRelationship[];
+  floatingTopics: MindMapFloatingNode[];
+  zones: MindMapZone[];
+}
+
 export interface MindMapNode {
   id: string;
   title: string;
@@ -35,6 +123,17 @@ export interface MindMapNode {
   style?: MindMapNodeStyle;
   markers?: string[];
   link?: string;
+  topicLinkId?: string;
+  note?: string;
+  labels?: string[];
+  todo?: MindMapTodo;
+  task?: MindMapTask;
+  image?: MindMapNodeImage;
+  equation?: string;
+  attachments?: MindMapAttachment[];
+  callouts?: MindMapCallout[];
+  summaries?: MindMapSummary[];
+  boundaries?: MindMapBoundary[];
 }
 
 export interface NodeLayout {
@@ -46,6 +145,10 @@ export interface NodeLayout {
   depth: number;
   parentId?: string;
   isCollapsed?: boolean;
+  isSummaryTopic?: boolean;
+  isFloatingRoot?: boolean;
+  floatingId?: string;
+  side?: 'left' | 'right';
 }
 
 export interface MindMapPartition {
@@ -60,6 +163,9 @@ export interface MindMapDocument {
   partitionId: string;
   title: string;
   root: MindMapNode;
+  relationships?: MindMapRelationship[];
+  floatingTopics?: MindMapFloatingNode[];
+  zones?: MindMapZone[];
   createdAt: number;
   updatedAt: number;
   isDeleted?: boolean;

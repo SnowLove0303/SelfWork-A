@@ -1,4 +1,12 @@
-import { MindMapBranchStyle, MindMapNode, NodeLayout } from '../../types/mindmap.ts';
+import type {
+  MindMapBoundary,
+  MindMapBranchStyle,
+  MindMapCallout,
+  MindMapDocument,
+  MindMapNode,
+  MindMapSummary,
+  NodeLayout,
+} from '../../types/mindmap.ts';
 
 export interface TreeConnection {
   id: string;
@@ -6,6 +14,35 @@ export interface TreeConnection {
   to: NodeLayout;
   path: string;
   color?: string;
+}
+
+export interface SummaryLayout {
+  id: string;
+  hostNodeId: string;
+  summary: MindMapSummary;
+  bracketPath: string;
+  topicLayout: NodeLayout;
+}
+
+export interface BoundaryLayout {
+  id: string;
+  hostNodeId: string;
+  boundary: MindMapBoundary;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CalloutLayout {
+  id: string;
+  hostNodeId: string;
+  callout: MindMapCallout;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  tailPath: string;
 }
 
 export interface MindMapLayoutOptions {
@@ -16,6 +53,9 @@ export interface MindMapLayoutOptions {
 export interface MindMapLayoutResult {
   layouts: NodeLayout[];
   connections: TreeConnection[];
+  summaries: SummaryLayout[];
+  boundaries: BoundaryLayout[];
+  callouts: CalloutLayout[];
   bounds: {
     minX: number;
     minY: number;
@@ -26,8 +66,11 @@ export interface MindMapLayoutResult {
   };
 }
 
-const LEVEL_GAP = 68; // 层级水平间距
-const SIBLING_GAP = 18; // 兄弟分支垂直间距
+const LEVEL_GAP = 68;
+const SIBLING_GAP = 18;
+const SUMMARY_BRACKET_GAP = 18;
+const SUMMARY_TOPIC_GAP = 14;
+const BOUNDARY_PAD = 12;
 
 export const RAINBOW_COLORS = ['#4F87FF', '#FF6B6B', '#FFD93D', '#6BCB77', '#C77DFF', '#FF9A3C'];
 
@@ -63,7 +106,7 @@ function buildBranchPath(
   return `M ${startX} ${startY} C ${c1x} ${startY}, ${c2x} ${endY}, ${endX} ${endY}`;
 }
 
-function estimateTextWidth(title: string, fontSize: number, bold: boolean): number {
+export function estimateTextWidth(title: string, fontSize: number, bold: boolean): number {
   let units = 0;
   for (let i = 0; i < title.length; i++) {
     units += title.charCodeAt(i) > 0x7f ? 1.02 : 0.62;
@@ -83,32 +126,40 @@ export function getNodeDimensions(
   const textW = estimateTextWidth(title, fontSize, isBold);
 
   const markerCount = node?.markers?.length ?? 0;
-  const hasLink = Boolean(node?.link && node.link.trim().length > 0);
-  const badgeExtraW =
-    (markerCount > 0 ? markerCount * 30 + 6 : 0) + (hasLink ? 22 : 0);
+  const hasTodo = Boolean(node?.todo);
+  const hasPriority = Boolean(node?.task?.priority);
+  const hasNote = Boolean(node?.note && node.note.trim().length > 0);
+  const hasLink = Boolean(
+    (node?.link && node.link.trim().length > 0) ||
+      (node?.topicLinkId && node.topicLinkId.trim().length > 0)
+  );
+  const hasAttachments = Boolean(node?.attachments && node.attachments.length > 0);
+  const hasTaskInfo = Boolean(node?.task && (node.task.endDate || node.task.progress !== undefined));
+
+  const leftExtraW = (hasTodo ? 22 : 0) + (hasPriority ? 26 : 0) + (markerCount > 0 ? markerCount * 30 + 6 : 0);
+  const rightExtraW = (hasNote ? 20 : 0) + (hasLink ? 20 : 0) + (hasAttachments ? 20 : 0);
+
+  const imageW = node?.image ? Math.min(200, Math.max(60, node.image.width)) : 0;
+  const imageH = node?.image ? Math.min(130, Math.max(36, node.image.height)) + 8 : 0;
+  const eqH = node?.equation && node.equation.trim().length > 0 ? 28 : 0;
+  const eqW = node?.equation && node.equation.trim().length > 0 ? 150 : 0;
+  const labelsH = node?.labels && node.labels.length > 0 ? 20 : 0;
+  const taskRowH = hasTaskInfo ? 16 : 0;
 
   const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
-  const height = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12));
+  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12));
+  const totalH = titleRowH + imageH + eqH + labelsH + taskRowH;
 
-  if (depth === 0) {
-    return {
-      width: Math.min(360, Math.max(140, textW + 44 + badgeExtraW)),
-      height,
-    };
-  }
-  if (depth === 1) {
-    return {
-      width: Math.min(340, Math.max(120, textW + 34 + badgeExtraW)),
-      height,
-    };
-  }
+  const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
+  const padW = depth === 0 ? 44 : depth === 1 ? 34 : 28;
+  const contentW = Math.max(textW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
+
   return {
-    width: Math.min(320, Math.max(100, textW + 28 + badgeExtraW)),
-    height,
+    width: Math.min(400, Math.max(minBaseW, contentW)),
+    height: totalH,
   };
 }
 
-// 递归测量每个子树所占据的总垂直高度（折叠节点不递归子树）
 function measureSubtreeHeight(node: MindMapNode, depth: number): number {
   const { height } = getNodeDimensions(depth, node.title, node);
   if (node.collapsed || !node.children || node.children.length === 0) {
@@ -124,94 +175,315 @@ function measureSubtreeHeight(node: MindMapNode, depth: number): number {
   return Math.max(height, childrenHeightSum);
 }
 
-// 递归生成所有节点的精确坐标与连线（单向右展）
+function collectSubtreeLayouts(
+  node: MindMapNode,
+  byId: Map<string, NodeLayout>,
+  sideFilter?: 'left' | 'right'
+): NodeLayout[] {
+  const out: NodeLayout[] = [];
+  const walk = (cur: MindMapNode) => {
+    const l = byId.get(cur.id);
+    if (!l) return;
+    if (sideFilter && l.side && l.side !== sideFilter) return;
+    out.push(l);
+    if (!cur.collapsed && cur.children) {
+      cur.children.forEach(walk);
+    }
+  };
+  walk(node);
+  return out;
+}
+
+function buildSummaryBracketPath(
+  bx: number,
+  minY: number,
+  maxY: number,
+  dir: 'right' | 'left'
+): string {
+  const topY = minY + 4;
+  const botY = Math.max(topY + 12, maxY - 4);
+  const midY = (topY + botY) / 2;
+  const s = dir === 'right' ? 1 : -1;
+  return `M ${bx - 6 * s} ${topY} C ${bx + 2 * s} ${topY}, ${bx - 2 * s} ${midY}, ${bx + 8 * s} ${midY} M ${bx - 6 * s} ${botY} C ${bx + 2 * s} ${botY}, ${bx - 2 * s} ${midY}, ${bx + 8 * s} ${midY}`;
+}
+
+function layoutTreeSubtree(
+  node: MindMapNode,
+  depth: number,
+  startX: number,
+  startY: number,
+  dir: 'right' | 'left',
+  branchStyle: MindMapBranchStyle,
+  palette: string[],
+  layouts: NodeLayout[],
+  connections: TreeConnection[],
+  parentLayout?: NodeLayout,
+  branchColor?: string,
+  extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
+): NodeLayout {
+  const { width, height } = getNodeDimensions(depth, node.title, node);
+  const totalSubtreeHeight = measureSubtreeHeight(node, depth);
+  const nodeY = startY + (totalSubtreeHeight - height) / 2;
+  const nodeX = dir === 'right' ? startX : startX - width;
+  const isCollapsed = node.collapsed === true;
+
+  const currentLayout: NodeLayout = {
+    node,
+    x: nodeX,
+    y: nodeY,
+    width,
+    height,
+    depth,
+    parentId: parentLayout?.node.id,
+    isCollapsed,
+    side: depth === 0 ? undefined : dir,
+    ...(extraFlags ?? {}),
+  };
+  layouts.push(currentLayout);
+
+  if (parentLayout) {
+    const startPtX = dir === 'right' ? parentLayout.x + parentLayout.width : parentLayout.x;
+    const startPtY = parentLayout.y + parentLayout.height / 2;
+    const endPtX = dir === 'right' ? currentLayout.x : currentLayout.x + currentLayout.width;
+    const endPtY = currentLayout.y + currentLayout.height / 2;
+    connections.push({
+      id: `conn-${parentLayout.node.id}-${node.id}`,
+      from: parentLayout,
+      to: currentLayout,
+      path: buildBranchPath(startPtX, startPtY, endPtX, endPtY, branchStyle),
+      color: branchColor,
+    });
+  }
+
+  if (!isCollapsed && node.children && node.children.length > 0) {
+    let childY = startY;
+    const nextStartX = dir === 'right' ? nodeX + width + LEVEL_GAP : nodeX - LEVEL_GAP;
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i];
+      const childColor = depth === 0 && !extraFlags?.isSummaryTopic
+        ? palette[i % palette.length]
+        : branchColor;
+      const childH = measureSubtreeHeight(child, depth + 1);
+      layoutTreeSubtree(
+        child,
+        depth + 1,
+        nextStartX,
+        childY,
+        dir,
+        branchStyle,
+        palette,
+        layouts,
+        connections,
+        currentLayout,
+        childColor,
+        extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
+      );
+      childY += childH + SIBLING_GAP;
+    }
+  }
+
+  return currentLayout;
+}
+
+function decorateTreesWithOverlays(
+  roots: Array<{ node: MindMapNode; defaultSide: 'right' | 'left'; floatingId?: string }>,
+  layouts: NodeLayout[],
+  connections: TreeConnection[],
+  branchStyle: MindMapBranchStyle,
+  palette: string[]
+): {
+  summaries: SummaryLayout[];
+  boundaries: BoundaryLayout[];
+  callouts: CalloutLayout[];
+} {
+  const byId = new Map<string, NodeLayout>();
+  for (const l of layouts) byId.set(l.node.id, l);
+
+  const summaries: SummaryLayout[] = [];
+  const boundaries: BoundaryLayout[] = [];
+
+  const processNodeOverlays = (node: MindMapNode, depth: number, floatingId?: string) => {
+    const hostLayout = byId.get(node.id);
+    if (!hostLayout) return;
+
+    const children = node.children ?? [];
+
+    // 1. 概要 Summaries
+    if (!node.collapsed && node.summaries && node.summaries.length > 0 && children.length > 0) {
+      for (const s of node.summaries) {
+        const startIdx = Math.max(0, Math.min(s.rangeStart, children.length - 1));
+        const endIdx = Math.max(startIdx, Math.min(s.rangeEnd, children.length - 1));
+        const firstChildLayout = byId.get(children[startIdx].id);
+        const dir: 'right' | 'left' = firstChildLayout?.side ?? 'right';
+
+        const covered: NodeLayout[] = [];
+        for (let i = startIdx; i <= endIdx; i++) {
+          const sliceLayouts = collectSubtreeLayouts(children[i], byId, dir);
+          covered.push(...sliceLayouts);
+        }
+        if (covered.length === 0) continue;
+
+        let cMinX = Infinity;
+        let cMinY = Infinity;
+        let cMaxX = -Infinity;
+        let cMaxY = -Infinity;
+        for (const l of covered) {
+          if (l.x < cMinX) cMinX = l.x;
+          if (l.y < cMinY) cMinY = l.y;
+          if (l.x + l.width > cMaxX) cMaxX = l.x + l.width;
+          if (l.y + l.height > cMaxY) cMaxY = l.y + l.height;
+        }
+
+        const bx = dir === 'right' ? cMaxX + SUMMARY_BRACKET_GAP : cMinX - SUMMARY_BRACKET_GAP;
+        const bracketPath = buildSummaryBracketPath(bx, cMinY, cMaxY, dir);
+
+        const sumSubtreeH = measureSubtreeHeight(s.topic, depth + 1);
+        const midY = (cMinY + cMaxY) / 2;
+        const topicStartY = midY - sumSubtreeH / 2;
+        const topicStartX =
+          dir === 'right' ? bx + SUMMARY_TOPIC_GAP : bx - SUMMARY_TOPIC_GAP;
+
+        const sumLayouts: NodeLayout[] = [];
+        const topicLayout = layoutTreeSubtree(
+          s.topic,
+          depth + 1,
+          topicStartX,
+          topicStartY,
+          dir,
+          branchStyle,
+          palette,
+          sumLayouts,
+          connections,
+          undefined,
+          s.borderColor ?? '#38BDF8',
+          { isSummaryTopic: true, floatingId }
+        );
+        for (const sl of sumLayouts) {
+          layouts.push(sl);
+          byId.set(sl.node.id, sl);
+        }
+
+        summaries.push({
+          id: s.id,
+          hostNodeId: node.id,
+          summary: s,
+          bracketPath,
+          topicLayout,
+        });
+      }
+    }
+
+    // 2. 外框 Boundaries
+    if (node.boundaries && node.boundaries.length > 0) {
+      for (const b of node.boundaries) {
+        const covered: NodeLayout[] = [];
+        if (b.rangeType === 'parent') {
+          covered.push(...collectSubtreeLayouts(node, byId));
+        } else if (!node.collapsed && children.length > 0) {
+          const startIdx = Math.max(0, Math.min(b.rangeStart, children.length - 1));
+          const endIdx = Math.max(startIdx, Math.min(b.rangeEnd, children.length - 1));
+          for (let i = startIdx; i <= endIdx; i++) {
+            covered.push(...collectSubtreeLayouts(children[i], byId));
+          }
+        }
+        if (covered.length === 0) continue;
+
+        let bMinX = Infinity;
+        let bMinY = Infinity;
+        let bMaxX = -Infinity;
+        let bMaxY = -Infinity;
+        for (const l of covered) {
+          if (l.x < bMinX) bMinX = l.x;
+          if (l.y < bMinY) bMinY = l.y;
+          if (l.x + l.width > bMaxX) bMaxX = l.x + l.width;
+          if (l.y + l.height > bMaxY) bMaxY = l.y + l.height;
+        }
+
+        boundaries.push({
+          id: b.id,
+          hostNodeId: node.id,
+          boundary: b,
+          x: bMinX - BOUNDARY_PAD,
+          y: bMinY - BOUNDARY_PAD,
+          width: bMaxX - bMinX + BOUNDARY_PAD * 2,
+          height: bMaxY - bMinY + BOUNDARY_PAD * 2,
+        });
+      }
+    }
+
+    if (!node.collapsed) {
+      for (const c of children) processNodeOverlays(c, depth + 1, floatingId);
+      if (node.summaries) {
+        for (const s of node.summaries) {
+          processNodeOverlays(s.topic, depth + 1, floatingId);
+        }
+      }
+    }
+  };
+
+  for (const r of roots) {
+    processNodeOverlays(r.node, 0, r.floatingId);
+  }
+
+  // 3. 标注气泡 Callouts（面向全部最终可见布局节点）
+  const callouts: CalloutLayout[] = [];
+  for (const l of layouts) {
+    const list = l.node.callouts;
+    if (!list || list.length === 0) continue;
+    list.forEach((c, idx) => {
+      const cw = Math.min(200, Math.max(68, estimateTextWidth(c.title, 11, false) + 20));
+      const ch = 26;
+      const cx = l.x + l.width * 0.45 + idx * 14;
+      const cy = l.y - 34 - idx * 30;
+      const ax = Math.min(cx + cw - 10, l.x + l.width * 0.65);
+      const tailPath = `M ${cx + 12} ${cy + ch} L ${ax} ${l.y - 1} L ${cx + 22} ${cy + ch}`;
+      callouts.push({
+        id: c.id,
+        hostNodeId: l.node.id,
+        callout: c,
+        x: cx,
+        y: cy,
+        width: cw,
+        height: ch,
+        tailPath,
+      });
+    });
+  }
+
+  return { summaries, boundaries, callouts };
+}
+
 export function calculateMindMapLayout(
   root: MindMapNode,
   rainbowOrOptions?: string[] | MindMapLayoutOptions
 ): MindMapLayoutResult {
   const layouts: NodeLayout[] = [];
   const connections: TreeConnection[] = [];
-
   const { palette, branchStyle } = resolveLayoutOptions(rainbowOrOptions);
-  let rootChildColorIndex = 0;
 
-  function layoutNode(
-    node: MindMapNode,
-    depth: number,
-    startX: number,
-    startY: number,
-    parentLayout?: NodeLayout,
-    branchColor?: string
-  ): NodeLayout {
-    const { width, height } = getNodeDimensions(depth, node.title, node);
-    const totalSubtreeHeight = measureSubtreeHeight(node, depth);
+  layoutTreeSubtree(
+    root,
+    0,
+    80,
+    80,
+    'right',
+    branchStyle,
+    palette,
+    layouts,
+    connections
+  );
 
-    // 当前节点垂直居中放置在自己的子树高度区间中
-    const nodeY = startY + (totalSubtreeHeight - height) / 2;
-    const isCollapsed = node.collapsed === true;
-    const currentLayout: NodeLayout = {
-      node,
-      x: startX,
-      y: nodeY,
-      width,
-      height,
-      depth,
-      parentId: parentLayout?.node.id,
-      isCollapsed,
-    };
-    layouts.push(currentLayout);
+  const overlays = decorateTreesWithOverlays(
+    [{ node: root, defaultSide: 'right' }],
+    layouts,
+    connections,
+    branchStyle,
+    palette
+  );
 
-    // 若有父节点，生成对应风格连接线
-    if (parentLayout) {
-      const parentRightX = parentLayout.x + parentLayout.width;
-      const parentCenterY = parentLayout.y + parentLayout.height / 2;
-      const currentLeftX = currentLayout.x;
-      const currentCenterY = currentLayout.y + currentLayout.height / 2;
-
-      const path = buildBranchPath(
-        parentRightX,
-        parentCenterY,
-        currentLeftX,
-        currentCenterY,
-        branchStyle
-      );
-      connections.push({
-        id: `conn-${parentLayout.node.id}-${node.id}`,
-        from: parentLayout,
-        to: currentLayout,
-        path,
-        color: branchColor,
-      });
-    }
-
-    // 折叠节点不递归子节点
-    if (!isCollapsed && node.children && node.children.length > 0) {
-      let childY = startY;
-      const nextStartX = startX + width + LEVEL_GAP;
-
-      for (let i = 0; i < node.children.length; i++) {
-        const child = node.children[i];
-        // 一级子树从根节点分配彩虹色
-        let childColor = branchColor;
-        if (depth === 0) {
-          childColor = palette[rootChildColorIndex % palette.length];
-          rootChildColorIndex++;
-        }
-        const childHeight = measureSubtreeHeight(child, depth + 1);
-        layoutNode(child, depth + 1, nextStartX, childY, currentLayout, childColor);
-        childY += childHeight + SIBLING_GAP;
-      }
-    }
-
-    return currentLayout;
-  }
-
-  layoutNode(root, 0, 80, 80);
-
-  return buildBounds(layouts, connections);
+  return buildBounds(layouts, connections, overlays);
 }
 
-// 双向布局：根节点居中，偶数索引子树向左，奇数索引向右（0-indexed）
 export function calculateBothLayout(
   root: MindMapNode,
   rainbowOrOptions?: string[] | MindMapLayoutOptions
@@ -226,7 +498,6 @@ export function calculateBothLayout(
   const leftColors: string[] = [];
   const rightColors: string[] = [];
 
-  // 偶数索引 → 左，奇数索引 → 右
   for (let i = 0; i < children.length; i++) {
     const color = palette[i % palette.length];
     if (i % 2 === 0) {
@@ -238,22 +509,19 @@ export function calculateBothLayout(
     }
   }
 
-  // 根节点坐标先暂定后续根据子树高度确定
   const rootDim = getNodeDimensions(0, root.title, root);
 
-  // 计算右侧总高
   let rightTotalH = 0;
   for (const c of rightChildren) rightTotalH += measureSubtreeHeight(c, 1);
   if (rightChildren.length > 1) rightTotalH += (rightChildren.length - 1) * SIBLING_GAP;
 
-  // 计算左侧总高
   let leftTotalH = 0;
   for (const c of leftChildren) leftTotalH += measureSubtreeHeight(c, 1);
   if (leftChildren.length > 1) leftTotalH += (leftChildren.length - 1) * SIBLING_GAP;
 
   const totalH = Math.max(rootDim.height, rightTotalH, leftTotalH);
   const rootY = 80 + (totalH - rootDim.height) / 2;
-  const rootX = 480; // 根节点固定中心 x
+  const rootX = 480;
 
   const rootLayout: NodeLayout = {
     node: root,
@@ -266,131 +534,129 @@ export function calculateBothLayout(
   };
   layouts.push(rootLayout);
 
-  // 右侧子树（奇数索引）
-  function layoutRight(
-    node: MindMapNode,
-    depth: number,
-    startX: number,
-    startY: number,
-    parentLayout: NodeLayout,
-    branchColor?: string
-  ): void {
-    const { width, height } = getNodeDimensions(depth, node.title, node);
-    const subtreeH = measureSubtreeHeight(node, depth);
-    const nodeY = startY + (subtreeH - height) / 2;
-    const isCollapsed = node.collapsed === true;
-    const current: NodeLayout = {
-      node,
-      x: startX,
-      y: nodeY,
-      width,
-      height,
-      depth,
-      parentId: parentLayout.node.id,
-      isCollapsed,
-    };
-    layouts.push(current);
-
-    const pRightX = parentLayout.x + parentLayout.width;
-    const pCY = parentLayout.y + parentLayout.height / 2;
-    const cLX = current.x;
-    const cCY = current.y + current.height / 2;
-    const path = buildBranchPath(pRightX, pCY, cLX, cCY, branchStyle);
-    connections.push({
-      id: `conn-${parentLayout.node.id}-${node.id}`,
-      from: parentLayout,
-      to: current,
-      path,
-      color: branchColor,
-    });
-
-    if (!isCollapsed && node.children && node.children.length > 0) {
-      let childY = startY;
-      const nextX = startX + width + LEVEL_GAP;
-      for (const child of node.children) {
-        const ch = measureSubtreeHeight(child, depth + 1);
-        layoutRight(child, depth + 1, nextX, childY, current, branchColor);
-        childY += ch + SIBLING_GAP;
-      }
-    }
-  }
-
-  // 左侧子树（偶数索引）：x 坐标镜像
-  function layoutLeft(
-    node: MindMapNode,
-    depth: number,
-    startX: number,
-    startY: number,
-    parentLayout: NodeLayout,
-    branchColor?: string
-  ): void {
-    const { width, height } = getNodeDimensions(depth, node.title, node);
-    const subtreeH = measureSubtreeHeight(node, depth);
-    const nodeY = startY + (subtreeH - height) / 2;
-    const isCollapsed = node.collapsed === true;
-    const nodeX = startX - width; // 向左延伸
-    const current: NodeLayout = {
-      node,
-      x: nodeX,
-      y: nodeY,
-      width,
-      height,
-      depth,
-      parentId: parentLayout.node.id,
-      isCollapsed,
-    };
-    layouts.push(current);
-
-    const pLX = parentLayout.x;
-    const pCY = parentLayout.y + parentLayout.height / 2;
-    const cRX = current.x + current.width;
-    const cCY = current.y + current.height / 2;
-    const path = buildBranchPath(pLX, pCY, cRX, cCY, branchStyle);
-    connections.push({
-      id: `conn-${parentLayout.node.id}-${node.id}`,
-      from: parentLayout,
-      to: current,
-      path,
-      color: branchColor,
-    });
-
-    if (!isCollapsed && node.children && node.children.length > 0) {
-      let childY = startY;
-      const nextX = startX - width - LEVEL_GAP;
-      for (const child of node.children) {
-        const ch = measureSubtreeHeight(child, depth + 1);
-        layoutLeft(child, depth + 1, nextX, childY, current, branchColor);
-        childY += ch + SIBLING_GAP;
-      }
-    }
-  }
-
   if (!root.collapsed) {
-    // 布局右侧（奇数索引）子树
     let rightStartY = 80 + (totalH - rightTotalH) / 2;
     const rightStartX = rootX + rootDim.width + LEVEL_GAP;
     for (let i = 0; i < rightChildren.length; i++) {
       const child = rightChildren[i];
       const ch = measureSubtreeHeight(child, 1);
-      layoutRight(child, 1, rightStartX, rightStartY, rootLayout, rightColors[i]);
+      layoutTreeSubtree(
+        child,
+        1,
+        rightStartX,
+        rightStartY,
+        'right',
+        branchStyle,
+        palette,
+        layouts,
+        connections,
+        rootLayout,
+        rightColors[i]
+      );
       rightStartY += ch + SIBLING_GAP;
     }
 
-    // 布局左侧（偶数索引）子树
     let leftStartY = 80 + (totalH - leftTotalH) / 2;
     const leftStartX = rootX - LEVEL_GAP;
     for (let i = 0; i < leftChildren.length; i++) {
       const child = leftChildren[i];
       const ch = measureSubtreeHeight(child, 1);
-      layoutLeft(child, 1, leftStartX, leftStartY, rootLayout, leftColors[i]);
+      layoutTreeSubtree(
+        child,
+        1,
+        leftStartX,
+        leftStartY,
+        'left',
+        branchStyle,
+        palette,
+        layouts,
+        connections,
+        rootLayout,
+        leftColors[i]
+      );
       leftStartY += ch + SIBLING_GAP;
     }
   }
 
-  return buildBounds(layouts, connections);
+  const overlays = decorateTreesWithOverlays(
+    [{ node: root, defaultSide: 'right' }],
+    layouts,
+    connections,
+    branchStyle,
+    palette
+  );
+
+  return buildBounds(layouts, connections, overlays);
 }
 
-function buildBounds(layouts: NodeLayout[], connections: TreeConnection[]): MindMapLayoutResult {
+/**
+ * 全文档双轨排版：主树 + 自由主题独立子树 + 概要 + 外框 + 标注
+ */
+export function calculateFullDocumentLayout(
+  doc: Pick<MindMapDocument, 'root' | 'floatingTopics' | 'layout' | 'branchStyle' | 'rainbowBranch'>
+): MindMapLayoutResult {
+  const opts: MindMapLayoutOptions = {
+    rainbowColors: doc.rainbowBranch ? RAINBOW_COLORS : undefined,
+    branchStyle: doc.branchStyle ?? 'curve',
+  };
+  const { palette, branchStyle } = resolveLayoutOptions(opts);
+
+  const mainRes =
+    doc.layout === 'both'
+      ? calculateBothLayout(doc.root, opts)
+      : calculateMindMapLayout(doc.root, opts);
+
+  const floatingTopics = doc.floatingTopics ?? [];
+  if (floatingTopics.length === 0) {
+    return mainRes;
+  }
+
+  const layouts = [...mainRes.layouts];
+  const connections = [...mainRes.connections];
+  const floatRoots: Array<{ node: MindMapNode; defaultSide: 'right'; floatingId: string }> = [];
+
+  for (const ft of floatingTopics) {
+    layoutTreeSubtree(
+      ft.node,
+      0,
+      ft.x,
+      ft.y,
+      'right',
+      branchStyle,
+      palette,
+      layouts,
+      connections,
+      undefined,
+      undefined,
+      { isFloatingRoot: true, floatingId: ft.id }
+    );
+    floatRoots.push({ node: ft.node, defaultSide: 'right', floatingId: ft.id });
+  }
+
+  const floatOverlays = decorateTreesWithOverlays(
+    floatRoots,
+    layouts,
+    connections,
+    branchStyle,
+    palette
+  );
+
+  return buildBounds(layouts, connections, {
+    summaries: [...mainRes.summaries, ...floatOverlays.summaries],
+    boundaries: [...mainRes.boundaries, ...floatOverlays.boundaries],
+    callouts: floatOverlays.callouts,
+  });
+}
+
+function buildBounds(
+  layouts: NodeLayout[],
+  connections: TreeConnection[],
+  overlays: {
+    summaries: SummaryLayout[];
+    boundaries: BoundaryLayout[];
+    callouts: CalloutLayout[];
+  }
+): MindMapLayoutResult {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -402,10 +668,25 @@ function buildBounds(layouts: NodeLayout[], connections: TreeConnection[]): Mind
     if (l.x + l.width > maxX) maxX = l.x + l.width;
     if (l.y + l.height > maxY) maxY = l.y + l.height;
   }
+  for (const b of overlays.boundaries) {
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.width > maxX) maxX = b.x + b.width;
+    if (b.y + b.height > maxY) maxY = b.y + b.height;
+  }
+  for (const c of overlays.callouts) {
+    if (c.x < minX) minX = c.x;
+    if (c.y < minY) minY = c.y;
+    if (c.x + c.width > maxX) maxX = c.x + c.width;
+    if (c.y + c.height > maxY) maxY = c.y + c.height;
+  }
 
   return {
     layouts,
     connections,
+    summaries: overlays.summaries,
+    boundaries: overlays.boundaries,
+    callouts: overlays.callouts,
     bounds: {
       minX,
       minY,

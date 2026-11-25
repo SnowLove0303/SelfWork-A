@@ -1,0 +1,575 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
+import { X, Plus, Link2, Unlink, Trash2 } from 'lucide-react';
+import type {
+  MindMapAttachment,
+  MindMapNode,
+  MindMapTask,
+} from '../../types/mindmap.ts';
+
+export type MindMapPopoverKind =
+  | { type: 'note'; nodeId: string }
+  | { type: 'label'; nodeId: string }
+  | { type: 'topicLink'; nodeId: string }
+  | { type: 'equation'; nodeId: string }
+  | { type: 'task'; nodeId: string }
+  | { type: 'attachment'; nodeId: string };
+
+interface MindMapPopoversProps {
+  popover: MindMapPopoverKind | null;
+  node: MindMapNode | null;
+  allNodes: Array<{ id: string; title: string; scopeLabel: string }>;
+  onClose: () => void;
+  onSaveNote: (nodeId: string, note: string) => void;
+  onUpdateLabels: (nodeId: string, labels: string[]) => void;
+  onUpdateTopicLink: (nodeId: string, targetId?: string) => void;
+  onUpdateEquation: (nodeId: string, equation?: string) => void;
+  onUpdateTask: (nodeId: string, task?: MindMapTask) => void;
+  onUpdateAttachments: (nodeId: string, attachments: MindMapAttachment[]) => void;
+}
+
+export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
+  popover,
+  node,
+  allNodes,
+  onClose,
+  onSaveNote,
+  onUpdateLabels,
+  onUpdateTopicLink,
+  onUpdateEquation,
+  onUpdateTask,
+  onUpdateAttachments,
+}) => {
+  const [noteDraft, setNoteDraft] = useState('');
+  const [labelInput, setLabelInput] = useState('');
+  const [topicFilter, setTopicFilter] = useState('');
+  const [eqDraft, setEqDraft] = useState('');
+  const [taskDraft, setTaskDraft] = useState<MindMapTask>({
+    status: 'todo',
+    progress: 0,
+  });
+  const [attName, setAttName] = useState('');
+  const [attPath, setAttPath] = useState('');
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!popover || !node) return;
+    if (popover.type === 'note') {
+      setNoteDraft(node.note ?? '');
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    } else if (popover.type === 'label') {
+      setLabelInput('');
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (popover.type === 'topicLink') {
+      setTopicFilter('');
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (popover.type === 'equation') {
+      setEqDraft(node.equation ?? '');
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (popover.type === 'task') {
+      setTaskDraft(
+        node.task ?? {
+          status: 'todo',
+          priority: 2,
+          progress: 0,
+        }
+      );
+    } else if (popover.type === 'attachment') {
+      setAttName('');
+      setAttPath('');
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [popover, node]);
+
+  useEffect(() => {
+    if (!popover) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [popover, onClose]);
+
+  const katexPreviewHtml = useMemo(() => {
+    if (popover?.type !== 'equation' || !eqDraft.trim()) return '';
+    try {
+      return katex.renderToString(eqDraft, {
+        throwOnError: false,
+        displayMode: false,
+      });
+    } catch {
+      return '';
+    }
+  }, [popover?.type, eqDraft]);
+
+  if (!popover || !node) return null;
+
+  const titles: Record<MindMapPopoverKind['type'], string> = {
+    note: '笔记',
+    label: '标签',
+    topicLink: '主题内链',
+    equation: '公式',
+    task: '任务',
+    attachment: '附件',
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px] select-none"
+      onMouseDown={onClose}
+    >
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_18px_48px_rgba(0,0,0,0.7)] overflow-hidden"
+      >
+        <div className="h-10 px-3.5 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-semibold text-slate-100">{titles[popover.type]}</span>
+            <span className="text-[11px] font-mono text-slate-500 truncate">
+              · {node.title}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* 1. 笔记 (Notes) */}
+        {popover.type === 'note' && (
+          <div className="p-3.5 flex flex-col gap-3">
+            <textarea
+              ref={textareaRef}
+              rows={7}
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  onSaveNote(node.id, noteDraft);
+                  onClose();
+                }
+              }}
+              placeholder="输入节点备注（Ctrl+Enter 保存）"
+              className="w-full p-2.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 resize-y select-text"
+            />
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveNote(node.id, '');
+                  onClose();
+                }}
+                className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15 transition-colors"
+              >
+                清空
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveNote(node.id, noteDraft);
+                  onClose();
+                }}
+                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 2. 标签 (Labels) */}
+        {popover.type === 'label' && (
+          <div className="p-3.5 flex flex-col gap-3">
+            <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+              {(node.labels ?? []).map((lbl) => (
+                <span
+                  key={lbl}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                >
+                  <span>#{lbl}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateLabels(
+                        node.id,
+                        (node.labels ?? []).filter((x) => x !== lbl)
+                      )
+                    }
+                    className="hover:text-rose-300"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = labelInput.trim().replace(/^#/, '');
+                if (!clean) return;
+                const cur = node.labels ?? [];
+                if (!cur.includes(clean)) {
+                  onUpdateLabels(node.id, [...cur, clean]);
+                }
+                setLabelInput('');
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                ref={inputRef}
+                type="text"
+                value={labelInput}
+                onChange={(e) => setLabelInput(e.target.value)}
+                placeholder="输入标签名按 Enter"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-xs flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>添加</span>
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* 3. 主题内链 (Topic Link) */}
+        {popover.type === 'topicLink' && (
+          <div className="p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={inputRef}
+                type="text"
+                value={topicFilter}
+                onChange={(e) => setTopicFilter(e.target.value)}
+                placeholder="筛选目标节点"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
+              />
+              {node.topicLinkId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateTopicLink(node.id, undefined);
+                    onClose();
+                  }}
+                  title="移除内链"
+                  className="px-2 py-1.5 rounded-lg text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center gap-1"
+                >
+                  <Unlink className="w-3.5 h-3.5" />
+                  <span>解绑</span>
+                </button>
+              )}
+            </div>
+            <div className="max-h-56 overflow-y-auto flex flex-col gap-1 pr-1">
+              {allNodes
+                .filter(
+                  (item) =>
+                    item.id !== node.id &&
+                    (!topicFilter.trim() ||
+                      item.title.toLowerCase().includes(topicFilter.trim().toLowerCase()))
+                )
+                .map((item) => {
+                  const active = node.topicLinkId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateTopicLink(node.id, item.id);
+                        onClose();
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between border transition-colors ${
+                        active
+                          ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                          : 'bg-white/[0.03] border-white/5 text-slate-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Link2 className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                        <span className="truncate">{item.title}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 shrink-0 ml-2">
+                        {item.scopeLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {/* 4. LaTeX 公式 (Equation) */}
+        {popover.type === 'equation' && (
+          <div className="p-3.5 flex flex-col gap-3">
+            <input
+              ref={inputRef}
+              type="text"
+              value={eqDraft}
+              onChange={(e) => setEqDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  onUpdateEquation(node.id, eqDraft.trim() || undefined);
+                  onClose();
+                }
+              }}
+              placeholder="例如: E = mc^2 或 \frac{a}{b}"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
+            />
+            <div className="min-h-[44px] px-3 py-2 rounded-lg bg-black/30 border border-white/10 flex items-center justify-center text-slate-100 overflow-x-auto">
+              {katexPreviewHtml ? (
+                <div dangerouslySetInnerHTML={{ __html: katexPreviewHtml }} />
+              ) : (
+                <span className="text-[11px] text-slate-500">公式预览</span>
+              )}
+            </div>
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateEquation(node.id, undefined);
+                  onClose();
+                }}
+                className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+              >
+                清除
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateEquation(node.id, eqDraft.trim() || undefined);
+                  onClose();
+                }}
+                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+              >
+                应用
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 5. 任务详情 (Task) */}
+        {popover.type === 'task' && (
+          <div className="p-3.5 flex flex-col gap-3 text-xs">
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'todo', label: '待办' },
+                  { id: 'doing', label: '进行中' },
+                  { id: 'done', label: '已完成' },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() =>
+                    setTaskDraft((prev) => ({
+                      ...prev,
+                      status: st.id,
+                      progress: st.id === 'done' ? 100 : prev.progress ?? 0,
+                    }))
+                  }
+                  className={`py-1.5 rounded border text-[11px] ${
+                    taskDraft.status === st.id
+                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                      : 'bg-white/5 border-white/10 text-slate-400'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-slate-400 w-12 shrink-0">优先级</span>
+              <div className="flex gap-1 flex-1">
+                {([1, 2, 3, 4, 5, 6, 7] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() =>
+                      setTaskDraft((prev) => ({
+                        ...prev,
+                        priority: prev.priority === p ? undefined : p,
+                      }))
+                    }
+                    className={`flex-1 py-1 rounded text-[10px] font-mono border ${
+                      taskDraft.priority === p
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        : 'bg-white/5 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-slate-400 w-12 shrink-0">进度</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={10}
+                value={taskDraft.progress ?? 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setTaskDraft((prev) => ({
+                    ...prev,
+                    progress: val,
+                    status: val === 100 ? 'done' : val > 0 ? 'doing' : 'todo',
+                  }));
+                }}
+                className="flex-1 accent-sky-500"
+              />
+              <span className="text-[11px] font-mono text-slate-300 w-9 text-right">
+                {taskDraft.progress ?? 0}%
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] text-slate-500">开始日期</span>
+                <input
+                  type="date"
+                  value={taskDraft.startDate ?? ''}
+                  onChange={(e) =>
+                    setTaskDraft((prev) => ({ ...prev, startDate: e.target.value || undefined }))
+                  }
+                  className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] text-slate-500">截止日期</span>
+                <input
+                  type="date"
+                  value={taskDraft.endDate ?? ''}
+                  onChange={(e) =>
+                    setTaskDraft((prev) => ({ ...prev, endDate: e.target.value || undefined }))
+                  }
+                  className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
+                />
+              </label>
+            </div>
+
+            <input
+              type="text"
+              value={taskDraft.assignee ?? ''}
+              onChange={(e) =>
+                setTaskDraft((prev) => ({ ...prev, assignee: e.target.value || undefined }))
+              }
+              placeholder="负责人"
+              className="px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-[11px] text-slate-100 placeholder:text-slate-600 select-text"
+            />
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateTask(node.id, undefined);
+                  onClose();
+                }}
+                className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+              >
+                移除任务
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateTask(node.id, taskDraft);
+                  onClose();
+                }}
+                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 6. 附件 (Attachments) */}
+        {popover.type === 'attachment' && (
+          <div className="p-3.5 flex flex-col gap-2.5 text-xs">
+            <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+              {(node.attachments ?? []).map((att) => (
+                <div
+                  key={att.id}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded bg-white/[0.04] border border-white/10"
+                >
+                  <div className="min-w-0">
+                    <div className="text-slate-200 truncate">{att.name}</div>
+                    <div className="text-[10px] font-mono text-slate-500 truncate">
+                      {att.pathOrUrl}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateAttachments(
+                        node.id,
+                        (node.attachments ?? []).filter((x) => x.id !== att.id)
+                      )
+                    }
+                    className="p-1 text-slate-500 hover:text-rose-300 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <input
+              ref={inputRef}
+              type="text"
+              value={attPath}
+              onChange={(e) => setAttPath(e.target.value)}
+              placeholder="本地文件路径或 URL"
+              className="px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-[11px] font-mono text-slate-100 placeholder:text-slate-600 select-text"
+            />
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={attName}
+                onChange={(e) => setAttName(e.target.value)}
+                placeholder="显示名称（可选）"
+                className="flex-1 px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-[11px] text-slate-100 placeholder:text-slate-600 select-text"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const p = attPath.trim();
+                  if (!p) return;
+                  const fallbackName = p.split(/[\\/]/).pop() || p;
+                  onUpdateAttachments(node.id, [
+                    ...(node.attachments ?? []),
+                    {
+                      id: `att-${Date.now()}`,
+                      name: attName.trim() || fallbackName,
+                      pathOrUrl: p,
+                    },
+                  ]);
+                  setAttName('');
+                  setAttPath('');
+                }}
+                className="px-3 py-1.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-[11px]"
+              >
+                添加
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

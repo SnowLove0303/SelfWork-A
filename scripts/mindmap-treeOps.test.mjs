@@ -1,0 +1,319 @@
+import assert from 'node:assert/strict';
+import {
+  applyCreateRelationship,
+  applyDeleteNodes,
+  applyInsertBoundary,
+  applyInsertSummary,
+  applyReparentOrReorder,
+  countDescendantTodos,
+  deepCloneWithNewIds,
+  findNodeInSnapshot,
+  groupContiguousSiblingRanges,
+} from '../src/components/mindmap/treeOps.ts';
+import { calculateFullDocumentLayout, getNodeDimensions } from '../src/components/mindmap/layout.ts';
+
+function makeSnapshot() {
+  return {
+    root: {
+      id: 'root',
+      title: 'Root',
+      isRoot: true,
+      children: [
+        {
+          id: 'b1',
+          title: 'Branch 1',
+          todo: { checked: true },
+          children: [
+            { id: 'c1', title: 'Child 1', todo: { checked: false } },
+            { id: 'c2', title: 'Child 2', todo: { checked: true } },
+            { id: 'c3', title: 'Child 3' },
+            { id: 'c4', title: 'Child 4' },
+          ],
+        },
+        { id: 'b2', title: 'Branch 2' },
+        { id: 'b3', title: 'Branch 3' },
+      ],
+    },
+    relationships: [],
+    floatingTopics: [
+      {
+        id: 'flt-wrap-1',
+        x: 500,
+        y: 300,
+        node: {
+          id: 'flt-1',
+          title: 'Floating Root',
+          children: [{ id: 'flt-1-a', title: 'Floating Child' }],
+        },
+      },
+    ],
+    zones: [],
+  };
+}
+
+let passed = 0;
+const test = (_name, fn) => {
+  fn();
+  passed += 1;
+};
+
+// 1. Positive: contiguous range splitting (c1, c2 and c4 under b1 -> 2 segments: [0..1] & [3..3])
+test('groupContiguousSiblingRanges splits non-contiguous sibling runs accurately', () => {
+  const snap = makeSnapshot();
+  const ranges = groupContiguousSiblingRanges(snap, ['c4', 'c1', 'c2']);
+  assert.deepEqual(ranges, [
+    { parentId: 'b1', rangeStart: 0, rangeEnd: 1 },
+    { parentId: 'b1', rangeStart: 3, rangeEnd: 3 },
+  ]);
+});
+
+// 2. Positive: insertSummary creates summary topic on valid contiguous range
+test('applyInsertSummary creates summary on contiguous siblings', () => {
+  const snap = makeSnapshot();
+  const res = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  const b1 = res.value.snapshot.root.children[0];
+  assert.equal(b1.summaries?.length, 1);
+  assert.equal(b1.summaries[0].rangeStart, 0);
+  assert.equal(b1.summaries[0].rangeEnd, 1);
+});
+
+// 3. Negative: duplicate summary range must be rejected
+test('applyInsertSummary rejects duplicate range on same parent', () => {
+  const snap = makeSnapshot();
+  const res1 = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(res1.ok, true);
+  if (!res1.ok) return;
+  const res2 = applyInsertSummary(res1.value.snapshot, ['c1', 'c2']);
+  assert.equal(res2.ok, false);
+  if (res2.ok) return;
+  assert.equal(res2.reason, 'DUPLICATE_SUMMARY_RANGE');
+});
+
+// 4. Negative: floating root & main root cannot be summarized
+test('applyInsertSummary rejects floating root and main root', () => {
+  const snap = makeSnapshot();
+  const rMain = applyInsertSummary(snap, ['root']);
+  assert.equal(rMain.ok, false);
+  const rFloat = applyInsertSummary(snap, ['flt-1']);
+  assert.equal(rFloat.ok, false);
+});
+
+// 5. Positive: insertBoundary handles children range and floating root parent range
+test('applyInsertBoundary supports both children range and floating parent wrap', () => {
+  const snap = makeSnapshot();
+  const rChildren = applyInsertBoundary(snap, ['c2', 'c3']);
+  assert.equal(rChildren.ok, true);
+  if (!rChildren.ok) return;
+  assert.equal(rChildren.value.snapshot.root.children[0].boundaries?.[0].rangeType, 'children');
+
+  const rFloat = applyInsertBoundary(snap, ['flt-1']);
+  assert.equal(rFloat.ok, true);
+  if (!rFloat.ok) return;
+  assert.equal(rFloat.value.snapshot.floatingTopics[0].node.boundaries?.[0].rangeType, 'parent');
+});
+
+// 6. Negative: duplicate boundary rejected
+test('applyInsertBoundary rejects duplicate boundary on identical range', () => {
+  const snap = makeSnapshot();
+  const r1 = applyInsertBoundary(snap, ['c1', 'c2']);
+  assert.equal(r1.ok, true);
+  if (!r1.ok) return;
+  const r2 = applyInsertBoundary(r1.value.snapshot, ['c1', 'c2']);
+  assert.equal(r2.ok, false);
+});
+
+// 7. Positive & Negative: relationship creation & self-loop rejection
+test('applyCreateRelationship allows cross-tree links and rejects self-loops', () => {
+  const snap = makeSnapshot();
+  const okRes = applyCreateRelationship(snap, 'c1', 'flt-1');
+  assert.equal(okRes.ok, true);
+  if (!okRes.ok) return;
+  assert.equal(okRes.value.snapshot.relationships.length, 1);
+
+  const selfRes = applyCreateRelationship(snap, 'c1', 'c1');
+  assert.equal(selfRes.ok, false);
+  if (selfRes.ok) return;
+  assert.equal(selfRes.reason, 'SELF_OR_EMPTY_RELATIONSHIP');
+
+  const missingRes = applyCreateRelationship(snap, 'c1', 'nonexistent');
+  assert.equal(missingRes.ok, false);
+});
+
+// 8. Negative & Positive: reparenting cycle protection & root drag rejection
+test('applyReparentOrReorder prevents cycles, root dragging, and moves subtree validly', () => {
+  const snap = makeSnapshot();
+  const cycleRes = applyReparentOrReorder(snap, 'b1', 'c1', 'inside');
+  assert.equal(cycleRes.ok, false);
+  if (!cycleRes.ok) assert.equal(cycleRes.reason, 'CYCLE_DETECTED');
+
+  const rootRes = applyReparentOrReorder(snap, 'root', 'b2', 'inside');
+  assert.equal(rootRes.ok, false);
+
+  const moveRes = applyReparentOrReorder(snap, 'c3', 'flt-1-a', 'inside');
+  assert.equal(moveRes.ok, true);
+  if (!moveRes.ok) return;
+  const fltChild = moveRes.value.floatingTopics[0].node.children[0];
+  assert.equal(fltChild.children?.some((c) => c.id === 'c3'), true);
+});
+
+// 9. Positive & Negative: delete prunes orphaned relationships & refuses deleting main root
+test('applyDeleteNodes prunes orphaned relationships and blocks deleting main root', () => {
+  const snap = makeSnapshot();
+  const rMain = applyDeleteNodes(snap, ['root']);
+  assert.equal(rMain.ok, false);
+
+  const relRes = applyCreateRelationship(snap, 'c1', 'b2');
+  assert.equal(relRes.ok, true);
+  if (!relRes.ok) return;
+  const delRes = applyDeleteNodes(relRes.value.snapshot, ['c1']);
+  assert.equal(delRes.ok, true);
+  if (!delRes.ok) return;
+  assert.equal(delRes.value.snapshot.relationships.length, 0);
+});
+
+// 10. Positive: descendant To-Do rollup count
+test('countDescendantTodos aggregates checked vs total across subtree', () => {
+  const snap = makeSnapshot();
+  const b1 = snap.root.children[0];
+  assert.deepEqual(countDescendantTodos(b1), { done: 1, total: 2 });
+  assert.deepEqual(countDescendantTodos(snap.root), { done: 2, total: 3 });
+});
+
+// 11. Positive: calculateFullDocumentLayout lays out summaries, boundaries, floating topics, and callouts
+test('calculateFullDocumentLayout builds summary, boundary, floating tree, and callout geometries', () => {
+  const snap = makeSnapshot();
+  snap.root.children[0].callouts = [{ id: 'cal-1', title: 'Note bubble' }];
+  const sumRes = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(sumRes.ok, true);
+  if (!sumRes.ok) return;
+  const bndRes = applyInsertBoundary(sumRes.value.snapshot, ['c1', 'c2', 'c3']);
+  assert.equal(bndRes.ok, true);
+  if (!bndRes.ok) return;
+
+  const full = calculateFullDocumentLayout({
+    root: bndRes.value.snapshot.root,
+    floatingTopics: bndRes.value.snapshot.floatingTopics,
+    layout: 'both',
+    branchStyle: 'curve',
+    rainbowBranch: true,
+  });
+
+  assert.equal(full.summaries.length, 1);
+  assert.equal(full.boundaries.length, 1);
+  assert.equal(full.callouts.length, 1);
+  assert.equal(full.layouts.some((l) => l.isFloatingRoot && l.node.id === 'flt-1'), true);
+  assert.equal(full.layouts.some((l) => l.isSummaryTopic), true);
+});
+
+// 12. Positive & Negative: floating root deletion prunes cross-tree relationships; empty boundary rejected
+test('applyDeleteNodes removes floating root and linked relationships; empty boundary rejected', () => {
+  const snap = makeSnapshot();
+  const emptyBnd = applyInsertBoundary(snap, []);
+  assert.equal(emptyBnd.ok, false);
+
+  const relRes = applyCreateRelationship(snap, 'c1', 'flt-1');
+  assert.equal(relRes.ok, true);
+  if (!relRes.ok) return;
+
+  const delFloat = applyDeleteNodes(relRes.value.snapshot, ['flt-1']);
+  assert.equal(delFloat.ok, true);
+  if (!delFloat.ok) return;
+  assert.equal(delFloat.value.snapshot.floatingTopics.length, 0);
+  assert.equal(delFloat.value.snapshot.relationships.length, 0);
+});
+
+// 13. Positive: findNodeInSnapshot locates summary topic; dimensions expand for media/equation/todo
+test('findNodeInSnapshot finds summary topic and getNodeDimensions scales for equation/image/todo', () => {
+  const snap = makeSnapshot();
+  const sumRes = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(sumRes.ok, true);
+  if (!sumRes.ok) return;
+  const sumTopicId = sumRes.value.createdTopicIds[0];
+  const hit = findNodeInSnapshot(sumRes.value.snapshot, sumTopicId);
+  assert.equal(hit?.isSummaryTopic, true);
+
+  const baseDim = getNodeDimensions(2, 'Eq');
+  const richDim = getNodeDimensions(2, 'Eq', {
+    id: 'eq',
+    title: 'Eq',
+    todo: { checked: false },
+    equation: 'E=mc^2',
+    labels: ['physics'],
+    image: { dataUrl: 'data:image/png;base64,', width: 120, height: 80 },
+  });
+  assert.equal(richDim.width > baseDim.width, true);
+  assert.equal(richDim.height > baseDim.height, true);
+});
+
+// 14. Negative: reject summary on SummaryTopic itself; reject duplicate parent boundary; reject floating/summary/before-root reparenting
+test('invariant rejections: summary on summary topic, duplicate parent boundary, floating/summary drag, summary cycle', () => {
+  const snap = makeSnapshot();
+  const sumRes = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(sumRes.ok, true);
+  if (!sumRes.ok) return;
+  const sumTopicId = sumRes.value.createdTopicIds[0];
+
+  // Reject summary on a summary topic
+  const nestedSum = applyInsertSummary(sumRes.value.snapshot, [sumTopicId]);
+  assert.equal(nestedSum.ok, false);
+
+  // Parent boundary on summary topic succeeds once, rejects duplicate, and renders in layout
+  const bnd1 = applyInsertBoundary(sumRes.value.snapshot, [sumTopicId]);
+  assert.equal(bnd1.ok, true);
+  if (!bnd1.ok) return;
+  const bndDup = applyInsertBoundary(bnd1.value.snapshot, [sumTopicId]);
+  assert.equal(bndDup.ok, false);
+  const fullWithSumBnd = calculateFullDocumentLayout({
+    root: bnd1.value.snapshot.root,
+    floatingTopics: bnd1.value.snapshot.floatingTopics,
+    layout: 'right',
+  });
+  assert.equal(fullWithSumBnd.boundaries.some((b) => b.hostNodeId === sumTopicId), true);
+
+  // Reject dragging floating root, summary topic, before/after root insertion, and summary subtree cycle
+  assert.equal(applyReparentOrReorder(sumRes.value.snapshot, 'flt-1', 'b2', 'inside').ok, false);
+  assert.equal(applyReparentOrReorder(sumRes.value.snapshot, sumTopicId, 'b2', 'inside').ok, false);
+  assert.equal(applyReparentOrReorder(sumRes.value.snapshot, 'c1', 'root', 'before').ok, false);
+
+  // Cycle via summary child: attach child under summary topic on b1, then try moving b1 into that child
+  const b1Hit = findNodeInSnapshot(sumRes.value.snapshot, sumTopicId);
+  b1Hit.node.children.push({ id: 'sum-child-1', title: 'SChild' });
+  const sumCycle = applyReparentOrReorder(sumRes.value.snapshot, 'b1', 'sum-child-1', 'inside');
+  assert.equal(sumCycle.ok, false);
+  if (!sumCycle.ok) assert.equal(sumCycle.reason, 'CYCLE_DETECTED');
+});
+
+// 15. Regression: sibling delete remaps/prunes summary & boundary ranges, clears dangling topicLinkId, and deepCloneWithNewIds regenerates IDs
+test('regression: range remap on delete, dangling topicLinkId cleanup, and clone boundary/callout ID regeneration', () => {
+  const snap = makeSnapshot();
+  // Set topicLinkId on b2 -> c2, boundary on c2..c4 [1..3], summary on c1..c1 [0..0]
+  snap.root.children[1].topicLinkId = 'c2';
+  const rSum = applyInsertSummary(snap, ['c1']);
+  assert.equal(rSum.ok, true);
+  if (!rSum.ok) return;
+  const rBnd = applyInsertBoundary(rSum.value.snapshot, ['c2', 'c3', 'c4']);
+  assert.equal(rBnd.ok, true);
+  if (!rBnd.ok) return;
+
+  // Delete c1 and c2: summary [0..0] must be pruned, boundary [1..3] must remap to [0..1] (covering remaining c3, c4), topicLinkId on b2 cleared
+  const delRes = applyDeleteNodes(rBnd.value.snapshot, ['c1', 'c2']);
+  assert.equal(delRes.ok, true);
+  if (!delRes.ok) return;
+  const b1 = delRes.value.snapshot.root.children[0];
+  assert.equal(b1.summaries.length, 0);
+  assert.equal(b1.boundaries.length, 1);
+  assert.equal(b1.boundaries[0].rangeStart, 0);
+  assert.equal(b1.boundaries[0].rangeEnd, 1);
+  assert.equal(delRes.value.snapshot.root.children[1].topicLinkId, undefined);
+
+  // Clone regeneration check
+  const orig = rBnd.value.snapshot.root.children[0];
+  orig.callouts = [{ id: 'cal-orig', title: 'C' }];
+  const cloned = deepCloneWithNewIds(orig);
+  assert.notEqual(cloned.boundaries[0].id, orig.boundaries[0].id);
+  assert.notEqual(cloned.callouts[0].id, orig.callouts[0].id);
+});
+
+console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

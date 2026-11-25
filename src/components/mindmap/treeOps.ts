@@ -1,0 +1,621 @@
+import type {
+  MindMapBoundary,
+  MindMapDocument,
+  MindMapFloatingNode,
+  MindMapHistorySnapshot,
+  MindMapNode,
+  MindMapRelationship,
+  MindMapSummary,
+} from '../../types/mindmap.ts';
+
+export type NodeDropPosition = 'before' | 'inside' | 'after';
+
+export interface NodeLookupResult {
+  node: MindMapNode;
+  parent?: MindMapNode;
+  scope: 'root' | 'floating' | 'summary';
+  containerId?: string;
+  isTreeRoot: boolean;
+  isSummaryTopic: boolean;
+}
+
+export interface ContiguousSiblingRange {
+  parentId: string;
+  rangeStart: number;
+  rangeEnd: number;
+}
+
+export type TreeOpResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: string };
+
+export function uid(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function cloneValue<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+export function createSnapshotFromDoc(doc: MindMapDocument): MindMapHistorySnapshot {
+  return {
+    root: cloneValue(doc.root),
+    relationships: cloneValue(doc.relationships ?? []),
+    floatingTopics: cloneValue(doc.floatingTopics ?? []),
+    zones: cloneValue(doc.zones ?? []),
+  };
+}
+
+export function findNodeInTree(
+  current: MindMapNode,
+  targetId: string,
+  parent?: MindMapNode,
+  scope: 'root' | 'floating' | 'summary' = 'root',
+  containerId?: string
+): NodeLookupResult | null {
+  if (current.id === targetId) {
+    return {
+      node: current,
+      parent,
+      scope,
+      containerId,
+      isTreeRoot: !parent && scope !== 'summary',
+      isSummaryTopic: scope === 'summary' && !parent,
+    };
+  }
+  if (current.children) {
+    for (const child of current.children) {
+      const hit = findNodeInTree(child, targetId, current, scope, containerId);
+      if (hit) return hit;
+    }
+  }
+  if (current.summaries) {
+    for (const summary of current.summaries) {
+      const hit = findNodeInTree(
+        summary.topic,
+        targetId,
+        undefined,
+        'summary',
+        summary.id
+      );
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export function findNodeInSnapshot(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  targetId: string
+): NodeLookupResult | null {
+  const inMain = findNodeInTree(snapshot.root, targetId, undefined, 'root');
+  if (inMain) return inMain;
+
+  for (const ft of snapshot.floatingTopics) {
+    const hit = findNodeInTree(ft.node, targetId, undefined, 'floating', ft.id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export function deepCloneWithNewIds(node: MindMapNode): MindMapNode {
+  return {
+    ...cloneValue(node),
+    id: uid('node'),
+    isRoot: undefined,
+    children: node.children?.map(deepCloneWithNewIds),
+    callouts: node.callouts?.map((c) => ({ ...cloneValue(c), id: uid('cal') })),
+    boundaries: node.boundaries?.map((b) => ({ ...cloneValue(b), id: uid('bnd') })),
+    summaries: node.summaries?.map((s) => ({
+      ...cloneValue(s),
+      id: uid('sum'),
+      topic: deepCloneWithNewIds(s.topic),
+    })),
+  };
+}
+
+export function findAncestorIdsInTree(
+  current: MindMapNode,
+  targetId: string,
+  trail: string[] = []
+): string[] | null {
+  if (current.id === targetId) return trail;
+  if (current.children) {
+    for (const child of current.children) {
+      const hit = findAncestorIdsInTree(child, targetId, [...trail, current.id]);
+      if (hit) return hit;
+    }
+  }
+  if (current.summaries) {
+    for (const summary of current.summaries) {
+      const hit = findAncestorIdsInTree(summary.topic, targetId, [
+        ...trail,
+        current.id,
+      ]);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export function findAncestorIdsInSnapshot(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  targetId: string
+): string[] | null {
+  const main = findAncestorIdsInTree(snapshot.root, targetId);
+  if (main) return main;
+  for (const ft of snapshot.floatingTopics) {
+    const sub = findAncestorIdsInTree(ft.node, targetId);
+    if (sub) return sub;
+  }
+  return null;
+}
+
+export function isDescendantNode(ancestor: MindMapNode, targetId: string): boolean {
+  if (ancestor.children) {
+    for (const c of ancestor.children) {
+      if (c.id === targetId || isDescendantNode(c, targetId)) return true;
+    }
+  }
+  if (ancestor.summaries) {
+    for (const s of ancestor.summaries) {
+      if (s.topic.id === targetId || isDescendantNode(s.topic, targetId)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 对应 Xmind Snowbrush `wA` 区间归并算法：
+ * 仅对普通 Attached 子节点按 parentId 分组并归并连续兄弟索引区间 [rangeStart, rangeEnd]
+ */
+export function groupContiguousSiblingRanges(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  selectedIds: string[]
+): ContiguousSiblingRange[] {
+  const byParent = new Map<string, Set<number>>();
+  const uniqueIds = Array.from(new Set(selectedIds));
+
+  for (const id of uniqueIds) {
+    const found = findNodeInSnapshot(snapshot, id);
+    if (!found || !found.parent || found.isTreeRoot || found.isSummaryTopic) continue;
+    const children = found.parent.children ?? [];
+    const idx = children.findIndex((c) => c.id === id);
+    if (idx < 0) continue;
+    const set = byParent.get(found.parent.id) ?? new Set<number>();
+    set.add(idx);
+    byParent.set(found.parent.id, set);
+  }
+
+  const ranges: ContiguousSiblingRange[] = [];
+  for (const [parentId, indexSet] of byParent.entries()) {
+    const sorted = Array.from(indexSet).sort((a, b) => a - b);
+    let start = sorted[0];
+    let end = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i] === end + 1) {
+        end = sorted[i];
+      } else {
+        ranges.push({ parentId, rangeStart: start, rangeEnd: end });
+        start = sorted[i];
+        end = sorted[i];
+      }
+    }
+    ranges.push({ parentId, rangeStart: start, rangeEnd: end });
+  }
+  return ranges;
+}
+
+/**
+ * 插入概要 (Summary)：
+ * - 拒绝自由主题根节点、概要节点本身
+ * - 拒绝同一父节点下完全重复的 [rangeStart, rangeEnd] 区间
+ */
+export function applyInsertSummary(
+  snapshot: MindMapHistorySnapshot,
+  selectedIds: string[]
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; createdTopicIds: string[] }> {
+  if (selectedIds.length === 0) {
+    return { ok: false, reason: 'NO_SELECTION' };
+  }
+
+  for (const id of selectedIds) {
+    const hit = findNodeInSnapshot(snapshot, id);
+    if (!hit) return { ok: false, reason: 'NODE_NOT_FOUND' };
+    if (hit.isTreeRoot || hit.isSummaryTopic) {
+      return { ok: false, reason: 'UNSUPPORTED_SUMMARY_TARGET' };
+    }
+  }
+
+  const rawRanges = groupContiguousSiblingRanges(snapshot, selectedIds);
+  if (rawRanges.length === 0) {
+    return { ok: false, reason: 'NO_CONTIGUOUS_ATTACHED_RANGE' };
+  }
+
+  const next = cloneValue(snapshot);
+  const createdTopicIds: string[] = [];
+
+  for (const r of rawRanges) {
+    const parentHit = findNodeInSnapshot(next, r.parentId);
+    if (!parentHit) continue;
+    const existing = parentHit.node.summaries ?? [];
+    const duplicated = existing.some(
+      (s) => s.rangeStart === r.rangeStart && s.rangeEnd === r.rangeEnd
+    );
+    if (duplicated) continue;
+
+    const topic: MindMapNode = {
+      id: uid('sum-topic'),
+      title: '概要',
+      children: [],
+    };
+    const summary: MindMapSummary = {
+      id: uid('sum'),
+      rangeStart: r.rangeStart,
+      rangeEnd: r.rangeEnd,
+      topic,
+    };
+    parentHit.node.summaries = [...existing, summary];
+    createdTopicIds.push(topic.id);
+  }
+
+  if (createdTopicIds.length === 0) {
+    return { ok: false, reason: 'DUPLICATE_SUMMARY_RANGE' };
+  }
+
+  return { ok: true, value: { snapshot: next, createdTopicIds } };
+}
+
+/**
+ * 插入外框 (Boundary)：
+ * - 普通附属节点：经连续区间归并以 rangeType: 'children' 挂至父节点
+ * - 自由主题根或独立概要节点：以 rangeType: 'parent' 挂至自身
+ */
+export function applyInsertBoundary(
+  snapshot: MindMapHistorySnapshot,
+  selectedIds: string[]
+): TreeOpResult<{
+  snapshot: MindMapHistorySnapshot;
+  createdBoundaries: Array<{ hostNodeId: string; boundaryId: string }>;
+}> {
+  if (selectedIds.length === 0) {
+    return { ok: false, reason: 'NO_SELECTION' };
+  }
+
+  const next = cloneValue(snapshot);
+  const createdBoundaries: Array<{ hostNodeId: string; boundaryId: string }> = [];
+
+  const attachedRanges = groupContiguousSiblingRanges(next, selectedIds);
+  for (const r of attachedRanges) {
+    const parentHit = findNodeInSnapshot(next, r.parentId);
+    if (!parentHit) continue;
+    const existing = parentHit.node.boundaries ?? [];
+    const duplicated = existing.some(
+      (b) =>
+        b.rangeType === 'children' &&
+        b.rangeStart === r.rangeStart &&
+        b.rangeEnd === r.rangeEnd
+    );
+    if (duplicated) continue;
+
+    const boundary: MindMapBoundary = {
+      id: uid('bnd'),
+      rangeType: 'children',
+      rangeStart: r.rangeStart,
+      rangeEnd: r.rangeEnd,
+      dashed: true,
+    };
+    parentHit.node.boundaries = [...existing, boundary];
+    createdBoundaries.push({ hostNodeId: parentHit.node.id, boundaryId: boundary.id });
+  }
+
+  for (const id of selectedIds) {
+    const hit = findNodeInSnapshot(next, id);
+    if (!hit) continue;
+    if (!hit.isTreeRoot && !hit.isSummaryTopic) continue;
+
+    const existing = hit.node.boundaries ?? [];
+    if (existing.some((b) => b.rangeType === 'parent')) continue;
+    const boundary: MindMapBoundary = {
+      id: uid('bnd'),
+      rangeType: 'parent',
+      rangeStart: 0,
+      rangeEnd: 0,
+      dashed: true,
+    };
+    hit.node.boundaries = [...existing, boundary];
+    createdBoundaries.push({ hostNodeId: hit.node.id, boundaryId: boundary.id });
+  }
+
+  if (createdBoundaries.length === 0) {
+    return { ok: false, reason: 'DUPLICATE_OR_INVALID_BOUNDARY' };
+  }
+
+  return { ok: true, value: { snapshot: next, createdBoundaries } };
+}
+
+/**
+ * 创建关联线 (Relationship)：禁止起点与终点相同
+ */
+export function applyCreateRelationship(
+  snapshot: MindMapHistorySnapshot,
+  sourceId: string,
+  targetId: string,
+  style: 'curve' | 'straight' = 'curve'
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; relationship: MindMapRelationship }> {
+  if (!sourceId || !targetId || sourceId === targetId) {
+    return { ok: false, reason: 'SELF_OR_EMPTY_RELATIONSHIP' };
+  }
+  const srcHit = findNodeInSnapshot(snapshot, sourceId);
+  const dstHit = findNodeInSnapshot(snapshot, targetId);
+  if (!srcHit || !dstHit) {
+    return { ok: false, reason: 'ENDPOINT_NOT_FOUND' };
+  }
+
+  const next = cloneValue(snapshot);
+  const rel: MindMapRelationship = {
+    id: uid('rel'),
+    sourceId,
+    targetId,
+    style,
+  };
+  next.relationships = [...next.relationships, rel];
+  return { ok: true, value: { snapshot: next, relationship: rel } };
+}
+
+function remapRangesAfterRemoval<T extends { rangeStart: number; rangeEnd: number }>(
+  items: T[] | undefined,
+  oldLength: number,
+  removedIndices: Set<number>
+): T[] | undefined {
+  if (!items || items.length === 0 || removedIndices.size === 0) return items;
+  const oldToNew = new Map<number, number>();
+  let nextIdx = 0;
+  for (let i = 0; i < oldLength; i++) {
+    if (!removedIndices.has(i)) {
+      oldToNew.set(i, nextIdx++);
+    }
+  }
+  const remapped: T[] = [];
+  for (const item of items) {
+    const kept: number[] = [];
+    for (let i = item.rangeStart; i <= item.rangeEnd; i++) {
+      const mapped = oldToNew.get(i);
+      if (mapped !== undefined) kept.push(mapped);
+    }
+    if (kept.length > 0) {
+      remapped.push({
+        ...item,
+        rangeStart: kept[0],
+        rangeEnd: kept[kept.length - 1],
+      });
+    }
+  }
+  return remapped;
+}
+
+function shiftRangesOnInsert<T extends { rangeStart: number; rangeEnd: number }>(
+  items: T[] | undefined,
+  insertIndex: number
+): T[] | undefined {
+  if (!items || items.length === 0) return items;
+  return items.map((item) => ({
+    ...item,
+    rangeStart: item.rangeStart >= insertIndex ? item.rangeStart + 1 : item.rangeStart,
+    rangeEnd: item.rangeEnd >= insertIndex ? item.rangeEnd + 1 : item.rangeEnd,
+  }));
+}
+
+/**
+ * 节点拖拽换父/同级重排：
+ * - 拦截根节点/概要根拖动、拦截自我与子孙环路、支持主树与自由子树跨树安全迁移
+ * - 同步修正来源/目标父节点的 summaries 与 children-type boundaries 索引范围
+ */
+export function applyReparentOrReorder(
+  snapshot: MindMapHistorySnapshot,
+  draggedId: string,
+  targetId: string,
+  position: NodeDropPosition
+): TreeOpResult<MindMapHistorySnapshot> {
+  if (draggedId === targetId) {
+    return { ok: false, reason: 'CANNOT_DROP_ON_SELF' };
+  }
+
+  const draggedHit = findNodeInSnapshot(snapshot, draggedId);
+  const targetHit = findNodeInSnapshot(snapshot, targetId);
+  if (!draggedHit || !targetHit) {
+    return { ok: false, reason: 'NODE_NOT_FOUND' };
+  }
+  if (draggedHit.isTreeRoot || draggedHit.isSummaryTopic || !draggedHit.parent) {
+    return { ok: false, reason: 'CANNOT_DRAG_TREE_ROOT' };
+  }
+  if (position !== 'inside' && (targetHit.isTreeRoot || targetHit.isSummaryTopic)) {
+    return { ok: false, reason: 'CANNOT_INSERT_SIBLING_AT_ROOT' };
+  }
+  if (isDescendantNode(draggedHit.node, targetId)) {
+    return { ok: false, reason: 'CYCLE_DETECTED' };
+  }
+
+  const next = cloneValue(snapshot);
+  const srcHit = findNodeInSnapshot(next, draggedId);
+  if (!srcHit || !srcHit.parent || !srcHit.parent.children) {
+    return { ok: false, reason: 'DETACH_FAILED' };
+  }
+
+  const oldLen = srcHit.parent.children.length;
+  const oldIdx = srcHit.parent.children.findIndex((c) => c.id === draggedId);
+  if (oldIdx < 0) return { ok: false, reason: 'DETACH_FAILED' };
+  const [detached] = srcHit.parent.children.splice(oldIdx, 1);
+
+  const removedSet = new Set([oldIdx]);
+  srcHit.parent.summaries = remapRangesAfterRemoval(srcHit.parent.summaries, oldLen, removedSet);
+  if (srcHit.parent.boundaries) {
+    const childBnds = srcHit.parent.boundaries.filter((b) => b.rangeType === 'children');
+    const parentBnds = srcHit.parent.boundaries.filter((b) => b.rangeType === 'parent');
+    srcHit.parent.boundaries = [
+      ...parentBnds,
+      ...(remapRangesAfterRemoval(childBnds, oldLen, removedSet) ?? []),
+    ];
+  }
+
+  if (position === 'inside') {
+    const dst = findNodeInSnapshot(next, targetId);
+    if (!dst) return { ok: false, reason: 'TARGET_NOT_FOUND' };
+    if (!dst.node.children) dst.node.children = [];
+    dst.node.children.push(detached);
+    dst.node.collapsed = false;
+    return { ok: true, value: next };
+  }
+
+  const dst = findNodeInSnapshot(next, targetId);
+  if (!dst || !dst.parent || !dst.parent.children) {
+    return { ok: false, reason: 'TARGET_PARENT_NOT_FOUND' };
+  }
+  const siblings = dst.parent.children;
+  const targetIdx = siblings.findIndex((c) => c.id === targetId);
+  if (targetIdx < 0) return { ok: false, reason: 'TARGET_INDEX_NOT_FOUND' };
+  const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
+  siblings.splice(insertAt, 0, detached);
+  dst.parent.summaries = shiftRangesOnInsert(dst.parent.summaries, insertAt);
+  if (dst.parent.boundaries) {
+    const childBnds = dst.parent.boundaries.filter((b) => b.rangeType === 'children');
+    const parentBnds = dst.parent.boundaries.filter((b) => b.rangeType === 'parent');
+    dst.parent.boundaries = [
+      ...parentBnds,
+      ...(shiftRangesOnInsert(childBnds, insertAt) ?? []),
+    ];
+  }
+  return { ok: true, value: next };
+}
+
+/**
+ * 从文档整树结构汇总后代 To-Do 完成情况 (done / total)
+ */
+export function countDescendantTodos(node: MindMapNode): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  const walk = (cur: MindMapNode) => {
+    if (cur.todo) {
+      total += 1;
+      if (cur.todo.checked) done += 1;
+    }
+    cur.children?.forEach(walk);
+  };
+  node.children?.forEach(walk);
+  return { done, total };
+}
+
+/**
+ * 清理指定节点被删除后失效的关联线，并过滤掉悬空节点
+ */
+export function collectAllNodeIds(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>
+): Set<string> {
+  const ids = new Set<string>();
+  const walk = (node: MindMapNode) => {
+    ids.add(node.id);
+    node.children?.forEach(walk);
+    node.summaries?.forEach((s) => walk(s.topic));
+  };
+  walk(snapshot.root);
+  for (const ft of snapshot.floatingTopics) walk(ft.node);
+  return ids;
+}
+
+export function pruneOrphanedReferences(snapshot: MindMapHistorySnapshot): MindMapHistorySnapshot {
+  const validIds = collectAllNodeIds(snapshot);
+  const cleanTopicLinks = (node: MindMapNode) => {
+    if (node.topicLinkId && !validIds.has(node.topicLinkId)) {
+      node.topicLinkId = undefined;
+    }
+    node.children?.forEach(cleanTopicLinks);
+    node.summaries?.forEach((s) => cleanTopicLinks(s.topic));
+  };
+  cleanTopicLinks(snapshot.root);
+  for (const ft of snapshot.floatingTopics) cleanTopicLinks(ft.node);
+
+  const filtered = snapshot.relationships.filter(
+    (r) => validIds.has(r.sourceId) && validIds.has(r.targetId) && r.sourceId !== r.targetId
+  );
+  return { ...snapshot, relationships: filtered };
+}
+
+export const pruneOrphanedRelationships = pruneOrphanedReferences;
+
+/**
+ * 删除节点（支持普通子树节点、SummaryTopic 与 FloatingRoot）：
+ * - 同步重算或裁剪受影响的 summaries 与 children-type boundaries 索引
+ * - 清理失效的 relationships 与悬空 topicLinkId
+ */
+export function applyDeleteNodes(
+  snapshot: MindMapHistorySnapshot,
+  nodeIds: string[]
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; nextSelectedId: string }> {
+  const toDelete = new Set(nodeIds.filter((id) => id !== snapshot.root.id));
+  if (toDelete.size === 0) {
+    return { ok: false, reason: 'CANNOT_DELETE_MAIN_ROOT' };
+  }
+
+  const next = cloneValue(snapshot);
+  let fallbackSelected = next.root.id;
+
+  const pruneChildren = (parent: MindMapNode) => {
+    if (parent.children) {
+      const oldLen = parent.children.length;
+      const removedIndices = new Set<number>();
+      const kept: MindMapNode[] = [];
+      for (let idx = 0; idx < parent.children.length; idx++) {
+        const child = parent.children[idx];
+        if (toDelete.has(child.id)) {
+          fallbackSelected = parent.id;
+          removedIndices.add(idx);
+          continue;
+        }
+        pruneChildren(child);
+        kept.push(child);
+      }
+      parent.children = kept;
+      if (removedIndices.size > 0) {
+        parent.summaries = remapRangesAfterRemoval(parent.summaries, oldLen, removedIndices);
+        if (parent.boundaries) {
+          const childBnds = parent.boundaries.filter((b) => b.rangeType === 'children');
+          const parentBnds = parent.boundaries.filter((b) => b.rangeType === 'parent');
+          parent.boundaries = [
+            ...parentBnds,
+            ...(remapRangesAfterRemoval(childBnds, oldLen, removedIndices) ?? []),
+          ];
+        }
+      }
+    }
+    if (parent.summaries) {
+      parent.summaries = parent.summaries.filter((s) => {
+        if (toDelete.has(s.topic.id)) {
+          fallbackSelected = parent.id;
+          return false;
+        }
+        pruneChildren(s.topic);
+        return true;
+      });
+    }
+  };
+
+  pruneChildren(next.root);
+
+  const nextFloating: MindMapFloatingNode[] = [];
+  for (const ft of next.floatingTopics) {
+    if (toDelete.has(ft.node.id)) {
+      continue;
+    }
+    pruneChildren(ft.node);
+    nextFloating.push(ft);
+  }
+  next.floatingTopics = nextFloating;
+
+  return {
+    ok: true,
+    value: {
+      snapshot: pruneOrphanedReferences(next),
+      nextSelectedId: fallbackSelected,
+    },
+  };
+}

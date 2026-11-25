@@ -1,14 +1,18 @@
-import React from 'react';
-import { X } from 'lucide-react';
+import React, { useRef } from 'react';
+import { X, Trash2, ImagePlus, Sigma } from 'lucide-react';
 import {
+  MindMapBoundary,
   MindMapBranchStyle,
   MindMapCanvasBg,
   MindMapNode,
+  MindMapNodeImage,
   MindMapNodeStyle,
+  MindMapRelationship,
+  MindMapTask,
+  MindMapZone,
   MINDMAP_MARKER_PRESETS,
 } from '../../types/mindmap.ts';
 
-// ─── Preset colour palettes ──────────────────────────────────────────────────
 const FILL_COLORS: string[] = [
   '#4F87FF',
   '#FF6B6B',
@@ -33,6 +37,9 @@ const TEXT_COLORS: string[] = [
 
 interface MindMapStylePanelProps {
   selectedNode: MindMapNode | null;
+  selectedRelationship?: MindMapRelationship | null;
+  selectedBoundary?: { hostNodeId: string; boundary: MindMapBoundary } | null;
+  selectedZone?: MindMapZone | null;
   layoutDirection: 'right' | 'both';
   branchStyle: MindMapBranchStyle;
   canvasBg: MindMapCanvasBg;
@@ -41,6 +48,23 @@ interface MindMapStylePanelProps {
   onUpdateNodeStyle: (nodeId: string, style: Partial<MindMapNodeStyle>) => void;
   onToggleMarker: (nodeId: string, markerId: string) => void;
   onUpdateNodeLink: (nodeId: string, link: string) => void;
+  onToggleTodo?: (nodeId: string) => void;
+  onUpdateTask?: (nodeId: string, task?: MindMapTask) => void;
+  onUpdateImage?: (nodeId: string, image?: MindMapNodeImage) => void;
+  onOpenPopover?: (
+    kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment',
+    nodeId: string
+  ) => void;
+  onUpdateRelationship?: (id: string, patch: Partial<MindMapRelationship>) => void;
+  onDeleteRelationship?: (id: string) => void;
+  onUpdateBoundary?: (
+    hostNodeId: string,
+    boundaryId: string,
+    patch: Partial<MindMapBoundary>
+  ) => void;
+  onDeleteBoundary?: (hostNodeId: string, boundaryId: string) => void;
+  onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
+  onDeleteZone?: (id: string) => void;
   onLayoutDirectionChange: (dir: 'right' | 'both') => void;
   onBranchStyleChange: (style: MindMapBranchStyle) => void;
   onCanvasBgChange: (bg: MindMapCanvasBg) => void;
@@ -49,12 +73,10 @@ interface MindMapStylePanelProps {
   onResetNodeStyle: (nodeId: string) => void;
 }
 
-interface ToggleProps {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-}
-
-const Toggle: React.FC<ToggleProps> = ({ checked, onChange }) => (
+const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void }> = ({
+  checked,
+  onChange,
+}) => (
   <div
     role="switch"
     aria-checked={checked}
@@ -80,31 +102,22 @@ const Toggle: React.FC<ToggleProps> = ({ checked, onChange }) => (
   </div>
 );
 
-interface SectionProps {
-  label: string;
-  children: React.ReactNode;
-}
-
-const Section: React.FC<SectionProps> = ({ label, children }) => (
+const Section: React.FC<{ label: string; children: React.ReactNode }> = ({
+  label,
+  children,
+}) => (
   <div className="px-3 py-2.5 border-t border-white/5">
     <p className="text-[10px] text-slate-500 tracking-wider mb-2">{label}</p>
     {children}
   </div>
 );
 
-interface ColorSwatchProps {
+const ColorSwatch: React.FC<{
   color: string;
   isActive: boolean;
   emptyTitle?: string;
   onClick: () => void;
-}
-
-const ColorSwatch: React.FC<ColorSwatchProps> = ({
-  color,
-  isActive,
-  emptyTitle = '默认',
-  onClick,
-}) => {
+}> = ({ color, isActive, emptyTitle = '默认', onClick }) => {
   const isTransparent = color === 'transparent';
   return (
     <button
@@ -125,10 +138,13 @@ const ColorSwatch: React.FC<ColorSwatchProps> = ({
   );
 };
 
-type PanelTab = 'style' | 'canvas';
+type PanelTab = 'style' | 'task' | 'canvas';
 
 export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   selectedNode,
+  selectedRelationship,
+  selectedBoundary,
+  selectedZone,
   layoutDirection,
   branchStyle,
   canvasBg,
@@ -137,6 +153,16 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onUpdateNodeStyle,
   onToggleMarker,
   onUpdateNodeLink,
+  onToggleTodo,
+  onUpdateTask,
+  onUpdateImage,
+  onOpenPopover,
+  onUpdateRelationship,
+  onDeleteRelationship,
+  onUpdateBoundary,
+  onDeleteBoundary,
+  onUpdateZone,
+  onDeleteZone,
   onLayoutDirectionChange,
   onBranchStyleChange,
   onCanvasBgChange,
@@ -145,30 +171,265 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onResetNodeStyle,
 }) => {
   const [activeTab, setActiveTab] = React.useState<PanelTab>('style');
+  const imgInputRef = useRef<HTMLInputElement>(null);
 
-  if (!selectedNode && activeTab === 'style') return null;
+  if (!selectedNode && !selectedRelationship && !selectedBoundary && !selectedZone) {
+    return null;
+  }
 
-  const style = selectedNode?.style ?? {};
-  const nodeId = selectedNode?.id ?? '';
+  // 1. 关联线检查器
+  if (selectedRelationship && !selectedNode) {
+    return (
+      <div
+        className="flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto"
+        style={{ width: 224, minWidth: 224 }}
+      >
+        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
+          关联线
+        </div>
+        <Section label="线型">
+          <div className="flex gap-1.5">
+            {(
+              [
+                { v: 'curve', label: '曲线' },
+                { v: 'straight', label: '直线' },
+              ] as const
+            ).map(({ v, label }) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() =>
+                  onUpdateRelationship?.(selectedRelationship.id, { style: v })
+                }
+                className={`flex-1 py-1 rounded text-[11px] border ${
+                  (selectedRelationship.style ?? 'curve') === v
+                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                    : 'bg-white/5 border-white/10 text-slate-400'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </Section>
+        <Section label="说明文字">
+          <input
+            type="text"
+            value={selectedRelationship.label ?? ''}
+            onChange={(e) =>
+              onUpdateRelationship?.(selectedRelationship.id, {
+                label: e.target.value || undefined,
+              })
+            }
+            placeholder="关联说明"
+            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
+          />
+        </Section>
+        <Section label="颜色">
+          <div className="flex flex-wrap gap-1.5">
+            {['#F59E0B', '#38BDF8', '#F43F5E', '#10B981', '#C77DFF', '#F8FAFC'].map((c) => (
+              <ColorSwatch
+                key={c}
+                color={c}
+                isActive={(selectedRelationship.color || '#F59E0B') === c}
+                onClick={() => onUpdateRelationship?.(selectedRelationship.id, { color: c })}
+              />
+            ))}
+          </div>
+        </Section>
+        <div className="mt-auto px-3 py-3 border-t border-white/5 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateRelationship?.(selectedRelationship.id, { controlOffset: undefined })
+            }
+            className="w-full py-1.5 rounded text-[11px] text-slate-300 border border-white/10 hover:bg-white/5"
+          >
+            重置弧度
+          </button>
+          <button
+            type="button"
+            onClick={() => onDeleteRelationship?.(selectedRelationship.id)}
+            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除关联线</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
-  const patch = (s: Partial<MindMapNodeStyle>) => {
-    if (!nodeId) return;
-    onUpdateNodeStyle(nodeId, s);
+  // 2. 外框检查器
+  if (selectedBoundary && !selectedNode) {
+    const { hostNodeId, boundary } = selectedBoundary;
+    return (
+      <div
+        className="flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto"
+        style={{ width: 224, minWidth: 224 }}
+      >
+        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
+          外框
+        </div>
+        <Section label="标题">
+          <input
+            type="text"
+            value={boundary.title ?? ''}
+            onChange={(e) =>
+              onUpdateBoundary?.(hostNodeId, boundary.id, {
+                title: e.target.value || undefined,
+              })
+            }
+            placeholder="外框标题"
+            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
+          />
+        </Section>
+        <Section label="线型">
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { dashed: true })}
+              className={`flex-1 py-1 rounded text-[11px] border ${
+                boundary.dashed !== false
+                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                  : 'bg-white/5 border-white/10 text-slate-400'
+              }`}
+            >
+              虚线
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { dashed: false })}
+              className={`flex-1 py-1 rounded text-[11px] border ${
+                boundary.dashed === false
+                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                  : 'bg-white/5 border-white/10 text-slate-400'
+              }`}
+            >
+              实线
+            </button>
+          </div>
+        </Section>
+        <Section label="颜色">
+          <div className="flex flex-wrap gap-1.5">
+            {['#38BDF8', '#F59E0B', '#F43F5E', '#10B981', '#C77DFF', '#F8FAFC'].map((c) => (
+              <ColorSwatch
+                key={c}
+                color={c}
+                isActive={(boundary.borderColor || '#38BDF8') === c}
+                onClick={() =>
+                  onUpdateBoundary?.(hostNodeId, boundary.id, {
+                    borderColor: c,
+                    background: `${c}14`,
+                  })
+                }
+              />
+            ))}
+          </div>
+        </Section>
+        <div className="mt-auto px-3 py-3 border-t border-white/5">
+          <button
+            type="button"
+            onClick={() => onDeleteBoundary?.(hostNodeId, boundary.id)}
+            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除外框</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. 分区框检查器
+  if (selectedZone && !selectedNode) {
+    return (
+      <div
+        className="flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto"
+        style={{ width: 224, minWidth: 224 }}
+      >
+        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
+          分区框
+        </div>
+        <Section label="标题">
+          <input
+            type="text"
+            value={selectedZone.title ?? ''}
+            onChange={(e) =>
+              onUpdateZone?.(selectedZone.id, { title: e.target.value })
+            }
+            placeholder="分区名称"
+            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
+          />
+        </Section>
+        <Section label="颜色">
+          <div className="flex flex-wrap gap-1.5">
+            {['#38BDF8', '#A855F7', '#10B981', '#F59E0B', '#F43F5E', '#94A3B8'].map((c) => (
+              <ColorSwatch
+                key={c}
+                color={c}
+                isActive={(selectedZone.color || '#38BDF8') === c}
+                onClick={() => onUpdateZone?.(selectedZone.id, { color: c })}
+              />
+            ))}
+          </div>
+        </Section>
+        <div className="mt-auto px-3 py-3 border-t border-white/5">
+          <button
+            type="button"
+            onClick={() => onDeleteZone?.(selectedZone.id)}
+            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除分区框</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!selectedNode) return null;
+
+  const style = selectedNode.style ?? {};
+  const nodeId = selectedNode.id;
+  const patch = (s: Partial<MindMapNodeStyle>) => onUpdateNodeStyle(nodeId, s);
+  const activeMarkers = selectedNode.markers ?? [];
+  const task: MindMapTask = selectedNode.task ?? { status: 'todo', progress: 0 };
+
+  const handlePickImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onUpdateImage) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const ratio = Math.min(180 / Math.max(1, img.width), 116 / Math.max(1, img.height), 1);
+        onUpdateImage(nodeId, {
+          dataUrl,
+          width: Math.max(48, Math.round(img.width * ratio)),
+          height: Math.max(36, Math.round(img.height * ratio)),
+          name: file.name,
+        });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const tabs: { id: PanelTab; label: string }[] = [
     { id: 'style', label: '样式' },
+    { id: 'task', label: '任务' },
     { id: 'canvas', label: '画布' },
   ];
-
-  const activeMarkers = selectedNode?.markers ?? [];
 
   return (
     <div
       className="flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto"
       style={{ width: 224, minWidth: 224 }}
     >
-      {/* ── Tab bar（双真实功能标签，无空壳占位） ── */}
       <div className="flex shrink-0 border-b border-white/5">
         {tabs.map((t) => (
           <button
@@ -186,9 +447,8 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         ))}
       </div>
 
-      {activeTab === 'style' && selectedNode && (
+      {activeTab === 'style' && (
         <>
-          {/* ── 形状 ── */}
           <Section label="形状">
             <div className="flex gap-2">
               {(
@@ -215,7 +475,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </Section>
 
-          {/* ── 填充颜色 ── */}
           <Section label="填充">
             <div className="flex flex-wrap gap-1.5 items-center">
               {FILL_COLORS.map((c) => (
@@ -245,7 +504,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </Section>
 
-          {/* ── 边框颜色 ── */}
           <Section label="边框">
             <div className="flex flex-wrap gap-1.5 items-center">
               {FILL_COLORS.map((c) => (
@@ -275,7 +533,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </Section>
 
-          {/* ── 文本（字色、字号、粗斜体） ── */}
           <Section label="文本">
             <div className="flex flex-wrap gap-1.5 items-center mb-2.5">
               {TEXT_COLORS.map((c) => (
@@ -344,7 +601,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </Section>
 
-          {/* ── 状态标记 ── */}
           <Section label="标记">
             <div className="flex flex-wrap gap-1.5">
               {MINDMAP_MARKER_PRESETS.map((m) => {
@@ -376,30 +632,62 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </Section>
 
-          {/* ── 链接 / 路径 ── */}
-          <Section label="链接">
-            <div className="flex items-center gap-1">
+          <Section label="链接 / 媒体">
+            <div className="flex items-center gap-1 mb-2">
               <input
                 type="text"
                 value={selectedNode.link ?? ''}
                 onChange={(e) => onUpdateNodeLink(nodeId, e.target.value)}
                 placeholder="https:// 或本地路径"
-                className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60"
+                className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
               />
               {selectedNode.link && (
                 <button
                   type="button"
                   title="清除链接"
                   onClick={() => onUpdateNodeLink(nodeId, '')}
-                  className="p-1 rounded text-slate-500 hover:text-rose-300 hover:bg-white/10 transition-colors shrink-0"
+                  className="p-1 rounded text-slate-500 hover:text-rose-300 hover:bg-white/10 shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
+            <div className="flex gap-1.5">
+              <input
+                ref={imgInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePickImageFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => imgInputRef.current?.click()}
+                className="flex-1 py-1 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1"
+              >
+                <ImagePlus className="w-3 h-3" />
+                <span>{selectedNode.image ? '换图' : '图片'}</span>
+              </button>
+              {selectedNode.image && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateImage?.(nodeId, undefined)}
+                  className="px-2 py-1 rounded text-[10px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15"
+                >
+                  删图
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenPopover?.('equation', nodeId)}
+                className="flex-1 py-1 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1"
+              >
+                <Sigma className="w-3 h-3" />
+                <span>公式</span>
+              </button>
+            </div>
           </Section>
 
-          {/* ── Reset button ── */}
           <div className="mt-auto px-3 py-3 border-t border-white/5 shrink-0">
             <button
               type="button"
@@ -412,9 +700,146 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         </>
       )}
 
+      {activeTab === 'task' && (
+        <>
+          <Section label="待办复选">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-slate-300">启用待办框</span>
+              <Toggle checked={Boolean(selectedNode.todo)} onChange={() => onToggleTodo?.(nodeId)} />
+            </div>
+          </Section>
+
+          <Section label="状态与优先级">
+            <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+              {(
+                [
+                  { id: 'todo', label: '待办' },
+                  { id: 'doing', label: '进行' },
+                  { id: 'done', label: '完成' },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateTask?.(nodeId, {
+                      ...task,
+                      status: st.id,
+                      progress: st.id === 'done' ? 100 : task.progress ?? 0,
+                    })
+                  }
+                  className={`py-1 rounded text-[10px] border ${
+                    selectedNode.task?.status === st.id
+                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                      : 'bg-white/5 border-white/10 text-slate-400'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 mb-2.5">
+              {([1, 2, 3, 4, 5, 6, 7] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() =>
+                    onUpdateTask?.(nodeId, {
+                      ...task,
+                      priority: selectedNode.task?.priority === p ? undefined : p,
+                    })
+                  }
+                  className={`py-1 rounded text-[10px] font-mono border ${
+                    selectedNode.task?.priority === p
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                      : 'bg-white/5 border-white/10 text-slate-400'
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-slate-500 w-7 shrink-0">进度</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={10}
+                value={selectedNode.task?.progress ?? 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  onUpdateTask?.(nodeId, {
+                    ...task,
+                    progress: val,
+                    status: val === 100 ? 'done' : val > 0 ? 'doing' : 'todo',
+                  });
+                }}
+                className="flex-1 accent-sky-500"
+              />
+              <span className="text-[10px] font-mono text-slate-300 w-7 text-right">
+                {selectedNode.task?.progress ?? 0}%
+              </span>
+            </div>
+          </Section>
+
+          <Section label="排期与负责人">
+            <div className="flex flex-col gap-2">
+              <input
+                type="date"
+                value={selectedNode.task?.startDate ?? ''}
+                onChange={(e) =>
+                  onUpdateTask?.(nodeId, {
+                    ...task,
+                    startDate: e.target.value || undefined,
+                  })
+                }
+                className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
+              />
+              <input
+                type="date"
+                value={selectedNode.task?.endDate ?? ''}
+                onChange={(e) =>
+                  onUpdateTask?.(nodeId, {
+                    ...task,
+                    endDate: e.target.value || undefined,
+                  })
+                }
+                className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
+              />
+              <input
+                type="text"
+                value={selectedNode.task?.assignee ?? ''}
+                onChange={(e) =>
+                  onUpdateTask?.(nodeId, {
+                    ...task,
+                    assignee: e.target.value || undefined,
+                  })
+                }
+                placeholder="负责人"
+                className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 placeholder:text-slate-600 select-text"
+              />
+            </div>
+          </Section>
+
+          {selectedNode.task && (
+            <div className="mt-auto px-3 py-3 border-t border-white/5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onUpdateTask?.(nodeId, undefined)}
+                className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15"
+              >
+                清除任务属性
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
       {activeTab === 'canvas' && (
         <>
-          {/* ── 布局方向 ── */}
           <Section label="结构">
             <div className="flex gap-2">
               <button
@@ -444,7 +869,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </Section>
 
-          {/* ── 连线风格与分支配色 ── */}
           <Section label="分支">
             <div className="flex gap-1.5 mb-3">
               {(
@@ -493,7 +917,6 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             )}
           </Section>
 
-          {/* ── 画布底纹 ── */}
           <Section label="背景">
             <div className="flex gap-1.5">
               {(

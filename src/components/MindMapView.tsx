@@ -1,12 +1,19 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ArrowLeft, ChevronUp, ChevronDown, X, Search } from 'lucide-react';
 import {
+  MindMapAttachment,
+  MindMapBoundary,
   MindMapBranchStyle,
   MindMapCanvasBg,
-  MindMapNode,
-  MindMapNodeStyle,
-  MindMapStorageData,
   MindMapDocument,
+  MindMapHistorySnapshot,
+  MindMapNode,
+  MindMapNodeImage,
+  MindMapNodeStyle,
+  MindMapRelationship,
+  MindMapStorageData,
+  MindMapTask,
+  MindMapZone,
   DEFAULT_PARTITION_ID,
   RECYCLE_BIN_PARTITION_ID,
   INITIAL_MINDMAP,
@@ -20,37 +27,23 @@ import {
 import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
 import { MindMapStylePanel } from './mindmap/MindMapStylePanel.tsx';
-import { MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
+import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
+import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
+import {
+  applyCreateRelationship,
+  applyDeleteNodes,
+  applyInsertBoundary,
+  applyInsertSummary,
+  applyReparentOrReorder,
+  cloneValue,
+  createSnapshotFromDoc,
+  deepCloneWithNewIds,
+  findAncestorIdsInSnapshot,
+  findNodeInSnapshot,
+  uid,
+} from './mindmap/treeOps.ts';
 
-// 递归查找指定节点及其父节点
-function findNodeAndParent(
-  current: MindMapNode,
-  targetId: string,
-  parent?: MindMapNode
-): { node: MindMapNode; parent?: MindMapNode } | null {
-  if (current.id === targetId) {
-    return { node: current, parent };
-  }
-  if (current.children) {
-    for (const child of current.children) {
-      const found = findNodeAndParent(child, targetId, current);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-// 深层克隆，生成新 id
-function deepCloneWithNewIds(node: MindMapNode): MindMapNode {
-  return {
-    ...node,
-    id: `node-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    children: node.children?.map(deepCloneWithNewIds),
-  };
-}
-
-// 递归设置所有节点的 collapsed 属性
 function setAllCollapsed(node: MindMapNode, collapsed: boolean): MindMapNode {
   return {
     ...node,
@@ -59,86 +52,50 @@ function setAllCollapsed(node: MindMapNode, collapsed: boolean): MindMapNode {
   };
 }
 
-// DFS 前序收集匹配关键词的节点 ID
-function collectMatchingNodeIds(node: MindMapNode, query: string): string[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
+function collectMatchingNodeIds(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  query: string
+): string[] {
+  const raw = query.trim().toLowerCase();
+  if (!raw) return [];
+  const tagOnly = raw.startsWith('#');
+  const needle = tagOnly ? raw.slice(1) : raw;
+  if (!needle) return [];
+
   const res: string[] = [];
   const walk = (cur: MindMapNode) => {
-    if (cur.title.toLowerCase().includes(q)) {
+    const labelHit = (cur.labels ?? []).some((l) => l.toLowerCase().includes(needle));
+    const titleHit = !tagOnly && cur.title.toLowerCase().includes(needle);
+    if (labelHit || titleHit) {
       res.push(cur.id);
     }
     cur.children?.forEach(walk);
+    cur.summaries?.forEach((s) => walk(s.topic));
   };
-  walk(node);
+  walk(snapshot.root);
+  for (const ft of snapshot.floatingTopics) walk(ft.node);
   return res;
 }
 
-// 查找从根到目标节点的祖先链 ID（不含目标节点本身）
-function findAncestorIds(
-  current: MindMapNode,
-  targetId: string,
-  trail: string[] = []
-): string[] | null {
-  if (current.id === targetId) return trail;
-  if (current.children) {
-    for (const child of current.children) {
-      const hit = findAncestorIds(child, targetId, [...trail, current.id]);
-      if (hit) return hit;
-    }
+function collectAllNodeOptions(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>
+): Array<{ id: string; title: string; scopeLabel: string }> {
+  const out: Array<{ id: string; title: string; scopeLabel: string }> = [];
+  const walk = (cur: MindMapNode, scopeLabel: string) => {
+    out.push({ id: cur.id, title: cur.title, scopeLabel });
+    cur.children?.forEach((c) => walk(c, scopeLabel));
+    cur.summaries?.forEach((s) => walk(s.topic, '概要'));
+  };
+  walk(snapshot.root, '主图');
+  for (const ft of snapshot.floatingTopics) {
+    walk(ft.node, '自由');
   }
-  return null;
-}
-
-// 树结构拖拽重构：防自我/子孙环路与非法根插入，返回新树或 null
-function reparentOrReorderNode(
-  root: MindMapNode,
-  draggedId: string,
-  targetId: string,
-  position: NodeDropPosition
-): MindMapNode | null {
-  if (draggedId === root.id || draggedId === targetId) return null;
-  if (position !== 'inside' && targetId === root.id) return null;
-
-  const draggedHit = findNodeAndParent(root, draggedId);
-  if (!draggedHit || !draggedHit.parent) return null;
-
-  // 防环校验：目标不可位于被拖节点的子树下
-  const targetAncestors = findAncestorIds(draggedHit.node, targetId);
-  if (targetAncestors !== null) return null;
-
-  const cloneRoot = JSON.parse(JSON.stringify(root)) as MindMapNode;
-  const srcHit = findNodeAndParent(cloneRoot, draggedId);
-  if (!srcHit || !srcHit.parent || !srcHit.parent.children) return null;
-
-  const [detached] = srcHit.parent.children.splice(
-    srcHit.parent.children.findIndex((c) => c.id === draggedId),
-    1
-  );
-  if (!detached) return null;
-
-  if (position === 'inside') {
-    const targetHit = findNodeAndParent(cloneRoot, targetId);
-    if (!targetHit) return null;
-    if (!targetHit.node.children) targetHit.node.children = [];
-    targetHit.node.children.push(detached);
-    targetHit.node.collapsed = false;
-    return cloneRoot;
-  }
-
-  const targetHit = findNodeAndParent(cloneRoot, targetId);
-  if (!targetHit || !targetHit.parent || !targetHit.parent.children) return null;
-  const siblings = targetHit.parent.children;
-  const targetIdx = siblings.findIndex((c) => c.id === targetId);
-  if (targetIdx < 0) return null;
-  siblings.splice(position === 'before' ? targetIdx : targetIdx + 1, 0, detached);
-  return cloneRoot;
+  return out;
 }
 
 const MAX_UNDO = 50;
 
 export const MindMapView: React.FC = () => {
-  // 1. 初始化多分区多导图存储（优先本地快速缓存秒开）
   const [storage, setStorage] = useState<MindMapStorageData>(() => {
     try {
       const cached = localStorage.getItem(MINDMAP_STORAGE_KEY_V2);
@@ -159,39 +116,50 @@ export const MindMapView: React.FC = () => {
     return createDefaultMindMapStorage();
   });
 
-  // 页面层级模式: 'partitions' (一级分区大盘) | 'canvas' (二级导图画布)
   const [currentView, setCurrentView] = useState<'partitions' | 'canvas'>('partitions');
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
 
-  // 画布节点交互状态
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 多选与排他性辅助对象选中态
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedId = selectedIds[0] ?? null;
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
+  const [selectedBoundaryRef, setSelectedBoundaryRef] = useState<{
+    hostNodeId: string;
+    boundaryId: string;
+  } | null>(null);
+  const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
+  const [selectedCalloutRef, setSelectedCalloutRef] = useState<{
+    hostNodeId: string;
+    calloutId: string;
+  } | null>(null);
+
+  const [relationshipCreation, setRelationshipCreation] = useState<{
+    sourceId: string | null;
+  } | null>(null);
+  const [popover, setPopover] = useState<MindMapPopoverKind | null>(null);
+
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 80, y: 120 });
   const [zoom, setZoom] = useState<number>(1);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
-  const [contextMenu, setContextMenu] = useState<{
-    nodeId: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTarget | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIdx, setSearchMatchIdx] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingFocusNodeIdRef = useRef<string | null>(null);
+  const hiddenImageInputRef = useRef<HTMLInputElement>(null);
+  const imageTargetNodeIdRef = useRef<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
 
-  // 撤销/重做栈
-  const undoStackRef = useRef<MindMapNode[]>([]);
-  const redoStackRef = useRef<MindMapNode[]>([]);
-
-  // 当前 Layout 结果（用于键盘导航与包围盒居中）
+  // 文档级完整历史快照撤销栈
+  const undoStackRef = useRef<MindMapHistorySnapshot[]>([]);
+  const redoStackRef = useRef<MindMapHistorySnapshot[]>([]);
   const layoutResultRef = useRef<MindMapLayoutResult | null>(null);
 
-  // 从 SQLite 权威异步水合恢复
   useEffect(() => {
     let isMounted = true;
     loadMindMapStorage().then((loaded) => {
@@ -205,7 +173,6 @@ export const MindMapView: React.FC = () => {
     };
   }, []);
 
-  // 自动防抖持久化 (300ms)
   useEffect(() => {
     if (!isHydrated) return;
     const timer = setTimeout(() => {
@@ -214,13 +181,21 @@ export const MindMapView: React.FC = () => {
     return () => clearTimeout(timer);
   }, [storage, isHydrated]);
 
-  // 当前正在编辑的文档对象
   const activeDocument = useMemo(() => {
     if (!activeDocId) return null;
     return storage.documents.find((d) => d.id === activeDocId) || null;
   }, [storage.documents, activeDocId]);
 
-  // 文档级画布与排版配置（单一权威数据源，切换导图自动恢复并持久化）
+  const activeSnapshot = useMemo<MindMapHistorySnapshot | null>(() => {
+    if (!activeDocument) return null;
+    return {
+      root: activeDocument.root,
+      relationships: activeDocument.relationships ?? [],
+      floatingTopics: activeDocument.floatingTopics ?? [],
+      zones: activeDocument.zones ?? [],
+    };
+  }, [activeDocument]);
+
   const layoutDirection: 'right' | 'both' = activeDocument?.layout ?? 'right';
   const branchStyle: MindMapBranchStyle = activeDocument?.branchStyle ?? 'curve';
   const rainbowBranch: boolean = activeDocument?.rainbowBranch ?? false;
@@ -247,28 +222,6 @@ export const MindMapView: React.FC = () => {
     [activeDocId]
   );
 
-  const handleLayoutDirectionChange = useCallback(
-    (dir: 'right' | 'both') => updateActiveDocConfig({ layout: dir }),
-    [updateActiveDocConfig]
-  );
-  const handleBranchStyleChange = useCallback(
-    (style: MindMapBranchStyle) => updateActiveDocConfig({ branchStyle: style }),
-    [updateActiveDocConfig]
-  );
-  const handleRainbowBranchChange = useCallback(
-    (val: boolean) => updateActiveDocConfig({ rainbowBranch: val }),
-    [updateActiveDocConfig]
-  );
-  const handleBranchColorChange = useCallback(
-    (color: string) => updateActiveDocConfig({ branchColor: color }),
-    [updateActiveDocConfig]
-  );
-  const handleCanvasBgChange = useCallback(
-    (bg: MindMapCanvasBg) => updateActiveDocConfig({ canvasBg: bg }),
-    [updateActiveDocConfig]
-  );
-
-  // 当前正在编辑的文档所属分区
   const activePartition = useMemo(() => {
     if (!activeDocument) return null;
     return (
@@ -277,69 +230,157 @@ export const MindMapView: React.FC = () => {
     );
   }, [storage.partitions, activeDocument]);
 
-  // 当前选中节点对象（给样式面板用）
+  const clearSecondarySelections = useCallback(() => {
+    setSelectedRelationshipId(null);
+    setSelectedBoundaryRef(null);
+    setSelectedZoneId(null);
+    setSelectedCalloutRef(null);
+  }, []);
+
+  const selectOnlyNodes = useCallback(
+    (ids: string[]) => {
+      clearSecondarySelections();
+      setSelectedIds(ids);
+    },
+    [clearSecondarySelections]
+  );
+
   const selectedNode = useMemo(() => {
-    if (!selectedId || !activeDocument) return null;
-    const found = findNodeAndParent(activeDocument.root, selectedId);
-    return found?.node ?? null;
-  }, [selectedId, activeDocument]);
+    if (!selectedId || !activeSnapshot) return null;
+    return findNodeInSnapshot(activeSnapshot, selectedId)?.node ?? null;
+  }, [selectedId, activeSnapshot]);
 
-  // ==================== 撤销/重做管理 ====================
+  const selectedRelationship = useMemo(() => {
+    if (!selectedRelationshipId || !activeSnapshot) return null;
+    return activeSnapshot.relationships.find((r) => r.id === selectedRelationshipId) ?? null;
+  }, [selectedRelationshipId, activeSnapshot]);
 
-  // 在进行任何修改前调用，将当前 root 压入撤销栈
-  const pushUndo = useCallback((currentRoot: MindMapNode) => {
+  const selectedBoundaryObj = useMemo(() => {
+    if (!selectedBoundaryRef || !activeSnapshot) return null;
+    const hit = findNodeInSnapshot(activeSnapshot, selectedBoundaryRef.hostNodeId);
+    const boundary = hit?.node.boundaries?.find((b) => b.id === selectedBoundaryRef.boundaryId);
+    return boundary ? { hostNodeId: selectedBoundaryRef.hostNodeId, boundary } : null;
+  }, [selectedBoundaryRef, activeSnapshot]);
+
+  const selectedZone = useMemo(() => {
+    if (!selectedZoneId || !activeSnapshot) return null;
+    return activeSnapshot.zones.find((z) => z.id === selectedZoneId) ?? null;
+  }, [selectedZoneId, activeSnapshot]);
+
+  // ==================== 快照式 Undo / Redo 与统一原子变更 ====================
+
+  const pushUndoSnapshot = useCallback((doc: MindMapDocument) => {
     undoStackRef.current = [
       ...undoStackRef.current.slice(-MAX_UNDO + 1),
-      JSON.parse(JSON.stringify(currentRoot)),
+      createSnapshotFromDoc(doc),
     ];
     redoStackRef.current = [];
   }, []);
 
+  const commitSnapshot = useCallback(
+    (
+      mutator: (snap: MindMapHistorySnapshot) => MindMapHistorySnapshot | null,
+      recordUndo = true
+    ) => {
+      if (!activeDocId) return;
+      setStorage((prev) => {
+        const currentDoc = prev.documents.find((d) => d.id === activeDocId);
+        if (!currentDoc) return prev;
+        const baseSnap = createSnapshotFromDoc(currentDoc);
+        const nextSnap = mutator(cloneValue(baseSnap));
+        if (!nextSnap) return prev;
+        if (recordUndo) {
+          undoStackRef.current = [
+            ...undoStackRef.current.slice(-MAX_UNDO + 1),
+            baseSnap,
+          ];
+          redoStackRef.current = [];
+        }
+        return {
+          ...prev,
+          documents: prev.documents.map((d) =>
+            d.id === currentDoc.id
+              ? {
+                  ...d,
+                  root: nextSnap.root,
+                  relationships: nextSnap.relationships,
+                  floatingTopics: nextSnap.floatingTopics,
+                  zones: nextSnap.zones,
+                  updatedAt: Date.now(),
+                }
+              : d
+          ),
+        };
+      });
+    },
+    [activeDocId]
+  );
+
+  const mutateNode = useCallback(
+    (nodeId: string, updater: (node: MindMapNode, snap: MindMapHistorySnapshot) => void, recordUndo = true) => {
+      commitSnapshot((snap) => {
+        const hit = findNodeInSnapshot(snap, nodeId);
+        if (!hit) return null;
+        updater(hit.node, snap);
+        return snap;
+      }, recordUndo);
+    },
+    [commitSnapshot]
+  );
+
   const handleUndo = useCallback(() => {
     if (!activeDocument || undoStackRef.current.length === 0) return;
-    const prevRoot = undoStackRef.current.pop()!;
-    redoStackRef.current.push(JSON.parse(JSON.stringify(activeDocument.root)));
+    const prevSnap = undoStackRef.current.pop()!;
+    redoStackRef.current.push(createSnapshotFromDoc(activeDocument));
     setStorage((prev) => ({
       ...prev,
       documents: prev.documents.map((d) =>
-        d.id === activeDocument.id ? { ...d, root: prevRoot, updatedAt: Date.now() } : d
+        d.id === activeDocument.id
+          ? {
+              ...d,
+              root: prevSnap.root,
+              relationships: prevSnap.relationships,
+              floatingTopics: prevSnap.floatingTopics,
+              zones: prevSnap.zones,
+              updatedAt: Date.now(),
+            }
+          : d
       ),
     }));
   }, [activeDocument]);
 
   const handleRedo = useCallback(() => {
     if (!activeDocument || redoStackRef.current.length === 0) return;
-    const nextRoot = redoStackRef.current.pop()!;
-    undoStackRef.current.push(JSON.parse(JSON.stringify(activeDocument.root)));
+    const nextSnap = redoStackRef.current.pop()!;
+    undoStackRef.current.push(createSnapshotFromDoc(activeDocument));
     setStorage((prev) => ({
       ...prev,
       documents: prev.documents.map((d) =>
-        d.id === activeDocument.id ? { ...d, root: nextRoot, updatedAt: Date.now() } : d
+        d.id === activeDocument.id
+          ? {
+              ...d,
+              root: nextSnap.root,
+              relationships: nextSnap.relationships,
+              floatingTopics: nextSnap.floatingTopics,
+              zones: nextSnap.zones,
+              updatedAt: Date.now(),
+            }
+          : d
       ),
     }));
   }, [activeDocument]);
 
-  // ==================== 分区操作处理 ====================
+  // ==================== 分区与导图文档 CRUD ====================
 
   const handleSelectPartition = useCallback((partitionId: string) => {
-    setStorage((prev) => ({
-      ...prev,
-      activePartitionId: partitionId,
-    }));
+    setStorage((prev) => ({ ...prev, activePartitionId: partitionId }));
   }, []);
 
   const handleCreatePartition = useCallback((name: string) => {
-    const newPartitionId = `part-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPartitionId = uid('part');
     setStorage((prev) => ({
       ...prev,
-      partitions: [
-        ...prev.partitions,
-        {
-          id: newPartitionId,
-          name,
-          createdAt: Date.now(),
-        },
-      ],
+      partitions: [...prev.partitions, { id: newPartitionId, name, createdAt: Date.now() }],
       activePartitionId: newPartitionId,
     }));
   }, []);
@@ -347,86 +388,86 @@ export const MindMapView: React.FC = () => {
   const handleRenamePartition = useCallback((id: string, newName: string) => {
     setStorage((prev) => ({
       ...prev,
-      partitions: prev.partitions.map((p) =>
-        p.id === id ? { ...p, name: newName } : p
-      ),
+      partitions: prev.partitions.map((p) => (p.id === id ? { ...p, name: newName } : p)),
     }));
   }, []);
 
   const handleDeletePartition = useCallback((id: string) => {
     setStorage((prev) => {
-      // 默认分区不可删除
       if (id === DEFAULT_PARTITION_ID) return prev;
       const targetDefault =
-        prev.partitions.find((p) => p.id === DEFAULT_PARTITION_ID)?.id ||
-        prev.partitions[0].id;
-      // 将被删除分区的文档迁移到默认分区
-      const updatedDocs = prev.documents.map((doc) =>
-        doc.partitionId === id ? { ...doc, partitionId: targetDefault } : doc
-      );
-      const remainingPartitions = prev.partitions.filter((p) => p.id !== id);
+        prev.partitions.find((p) => p.id === DEFAULT_PARTITION_ID)?.id || prev.partitions[0].id;
       return {
         ...prev,
-        partitions: remainingPartitions,
-        documents: updatedDocs,
+        partitions: prev.partitions.filter((p) => p.id !== id),
+        documents: prev.documents.map((doc) =>
+          doc.partitionId === id ? { ...doc, partitionId: targetDefault } : doc
+        ),
         activePartitionId:
           prev.activePartitionId === id ? targetDefault : prev.activePartitionId,
       };
     });
   }, []);
 
-  // ==================== 导图文档管理操作 ====================
+  const handleCreateDocument = useCallback(
+    (partitionId: string) => {
+      const now = Date.now();
+      const newDocId = uid('doc');
+      const targetPartitionId =
+        partitionId && partitionId !== RECYCLE_BIN_PARTITION_ID
+          ? partitionId
+          : storage.activePartitionId !== RECYCLE_BIN_PARTITION_ID
+          ? storage.activePartitionId
+          : DEFAULT_PARTITION_ID;
 
-  const handleCreateDocument = useCallback((partitionId: string) => {
-    const now = Date.now();
-    const newDocId = `doc-${now}-${Math.random().toString(36).slice(2, 6)}`;
-    const targetPartitionId =
-      partitionId && partitionId !== RECYCLE_BIN_PARTITION_ID
-        ? partitionId
-        : storage.activePartitionId !== RECYCLE_BIN_PARTITION_ID
-        ? storage.activePartitionId
-        : DEFAULT_PARTITION_ID;
+      const newDoc: MindMapDocument = {
+        id: newDocId,
+        partitionId: targetPartitionId,
+        title: '未命名导图',
+        root: cloneValue(INITIAL_MINDMAP),
+        relationships: [],
+        floatingTopics: [],
+        zones: [],
+        createdAt: now,
+        updatedAt: now,
+      };
 
-    const newDoc: MindMapDocument = {
-      id: newDocId,
-      partitionId: targetPartitionId,
-      title: '未命名导图',
-      root: JSON.parse(JSON.stringify(INITIAL_MINDMAP)),
-      createdAt: now,
-      updatedAt: now,
-    };
+      setStorage((prev) => ({
+        ...prev,
+        documents: [newDoc, ...prev.documents],
+        activeDocumentId: newDocId,
+        activePartitionId: targetPartitionId,
+      }));
 
-    setStorage((prev) => ({
-      ...prev,
-      documents: [newDoc, ...prev.documents],
-      activeDocumentId: newDocId,
-      activePartitionId: targetPartitionId,
-    }));
+      setActiveDocId(newDocId);
+      selectOnlyNodes([newDoc.root.id]);
+      setEditingId(null);
+      setRelationshipCreation(null);
+      setZoom(1);
+      setPan({ x: 80, y: 120 });
+      setCurrentView('canvas');
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [storage.activePartitionId, selectOnlyNodes]
+  );
 
-    setActiveDocId(newDocId);
-    setSelectedId(newDoc.root.id);
-    setEditingId(null);
-    setZoom(1);
-    setPan({ x: 80, y: 120 });
-    setCurrentView('canvas');
-    // 新导图清空撤销栈
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-  }, [storage.activePartitionId]);
-
-  const handleOpenDocument = useCallback((docId: string) => {
-    const doc = storage.documents.find((d) => d.id === docId);
-    if (!doc) return;
-    setActiveDocId(docId);
-    setSelectedId(doc.root.id);
-    setEditingId(null);
-    setZoom(1);
-    setPan({ x: 80, y: 120 });
-    setCurrentView('canvas');
-    // 切换导图时清空撤销栈
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-  }, [storage.documents]);
+  const handleOpenDocument = useCallback(
+    (docId: string) => {
+      const doc = storage.documents.find((d) => d.id === docId);
+      if (!doc) return;
+      setActiveDocId(docId);
+      selectOnlyNodes([doc.root.id]);
+      setEditingId(null);
+      setRelationshipCreation(null);
+      setZoom(1);
+      setPan({ x: 80, y: 120 });
+      setCurrentView('canvas');
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [storage.documents, selectOnlyNodes]
+  );
 
   const handleRenameDocument = useCallback((id: string, newTitle: string) => {
     setStorage((prev) => ({
@@ -437,29 +478,29 @@ export const MindMapView: React.FC = () => {
     }));
   }, []);
 
-  // 软删除导图至回收站
-  const handleSoftDeleteDocument = useCallback((id: string) => {
-    setStorage((prev) => ({
-      ...prev,
-      documents: prev.documents.map((d) =>
-        d.id === id ? { ...d, isDeleted: true, deletedAt: Date.now() } : d
-      ),
-      activeDocumentId: prev.activeDocumentId === id ? null : prev.activeDocumentId,
-    }));
-    if (activeDocId === id) {
-      setActiveDocId(null);
-      setCurrentView('partitions');
-    }
-  }, [activeDocId]);
+  const handleSoftDeleteDocument = useCallback(
+    (id: string) => {
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) =>
+          d.id === id ? { ...d, isDeleted: true, deletedAt: Date.now() } : d
+        ),
+        activeDocumentId: prev.activeDocumentId === id ? null : prev.activeDocumentId,
+      }));
+      if (activeDocId === id) {
+        setActiveDocId(null);
+        setCurrentView('partitions');
+      }
+    },
+    [activeDocId]
+  );
 
-  // 从回收站恢复导图至原分区
   const handleRestoreDocument = useCallback((id: string) => {
     setStorage((prev) => {
       const defaultPartId =
         prev.partitions.find((p) => p.id === DEFAULT_PARTITION_ID)?.id ||
         prev.partitions[0]?.id ||
         DEFAULT_PARTITION_ID;
-
       return {
         ...prev,
         documents: prev.documents.map((d) => {
@@ -477,7 +518,6 @@ export const MindMapView: React.FC = () => {
     });
   }, []);
 
-  // 彻底物理销毁单篇导图
   const handlePermanentDeleteDocument = useCallback((id: string) => {
     setStorage((prev) => ({
       ...prev,
@@ -486,7 +526,6 @@ export const MindMapView: React.FC = () => {
     }));
   }, []);
 
-  // 一键清空回收站
   const handleEmptyRecycleBin = useCallback(() => {
     setStorage((prev) => ({
       ...prev,
@@ -503,7 +542,6 @@ export const MindMapView: React.FC = () => {
     }));
   }, []);
 
-  // 返回一级分区大盘
   const handleBackToPartitions = useCallback(() => {
     if (activeDocId) {
       setStorage((prev) => {
@@ -519,391 +557,621 @@ export const MindMapView: React.FC = () => {
     }
     setCurrentView('partitions');
     setActiveDocId(null);
+    setRelationshipCreation(null);
   }, [activeDocId]);
 
-  // ==================== 二级画布节点树编辑操作 ====================
+  // ==================== 节点树与结构元素编辑 ====================
 
   const handleAddChild = useCallback(() => {
     if (!activeDocument) return;
     const targetId = selectedId || activeDocument.root.id;
-    pushUndo(activeDocument.root);
-    const newChildId = `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const newChild: MindMapNode = {
-      id: newChildId,
-      title: '新子分支',
-      children: [],
-    };
-
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const target = findNodeAndParent(cloneRoot, targetId);
-      if (target) {
-        if (!target.node.children) target.node.children = [];
-        target.node.children.push(newChild);
-        // 自动展开目标节点
-        target.node.collapsed = false;
-      }
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id
-            ? { ...d, root: cloneRoot, updatedAt: Date.now() }
-            : d
-        ),
-      };
+    const newChildId = uid('node');
+    const newChild: MindMapNode = { id: newChildId, title: '新子分支', children: [] };
+    mutateNode(targetId, (node) => {
+      if (!node.children) node.children = [];
+      node.children.push(newChild);
+      node.collapsed = false;
     });
-
-    setSelectedId(newChildId);
+    selectOnlyNodes([newChildId]);
     setEditingId(newChildId);
-  }, [activeDocument, selectedId, pushUndo]);
+  }, [activeDocument, selectedId, mutateNode, selectOnlyNodes]);
 
   const handleAddSibling = useCallback(() => {
-    if (!activeDocument) return;
-    const isRoot = selectedId === activeDocument.root.id;
-    if (!selectedId || isRoot) {
+    if (!activeDocument || !activeSnapshot) return;
+    if (!selectedId) {
       handleAddChild();
       return;
     }
-
-    pushUndo(activeDocument.root);
-    const newSiblingId = `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const newSibling: MindMapNode = {
-      id: newSiblingId,
-      title: '新同级分支',
-      children: [],
-    };
-
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const target = findNodeAndParent(cloneRoot, selectedId);
-      if (target && target.parent && target.parent.children) {
-        const idx = target.parent.children.findIndex((c) => c.id === selectedId);
-        target.parent.children.splice(idx + 1, 0, newSibling);
-      }
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id
-            ? { ...d, root: cloneRoot, updatedAt: Date.now() }
-            : d
-        ),
-      };
-    });
-
-    setSelectedId(newSiblingId);
-    setEditingId(newSiblingId);
-  }, [activeDocument, selectedId, handleAddChild, pushUndo]);
-
-  const handleDeleteSelected = useCallback(() => {
-    if (!activeDocument) return;
-    const isRoot = selectedId === activeDocument.root.id;
-    if (!selectedId || isRoot) return;
-
-    pushUndo(activeDocument.root);
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const target = findNodeAndParent(cloneRoot, selectedId);
-      if (target && target.parent && target.parent.children) {
-        target.parent.children = target.parent.children.filter(
-          (c) => c.id !== selectedId
-        );
-        setSelectedId(target.parent.id);
-      }
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id
-            ? { ...d, root: cloneRoot, updatedAt: Date.now() }
-            : d
-        ),
-      };
-    });
-    setEditingId(null);
-  }, [activeDocument, selectedId, pushUndo]);
-
-  const handleUpdateTitle = useCallback((id: string, newTitle: string) => {
-    if (!activeDocument) return;
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const target = findNodeAndParent(cloneRoot, id);
-      if (target) {
-        target.node.title = newTitle;
-      }
-      const updatedTitle =
-        id === cloneRoot.id && currentDoc.title === '未命名导图'
-          ? newTitle
-          : currentDoc.title;
-
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id
-            ? { ...d, root: cloneRoot, title: updatedTitle, updatedAt: Date.now() }
-            : d
-        ),
-      };
-    });
-    setEditingId(null);
-  }, [activeDocument]);
-
-  // ==================== 折叠/展开操作 ====================
-
-  const handleToggleCollapse = useCallback((nodeId: string) => {
-    if (!activeDocument) return;
-    const found = findNodeAndParent(activeDocument.root, nodeId);
-    if (!found || found.node.isRoot) return;
-
-    pushUndo(activeDocument.root);
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const target = findNodeAndParent(cloneRoot, nodeId);
-      if (target) {
-        target.node.collapsed = !target.node.collapsed;
-      }
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-        ),
-      };
-    });
-  }, [activeDocument, pushUndo]);
-
-  const handleCollapseAll = useCallback(() => {
-    if (!activeDocument) return;
-    pushUndo(activeDocument.root);
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const newRoot = setAllCollapsed(currentDoc.root, true);
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id ? { ...d, root: newRoot, updatedAt: Date.now() } : d
-        ),
-      };
-    });
-  }, [activeDocument, pushUndo]);
-
-  const handleExpandAll = useCallback(() => {
-    if (!activeDocument) return;
-    pushUndo(activeDocument.root);
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const newRoot = setAllCollapsed(currentDoc.root, false);
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id ? { ...d, root: newRoot, updatedAt: Date.now() } : d
-        ),
-      };
-    });
-  }, [activeDocument, pushUndo]);
-
-  // ==================== 排序操作（Alt+上下） ====================
-
-  const handleMoveNodeUp = useCallback(() => {
-    if (!activeDocument || !selectedId) return;
-    const found = findNodeAndParent(activeDocument.root, selectedId);
-    if (!found || !found.parent || !found.parent.children) return;
-    const siblings = found.parent.children;
-    const idx = siblings.findIndex((c) => c.id === selectedId);
-    if (idx <= 0) return;
-
-    pushUndo(activeDocument.root);
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const parentFound = findNodeAndParent(cloneRoot, found.parent!.id);
-      const parentNode = parentFound?.node ?? cloneRoot;
-      if (!parentNode.children) return prev;
-      const i = parentNode.children.findIndex((c) => c.id === selectedId);
-      if (i > 0) {
-        [parentNode.children[i - 1], parentNode.children[i]] = [
-          parentNode.children[i],
-          parentNode.children[i - 1],
-        ];
-      }
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-        ),
-      };
-    });
-  }, [activeDocument, selectedId, pushUndo]);
-
-  const handleMoveNodeDown = useCallback(() => {
-    if (!activeDocument || !selectedId) return;
-    const found = findNodeAndParent(activeDocument.root, selectedId);
-    if (!found || !found.parent || !found.parent.children) return;
-    const siblings = found.parent.children;
-    const idx = siblings.findIndex((c) => c.id === selectedId);
-    if (idx >= siblings.length - 1) return;
-
-    pushUndo(activeDocument.root);
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const parentFound = findNodeAndParent(cloneRoot, found.parent!.id);
-      const parentNode = parentFound?.node ?? cloneRoot;
-      if (!parentNode.children) return prev;
-      const i = parentNode.children.findIndex((c) => c.id === selectedId);
-      if (i < parentNode.children.length - 1) {
-        [parentNode.children[i], parentNode.children[i + 1]] = [
-          parentNode.children[i + 1],
-          parentNode.children[i],
-        ];
-      }
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-        ),
-      };
-    });
-  }, [activeDocument, selectedId, pushUndo]);
-
-  // ==================== 复制节点（Ctrl+D） ====================
-
-  const handleDuplicateNode = useCallback(() => {
-    if (!activeDocument || !selectedId) return;
-    const isRoot = selectedId === activeDocument.root.id;
-    if (isRoot) return;
-
-    const found = findNodeAndParent(activeDocument.root, selectedId);
-    if (!found || !found.parent || !found.parent.children) return;
-
-    pushUndo(activeDocument.root);
-    const clonedNode = deepCloneWithNewIds(found.node);
-
-    setStorage((prev) => {
-      const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-      if (!currentDoc) return prev;
-      const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-      const parentFound = findNodeAndParent(cloneRoot, found.parent!.id);
-      const parentNode = parentFound?.node ?? cloneRoot;
-      if (!parentNode.children) return prev;
+    const hit = findNodeInSnapshot(activeSnapshot, selectedId);
+    if (!hit || hit.isTreeRoot || hit.isSummaryTopic || !hit.parent) {
+      handleAddChild();
+      return;
+    }
+    const newSiblingId = uid('node');
+    const newSibling: MindMapNode = { id: newSiblingId, title: '新同级分支', children: [] };
+    mutateNode(hit.parent.id, (parentNode) => {
+      if (!parentNode.children) parentNode.children = [];
       const idx = parentNode.children.findIndex((c) => c.id === selectedId);
-      parentNode.children.splice(idx + 1, 0, clonedNode);
-      return {
-        ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-        ),
-      };
+      parentNode.children.splice(idx + 1, 0, newSibling);
     });
+    selectOnlyNodes([newSiblingId]);
+    setEditingId(newSiblingId);
+  }, [activeDocument, activeSnapshot, selectedId, handleAddChild, mutateNode, selectOnlyNodes]);
 
-    setSelectedId(clonedNode.id);
-  }, [activeDocument, selectedId, pushUndo]);
+  const handleDeleteSelection = useCallback(() => {
+    if (!activeDocument) return;
 
-  // ==================== 节点样式更新 ====================
+    if (selectedRelationshipId) {
+      commitSnapshot((snap) => ({
+        ...snap,
+        relationships: snap.relationships.filter((r) => r.id !== selectedRelationshipId),
+      }));
+      setSelectedRelationshipId(null);
+      return;
+    }
 
-  const handleUpdateNodeStyle = useCallback(
-    (nodeId: string, patch: Partial<MindMapNodeStyle>) => {
+    if (selectedBoundaryRef) {
+      mutateNode(selectedBoundaryRef.hostNodeId, (node) => {
+        node.boundaries = (node.boundaries ?? []).filter(
+          (b) => b.id !== selectedBoundaryRef.boundaryId
+        );
+      });
+      setSelectedBoundaryRef(null);
+      return;
+    }
+
+    if (selectedZoneId) {
+      commitSnapshot((snap) => ({
+        ...snap,
+        zones: snap.zones.filter((z) => z.id !== selectedZoneId),
+      }));
+      setSelectedZoneId(null);
+      return;
+    }
+
+    if (selectedCalloutRef) {
+      mutateNode(selectedCalloutRef.hostNodeId, (node) => {
+        node.callouts = (node.callouts ?? []).filter(
+          (c) => c.id !== selectedCalloutRef.calloutId
+        );
+      });
+      setSelectedCalloutRef(null);
+      return;
+    }
+
+    if (selectedIds.length === 0) return;
+    const baseSnap = createSnapshotFromDoc(activeDocument);
+    const res = applyDeleteNodes(baseSnap, selectedIds);
+    if (!res.ok) return;
+    pushUndoSnapshot(activeDocument);
+    setStorage((prev) => ({
+      ...prev,
+      documents: prev.documents.map((d) =>
+        d.id === activeDocument.id
+          ? {
+              ...d,
+              root: res.value.snapshot.root,
+              relationships: res.value.snapshot.relationships,
+              floatingTopics: res.value.snapshot.floatingTopics,
+              zones: res.value.snapshot.zones,
+              updatedAt: Date.now(),
+            }
+          : d
+      ),
+    }));
+    selectOnlyNodes([res.value.nextSelectedId]);
+    setEditingId(null);
+  }, [
+    activeDocument,
+    selectedRelationshipId,
+    selectedBoundaryRef,
+    selectedZoneId,
+    selectedCalloutRef,
+    selectedIds,
+    commitSnapshot,
+    mutateNode,
+    pushUndoSnapshot,
+    selectOnlyNodes,
+  ]);
+
+  const handleUpdateTitle = useCallback(
+    (id: string, newTitle: string) => {
       if (!activeDocument) return;
       setStorage((prev) => {
         const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
         if (!currentDoc) return prev;
-        const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-        const target = findNodeAndParent(cloneRoot, nodeId);
-        if (target) {
-          target.node.style = { ...(target.node.style ?? {}), ...patch };
+        const baseSnap = createSnapshotFromDoc(currentDoc);
+        const nextSnap = cloneValue(baseSnap);
+        const hit = findNodeInSnapshot(nextSnap, id);
+        if (!hit) return prev;
+        if (hit.node.title !== newTitle) {
+          undoStackRef.current = [
+            ...undoStackRef.current.slice(-MAX_UNDO + 1),
+            baseSnap,
+          ];
+          redoStackRef.current = [];
         }
+        hit.node.title = newTitle;
+        const updatedTitle =
+          id === nextSnap.root.id && currentDoc.title === '未命名导图'
+            ? newTitle
+            : currentDoc.title;
         return {
           ...prev,
           documents: prev.documents.map((d) =>
-            d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
+            d.id === currentDoc.id
+              ? {
+                  ...d,
+                  root: nextSnap.root,
+                  floatingTopics: nextSnap.floatingTopics,
+                  title: updatedTitle,
+                  updatedAt: Date.now(),
+                }
+              : d
           ),
         };
       });
+      setEditingId(null);
     },
     [activeDocument]
+  );
+
+  const handleToggleCollapse = useCallback(
+    (nodeId: string) => {
+      if (!activeSnapshot) return;
+      const hit = findNodeInSnapshot(activeSnapshot, nodeId);
+      if (!hit || hit.node.isRoot) return;
+      mutateNode(nodeId, (n) => {
+        n.collapsed = !n.collapsed;
+      });
+    },
+    [activeSnapshot, mutateNode]
+  );
+
+  const handleCollapseAll = useCallback(() => {
+    commitSnapshot((snap) => ({
+      ...snap,
+      root: setAllCollapsed(snap.root, true),
+      floatingTopics: snap.floatingTopics.map((ft) => ({
+        ...ft,
+        node: { ...setAllCollapsed(ft.node, true), collapsed: false },
+      })),
+    }));
+  }, [commitSnapshot]);
+
+  const handleExpandAll = useCallback(() => {
+    commitSnapshot((snap) => ({
+      ...snap,
+      root: setAllCollapsed(snap.root, false),
+      floatingTopics: snap.floatingTopics.map((ft) => ({
+        ...ft,
+        node: setAllCollapsed(ft.node, false),
+      })),
+    }));
+  }, [commitSnapshot]);
+
+  const handleMoveNode = useCallback(
+    (delta: -1 | 1) => {
+      if (!activeSnapshot || !selectedId) return;
+      const found = findNodeInSnapshot(activeSnapshot, selectedId);
+      if (!found || !found.parent || !found.parent.children || found.isTreeRoot || found.isSummaryTopic) {
+        return;
+      }
+      const parentId = found.parent.id;
+      mutateNode(parentId, (parentNode) => {
+        if (!parentNode.children) return;
+        const i = parentNode.children.findIndex((c) => c.id === selectedId);
+        const j = i + delta;
+        if (i >= 0 && j >= 0 && j < parentNode.children.length) {
+          [parentNode.children[i], parentNode.children[j]] = [
+            parentNode.children[j],
+            parentNode.children[i],
+          ];
+        }
+      });
+    },
+    [activeSnapshot, selectedId, mutateNode]
+  );
+
+  const handleDuplicateNode = useCallback(() => {
+    if (!activeSnapshot || !selectedId) return;
+    const found = findNodeInSnapshot(activeSnapshot, selectedId);
+    if (!found || found.isTreeRoot || found.isSummaryTopic || !found.parent) return;
+    const clonedNode = deepCloneWithNewIds(found.node);
+    mutateNode(found.parent.id, (parentNode) => {
+      if (!parentNode.children) parentNode.children = [];
+      const idx = parentNode.children.findIndex((c) => c.id === selectedId);
+      parentNode.children.splice(idx + 1, 0, clonedNode);
+    });
+    selectOnlyNodes([clonedNode.id]);
+  }, [activeSnapshot, selectedId, mutateNode, selectOnlyNodes]);
+
+  // ==================== Xmind 逆向新增能力处理器 ====================
+
+  const handleStartOrCreateRelationship = useCallback(() => {
+    if (!activeSnapshot) return;
+    if (selectedIds.length === 2) {
+      const res = applyCreateRelationship(
+        activeSnapshot,
+        selectedIds[0],
+        selectedIds[1],
+        'curve'
+      );
+      if (!res.ok) return;
+      commitSnapshot(() => res.value.snapshot);
+      setSelectedIds([]);
+      clearSecondarySelections();
+      setSelectedRelationshipId(res.value.relationship.id);
+      setRelationshipCreation(null);
+      return;
+    }
+    if (selectedIds.length === 1) {
+      setRelationshipCreation({ sourceId: selectedIds[0] });
+      return;
+    }
+    if (selectedIds.length === 0) {
+      setRelationshipCreation({ sourceId: null });
+    }
+  }, [activeSnapshot, selectedIds, commitSnapshot, clearSecondarySelections]);
+
+  const handleCompleteRelationshipCreation = useCallback(
+    (targetNodeId?: string, canvasPos?: { x: number; y: number }, prefersStraight?: boolean) => {
+      if (!relationshipCreation || !activeSnapshot) return;
+
+      // 无起点先点击节点 -> 记录起点
+      if (!relationshipCreation.sourceId && targetNodeId) {
+        setRelationshipCreation({ sourceId: targetNodeId });
+        selectOnlyNodes([targetNodeId]);
+        return;
+      }
+
+      // 已有起点，点击目标节点 -> 生成连线
+      if (relationshipCreation.sourceId && targetNodeId) {
+        const res = applyCreateRelationship(
+          activeSnapshot,
+          relationshipCreation.sourceId,
+          targetNodeId,
+          prefersStraight ? 'straight' : 'curve'
+        );
+        setRelationshipCreation(null);
+        if (!res.ok) return;
+        commitSnapshot(() => res.value.snapshot);
+        setSelectedIds([]);
+        clearSecondarySelections();
+        setSelectedRelationshipId(res.value.relationship.id);
+        return;
+      }
+
+      // 已有起点，点击画布空白 -> 自动生成自由主题并连接（对齐 Xmind `gz`）
+      if (relationshipCreation.sourceId && !targetNodeId && canvasPos) {
+        const newFloatNodeId = uid('flt-node');
+        const newFloatWrapId = uid('flt');
+        let createdRelId: string | null = null;
+        commitSnapshot((snap) => {
+          snap.floatingTopics.push({
+            id: newFloatWrapId,
+            x: Math.round(canvasPos.x),
+            y: Math.round(canvasPos.y),
+            node: { id: newFloatNodeId, title: '自由主题', children: [] },
+          });
+          const res = applyCreateRelationship(
+            snap,
+            relationshipCreation.sourceId!,
+            newFloatNodeId,
+            prefersStraight ? 'straight' : 'curve'
+          );
+          if (!res.ok) return snap;
+          createdRelId = res.value.relationship.id;
+          return res.value.snapshot;
+        });
+        setRelationshipCreation(null);
+        if (createdRelId) {
+          setSelectedIds([]);
+          clearSecondarySelections();
+          setSelectedRelationshipId(createdRelId);
+        } else {
+          selectOnlyNodes([newFloatNodeId]);
+        }
+        return;
+      }
+
+      setRelationshipCreation(null);
+    },
+    [relationshipCreation, activeSnapshot, commitSnapshot, selectOnlyNodes, clearSecondarySelections]
+  );
+
+  const handleInsertSummary = useCallback(() => {
+    if (!activeSnapshot) return;
+    const res = applyInsertSummary(activeSnapshot, selectedIds);
+    if (!res.ok) return;
+    commitSnapshot(() => res.value.snapshot);
+    const firstNewTopic = res.value.createdTopicIds[0];
+    if (firstNewTopic) {
+      selectOnlyNodes([firstNewTopic]);
+      setEditingId(firstNewTopic);
+    }
+  }, [activeSnapshot, selectedIds, commitSnapshot, selectOnlyNodes]);
+
+  const handleInsertBoundary = useCallback(() => {
+    if (!activeSnapshot) return;
+    const res = applyInsertBoundary(activeSnapshot, selectedIds);
+    if (!res.ok) return;
+    commitSnapshot(() => res.value.snapshot);
+    const first = res.value.createdBoundaries[0];
+    if (first) {
+      setSelectedIds([]);
+      clearSecondarySelections();
+      setSelectedBoundaryRef(first);
+    }
+  }, [activeSnapshot, selectedIds, commitSnapshot, clearSecondarySelections]);
+
+  const handleCreateFloatingTopic = useCallback(
+    (canvasX?: number, canvasY?: number) => {
+      const newNodeId = uid('flt-node');
+      const wrapId = uid('flt');
+      const fallbackX =
+        viewportSize.width > 0
+          ? Math.round((viewportSize.width / 2 - pan.x) / zoom)
+          : 420;
+      const fallbackY =
+        viewportSize.height > 0
+          ? Math.round((viewportSize.height / 2 - pan.y) / zoom)
+          : 260;
+
+      commitSnapshot((snap) => {
+        snap.floatingTopics.push({
+          id: wrapId,
+          x: canvasX ?? fallbackX,
+          y: canvasY ?? fallbackY,
+          node: { id: newNodeId, title: '自由主题', children: [] },
+        });
+        return snap;
+      });
+      selectOnlyNodes([newNodeId]);
+      setEditingId(newNodeId);
+    },
+    [viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
+  );
+
+  const handleMoveFloatingTopic = useCallback(
+    (floatingId: string, x: number, y: number) => {
+      commitSnapshot((snap) => {
+        const ft = snap.floatingTopics.find((f) => f.id === floatingId);
+        if (!ft) return null;
+        ft.x = x;
+        ft.y = y;
+        return snap;
+      }, false);
+    },
+    [commitSnapshot]
+  );
+
+  const handleAddCallout = useCallback(() => {
+    if (!selectedId) return;
+    const newId = uid('cal');
+    mutateNode(selectedId, (node) => {
+      if (!node.callouts) node.callouts = [];
+      node.callouts.push({ id: newId, title: '标注' });
+    });
+    setSelectedIds([]);
+    clearSecondarySelections();
+    setSelectedCalloutRef({ hostNodeId: selectedId, calloutId: newId });
+  }, [selectedId, mutateNode, clearSecondarySelections]);
+
+  const handleCreateZone = useCallback(
+    (canvasX: number, canvasY: number) => {
+      const zId = uid('zone');
+      commitSnapshot((snap) => {
+        snap.zones.push({
+          id: zId,
+          x: canvasX,
+          y: canvasY,
+          width: 280,
+          height: 180,
+          title: '分区',
+          color: '#38BDF8',
+        });
+        return snap;
+      });
+      setSelectedIds([]);
+      clearSecondarySelections();
+      setSelectedZoneId(zId);
+    },
+    [commitSnapshot, clearSecondarySelections]
+  );
+
+  const handleToggleTodo = useCallback(
+    (nodeId: string) => {
+      mutateNode(nodeId, (node) => {
+        if (!node.todo) {
+          node.todo = { checked: false };
+        } else {
+          node.todo = { checked: !node.todo.checked };
+        }
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleToggleTodoPresence = useCallback(
+    (nodeId: string) => {
+      mutateNode(nodeId, (node) => {
+        if (node.todo) {
+          node.todo = undefined;
+        } else {
+          node.todo = { checked: false };
+        }
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleSetPriority = useCallback(
+    (nodeId: string, p: 1 | 2 | 3 | 4 | 5 | 6 | 7) => {
+      mutateNode(nodeId, (node) => {
+        const cur = node.task ?? { status: 'todo', progress: 0 };
+        node.task = {
+          ...cur,
+          priority: cur.priority === p ? undefined : p,
+        };
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateTask = useCallback(
+    (nodeId: string, task?: MindMapTask) => {
+      mutateNode(nodeId, (node) => {
+        node.task = task;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateImage = useCallback(
+    (nodeId: string, image?: MindMapNodeImage) => {
+      mutateNode(nodeId, (node) => {
+        node.image = image;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleTriggerImagePicker = useCallback((nodeId: string) => {
+    imageTargetNodeIdRef.current = nodeId;
+    hiddenImageInputRef.current?.click();
+  }, []);
+
+  // ==================== 节点样式与元信息更新 ====================
+
+  const handleUpdateNodeStyle = useCallback(
+    (nodeId: string, patch: Partial<MindMapNodeStyle>) => {
+      const recordUndo = !('fontSize' in patch);
+      mutateNode(
+        nodeId,
+        (node) => {
+          node.style = { ...(node.style ?? {}), ...patch };
+        },
+        recordUndo
+      );
+    },
+    [mutateNode]
   );
 
   const handleResetNodeStyle = useCallback(
     (nodeId: string) => {
-      if (!activeDocument) return;
-      pushUndo(activeDocument.root);
-      setStorage((prev) => {
-        const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-        if (!currentDoc) return prev;
-        const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-        const target = findNodeAndParent(cloneRoot, nodeId);
-        if (target) {
-          target.node.style = {};
-        }
-        return {
-          ...prev,
-          documents: prev.documents.map((d) =>
-            d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-          ),
-        };
+      mutateNode(nodeId, (node) => {
+        node.style = {};
       });
     },
-    [activeDocument, pushUndo]
+    [mutateNode]
   );
 
   const handleToggleMarker = useCallback(
     (nodeId: string, markerId: string) => {
-      if (!activeDocument) return;
-      pushUndo(activeDocument.root);
-      setStorage((prev) => {
-        const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-        if (!currentDoc) return prev;
-        const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-        const target = findNodeAndParent(cloneRoot, nodeId);
-        if (target) {
-          const cur = target.node.markers ?? [];
-          target.node.markers = cur.includes(markerId)
-            ? cur.filter((m) => m !== markerId)
-            : [...cur, markerId];
-        }
-        return {
-          ...prev,
-          documents: prev.documents.map((d) =>
-            d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-          ),
-        };
+      mutateNode(nodeId, (node) => {
+        const cur = node.markers ?? [];
+        node.markers = cur.includes(markerId)
+          ? cur.filter((m) => m !== markerId)
+          : [...cur, markerId];
       });
     },
-    [activeDocument, pushUndo]
+    [mutateNode]
   );
 
   const handleUpdateNodeLink = useCallback(
     (nodeId: string, link: string) => {
-      if (!activeDocument) return;
-      setStorage((prev) => {
-        const currentDoc = prev.documents.find((d) => d.id === activeDocument.id);
-        if (!currentDoc) return prev;
-        const cloneRoot = JSON.parse(JSON.stringify(currentDoc.root)) as MindMapNode;
-        const target = findNodeAndParent(cloneRoot, nodeId);
-        if (target) {
-          const clean = link.trim();
-          target.node.link = clean.length > 0 ? link : undefined;
-        }
-        return {
-          ...prev,
-          documents: prev.documents.map((d) =>
-            d.id === currentDoc.id ? { ...d, root: cloneRoot, updatedAt: Date.now() } : d
-          ),
-        };
+      mutateNode(nodeId, (node) => {
+        const clean = link.trim();
+        node.link = clean.length > 0 ? link : undefined;
       });
     },
-    [activeDocument]
+    [mutateNode]
+  );
+
+  const handleSaveNote = useCallback(
+    (nodeId: string, note: string) => {
+      mutateNode(nodeId, (node) => {
+        node.note = note.trim().length > 0 ? note : undefined;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateLabels = useCallback(
+    (nodeId: string, labels: string[]) => {
+      mutateNode(nodeId, (node) => {
+        node.labels = labels.length > 0 ? labels : undefined;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateTopicLink = useCallback(
+    (nodeId: string, targetId?: string) => {
+      mutateNode(nodeId, (node) => {
+        node.topicLinkId = targetId || undefined;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateEquation = useCallback(
+    (nodeId: string, equation?: string) => {
+      mutateNode(nodeId, (node) => {
+        node.equation = equation || undefined;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateAttachments = useCallback(
+    (nodeId: string, attachments: MindMapAttachment[]) => {
+      mutateNode(nodeId, (node) => {
+        node.attachments = attachments.length > 0 ? attachments : undefined;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateRelationship = useCallback(
+    (id: string, patch: Partial<MindMapRelationship>) => {
+      const recordUndo = !('controlOffset' in patch && Object.keys(patch).length === 1);
+      commitSnapshot(
+        (snap) => ({
+          ...snap,
+          relationships: snap.relationships.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+        }),
+        recordUndo
+      );
+    },
+    [commitSnapshot]
+  );
+
+  const handleUpdateBoundary = useCallback(
+    (hostNodeId: string, boundaryId: string, patch: Partial<MindMapBoundary>) => {
+      mutateNode(hostNodeId, (node) => {
+        node.boundaries = (node.boundaries ?? []).map((b) =>
+          b.id === boundaryId ? { ...b, ...patch } : b
+        );
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateZone = useCallback(
+    (id: string, patch: Partial<MindMapZone>) => {
+      const isContinuousDrag =
+        'x' in patch || 'y' in patch || 'width' in patch || 'height' in patch;
+      commitSnapshot(
+        (snap) => ({
+          ...snap,
+          zones: snap.zones.map((z) => (z.id === id ? { ...z, ...patch } : z)),
+        }),
+        !isContinuousDrag
+      );
+    },
+    [commitSnapshot]
   );
 
   const handleOpenLink = useCallback((rawLink: string) => {
@@ -922,34 +1190,33 @@ export const MindMapView: React.FC = () => {
 
   const handleZoomChange = useCallback((newZoom: number, newPan?: { x: number; y: number }) => {
     setZoom(Number(Math.min(2.0, Math.max(0.35, newZoom)).toFixed(2)));
-    if (newPan) {
-      setPan(newPan);
-    }
+    if (newPan) setPan(newPan);
   }, []);
 
   const handleDropNode = useCallback(
     (draggedId: string, targetId: string, position: NodeDropPosition) => {
       if (!activeDocument) return;
-      const nextRoot = reparentOrReorderNode(
-        activeDocument.root,
-        draggedId,
-        targetId,
-        position
-      );
-      if (!nextRoot) return;
-      pushUndo(activeDocument.root);
+      const baseSnap = createSnapshotFromDoc(activeDocument);
+      const res = applyReparentOrReorder(baseSnap, draggedId, targetId, position);
+      if (!res.ok) return;
+      pushUndoSnapshot(activeDocument);
       setStorage((prev) => ({
         ...prev,
         documents: prev.documents.map((d) =>
           d.id === activeDocument.id
-            ? { ...d, root: nextRoot, updatedAt: Date.now() }
+            ? {
+                ...d,
+                root: res.value.root,
+                floatingTopics: res.value.floatingTopics,
+                updatedAt: Date.now(),
+              }
             : d
         ),
       }));
-      setSelectedId(draggedId);
+      selectOnlyNodes([draggedId]);
       setEditingId(null);
     },
-    [activeDocument, pushUndo]
+    [activeDocument, pushUndoSnapshot, selectOnlyNodes]
   );
 
   const handleResetViewAndRecenter = useCallback(() => {
@@ -967,7 +1234,7 @@ export const MindMapView: React.FC = () => {
     });
   }, [viewportSize]);
 
-  // ==================== 键盘导航辅助（利用 layoutResultRef） ====================
+  // ==================== 键盘方向导航 & 搜索聚焦 ====================
 
   const navigateToNeighbor = useCallback(
     (direction: 'up' | 'down' | 'left' | 'right') => {
@@ -978,7 +1245,6 @@ export const MindMapView: React.FC = () => {
 
       let bestId: string | null = null;
       let bestDist = Infinity;
-
       const cx = currentLayout.x + currentLayout.width / 2;
       const cy = currentLayout.y + currentLayout.height / 2;
 
@@ -1005,19 +1271,17 @@ export const MindMapView: React.FC = () => {
       }
 
       if (bestId) {
-        setSelectedId(bestId);
+        selectOnlyNodes([bestId]);
         setEditingId(null);
       }
     },
-    [selectedId]
+    [selectedId, selectOnlyNodes]
   );
 
-  // ==================== 搜索定位与右键菜单辅助 ====================
-
   const searchMatchIds = useMemo(() => {
-    if (!activeDocument || !isSearchOpen) return [];
-    return collectMatchingNodeIds(activeDocument.root, searchQuery);
-  }, [activeDocument, isSearchOpen, searchQuery]);
+    if (!activeSnapshot || !isSearchOpen) return [];
+    return collectMatchingNodeIds(activeSnapshot, searchQuery);
+  }, [activeSnapshot, isSearchOpen, searchQuery]);
 
   const activeSearchId =
     searchMatchIds.length > 0
@@ -1026,13 +1290,13 @@ export const MindMapView: React.FC = () => {
 
   const focusNodeInViewport = useCallback(
     (targetId: string) => {
-      if (!activeDocument) return;
-      const ancestors = findAncestorIds(activeDocument.root, targetId);
+      if (!activeDocument || !activeSnapshot) return;
+      const ancestors = findAncestorIdsInSnapshot(activeSnapshot, targetId);
       let expandedAny = false;
       if (ancestors && ancestors.length > 0) {
-        const cloneRoot = JSON.parse(JSON.stringify(activeDocument.root)) as MindMapNode;
+        const nextSnap = createSnapshotFromDoc(activeDocument);
         for (const aid of ancestors) {
-          const hit = findNodeAndParent(cloneRoot, aid);
+          const hit = findNodeInSnapshot(nextSnap, aid);
           if (hit && hit.node.collapsed) {
             hit.node.collapsed = false;
             expandedAny = true;
@@ -1043,15 +1307,17 @@ export const MindMapView: React.FC = () => {
           setStorage((prev) => ({
             ...prev,
             documents: prev.documents.map((d) =>
-              d.id === activeDocument.id ? { ...d, root: cloneRoot } : d
+              d.id === activeDocument.id
+                ? { ...d, root: nextSnap.root, floatingTopics: nextSnap.floatingTopics }
+                : d
             ),
           }));
-          setSelectedId(targetId);
+          selectOnlyNodes([targetId]);
           return;
         }
       }
 
-      setSelectedId(targetId);
+      selectOnlyNodes([targetId]);
       const layout = layoutResultRef.current?.layouts.find((l) => l.node.id === targetId);
       if (layout && viewportSize.width > 0 && viewportSize.height > 0) {
         const cx = layout.x + layout.width / 2;
@@ -1062,7 +1328,7 @@ export const MindMapView: React.FC = () => {
         });
       }
     },
-    [activeDocument, viewportSize, zoom]
+    [activeDocument, activeSnapshot, viewportSize, zoom, selectOnlyNodes]
   );
 
   const handleStepSearch = useCallback(
@@ -1081,7 +1347,6 @@ export const MindMapView: React.FC = () => {
     if (searchMatchIds.length > 0) {
       focusNodeInViewport(searchMatchIds[0]);
     }
-    // 仅在关键词变化产生首批匹配时自动聚焦
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, isSearchOpen]);
 
@@ -1105,27 +1370,26 @@ export const MindMapView: React.FC = () => {
     [viewportSize, zoom]
   );
 
-  const contextMenuMeta = useMemo(() => {
-    if (!contextMenu || !activeDocument) return null;
-    const found = findNodeAndParent(activeDocument.root, contextMenu.nodeId);
-    if (!found) return null;
-    const siblings = found.parent?.children ?? [];
-    const idx = siblings.findIndex((c) => c.id === found.node.id);
-    return {
-      node: found.node,
-      canMoveUp: idx > 0,
-      canMoveDown: idx >= 0 && idx < siblings.length - 1,
-    };
-  }, [contextMenu, activeDocument]);
+  const allNodeOptions = useMemo(
+    () => (activeSnapshot ? collectAllNodeOptions(activeSnapshot) : []),
+    [activeSnapshot]
+  );
 
-  // ==================== 全局键盘交互调度器 ====================
+  const popoverNode = useMemo(() => {
+    if (!popover || !activeSnapshot) return null;
+    return findNodeInSnapshot(activeSnapshot, popover.nodeId)?.node ?? null;
+  }, [popover, activeSnapshot]);
+
+  // ==================== 全局快捷键调度器（完整无顶栏操作集） ====================
 
   useEffect(() => {
     if (currentView !== 'canvas') return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+F 打开搜索浮层
-      if (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey)) {
+      const mod = e.ctrlKey || e.metaKey;
+      const keyLower = e.key.toLowerCase();
+
+      if (keyLower === 'f' && mod && !e.shiftKey) {
         e.preventDefault();
         setIsSearchOpen(true);
         requestAnimationFrame(() => {
@@ -1135,8 +1399,7 @@ export const MindMapView: React.FC = () => {
         return;
       }
 
-      // Ctrl+0 重置缩放并居中导图
-      if (e.key === '0' && (e.ctrlKey || e.metaKey)) {
+      if (e.key === '0' && mod) {
         e.preventDefault();
         handleResetViewAndRecenter();
         return;
@@ -1149,75 +1412,117 @@ export const MindMapView: React.FC = () => {
           activeEl.tagName === 'TEXTAREA' ||
           (activeEl as HTMLElement).isContentEditable);
 
-      // 在输入模式下只处理 Escape
       if (isInInput) {
         if (e.key === 'Escape') {
-          if (editingId) {
-            setEditingId(null);
-          } else if (isSearchOpen) {
-            setIsSearchOpen(false);
-          }
+          if (editingId) setEditingId(null);
+          else if (isSearchOpen) setIsSearchOpen(false);
         }
         return;
       }
 
-      // Ctrl+Z 撤销
-      if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      if (popover) return;
+
+      // Xmind 专属元素快捷键
+      if (keyLower === 'l' && mod && !e.shiftKey) {
+        e.preventDefault();
+        handleStartOrCreateRelationship();
+        return;
+      }
+      if (e.key === ']' && mod) {
+        e.preventDefault();
+        handleInsertSummary();
+        return;
+      }
+      if (keyLower === 'b' && mod) {
+        e.preventDefault();
+        handleInsertBoundary();
+        return;
+      }
+      if (keyLower === 'c' && e.altKey) {
+        e.preventDefault();
+        handleAddCallout();
+        return;
+      }
+      if (keyLower === 'f' && mod && e.shiftKey) {
+        e.preventDefault();
+        handleCreateFloatingTopic();
+        return;
+      }
+      if (keyLower === 't' && mod && !e.shiftKey && selectedId) {
+        e.preventDefault();
+        handleToggleTodoPresence(selectedId);
+        return;
+      }
+      if (keyLower === 't' && e.shiftKey && !mod && selectedId) {
+        e.preventDefault();
+        setPopover({ type: 'task', nodeId: selectedId });
+        return;
+      }
+      if (keyLower === 'k' && mod && e.shiftKey && selectedId) {
+        e.preventDefault();
+        setPopover({ type: 'topicLink', nodeId: selectedId });
+        return;
+      }
+      if (e.key === 'F4' && selectedId) {
+        e.preventDefault();
+        setPopover({ type: 'note', nodeId: selectedId });
+        return;
+      }
+      if (e.key === 'F3' && selectedId) {
+        e.preventDefault();
+        setPopover({ type: 'label', nodeId: selectedId });
+        return;
+      }
+      if (e.key === 'F6' && selectedId) {
+        e.preventDefault();
+        setPopover({ type: 'equation', nodeId: selectedId });
+        return;
+      }
+      if (mod && !e.shiftKey && /^[1-7]$/.test(e.key) && selectedId) {
+        e.preventDefault();
+        handleSetPriority(selectedId, Number(e.key) as 1 | 2 | 3 | 4 | 5 | 6 | 7);
+        return;
+      }
+
+      if (keyLower === 'z' && mod && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
         return;
       }
-      // Ctrl+Y / Ctrl+Shift+Z 重做
-      if (
-        (e.key === 'y' && (e.ctrlKey || e.metaKey)) ||
-        (e.key === 'z' && (e.ctrlKey || e.metaKey) && e.shiftKey)
-      ) {
+      if ((keyLower === 'y' && mod) || (keyLower === 'z' && mod && e.shiftKey)) {
         e.preventDefault();
         handleRedo();
         return;
       }
-      // Ctrl+D 复制
-      if (e.key === 'd' && (e.ctrlKey || e.metaKey)) {
+      if (keyLower === 'd' && mod) {
         e.preventDefault();
         handleDuplicateNode();
         return;
       }
-
-      // Alt+Up/Down 排序
       if (e.key === 'ArrowUp' && e.altKey) {
         e.preventDefault();
-        handleMoveNodeUp();
+        handleMoveNode(-1);
         return;
       }
       if (e.key === 'ArrowDown' && e.altKey) {
         e.preventDefault();
-        handleMoveNodeDown();
+        handleMoveNode(1);
         return;
       }
 
-      // 箭头键导航
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         navigateToNeighbor('right');
-        return;
-      }
-      if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         navigateToNeighbor('left');
-        return;
-      }
-      if (e.key === 'ArrowDown') {
+      } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         navigateToNeighbor('down');
-        return;
-      }
-      if (e.key === 'ArrowUp') {
+      } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         navigateToNeighbor('up');
-        return;
-      }
-
-      if (e.key === 'Tab') {
+      } else if (e.key === 'Tab') {
         e.preventDefault();
         handleAddChild();
       } else if (e.key === 'Enter') {
@@ -1225,28 +1530,21 @@ export const MindMapView: React.FC = () => {
         handleAddSibling();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        handleDeleteSelected();
+        handleDeleteSelection();
       } else if (e.key === ' ') {
-        // Space 键折叠/展开
         e.preventDefault();
-        if (selectedId) {
-          handleToggleCollapse(selectedId);
-        }
+        if (selectedId) handleToggleCollapse(selectedId);
       } else if (e.key === 'F2') {
         e.preventDefault();
-        if (selectedId) {
-          setEditingId(selectedId);
-        }
+        if (selectedId) setEditingId(selectedId);
       } else if (e.key === 'Escape') {
-        if (editingId) {
-          setEditingId(null);
-        }
+        if (relationshipCreation) setRelationshipCreation(null);
+        else if (editingId) setEditingId(null);
+        else if (isSearchOpen) setIsSearchOpen(false);
       } else if (e.key === '/') {
-        // / 折叠全部
         e.preventDefault();
         handleCollapseAll();
       } else if (e.key === '?') {
-        // ? 展开全部
         e.preventDefault();
         handleExpandAll();
       }
@@ -1259,26 +1557,37 @@ export const MindMapView: React.FC = () => {
     selectedId,
     editingId,
     isSearchOpen,
+    popover,
+    relationshipCreation,
     handleAddChild,
     handleAddSibling,
-    handleDeleteSelected,
+    handleDeleteSelection,
     handleUndo,
     handleRedo,
     handleDuplicateNode,
-    handleMoveNodeUp,
-    handleMoveNodeDown,
+    handleMoveNode,
     navigateToNeighbor,
     handleToggleCollapse,
     handleCollapseAll,
     handleExpandAll,
     handleResetViewAndRecenter,
+    handleStartOrCreateRelationship,
+    handleInsertSummary,
+    handleInsertBoundary,
+    handleAddCallout,
+    handleCreateFloatingTopic,
+    handleToggleTodoPresence,
+    handleSetPriority,
   ]);
 
   // ==================== 视图分流渲染 ====================
 
-  if (currentView === 'partitions' || !activeDocument) {
+  if (currentView === 'partitions' || !activeDocument || !activeSnapshot) {
     return (
-      <div key="view-partitions" className="animate-view-fade flex-1 flex flex-col h-full w-full overflow-hidden min-w-0">
+      <div
+        key="view-partitions"
+        className="animate-view-fade flex-1 flex flex-col h-full w-full overflow-hidden min-w-0"
+      >
         <MindMapPartitionView
           partitions={storage.partitions}
           documents={storage.documents}
@@ -1301,12 +1610,45 @@ export const MindMapView: React.FC = () => {
   }
 
   return (
-    <div key="view-canvas" className="animate-canvas-fade flex-1 flex flex-col h-full w-full overflow-hidden relative select-none min-w-0">
-      {/* 主内容区域：全幅画布 + 右侧样式面板 */}
+    <div
+      key="view-canvas"
+      className="animate-canvas-fade flex-1 flex flex-col h-full w-full overflow-hidden relative select-none min-w-0"
+    >
+      {/* 隐藏本地图片选择器 */}
+      <input
+        ref={hiddenImageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const targetId = imageTargetNodeIdRef.current;
+          if (!file || !targetId) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+            if (!dataUrl) return;
+            const img = new Image();
+            img.onload = () => {
+              const ratio = Math.min(180 / Math.max(1, img.width), 116 / Math.max(1, img.height), 1);
+              handleUpdateImage(targetId, {
+                dataUrl,
+                width: Math.max(48, Math.round(img.width * ratio)),
+                height: Math.max(36, Math.round(img.height * ratio)),
+                name: file.name,
+              });
+            };
+            img.src = dataUrl;
+          };
+          reader.readAsDataURL(file);
+          e.target.value = '';
+        }}
+      />
+
+      {/* 主内容区域：全幅画布 + 右侧属性面板（零顶栏 UI） */}
       <div className="flex-1 flex flex-row overflow-hidden min-w-0 relative">
-        {/* 核心脑图画布 */}
         <div className="flex-1 relative overflow-hidden min-w-0 h-full">
-          {/* 左上角极简悬浮返回导航栏与面包屑 */}
+          {/* 左上角极简悬浮返回导航栏 */}
           <div className="absolute top-3.5 left-3.5 z-40 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/45 backdrop-blur-md border border-white/[0.08] shadow-lg text-xs">
             <button
               type="button"
@@ -1319,9 +1661,7 @@ export const MindMapView: React.FC = () => {
             </button>
             <span className="text-white/20">|</span>
             <div className="flex items-center gap-1.5 text-[11px] font-mono text-fg-muted">
-              <span className="truncate max-w-[120px]">
-                {activePartition?.name || '默认分区'}
-              </span>
+              <span className="truncate max-w-[120px]">{activePartition?.name || '默认分区'}</span>
               <span className="text-white/20">/</span>
               <span className="text-fg-primary font-semibold truncate max-w-[160px]">
                 {activeDocument.title}
@@ -1329,19 +1669,79 @@ export const MindMapView: React.FC = () => {
             </div>
           </div>
 
+          {/* 关联线交互态极简取消胶囊 */}
+          {relationshipCreation && (
+            <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/20 backdrop-blur-md border border-sky-400/50 text-[11px] text-sky-200 shadow-lg">
+              <span>{relationshipCreation.sourceId ? '点击目标节点连接' : '点击起点节点'}</span>
+              <button
+                type="button"
+                onClick={() => setRelationshipCreation(null)}
+                className="text-sky-300 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <MindMapCanvas
-            root={activeDocument.root}
+            root={activeSnapshot.root}
+            floatingTopics={activeSnapshot.floatingTopics}
+            relationships={activeSnapshot.relationships}
+            zones={activeSnapshot.zones}
             selectedId={selectedId}
+            selectedIds={selectedIds}
             editingId={editingId}
+            selectedRelationshipId={selectedRelationshipId}
+            selectedBoundaryId={selectedBoundaryRef?.boundaryId ?? null}
+            selectedZoneId={selectedZoneId}
+            selectedCalloutId={selectedCalloutRef?.calloutId ?? null}
+            relationshipCreation={relationshipCreation}
+            onCompleteRelationshipCreation={handleCompleteRelationshipCreation}
             onSelectNode={(id) => {
-              setSelectedId(id);
+              selectOnlyNodes([id]);
               setEditingId(null);
-              setContextMenu(null);
+              setContextMenuTarget(null);
             }}
+            onSelectNodes={(ids) => {
+              selectOnlyNodes(ids);
+              setEditingId(null);
+              setContextMenuTarget(null);
+            }}
+            onSelectRelationship={(id) => {
+              setSelectedIds([]);
+              clearSecondarySelections();
+              setSelectedRelationshipId(id);
+            }}
+            onUpdateRelationship={handleUpdateRelationship}
+            onSelectBoundary={(hostNodeId, boundaryId) => {
+              setSelectedIds([]);
+              clearSecondarySelections();
+              setSelectedBoundaryRef({ hostNodeId, boundaryId });
+            }}
+            onSelectZone={(id) => {
+              setSelectedIds([]);
+              clearSecondarySelections();
+              setSelectedZoneId(id);
+            }}
+            onUpdateZone={handleUpdateZone}
+            onSelectCallout={(hostNodeId, calloutId) => {
+              setSelectedIds([]);
+              clearSecondarySelections();
+              setSelectedCalloutRef({ hostNodeId, calloutId });
+            }}
+            onUpdateCalloutTitle={(hostNodeId, calloutId, title) => {
+              mutateNode(hostNodeId, (node) => {
+                node.callouts = (node.callouts ?? []).map((c) =>
+                  c.id === calloutId ? { ...c, title } : c
+                );
+              });
+            }}
+            onDoubleClickCanvas={(cx, cy) => handleCreateFloatingTopic(cx, cy)}
+            onMoveFloatingTopic={handleMoveFloatingTopic}
             onStartEdit={(id) => {
-              setSelectedId(id);
+              selectOnlyNodes([id]);
               setEditingId(id);
-              setContextMenu(null);
+              setContextMenuTarget(null);
             }}
             onUpdateTitle={handleUpdateTitle}
             pan={pan}
@@ -1356,11 +1756,37 @@ export const MindMapView: React.FC = () => {
             onToggleCollapse={handleToggleCollapse}
             onLayoutResultChange={handleLayoutResultChange}
             onNodeContextMenu={(nodeId, cx, cy) => {
-              setSelectedId(nodeId);
+              const hit = findNodeInSnapshot(activeSnapshot, nodeId);
+              if (!hit) return;
+              const siblings = hit.parent?.children ?? [];
+              const idx = siblings.findIndex((c) => c.id === hit.node.id);
+              if (!selectedIds.includes(nodeId)) {
+                selectOnlyNodes([nodeId]);
+              }
               setEditingId(null);
-              setContextMenu({ nodeId, x: cx, y: cy });
+              setContextMenuTarget({
+                kind: 'node',
+                x: cx,
+                y: cy,
+                node: hit.node,
+                isTreeRoot: hit.isTreeRoot,
+                isSummaryTopic: hit.isSummaryTopic,
+                selectedCount: selectedIds.includes(nodeId) ? selectedIds.length : 1,
+                canMoveUp: idx > 0,
+                canMoveDown: idx >= 0 && idx < siblings.length - 1,
+              });
+            }}
+            onCanvasContextMenu={(clientX, clientY, canvasX, canvasY) => {
+              setContextMenuTarget({ kind: 'canvas', x: clientX, y: clientY, canvasX, canvasY });
             }}
             onOpenLink={handleOpenLink}
+            onToggleTodo={handleToggleTodo}
+            onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
+            onJumpTopicLink={(targetId) => focusNodeInViewport(targetId)}
+            onFilterLabel={(label) => {
+              setSearchQuery(`#${label}`);
+              setIsSearchOpen(true);
+            }}
             searchMatchIds={searchMatchIds}
             activeSearchId={activeSearchId}
             onViewportSizeChange={setViewportSize}
@@ -1385,8 +1811,8 @@ export const MindMapView: React.FC = () => {
                     setIsSearchOpen(false);
                   }
                 }}
-                placeholder="搜索节点"
-                className="w-36 bg-transparent border-none text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none select-text"
+                placeholder="搜索节点或 #标签"
+                className="w-40 bg-transparent border-none text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none select-text"
               />
               <span className="text-[10px] font-mono text-slate-400 min-w-[34px] text-center">
                 {searchMatchIds.length > 0
@@ -1423,10 +1849,13 @@ export const MindMapView: React.FC = () => {
           )}
         </div>
 
-        {/* 右侧样式与画布面板 */}
-        {selectedId && (
+        {/* 右侧属性与任务/画布检查器 */}
+        {(selectedNode || selectedRelationship || selectedBoundaryObj || selectedZone) && (
           <MindMapStylePanel
             selectedNode={selectedNode}
+            selectedRelationship={selectedRelationship}
+            selectedBoundary={selectedBoundaryObj}
+            selectedZone={selectedZone}
             layoutDirection={layoutDirection}
             branchStyle={branchStyle}
             canvasBg={canvasBg}
@@ -1435,36 +1864,109 @@ export const MindMapView: React.FC = () => {
             onUpdateNodeStyle={handleUpdateNodeStyle}
             onToggleMarker={handleToggleMarker}
             onUpdateNodeLink={handleUpdateNodeLink}
-            onLayoutDirectionChange={handleLayoutDirectionChange}
-            onBranchStyleChange={handleBranchStyleChange}
-            onCanvasBgChange={handleCanvasBgChange}
-            onRainbowBranchChange={handleRainbowBranchChange}
-            onBranchColorChange={handleBranchColorChange}
+            onToggleTodo={handleToggleTodoPresence}
+            onUpdateTask={handleUpdateTask}
+            onUpdateImage={handleUpdateImage}
+            onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
+            onUpdateRelationship={handleUpdateRelationship}
+            onDeleteRelationship={(id) => {
+              commitSnapshot((snap) => ({
+                ...snap,
+                relationships: snap.relationships.filter((r) => r.id !== id),
+              }));
+              setSelectedRelationshipId(null);
+            }}
+            onUpdateBoundary={handleUpdateBoundary}
+            onDeleteBoundary={(hostNodeId, boundaryId) => {
+              mutateNode(hostNodeId, (node) => {
+                node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);
+              });
+              setSelectedBoundaryRef(null);
+            }}
+            onUpdateZone={handleUpdateZone}
+            onDeleteZone={(id) => {
+              commitSnapshot((snap) => ({
+                ...snap,
+                zones: snap.zones.filter((z) => z.id !== id),
+              }));
+              setSelectedZoneId(null);
+            }}
+            onLayoutDirectionChange={(dir) => updateActiveDocConfig({ layout: dir })}
+            onBranchStyleChange={(s) => updateActiveDocConfig({ branchStyle: s })}
+            onCanvasBgChange={(bg) => updateActiveDocConfig({ canvasBg: bg })}
+            onRainbowBranchChange={(v) => updateActiveDocConfig({ rainbowBranch: v })}
+            onBranchColorChange={(c) => updateActiveDocConfig({ branchColor: c })}
             onResetNodeStyle={handleResetNodeStyle}
           />
         )}
       </div>
 
-      {/* 节点右键上下文菜单 */}
-      {contextMenu && contextMenuMeta && (
+      {/* 右键分组上下文菜单（节点 + 空白画布） */}
+      {contextMenuTarget && (
         <MindMapContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          node={contextMenuMeta.node}
-          canMoveUp={contextMenuMeta.canMoveUp}
-          canMoveDown={contextMenuMeta.canMoveDown}
+          target={contextMenuTarget}
           onAddChild={handleAddChild}
           onAddSibling={handleAddSibling}
           onDuplicate={handleDuplicateNode}
-          onRename={() => setEditingId(contextMenu.nodeId)}
-          onMoveUp={handleMoveNodeUp}
-          onMoveDown={handleMoveNodeDown}
-          onToggleCollapse={() => handleToggleCollapse(contextMenu.nodeId)}
-          onResetStyle={() => handleResetNodeStyle(contextMenu.nodeId)}
-          onDelete={handleDeleteSelected}
-          onClose={() => setContextMenu(null)}
+          onRename={() => {
+            if (contextMenuTarget.kind === 'node') {
+              setEditingId(contextMenuTarget.node.id);
+            }
+          }}
+          onMoveUp={() => handleMoveNode(-1)}
+          onMoveDown={() => handleMoveNode(1)}
+          onToggleCollapse={() => {
+            if (contextMenuTarget.kind === 'node') {
+              handleToggleCollapse(contextMenuTarget.node.id);
+            }
+          }}
+          onResetStyle={() => {
+            if (contextMenuTarget.kind === 'node') {
+              handleResetNodeStyle(contextMenuTarget.node.id);
+            }
+          }}
+          onDelete={handleDeleteSelection}
+          onStartRelationship={handleStartOrCreateRelationship}
+          onInsertSummary={handleInsertSummary}
+          onInsertBoundary={handleInsertBoundary}
+          onInsertCallout={handleAddCallout}
+          onOpenPopover={(kind) => {
+            if (contextMenuTarget.kind === 'node') {
+              setPopover({ type: kind, nodeId: contextMenuTarget.node.id });
+            }
+          }}
+          onToggleTodo={() => {
+            if (contextMenuTarget.kind === 'node') {
+              handleToggleTodoPresence(contextMenuTarget.node.id);
+            }
+          }}
+          onPickImage={() => {
+            if (contextMenuTarget.kind === 'node') {
+              handleTriggerImagePicker(contextMenuTarget.node.id);
+            }
+          }}
+          onAddFloatingTopic={(cx, cy) => handleCreateFloatingTopic(cx, cy)}
+          onAddZone={(cx, cy) => handleCreateZone(cx, cy)}
+          onRecenter={handleResetViewAndRecenter}
+          onExpandAll={handleExpandAll}
+          onCollapseAll={handleCollapseAll}
+          onClose={() => setContextMenuTarget(null)}
         />
       )}
+
+      {/* 笔记 / 标签 / 内链 / 公式 / 任务 / 附件 就地浮层编辑器 */}
+      <MindMapPopovers
+        popover={popover}
+        node={popoverNode}
+        allNodes={allNodeOptions}
+        onClose={() => setPopover(null)}
+        onSaveNote={handleSaveNote}
+        onUpdateLabels={handleUpdateLabels}
+        onUpdateTopicLink={handleUpdateTopicLink}
+        onUpdateEquation={handleUpdateEquation}
+        onUpdateTask={handleUpdateTask}
+        onUpdateAttachments={handleUpdateAttachments}
+      />
     </div>
   );
 };

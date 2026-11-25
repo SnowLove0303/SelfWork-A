@@ -1,45 +1,96 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { ExternalLink } from 'lucide-react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
+import {
+  ExternalLink,
+  StickyNote,
+  Link2,
+  Paperclip,
+  Check,
+} from 'lucide-react';
 import {
   MindMapBranchStyle,
   MindMapCanvasBg,
+  MindMapFloatingNode,
   MindMapNode,
+  MindMapRelationship,
+  MindMapZone,
   MINDMAP_MARKER_PRESETS,
   NodeLayout,
 } from '../../types/mindmap.ts';
 import {
-  calculateMindMapLayout,
+  BoundaryLayout,
   calculateBothLayout,
+  calculateFullDocumentLayout,
+  calculateMindMapLayout,
+  CalloutLayout,
   MindMapLayoutResult,
   RAINBOW_COLORS,
 } from './layout.ts';
+import { countDescendantTodos, isDescendantNode } from './treeOps.ts';
 
 export type NodeDropPosition = 'before' | 'inside' | 'after';
 
-function findNodeInTree(cur: MindMapNode, targetId: string): MindMapNode | null {
+function findNodeRecursive(cur: MindMapNode, targetId: string): MindMapNode | null {
   if (cur.id === targetId) return cur;
   if (cur.children) {
     for (const c of cur.children) {
-      const hit = findNodeInTree(c, targetId);
+      const hit = findNodeRecursive(c, targetId);
+      if (hit) return hit;
+    }
+  }
+  if (cur.summaries) {
+    for (const s of cur.summaries) {
+      const hit = findNodeRecursive(s.topic, targetId);
       if (hit) return hit;
     }
   }
   return null;
 }
 
-function isDescendantNode(ancestor: MindMapNode, targetId: string): boolean {
-  if (!ancestor.children) return false;
-  for (const c of ancestor.children) {
-    if (c.id === targetId || isDescendantNode(c, targetId)) return true;
+function findNodeAcrossDoc(
+  root: MindMapNode,
+  floatingTopics: MindMapFloatingNode[] | undefined,
+  targetId: string
+): MindMapNode | null {
+  const inMain = findNodeRecursive(root, targetId);
+  if (inMain) return inMain;
+  if (floatingTopics) {
+    for (const ft of floatingTopics) {
+      const hit = findNodeRecursive(ft.node, targetId);
+      if (hit) return hit;
+    }
   }
-  return false;
+  return null;
+}
+
+function computeEdgeAnchors(
+  src: { x: number; y: number; width: number; height: number },
+  dst: { x: number; y: number; width: number; height: number }
+): { sx: number; sy: number; tx: number; ty: number } {
+  const scx = src.x + src.width / 2;
+  const scy = src.y + src.height / 2;
+  const dcx = dst.x + dst.width / 2;
+  const dcy = dst.y + dst.height / 2;
+  const dx = dcx - scx;
+  const dy = dcy - scy;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0
+      ? { sx: src.x + src.width, sy: scy, tx: dst.x, ty: dcy }
+      : { sx: src.x, sy: scy, tx: dst.x + dst.width, ty: dcy };
+  }
+  return dy >= 0
+    ? { sx: scx, sy: src.y + src.height, tx: dcx, ty: dst.y }
+    : { sx: scx, sy: src.y, tx: dcx, ty: dst.y + dst.height };
 }
 
 interface MindMapCanvasProps {
   root: MindMapNode;
   selectedId: string | null;
+  selectedIds?: string[];
   editingId: string | null;
   onSelectNode: (id: string) => void;
+  onSelectNodes?: (ids: string[], opts?: { toggle?: boolean }) => void;
   onStartEdit: (id: string) => void;
   onUpdateTitle: (id: string, newTitle: string) => void;
   pan: { x: number; y: number };
@@ -54,11 +105,47 @@ interface MindMapCanvasProps {
   onToggleCollapse?: (id: string) => void;
   onLayoutResultChange?: (result: MindMapLayoutResult) => void;
   onNodeContextMenu?: (nodeId: string, clientX: number, clientY: number) => void;
+  onCanvasContextMenu?: (
+    clientX: number,
+    clientY: number,
+    canvasX: number,
+    canvasY: number
+  ) => void;
   onOpenLink?: (link: string) => void;
   searchMatchIds?: string[];
   activeSearchId?: string | null;
   onViewportSizeChange?: (size: { width: number; height: number }) => void;
   onDropNode?: (draggedId: string, targetId: string, position: NodeDropPosition) => void;
+  // Xmind 全量扩展对象与会话
+  floatingTopics?: MindMapFloatingNode[];
+  relationships?: MindMapRelationship[];
+  zones?: MindMapZone[];
+  selectedRelationshipId?: string | null;
+  selectedBoundaryId?: string | null;
+  selectedZoneId?: string | null;
+  selectedCalloutId?: string | null;
+  relationshipCreation?: { sourceId: string | null } | null;
+  onCompleteRelationshipCreation?: (
+    targetNodeId?: string,
+    canvasPos?: { x: number; y: number },
+    prefersStraight?: boolean
+  ) => void;
+  onSelectRelationship?: (id: string | null) => void;
+  onUpdateRelationship?: (id: string, patch: Partial<MindMapRelationship>) => void;
+  onSelectBoundary?: (hostNodeId: string, boundaryId: string) => void;
+  onSelectZone?: (id: string | null) => void;
+  onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
+  onSelectCallout?: (hostNodeId: string, calloutId: string) => void;
+  onUpdateCalloutTitle?: (hostNodeId: string, calloutId: string, title: string) => void;
+  onDoubleClickCanvas?: (canvasX: number, canvasY: number) => void;
+  onMoveFloatingTopic?: (floatingId: string, x: number, y: number) => void;
+  onToggleTodo?: (nodeId: string) => void;
+  onOpenPopover?: (
+    kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment',
+    nodeId: string
+  ) => void;
+  onJumpTopicLink?: (targetId: string) => void;
+  onFilterLabel?: (label: string) => void;
 }
 
 const MIN_ZOOM = 0.35;
@@ -67,8 +154,10 @@ const MAX_ZOOM = 2.0;
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   root,
   selectedId,
+  selectedIds,
   editingId,
   onSelectNode,
+  onSelectNodes,
   onStartEdit,
   onUpdateTitle,
   pan,
@@ -83,15 +172,52 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onToggleCollapse,
   onLayoutResultChange,
   onNodeContextMenu,
+  onCanvasContextMenu,
   onOpenLink,
   searchMatchIds,
   activeSearchId,
   onViewportSizeChange,
   onDropNode,
+  floatingTopics,
+  relationships,
+  zones,
+  selectedRelationshipId,
+  selectedBoundaryId,
+  selectedZoneId,
+  selectedCalloutId,
+  relationshipCreation,
+  onCompleteRelationshipCreation,
+  onSelectRelationship,
+  onUpdateRelationship,
+  onSelectBoundary,
+  onSelectZone,
+  onUpdateZone,
+  onSelectCallout,
+  onUpdateCalloutTitle,
+  onDoubleClickCanvas,
+  onMoveFloatingTopic,
+  onToggleTodo,
+  onOpenPopover,
+  onJumpTopicLink,
+  onFilterLabel,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const [layoutResult, setLayoutResult] = useState<MindMapLayoutResult>(() => {
+  const effectiveSelectedSet = useMemo(() => {
+    if (selectedIds && selectedIds.length > 0) return new Set(selectedIds);
+    return selectedId ? new Set([selectedId]) : new Set<string>();
+  }, [selectedIds, selectedId]);
+
+  const computeLayout = () => {
+    if (floatingTopics && floatingTopics.length > 0) {
+      return calculateFullDocumentLayout({
+        root,
+        floatingTopics,
+        layout: layoutDirection,
+        branchStyle,
+        rainbowBranch,
+      });
+    }
     const opts = {
       rainbowColors: rainbowBranch ? RAINBOW_COLORS : undefined,
       branchStyle,
@@ -99,23 +225,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return layoutDirection === 'both'
       ? calculateBothLayout(root, opts)
       : calculateMindMapLayout(root, opts);
-  });
+  };
 
-  // 动态重算排版
+  const [layoutResult, setLayoutResult] = useState<MindMapLayoutResult>(computeLayout);
+
   useEffect(() => {
-    const opts = {
-      rainbowColors: rainbowBranch ? RAINBOW_COLORS : undefined,
-      branchStyle,
-    };
-    const result =
-      layoutDirection === 'both'
-        ? calculateBothLayout(root, opts)
-        : calculateMindMapLayout(root, opts);
+    const result = computeLayout();
     setLayoutResult(result);
     onLayoutResultChange?.(result);
-  }, [root, layoutDirection, branchStyle, rainbowBranch, onLayoutResultChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, floatingTopics, layoutDirection, branchStyle, rainbowBranch, onLayoutResultChange]);
 
-  // 上报画布真实视口尺寸（用于包围盒真实居中与搜索聚焦）
+  const layoutById = useMemo(() => {
+    const map = new Map<string, NodeLayout>();
+    for (const l of layoutResult.layouts) map.set(l.node.id, l);
+    return map;
+  }, [layoutResult]);
+
+  // 上报画布真实视口尺寸
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !onViewportSizeChange) return;
@@ -128,114 +255,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return () => observer.disconnect();
   }, [onViewportSizeChange]);
 
-  // 指针锚定滚轮缩放
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
   const layoutResultRef = useRef(layoutResult);
   const rootRef = useRef(root);
+  const floatingRef = useRef(floatingTopics);
   panRef.current = pan;
   zoomRef.current = zoom;
   layoutResultRef.current = layoutResult;
   rootRef.current = root;
+  floatingRef.current = floatingTopics;
 
-  // 节点拖拽重构状态
-  const nodeDragCandidateRef = useRef<{
-    nodeId: string;
-    title: string;
-    startX: number;
-    startY: number;
-    active: boolean;
-  } | null>(null);
-  const didNodeDragRef = useRef(false);
-  const [dragVisual, setDragVisual] = useState<{
-    draggedId: string;
-    title: string;
-    clientX: number;
-    clientY: number;
-    targetId: string | null;
-    zone: NodeDropPosition | null;
-  } | null>(null);
-  const dragVisualRef = useRef(dragVisual);
-  dragVisualRef.current = dragVisual;
-  const onDropNodeRef = useRef(onDropNode);
-  onDropNodeRef.current = onDropNode;
-
-  useEffect(() => {
-    const handlePointerMove = (e: MouseEvent) => {
-      const cand = nodeDragCandidateRef.current;
-      if (!cand) return;
-
-      const dist = Math.hypot(e.clientX - cand.startX, e.clientY - cand.startY);
-      if (!cand.active && dist < 6) return;
-
-      cand.active = true;
-      didNodeDragRef.current = true;
-
-      const el = containerRef.current;
-      let targetId: string | null = null;
-      let zone: NodeDropPosition | null = null;
-
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
-        const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
-        const draggedNode = findNodeInTree(rootRef.current, cand.nodeId);
-
-        for (const l of layoutResultRef.current.layouts) {
-          if (l.node.id === cand.nodeId) continue;
-          if (draggedNode && isDescendantNode(draggedNode, l.node.id)) continue;
-
-          if (
-            cx >= l.x - 10 &&
-            cx <= l.x + l.width + 10 &&
-            cy >= l.y - 8 &&
-            cy <= l.y + l.height + 8
-          ) {
-            targetId = l.node.id;
-            if (l.depth === 0) {
-              zone = 'inside';
-            } else {
-              const relY = (cy - l.y) / l.height;
-              zone = relY < 0.25 ? 'before' : relY > 0.75 ? 'after' : 'inside';
-            }
-            break;
-          }
-        }
-      }
-
-      setDragVisual({
-        draggedId: cand.nodeId,
-        title: cand.title,
-        clientX: e.clientX,
-        clientY: e.clientY,
-        targetId,
-        zone,
-      });
-    };
-
-    const handlePointerUp = () => {
-      const cand = nodeDragCandidateRef.current;
-      const curDrag = dragVisualRef.current;
-      if (cand?.active && curDrag?.targetId && curDrag.zone && onDropNodeRef.current) {
-        onDropNodeRef.current(curDrag.draggedId, curDrag.targetId, curDrag.zone);
-      }
-      nodeDragCandidateRef.current = null;
-      setDragVisual(null);
-      if (didNodeDragRef.current) {
-        setTimeout(() => {
-          didNodeDragRef.current = false;
-        }, 0);
-      }
-    };
-
-    window.addEventListener('mousemove', handlePointerMove);
-    window.addEventListener('mouseup', handlePointerUp);
-    return () => {
-      window.removeEventListener('mousemove', handlePointerMove);
-      window.removeEventListener('mouseup', handlePointerUp);
-    };
-  }, []);
-
+  // 指针锚定滚轮缩放
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !onZoomChange) return;
@@ -255,55 +286,348 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       if (nextZoom === curZoom) return;
 
       const scaleRatio = nextZoom / curZoom;
-      const nextPan = {
+      onZoomChange(nextZoom, {
         x: mx - (mx - curPan.x) * scaleRatio,
         y: my - (my - curPan.y) * scaleRatio,
-      };
-      onZoomChange(nextZoom, nextPan);
+      });
     };
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
   }, [onZoomChange]);
 
-  // 画布拖拽平移状态
+  // 关联线交互橡皮筋预览坐标
+  const [relPreviewCursor, setRelPreviewCursor] = useState<{
+    x: number;
+    y: number;
+    shift: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!relationshipCreation) {
+      setRelPreviewCursor(null);
+      return;
+    }
+    const handleMove = (e: MouseEvent) => {
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setRelPreviewCursor({
+        x: (e.clientX - rect.left - panRef.current.x) / zoomRef.current,
+        y: (e.clientY - rect.top - panRef.current.y) / zoomRef.current,
+        shift: e.shiftKey,
+      });
+    };
+    window.addEventListener('mousemove', handleMove);
+    return () => window.removeEventListener('mousemove', handleMove);
+  }, [relationshipCreation]);
+
+  // 节点拖拽（普通节点重构 / 自由主题平移）
+  const nodeDragCandidateRef = useRef<{
+    nodeId: string;
+    title: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+    floatingId?: string;
+    origFloatX?: number;
+    origFloatY?: number;
+  } | null>(null);
+  const didNodeDragRef = useRef(false);
+  const [dragVisual, setDragVisual] = useState<{
+    draggedId: string;
+    title: string;
+    clientX: number;
+    clientY: number;
+    targetId: string | null;
+    zone: NodeDropPosition | null;
+    isFloatingDrag?: boolean;
+  } | null>(null);
+  const dragVisualRef = useRef(dragVisual);
+  dragVisualRef.current = dragVisual;
+  const onDropNodeRef = useRef(onDropNode);
+  onDropNodeRef.current = onDropNode;
+  const onMoveFloatingRef = useRef(onMoveFloatingTopic);
+  onMoveFloatingRef.current = onMoveFloatingTopic;
+
+  // 关联线控制柄拖动
+  const relCtrlDragRef = useRef<{
+    relId: string;
+    midX: number;
+    midY: number;
+  } | null>(null);
+  const onUpdateRelRef = useRef(onUpdateRelationship);
+  onUpdateRelRef.current = onUpdateRelationship;
+
+  // Zone 分区移动/缩放拖动
+  const zoneDragRef = useRef<{
+    zoneId: string;
+    mode: 'move' | 'resize';
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
+  const onUpdateZoneRef = useRef(onUpdateZone);
+  onUpdateZoneRef.current = onUpdateZone;
+
+  // 框选矩形 (Shift + 空白左键拖拽)
+  const marqueeRef = useRef<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const onSelectNodesRef = useRef(onSelectNodes);
+  onSelectNodesRef.current = onSelectNodes;
+
+  // 画布平移
   const isDraggingCanvasRef = useRef(false);
   const dragStartPosRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef({ x: 0, y: 0 });
 
+  useEffect(() => {
+    const handlePointerMove = (e: MouseEvent) => {
+      // 1. 关联线控制柄拖动
+      if (relCtrlDragRef.current && containerRef.current && onUpdateRelRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
+        const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
+        const { relId, midX, midY } = relCtrlDragRef.current;
+        onUpdateRelRef.current(relId, {
+          controlOffset: { dx: Math.round(cx - midX), dy: Math.round(cy - midY) },
+        });
+        return;
+      }
+
+      // 2. 分区框移动/缩放
+      if (zoneDragRef.current && onUpdateZoneRef.current) {
+        const z = zoneDragRef.current;
+        const dx = (e.clientX - z.startClientX) / zoomRef.current;
+        const dy = (e.clientY - z.startClientY) / zoomRef.current;
+        if (z.mode === 'move') {
+          onUpdateZoneRef.current(z.zoneId, {
+            x: Math.round(z.origX + dx),
+            y: Math.round(z.origY + dy),
+          });
+        } else {
+          onUpdateZoneRef.current(z.zoneId, {
+            width: Math.max(120, Math.round(z.origW + dx)),
+            height: Math.max(80, Math.round(z.origH + dy)),
+          });
+        }
+        return;
+      }
+
+      // 3. Shift 框选矩形
+      if (marqueeRef.current && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
+        const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
+        marqueeRef.current.curX = cx;
+        marqueeRef.current.curY = cy;
+        const x = Math.min(marqueeRef.current.startX, cx);
+        const y = Math.min(marqueeRef.current.startY, cy);
+        const width = Math.abs(cx - marqueeRef.current.startX);
+        const height = Math.abs(cy - marqueeRef.current.startY);
+        setMarqueeBox({ x, y, width, height });
+        return;
+      }
+
+      // 4. 节点拖拽（自由主题平移 或 树节点重组）
+      const cand = nodeDragCandidateRef.current;
+      if (cand) {
+        const dist = Math.hypot(e.clientX - cand.startX, e.clientY - cand.startY);
+        if (!cand.active && dist < 6) return;
+
+        cand.active = true;
+        didNodeDragRef.current = true;
+
+        if (cand.floatingId && cand.origFloatX !== undefined && cand.origFloatY !== undefined) {
+          const dx = (e.clientX - cand.startX) / zoomRef.current;
+          const dy = (e.clientY - cand.startY) / zoomRef.current;
+          onMoveFloatingRef.current?.(
+            cand.floatingId,
+            Math.round(cand.origFloatX + dx),
+            Math.round(cand.origFloatY + dy)
+          );
+          setDragVisual({
+            draggedId: cand.nodeId,
+            title: cand.title,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            targetId: null,
+            zone: null,
+            isFloatingDrag: true,
+          });
+          return;
+        }
+
+        const el = containerRef.current;
+        let targetId: string | null = null;
+        let zone: NodeDropPosition | null = null;
+
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
+          const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
+          const draggedNode = findNodeAcrossDoc(
+            rootRef.current,
+            floatingRef.current,
+            cand.nodeId
+          );
+
+          for (const l of layoutResultRef.current.layouts) {
+            if (l.node.id === cand.nodeId || l.isSummaryTopic) continue;
+            if (draggedNode && isDescendantNode(draggedNode, l.node.id)) continue;
+
+            if (
+              cx >= l.x - 10 &&
+              cx <= l.x + l.width + 10 &&
+              cy >= l.y - 8 &&
+              cy <= l.y + l.height + 8
+            ) {
+              targetId = l.node.id;
+              if (l.depth === 0 || l.isFloatingRoot) {
+                zone = 'inside';
+              } else {
+                const relY = (cy - l.y) / l.height;
+                zone = relY < 0.25 ? 'before' : relY > 0.75 ? 'after' : 'inside';
+              }
+              break;
+            }
+          }
+        }
+
+        setDragVisual({
+          draggedId: cand.nodeId,
+          title: cand.title,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          targetId,
+          zone,
+        });
+        return;
+      }
+
+      // 5. 画布平移
+      if (isDraggingCanvasRef.current) {
+        const dx = e.clientX - dragStartPosRef.current.x;
+        const dy = e.clientY - dragStartPosRef.current.y;
+        onPanChange({
+          x: panStartRef.current.x + dx,
+          y: panStartRef.current.y + dy,
+        });
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (relCtrlDragRef.current) relCtrlDragRef.current = null;
+      if (zoneDragRef.current) zoneDragRef.current = null;
+
+      if (marqueeRef.current) {
+        const m = marqueeRef.current;
+        const x1 = Math.min(m.startX, m.curX);
+        const y1 = Math.min(m.startY, m.curY);
+        const x2 = Math.max(m.startX, m.curX);
+        const y2 = Math.max(m.startY, m.curY);
+        marqueeRef.current = null;
+        setMarqueeBox(null);
+
+        if (x2 - x1 > 6 && y2 - y1 > 6 && onSelectNodesRef.current) {
+          const hits = layoutResultRef.current.layouts
+            .filter(
+              (l) =>
+                l.x < x2 &&
+                l.x + l.width > x1 &&
+                l.y < y2 &&
+                l.y + l.height > y1
+            )
+            .map((l) => l.node.id);
+          if (hits.length > 0) {
+            onSelectNodesRef.current(hits);
+          }
+        }
+      }
+
+      const cand = nodeDragCandidateRef.current;
+      const curDrag = dragVisualRef.current;
+      if (
+        cand?.active &&
+        !cand.floatingId &&
+        curDrag?.targetId &&
+        curDrag.zone &&
+        onDropNodeRef.current
+      ) {
+        onDropNodeRef.current(curDrag.draggedId, curDrag.targetId, curDrag.zone);
+      }
+      nodeDragCandidateRef.current = null;
+      setDragVisual(null);
+      isDraggingCanvasRef.current = false;
+
+      if (didNodeDragRef.current) {
+        setTimeout(() => {
+          didNodeDragRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener('mousemove', handlePointerMove);
+    window.addEventListener('mouseup', handlePointerUp);
+    return () => {
+      window.removeEventListener('mousemove', handlePointerMove);
+      window.removeEventListener('mouseup', handlePointerUp);
+    };
+  }, [onPanChange]);
+
+  const toCanvasCoords = (clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
+    };
+  };
+
   const handleMouseDownOnCanvas = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    // 仅在点击画布空白处时触发平移
-    if ((e.target as HTMLElement).closest('.mindmap-node-card')) {
+    if ((e.target as HTMLElement).closest('.mindmap-node-card, .mindmap-interactive')) {
       return;
     }
+
+    if (relationshipCreation && onCompleteRelationshipCreation) {
+      e.stopPropagation();
+      const pt = toCanvasCoords(e.clientX, e.clientY);
+      onCompleteRelationshipCreation(undefined, pt, e.shiftKey);
+      return;
+    }
+
+    if (e.shiftKey && onSelectNodes) {
+      const pt = toCanvasCoords(e.clientX, e.clientY);
+      marqueeRef.current = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y };
+      setMarqueeBox({ x: pt.x, y: pt.y, width: 0, height: 0 });
+      return;
+    }
+
     isDraggingCanvasRef.current = true;
     dragStartPosRef.current = { x: e.clientX, y: e.clientY };
     panStartRef.current = { ...pan };
   };
 
-  useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDraggingCanvasRef.current) return;
-      const dx = e.clientX - dragStartPosRef.current.x;
-      const dy = e.clientY - dragStartPosRef.current.y;
-      onPanChange({
-        x: panStartRef.current.x + dx,
-        y: panStartRef.current.y + dy,
-      });
-    };
-
-    const handleMouseUp = () => {
-      isDraggingCanvasRef.current = false;
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [onPanChange]);
+  const [editingRelId, setEditingRelId] = useState<string | null>(null);
+  const [relLabelDraft, setRelLabelDraft] = useState('');
+  const [editingCalloutKey, setEditingCalloutKey] = useState<string | null>(null);
+  const [calloutDraft, setCalloutDraft] = useState('');
+  const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
+  const [zoneDraft, setZoneDraft] = useState('');
 
   const bgStep = Math.max(10, Math.round(24 * zoom));
   const bgStyle: React.CSSProperties =
@@ -323,14 +647,29 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         };
 
-  const rootLayout = layoutResult.layouts.find((l) => l.depth === 0);
+  const rootLayout = layoutResult.layouts.find((l) => l.depth === 0 && !l.isFloatingRoot);
   const rootCenterX = rootLayout ? rootLayout.x + rootLayout.width / 2 : 0;
 
   return (
     <div
       ref={containerRef}
       onMouseDown={handleMouseDownOnCanvas}
-      className="relative flex-1 w-full h-full overflow-hidden select-none bg-canvas-default/20 cursor-grab active:cursor-grabbing"
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('.mindmap-node-card, .mindmap-interactive')) return;
+        if (!onDoubleClickCanvas) return;
+        const pt = toCanvasCoords(e.clientX, e.clientY);
+        onDoubleClickCanvas(Math.round(pt.x), Math.round(pt.y));
+      }}
+      onContextMenu={(e) => {
+        if ((e.target as HTMLElement).closest('.mindmap-node-card, .mindmap-interactive')) return;
+        if (!onCanvasContextMenu) return;
+        e.preventDefault();
+        const pt = toCanvasCoords(e.clientX, e.clientY);
+        onCanvasContextMenu(e.clientX, e.clientY, Math.round(pt.x), Math.round(pt.y));
+      }}
+      className={`relative flex-1 w-full h-full overflow-hidden select-none bg-canvas-default/20 ${
+        relationshipCreation ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+      }`}
     >
       {/* 坐标纹理背景 */}
       {canvasBg !== 'plain' && (
@@ -348,86 +687,535 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* SVG 连接线图层（彩虹分支） */}
+        {/* 1. 分区框图层 (Zones) */}
+        {(zones ?? []).map((z) => {
+          const isZSel = selectedZoneId === z.id;
+          const baseColor = z.color || '#38BDF8';
+          return (
+            <div
+              key={z.id}
+              style={{
+                left: `${z.x}px`,
+                top: `${z.y}px`,
+                width: `${z.width}px`,
+                height: `${z.height}px`,
+                borderColor: isZSel ? '#38BDF8' : `${baseColor}66`,
+                backgroundColor: `${baseColor}14`,
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0 || (e.target as HTMLElement).closest('input')) return;
+                e.stopPropagation();
+                onSelectZone?.(z.id);
+                zoneDragRef.current = {
+                  zoneId: z.id,
+                  mode: 'move',
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  origX: z.x,
+                  origY: z.y,
+                  origW: z.width,
+                  origH: z.height,
+                };
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEditingZoneId(z.id);
+                setZoneDraft(z.title || '分区');
+              }}
+              className={`mindmap-interactive pointer-events-auto absolute rounded-xl border transition-colors ${
+                isZSel ? 'ring-2 ring-sky-400/60' : ''
+              }`}
+            >
+              <div className="px-2.5 py-1 text-[11px] font-medium text-slate-300/90 inline-block">
+                {editingZoneId === z.id ? (
+                  <input
+                    autoFocus
+                    value={zoneDraft}
+                    onChange={(e) => setZoneDraft(e.target.value)}
+                    onBlur={() => {
+                      onUpdateZone?.(z.id, { title: zoneDraft.trim() || '分区' });
+                      setEditingZoneId(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        onUpdateZone?.(z.id, { title: zoneDraft.trim() || '分区' });
+                        setEditingZoneId(null);
+                      } else if (e.key === 'Escape') {
+                        setEditingZoneId(null);
+                      }
+                    }}
+                    className="bg-black/50 border border-sky-400/50 rounded px-1.5 py-0.5 text-[11px] text-slate-100 outline-none select-text"
+                  />
+                ) : (
+                  <span>{z.title || '分区'}</span>
+                )}
+              </div>
+              {isZSel && (
+                <div
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    zoneDragRef.current = {
+                      zoneId: z.id,
+                      mode: 'resize',
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      origX: z.x,
+                      origY: z.y,
+                      origW: z.width,
+                      origH: z.height,
+                    };
+                  }}
+                  className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-sky-400 border border-slate-900 cursor-nwse-resize"
+                />
+              )}
+            </div>
+          );
+        })}
+
+        {/* 2. 外框图层 (Boundaries) */}
+        {(layoutResult.boundaries ?? []).map((b: BoundaryLayout) => {
+          const isBSel = selectedBoundaryId === b.id;
+          const borderColor = b.boundary.borderColor || '#38BDF8';
+          const bg = b.boundary.background || `${borderColor}14`;
+          return (
+            <div
+              key={b.id}
+              style={{
+                left: `${b.x}px`,
+                top: `${b.y}px`,
+                width: `${b.width}px`,
+                height: `${b.height}px`,
+                borderColor: isBSel ? '#FACC15' : borderColor,
+                backgroundColor: bg,
+                borderStyle: b.boundary.dashed === false ? 'solid' : 'dashed',
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectBoundary?.(b.hostNodeId, b.id);
+              }}
+              className={`mindmap-interactive pointer-events-auto absolute rounded-xl border-2 transition-colors ${
+                isBSel ? 'ring-2 ring-amber-400/50' : ''
+              }`}
+            >
+              {b.boundary.title && (
+                <span
+                  className="absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border"
+                  style={{ color: borderColor, borderColor: `${borderColor}66` }}
+                >
+                  {b.boundary.title}
+                </span>
+              )}
+            </div>
+          );
+        })}
+
+        {/* 3. SVG 连线、概要括号与关联线图层 */}
         <svg
           className="absolute inset-0 overflow-visible pointer-events-none"
           style={{ width: '100%', height: '100%' }}
         >
+          <defs>
+            <marker
+              id="mindmap-rel-arrow"
+              markerWidth="8"
+              markerHeight="8"
+              refX="6.5"
+              refY="4"
+              orient="auto"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#F59E0B" />
+            </marker>
+            <marker
+              id="mindmap-rel-arrow-selected"
+              markerWidth="8"
+              markerHeight="8"
+              refX="6.5"
+              refY="4"
+              orient="auto"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#38BDF8" />
+            </marker>
+          </defs>
+
+          {/* 树分支连线 */}
           {layoutResult.connections.map((conn) => {
             const isRelatedToSelected =
-              selectedId === conn.from.node.id || selectedId === conn.to.node.id;
-
-            // 彩虹分支模式：使用 layout 计算出的 color；单色模式：使用 branchColor 或默认
+              effectiveSelectedSet.has(conn.from.node.id) ||
+              effectiveSelectedSet.has(conn.to.node.id);
             const strokeColor = rainbowBranch
               ? (conn.color ?? 'rgba(80,140,200,0.5)')
               : (branchColor ?? 'rgba(80,140,200,0.35)');
-
             return (
               <path
                 key={conn.id}
                 d={conn.path}
                 fill="none"
-                stroke={
-                  isRelatedToSelected
-                    ? 'rgba(56, 189, 248, 0.85)'
-                    : strokeColor
-                }
+                stroke={isRelatedToSelected ? 'rgba(56, 189, 248, 0.85)' : strokeColor}
                 strokeWidth={isRelatedToSelected ? 2.5 : 1.8}
                 strokeLinecap="round"
                 className="transition-colors duration-150"
               />
             );
           })}
+
+          {/* 概要括号路径 */}
+          {(layoutResult.summaries ?? []).map((sum) => (
+            <path
+              key={sum.id}
+              d={sum.bracketPath}
+              fill="none"
+              stroke={sum.summary.borderColor || 'rgba(56, 189, 248, 0.75)'}
+              strokeWidth={2}
+              strokeLinecap="round"
+            />
+          ))}
+
+          {/* 关联线 Relationships */}
+          {(relationships ?? []).map((rel) => {
+            const srcLayout = layoutById.get(rel.sourceId);
+            const dstLayout = layoutById.get(rel.targetId);
+            if (!srcLayout || !dstLayout) return null;
+
+            const { sx, sy, tx, ty } = computeEdgeAnchors(srcLayout, dstLayout);
+            const midX = (sx + tx) / 2;
+            const midY = (sy + ty) / 2;
+            const dx = tx - sx;
+            const dy = ty - sy;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            const defaultOffX = (-dy / len) * Math.min(48, len * 0.16);
+            const defaultOffY = (dx / len) * Math.min(48, len * 0.16);
+            const offX = rel.controlOffset?.dx ?? defaultOffX;
+            const offY = rel.controlOffset?.dy ?? defaultOffY;
+            const cx = midX + offX;
+            const cy = midY + offY;
+
+            const isStraight = rel.style === 'straight';
+            const pathD = isStraight
+              ? `M ${sx} ${sy} L ${tx} ${ty}`
+              : `M ${sx} ${sy} Q ${cx} ${cy} ${tx} ${ty}`;
+
+            const labelX = isStraight ? midX : 0.25 * sx + 0.5 * cx + 0.25 * tx;
+            const labelY = isStraight ? midY : 0.25 * sy + 0.5 * cy + 0.25 * ty;
+
+            const isRSel = selectedRelationshipId === rel.id;
+            const strokeCol = isRSel ? '#38BDF8' : rel.color || '#F59E0B';
+
+            return (
+              <g key={rel.id} className="mindmap-interactive pointer-events-auto">
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={14}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectRelationship?.(rel.id);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onSelectRelationship?.(rel.id);
+                    setEditingRelId(rel.id);
+                    setRelLabelDraft(rel.label ?? '');
+                  }}
+                />
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={strokeCol}
+                  strokeWidth={isRSel ? 2.4 : 1.8}
+                  strokeDasharray="6 4"
+                  markerEnd={
+                    isRSel ? 'url(#mindmap-rel-arrow-selected)' : 'url(#mindmap-rel-arrow)'
+                  }
+                  className="pointer-events-none"
+                />
+                {isRSel && !isStraight && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={5}
+                    fill="#38BDF8"
+                    stroke="#0F172A"
+                    strokeWidth={1.5}
+                    className="cursor-move"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      relCtrlDragRef.current = { relId: rel.id, midX, midY };
+                    }}
+                  />
+                )}
+                {(rel.label || editingRelId === rel.id) && (
+                  <foreignObject
+                    x={labelX - 60}
+                    y={labelY - 12}
+                    width={120}
+                    height={24}
+                    className="overflow-visible"
+                  >
+                    <div className="flex items-center justify-center">
+                      {editingRelId === rel.id ? (
+                        <input
+                          autoFocus
+                          value={relLabelDraft}
+                          onChange={(e) => setRelLabelDraft(e.target.value)}
+                          onBlur={() => {
+                            onUpdateRelationship?.(rel.id, {
+                              label: relLabelDraft.trim() || undefined,
+                            });
+                            setEditingRelId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              onUpdateRelationship?.(rel.id, {
+                                label: relLabelDraft.trim() || undefined,
+                              });
+                              setEditingRelId(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingRelId(null);
+                            }
+                          }}
+                          className="w-24 px-1.5 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-center text-slate-100 outline-none select-text"
+                        />
+                      ) : (
+                        <span
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectRelationship?.(rel.id);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setEditingRelId(rel.id);
+                            setRelLabelDraft(rel.label ?? '');
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-amber-400/50 text-[10px] text-amber-200 cursor-pointer whitespace-nowrap"
+                        >
+                          {rel.label}
+                        </span>
+                      )}
+                    </div>
+                  </foreignObject>
+                )}
+              </g>
+            );
+          })}
+
+          {/* 关联线交互橡皮筋预览 */}
+          {relationshipCreation?.sourceId && relPreviewCursor && (() => {
+            const srcLayout = layoutById.get(relationshipCreation.sourceId);
+            if (!srcLayout) return null;
+            const sx = srcLayout.x + srcLayout.width / 2;
+            const sy = srcLayout.y + srcLayout.height / 2;
+            const tx = relPreviewCursor.x;
+            const ty = relPreviewCursor.y;
+            const d = relPreviewCursor.shift
+              ? `M ${sx} ${sy} L ${tx} ${ty}`
+              : `M ${sx} ${sy} Q ${(sx + tx) / 2} ${(sy + ty) / 2 - 30} ${tx} ${ty}`;
+            return (
+              <path
+                d={d}
+                fill="none"
+                stroke="#38BDF8"
+                strokeWidth={2}
+                strokeDasharray="5 4"
+                markerEnd="url(#mindmap-rel-arrow-selected)"
+              />
+            );
+          })()}
+
+          {/* 标注气泡指针连线 */}
+          {(layoutResult.callouts ?? []).map((cal: CalloutLayout) => (
+            <path
+              key={`tail-${cal.id}`}
+              d={cal.tailPath}
+              fill={cal.callout.background || 'rgba(245, 158, 11, 0.22)'}
+              stroke={
+                selectedCalloutId === cal.id
+                  ? '#38BDF8'
+                  : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'
+              }
+              strokeWidth={1.2}
+            />
+          ))}
         </svg>
 
-        {/* HTML 节点卡片图层 */}
-        {layoutResult.layouts.map((layout) => (
-          <NodeCardItem
-            key={layout.node.id}
-            layout={layout}
-            isSelected={selectedId === layout.node.id}
-            isEditing={editingId === layout.node.id}
-            isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
-            isActiveSearch={activeSearchId === layout.node.id}
-            isLeftBranch={layout.depth > 0 && layout.x + layout.width / 2 < rootCenterX}
-            isDragged={dragVisual?.draggedId === layout.node.id}
-            dropZone={
-              dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
-            }
-            onStartNodeDrag={
-              onDropNode && layout.depth > 0
-                ? (clientX, clientY) => {
-                    nodeDragCandidateRef.current = {
-                      nodeId: layout.node.id,
-                      title: layout.node.title,
-                      startX: clientX,
-                      startY: clientY,
-                      active: false,
-                    };
+        {/* 4. 节点卡片图层 */}
+        {layoutResult.layouts.map((layout) => {
+          const ftWrap = layout.isFloatingRoot && layout.floatingId
+            ? floatingTopics?.find((f) => f.id === layout.floatingId)
+            : undefined;
+          const canDragTreeNode =
+            onDropNode &&
+            layout.depth > 0 &&
+            !layout.isSummaryTopic &&
+            !layout.isFloatingRoot;
+          const canDragFloatingRoot = Boolean(ftWrap && onMoveFloatingTopic);
+
+          return (
+            <NodeCardItem
+              key={layout.node.id}
+              layout={layout}
+              isSelected={effectiveSelectedSet.has(layout.node.id)}
+              isEditing={editingId === layout.node.id}
+              isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
+              isActiveSearch={activeSearchId === layout.node.id}
+              isLeftBranch={
+                layout.side === 'left' ||
+                (layout.depth > 0 &&
+                  !layout.isFloatingRoot &&
+                  layout.x + layout.width / 2 < rootCenterX)
+              }
+              isDragged={dragVisual?.draggedId === layout.node.id}
+              dropZone={
+                dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
+              }
+              onStartNodeDrag={
+                canDragFloatingRoot && ftWrap
+                  ? (clientX, clientY) => {
+                      nodeDragCandidateRef.current = {
+                        nodeId: layout.node.id,
+                        title: layout.node.title,
+                        startX: clientX,
+                        startY: clientY,
+                        active: false,
+                        floatingId: ftWrap.id,
+                        origFloatX: ftWrap.x,
+                        origFloatY: ftWrap.y,
+                      };
+                    }
+                  : canDragTreeNode
+                  ? (clientX, clientY) => {
+                      nodeDragCandidateRef.current = {
+                        nodeId: layout.node.id,
+                        title: layout.node.title,
+                        startX: clientX,
+                        startY: clientY,
+                        active: false,
+                      };
+                    }
+                  : undefined
+              }
+              onSelect={(shiftOrCtrl) => {
+                if (didNodeDragRef.current) return;
+                if (relationshipCreation && onCompleteRelationshipCreation) {
+                  onCompleteRelationshipCreation(layout.node.id, undefined, shiftOrCtrl);
+                  return;
+                }
+                if (shiftOrCtrl && onSelectNodes) {
+                  const next = new Set(effectiveSelectedSet);
+                  if (next.has(layout.node.id)) {
+                    if (next.size > 1) next.delete(layout.node.id);
+                  } else {
+                    next.add(layout.node.id);
                   }
-                : undefined
-            }
-            onSelect={() => {
-              if (didNodeDragRef.current) return;
-              onSelectNode(layout.node.id);
+                  onSelectNodes(Array.from(next), { toggle: true });
+                } else {
+                  onSelectNode(layout.node.id);
+                }
+              }}
+              onStartEdit={() => onStartEdit(layout.node.id)}
+              onUpdateTitle={(val) => onUpdateTitle(layout.node.id, val)}
+              onToggleCollapse={
+                onToggleCollapse ? () => onToggleCollapse(layout.node.id) : undefined
+              }
+              onContextMenu={
+                onNodeContextMenu
+                  ? (cx, cy) => onNodeContextMenu(layout.node.id, cx, cy)
+                  : undefined
+              }
+              onOpenLink={onOpenLink}
+              onToggleTodo={onToggleTodo ? () => onToggleTodo(layout.node.id) : undefined}
+              onOpenPopover={
+                onOpenPopover ? (kind) => onOpenPopover(kind, layout.node.id) : undefined
+              }
+              onJumpTopicLink={onJumpTopicLink}
+              onFilterLabel={onFilterLabel}
+            />
+          );
+        })}
+
+        {/* 5. 标注气泡图层 (Callouts) */}
+        {(layoutResult.callouts ?? []).map((cal: CalloutLayout) => {
+          const isCSel = selectedCalloutId === cal.id;
+          const isCEdit = editingCalloutKey === cal.id;
+          return (
+            <div
+              key={cal.id}
+              style={{
+                left: `${cal.x}px`,
+                top: `${cal.y}px`,
+                width: `${cal.width}px`,
+                height: `${cal.height}px`,
+                backgroundColor: cal.callout.background || 'rgba(245, 158, 11, 0.22)',
+                borderColor: isCSel
+                  ? '#38BDF8'
+                  : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)',
+                color: cal.callout.color || '#FDE68A',
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCallout?.(cal.hostNodeId, cal.id);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onSelectCallout?.(cal.hostNodeId, cal.id);
+                setEditingCalloutKey(cal.id);
+                setCalloutDraft(cal.callout.title);
+              }}
+              className={`mindmap-interactive pointer-events-auto absolute rounded-full border px-2 flex items-center justify-center text-[11px] font-medium cursor-pointer shadow-md ${
+                isCSel ? 'ring-2 ring-sky-400' : ''
+              }`}
+            >
+              {isCEdit ? (
+                <input
+                  autoFocus
+                  value={calloutDraft}
+                  onChange={(e) => setCalloutDraft(e.target.value)}
+                  onBlur={() => {
+                    onUpdateCalloutTitle?.(
+                      cal.hostNodeId,
+                      cal.id,
+                      calloutDraft.trim() || cal.callout.title
+                    );
+                    setEditingCalloutKey(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      onUpdateCalloutTitle?.(
+                        cal.hostNodeId,
+                        cal.id,
+                        calloutDraft.trim() || cal.callout.title
+                      );
+                      setEditingCalloutKey(null);
+                    } else if (e.key === 'Escape') {
+                      setEditingCalloutKey(null);
+                    }
+                  }}
+                  className="w-full bg-transparent border-none text-center text-[11px] outline-none select-text"
+                />
+              ) : (
+                <span className="truncate">{cal.callout.title}</span>
+              )}
+            </div>
+          );
+        })}
+
+        {/* 6. Shift 框选矩形 */}
+        {marqueeBox && (
+          <div
+            style={{
+              left: `${marqueeBox.x}px`,
+              top: `${marqueeBox.y}px`,
+              width: `${marqueeBox.width}px`,
+              height: `${marqueeBox.height}px`,
             }}
-            onStartEdit={() => onStartEdit(layout.node.id)}
-            onUpdateTitle={(val) => onUpdateTitle(layout.node.id, val)}
-            onToggleCollapse={
-              onToggleCollapse ? () => onToggleCollapse(layout.node.id) : undefined
-            }
-            onContextMenu={
-              onNodeContextMenu
-                ? (cx, cy) => onNodeContextMenu(layout.node.id, cx, cy)
-                : undefined
-            }
-            onOpenLink={onOpenLink}
+            className="absolute border border-sky-400 bg-sky-400/15 rounded-sm pointer-events-none z-40"
           />
-        ))}
+        )}
       </div>
 
       {/* 拖拽预览浮标 */}
-      {dragVisual && (
+      {dragVisual && !dragVisual.isFloatingDrag && (
         <div
           style={{
             left: `${dragVisual.clientX + 12}px`,
@@ -452,13 +1240,29 @@ interface NodeCardItemProps {
   isDragged: boolean;
   dropZone: NodeDropPosition | null;
   onStartNodeDrag?: (clientX: number, clientY: number) => void;
-  onSelect: () => void;
+  onSelect: (shiftOrCtrl: boolean) => void;
   onStartEdit: () => void;
   onUpdateTitle: (title: string) => void;
   onToggleCollapse?: () => void;
   onContextMenu?: (clientX: number, clientY: number) => void;
   onOpenLink?: (link: string) => void;
+  onToggleTodo?: () => void;
+  onOpenPopover?: (
+    kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment'
+  ) => void;
+  onJumpTopicLink?: (targetId: string) => void;
+  onFilterLabel?: (label: string) => void;
 }
+
+const PRIORITY_COLORS = [
+  '#F43F5E',
+  '#F97316',
+  '#EAB308',
+  '#10B981',
+  '#38BDF8',
+  '#8B5CF6',
+  '#64748B',
+];
 
 const NodeCardItem: React.FC<NodeCardItemProps> = ({
   layout,
@@ -476,8 +1280,12 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   onToggleCollapse,
   onContextMenu,
   onOpenLink,
+  onToggleTodo,
+  onOpenPopover,
+  onJumpTopicLink,
+  onFilterLabel,
 }) => {
-  const { node, x, y, width, height, depth } = layout;
+  const { node, x, y, width, height, depth, isSummaryTopic, isFloatingRoot } = layout;
   const [editText, setEditText] = useState(node.title);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -508,12 +1316,27 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     }
   };
 
-  // 根据节点层级构建视觉层级
-  const isRoot = depth === 0;
+  const equationHtml = useMemo(() => {
+    if (!node.equation?.trim()) return '';
+    try {
+      return katex.renderToString(node.equation, {
+        throwOnError: false,
+        displayMode: false,
+      });
+    } catch {
+      return '';
+    }
+  }, [node.equation]);
+
+  const todoRollup = useMemo(() => {
+    if (!node.children || node.children.length === 0) return null;
+    const counts = countDescendantTodos(node);
+    return counts.total > 0 ? counts : null;
+  }, [node]);
+
+  const isRoot = depth === 0 && !isFloatingRoot;
   const isMain = depth === 1;
   const nodeStyle = node.style ?? {};
-
-  // 自定义样式覆盖（来自 MindMapStylePanel）
   const hasCustomBg = nodeStyle.background && nodeStyle.background !== 'transparent';
   const hasCustomBorder = nodeStyle.borderColor && nodeStyle.borderColor !== 'transparent';
 
@@ -522,12 +1345,17 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   if (isRoot) {
     baseStyle =
       'bg-sky-500/[0.16] border-sky-400/80 text-sky-100 font-semibold shadow-[0_0_20px_rgba(56,189,248,0.25)] text-sm tracking-tight';
+  } else if (isFloatingRoot) {
+    baseStyle =
+      'bg-violet-500/[0.15] border-violet-400/70 text-violet-100 font-medium text-xs shadow-md';
+  } else if (isSummaryTopic) {
+    baseStyle =
+      'bg-cyan-500/[0.12] border-cyan-400/60 text-cyan-100 font-medium text-xs shadow-sm';
   } else if (isMain) {
     baseStyle =
       'bg-white/[0.07] border-white/[0.18] text-fg-primary font-medium text-xs hover:border-sky-400/50 shadow-md';
   }
 
-  // 形状类名
   const shapeClass =
     nodeStyle.shape === 'rect'
       ? 'rounded-none'
@@ -540,6 +1368,11 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     .map((id) => MINDMAP_MARKER_PRESETS.find((m) => m.id === id))
     .filter((m): m is NonNullable<typeof m> => Boolean(m));
   const cleanLink = node.link?.trim();
+  const hasNote = Boolean(node.note && node.note.trim().length > 0);
+  const hasTopicLink = Boolean(node.topicLinkId);
+  const hasAttachments = Boolean(node.attachments && node.attachments.length > 0);
+  const hasLabels = Boolean(node.labels && node.labels.length > 0);
+  const priority = node.task?.priority;
 
   const highlightClass =
     dropZone === 'inside'
@@ -576,7 +1409,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       }}
       onClick={(e) => {
         e.stopPropagation();
-        onSelect();
+        onSelect(e.shiftKey || e.ctrlKey || e.metaKey);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -586,10 +1419,9 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         if (!onContextMenu) return;
         e.preventDefault();
         e.stopPropagation();
-        onSelect();
         onContextMenu(e.clientX, e.clientY);
       }}
-      className={`mindmap-node-card pointer-events-auto absolute border px-2.5 flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer ${shapeClass} ${baseStyle} ${highlightClass} ${
+      className={`mindmap-node-card pointer-events-auto absolute border px-2.5 py-1 flex flex-col items-center justify-center gap-1 transition-all duration-150 cursor-pointer ${shapeClass} ${baseStyle} ${highlightClass} ${
         isDragged ? 'opacity-40' : ''
       }`}
     >
@@ -599,57 +1431,202 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       {dropZone === 'after' && (
         <div className="absolute -bottom-1.5 left-0 right-0 h-0.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)] pointer-events-none" />
       )}
-      {markers.length > 0 && !isEditing && (
-        <div className="flex items-center gap-1 shrink-0">
-          {markers.map((m) => (
-            <span
-              key={m.id}
-              className="px-1 py-0.5 rounded text-[9px] font-semibold leading-none border"
-              style={{
-                color: m.color,
-                borderColor: `${m.color}55`,
-                backgroundColor: `${m.color}22`,
-              }}
-            >
-              {m.label}
-            </span>
-          ))}
-        </div>
-      )}
 
-      {isEditing ? (
-        <input
-          ref={inputRef}
-          type="text"
-          value={editText}
-          onChange={(e) => setEditText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onBlur={handleCommitEdit}
-          className="w-full bg-transparent border-none text-center outline-none ring-0 p-0 text-inherit font-inherit select-text cursor-text"
+      {/* 图像槽 */}
+      {node.image && (
+        <img
+          src={node.image.dataUrl}
+          alt={node.image.name || ''}
+          className="rounded max-w-[180px] max-h-[116px] object-contain pointer-events-none"
         />
-      ) : (
-        <span className="truncate flex-1 text-center leading-tight">
-          {node.title}
-        </span>
       )}
 
-      {cleanLink && !isEditing && (
-        <button
-          type="button"
-          title={cleanLink}
+      {/* 主标题与徽章行 */}
+      <div className="w-full flex items-center justify-center gap-1.5 min-w-0">
+        {node.todo && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTodo?.();
+            }}
+            className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors ${
+              node.todo.checked
+                ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                : 'border-white/40 hover:border-sky-400 bg-black/30'
+            }`}
+          >
+            {node.todo.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+          </button>
+        )}
+
+        {priority && (
+          <span
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenPopover?.('task');
+            }}
+            className="px-1 py-0.5 rounded text-[9px] font-bold leading-none text-slate-950 shrink-0"
+            style={{ backgroundColor: PRIORITY_COLORS[priority - 1] }}
+            title={`优先级 ${priority}`}
+          >
+            {priority}
+          </span>
+        )}
+
+        {markers.length > 0 && !isEditing && (
+          <div className="flex items-center gap-1 shrink-0">
+            {markers.map((m) => (
+              <span
+                key={m.id}
+                className="px-1 py-0.5 rounded text-[9px] font-semibold leading-none border"
+                style={{
+                  color: m.color,
+                  borderColor: `${m.color}55`,
+                  backgroundColor: `${m.color}22`,
+                }}
+              >
+                {m.label}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {isEditing ? (
+          <input
+            ref={inputRef}
+            type="text"
+            value={editText}
+            onChange={(e) => setEditText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onBlur={handleCommitEdit}
+            className="w-full bg-transparent border-none text-center outline-none ring-0 p-0 text-inherit font-inherit select-text cursor-text"
+          />
+        ) : (
+          <span
+            className={`truncate flex-1 text-center leading-tight ${
+              node.todo?.checked ? 'line-through opacity-60' : ''
+            }`}
+          >
+            {node.title}
+          </span>
+        )}
+
+        {hasNote && !isEditing && (
+          <button
+            type="button"
+            title={node.note}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenPopover?.('note');
+            }}
+            className="p-0.5 rounded text-amber-300/85 hover:text-amber-200 hover:bg-white/10 shrink-0"
+          >
+            <StickyNote className="w-3 h-3" />
+          </button>
+        )}
+
+        {hasTopicLink && node.topicLinkId && !isEditing && (
+          <button
+            type="button"
+            title="跳转内链节点"
+            onClick={(e) => {
+              e.stopPropagation();
+              onJumpTopicLink?.(node.topicLinkId!);
+            }}
+            className="p-0.5 rounded text-cyan-300/85 hover:text-cyan-200 hover:bg-white/10 shrink-0"
+          >
+            <Link2 className="w-3 h-3" />
+          </button>
+        )}
+
+        {cleanLink && !isEditing && (
+          <button
+            type="button"
+            title={cleanLink}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenLink) {
+                onOpenLink(cleanLink);
+              } else if (/^https?:\/\//i.test(cleanLink)) {
+                window.open(cleanLink, '_blank', 'noopener,noreferrer');
+              }
+            }}
+            className="p-0.5 rounded text-sky-300/80 hover:text-sky-200 hover:bg-white/10 transition-colors shrink-0"
+          >
+            <ExternalLink className="w-3 h-3" />
+          </button>
+        )}
+
+        {hasAttachments && !isEditing && (
+          <button
+            type="button"
+            title={`${node.attachments!.length} 附件`}
+            onClick={(e) => {
+              e.stopPropagation();
+              const list = node.attachments ?? [];
+              if (list.length === 1 && onOpenLink) {
+                onOpenLink(list[0].pathOrUrl);
+              } else {
+                onOpenPopover?.('attachment');
+              }
+            }}
+            className="p-0.5 rounded text-emerald-300/85 hover:text-emerald-200 hover:bg-white/10 shrink-0"
+          >
+            <Paperclip className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      {/* KaTeX 公式槽 */}
+      {equationHtml && !isEditing && (
+        <div
           onClick={(e) => {
             e.stopPropagation();
-            if (onOpenLink) {
-              onOpenLink(cleanLink);
-            } else if (/^https?:\/\//i.test(cleanLink)) {
-              window.open(cleanLink, '_blank', 'noopener,noreferrer');
-            }
+            onOpenPopover?.('equation');
           }}
-          className="p-0.5 rounded text-sky-300/80 hover:text-sky-200 hover:bg-white/10 transition-colors shrink-0"
-        >
-          <ExternalLink className="w-3 h-3" />
-        </button>
+          className="text-[11px] leading-none max-w-full overflow-hidden"
+          dangerouslySetInnerHTML={{ __html: equationHtml }}
+        />
       )}
+
+      {/* 标签与任务摘要底行 */}
+      {(hasLabels || (node.task && (node.task.endDate || node.task.progress !== undefined)) || todoRollup) &&
+        !isEditing && (
+          <div className="flex flex-wrap items-center justify-center gap-1 max-w-full">
+            {(node.labels ?? []).slice(0, 3).map((lbl) => (
+              <button
+                key={lbl}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFilterLabel?.(lbl);
+                }}
+                className="px-1 py-0.2 rounded bg-white/10 hover:bg-sky-500/25 text-[9px] text-slate-300 leading-tight"
+              >
+                #{lbl}
+              </button>
+            ))}
+            {todoRollup && (
+              <span className="px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-mono leading-tight">
+                {todoRollup.done}/{todoRollup.total}
+              </span>
+            )}
+            {node.task && (node.task.progress !== undefined || node.task.endDate) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenPopover?.('task');
+                }}
+                className="px-1 py-0.2 rounded bg-sky-500/15 text-sky-300 text-[9px] font-mono leading-tight"
+              >
+                {node.task.progress !== undefined ? `${node.task.progress}%` : ''}
+                {node.task.endDate ? ` ${node.task.endDate.slice(5)}` : ''}
+              </button>
+            )}
+          </div>
+        )}
 
       {/* 折叠/展开圆点指示器 */}
       {hasChildren && !isEditing && onToggleCollapse && (

@@ -12,9 +12,7 @@ import {
 } from 'lucide-react';
 import { MindMapBranchStyle, MindMapNode } from '../../types/mindmap.ts';
 import {
-  calculateBothLayout,
-  calculateMindMapLayout,
-  RAINBOW_COLORS,
+  calculateFullDocumentLayout,
 } from './layout.ts';
 
 interface MindMapIOModalProps {
@@ -61,14 +59,12 @@ export function buildMindMapSvgString(
     branchColor: string;
   }
 ): { svg: string; width: number; height: number } {
-  const layoutOpts = {
-    rainbowColors: options.rainbowBranch ? RAINBOW_COLORS : undefined,
+  const result = calculateFullDocumentLayout({
+    root,
+    layout: options.layoutDirection,
     branchStyle: options.branchStyle,
-  };
-  const result =
-    options.layoutDirection === 'both'
-      ? calculateBothLayout(root, layoutOpts)
-      : calculateMindMapLayout(root, layoutOpts);
+    rainbowBranch: options.rainbowBranch,
+  });
 
   const padding = 48;
   const { minX, minY, width: bW, height: bH } = result.bounds;
@@ -77,6 +73,15 @@ export function buildMindMapSvgString(
   const offsetX = padding - minX;
   const offsetY = padding - minY;
 
+  const boundariesSvg = (result.boundaries ?? [])
+    .map((b) => {
+      const stroke = b.boundary.borderColor || '#38BDF8';
+      const fill = b.boundary.background || 'rgba(56,189,248,0.08)';
+      const dash = b.boundary.dashed === false ? '' : 'stroke-dasharray="6 4"';
+      return `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="12" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.6" ${dash} />`;
+    })
+    .join('\n    ');
+
   const connSvg = result.connections
     .map((c) => {
       const stroke = options.rainbowBranch
@@ -84,6 +89,13 @@ export function buildMindMapSvgString(
         : (options.branchColor || '#4F87FF');
       return `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="2" stroke-linecap="round" />`;
     })
+    .join('\n    ');
+
+  const summariesSvg = (result.summaries ?? [])
+    .map(
+      (s) =>
+        `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="2" stroke-linecap="round" />`
+    )
     .join('\n    ');
 
   const nodesSvg = result.layouts
@@ -125,7 +137,9 @@ export function buildMindMapSvgString(
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}">
   <rect width="100%" height="100%" fill="#0B111E" />
   <g transform="translate(${offsetX}, ${offsetY})">
+    ${boundariesSvg}
     ${connSvg}
+    ${summariesSvg}
     ${nodesSvg}
   </g>
 </svg>`;
@@ -135,20 +149,34 @@ export function buildMindMapSvgString(
 
 // 导出为层级 Markdown 大纲
 export function treeToMarkdown(node: MindMapNode, depth = 0): string {
+  const todoPrefix = node.todo ? (node.todo.checked ? '[x] ' : '[ ] ') : '';
+  const tagsSuffix =
+    node.labels && node.labels.length > 0
+      ? ` (${node.labels.map((l) => `#${l}`).join(' ')})`
+      : '';
   let line = '';
   if (depth === 0) {
-    line = `# ${node.title}\n`;
+    line = `# ${todoPrefix}${node.title}${tagsSuffix}\n`;
   } else if (depth === 1) {
-    line = `## ${node.title}\n`;
+    line = `## ${todoPrefix}${node.title}${tagsSuffix}\n`;
   } else {
     const indent = '  '.repeat(depth - 2);
-    line = `${indent}- ${node.title}\n`;
+    line = `${indent}- ${todoPrefix}${node.title}${tagsSuffix}\n`;
   }
 
   let res = line;
+  if (node.note && node.note.trim()) {
+    const noteIndent = depth >= 2 ? '  '.repeat(depth - 1) : '  ';
+    res += `${noteIndent}> ${node.note.trim().replace(/\n/g, `\n${noteIndent}> `)}\n`;
+  }
   if (node.children && node.children.length > 0) {
     for (const child of node.children) {
       res += treeToMarkdown(child, depth + 1);
+    }
+  }
+  if (node.summaries && node.summaries.length > 0) {
+    for (const sum of node.summaries) {
+      res += treeToMarkdown(sum.topic, Math.max(2, depth + 1));
     }
   }
   return res;

@@ -9,15 +9,47 @@ import {
   ChevronsDownUp,
   RotateCcw,
   Trash2,
+  GitCommitHorizontal,
+  Braces,
+  SquareDashedBottom,
+  MessageSquare,
+  StickyNote,
+  Tag,
+  CheckSquare,
+  CalendarClock,
+  Link2,
+  Sigma,
+  ImagePlus,
+  Paperclip,
+  Sparkles,
+  LayoutGrid,
+  Maximize2,
+  ChevronsUpDown,
 } from 'lucide-react';
-import { MindMapNode } from '../../types/mindmap.ts';
+import type { MindMapNode } from '../../types/mindmap.ts';
+
+export type ContextMenuTarget =
+  | {
+      kind: 'node';
+      x: number;
+      y: number;
+      node: MindMapNode;
+      isTreeRoot: boolean;
+      isSummaryTopic: boolean;
+      selectedCount: number;
+      canMoveUp: boolean;
+      canMoveDown: boolean;
+    }
+  | {
+      kind: 'canvas';
+      x: number;
+      y: number;
+      canvasX: number;
+      canvasY: number;
+    };
 
 interface MindMapContextMenuProps {
-  x: number;
-  y: number;
-  node: MindMapNode;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
+  target: ContextMenuTarget;
   onAddChild: () => void;
   onAddSibling: () => void;
   onDuplicate: () => void;
@@ -27,6 +59,20 @@ interface MindMapContextMenuProps {
   onToggleCollapse: () => void;
   onResetStyle: () => void;
   onDelete: () => void;
+  onStartRelationship: () => void;
+  onInsertSummary: () => void;
+  onInsertBoundary: () => void;
+  onInsertCallout: () => void;
+  onOpenPopover: (
+    kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment'
+  ) => void;
+  onToggleTodo: () => void;
+  onPickImage: () => void;
+  onAddFloatingTopic: (canvasX: number, canvasY: number) => void;
+  onAddZone: (canvasX: number, canvasY: number) => void;
+  onRecenter: () => void;
+  onExpandAll: () => void;
+  onCollapseAll: () => void;
   onClose: () => void;
 }
 
@@ -51,7 +97,7 @@ const MenuItem: React.FC<MenuItemProps> = ({
     type="button"
     disabled={disabled}
     onClick={onClick}
-    className={`w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] rounded transition-colors ${
+    className={`w-full px-2 py-1 flex items-center justify-between text-[11px] rounded transition-colors ${
       disabled
         ? 'opacity-30 cursor-not-allowed text-slate-500'
         : danger
@@ -59,22 +105,47 @@ const MenuItem: React.FC<MenuItemProps> = ({
         : 'text-slate-200 hover:bg-white/10'
     }`}
   >
-    <span className="flex items-center gap-2">
+    <span className="flex items-center gap-1.5">
       {icon}
       <span>{label}</span>
     </span>
-    {shortcut && (
-      <span className="text-[9px] font-mono text-slate-500">{shortcut}</span>
-    )}
+    {shortcut && <span className="text-[9px] font-mono text-slate-500">{shortcut}</span>}
+  </button>
+);
+
+interface QuickTileProps {
+  icon: React.ReactNode;
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+const QuickTile: React.FC<QuickTileProps> = ({
+  icon,
+  label,
+  title,
+  disabled = false,
+  onClick,
+}) => (
+  <button
+    type="button"
+    title={title}
+    disabled={disabled}
+    onClick={onClick}
+    className={`px-2 py-1 rounded flex items-center gap-1.5 text-[11px] border transition-colors ${
+      disabled
+        ? 'opacity-30 cursor-not-allowed bg-white/[0.02] border-white/5 text-slate-500'
+        : 'bg-white/[0.03] hover:bg-white/[0.09] border-white/[0.07] text-slate-200'
+    }`}
+  >
+    {icon}
+    <span className="truncate">{label}</span>
   </button>
 );
 
 export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
-  x,
-  y,
-  node,
-  canMoveUp,
-  canMoveDown,
+  target,
   onAddChild,
   onAddSibling,
   onDuplicate,
@@ -84,11 +155,21 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onToggleCollapse,
   onResetStyle,
   onDelete,
+  onStartRelationship,
+  onInsertSummary,
+  onInsertBoundary,
+  onInsertCallout,
+  onOpenPopover,
+  onToggleTodo,
+  onPickImage,
+  onAddFloatingTopic,
+  onAddZone,
+  onRecenter,
+  onExpandAll,
+  onCollapseAll,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
-  const isRoot = Boolean(node.isRoot);
-  const hasChildren = Boolean(node.children && node.children.length > 0);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -107,20 +188,70 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
     };
   }, [onClose]);
 
-  const clampedX = Math.max(8, Math.min(x, window.innerWidth - 196));
-  const clampedY = Math.max(8, Math.min(y, window.innerHeight - 300));
-
   const run = (fn: () => void) => {
     fn();
     onClose();
   };
+
+  if (target.kind === 'canvas') {
+    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
+    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 210));
+    return (
+      <div
+        ref={menuRef}
+        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+      >
+        <MenuItem
+          icon={<Sparkles className="w-3.5 h-3.5 text-violet-400" />}
+          label="自由主题"
+          shortcut="双击"
+          onClick={() => run(() => onAddFloatingTopic(target.canvasX, target.canvasY))}
+        />
+        <MenuItem
+          icon={<LayoutGrid className="w-3.5 h-3.5 text-sky-400" />}
+          label="分区框"
+          onClick={() => run(() => onAddZone(target.canvasX, target.canvasY))}
+        />
+        <div className="my-1 h-px bg-white/10" />
+        <MenuItem
+          icon={<Maximize2 className="w-3.5 h-3.5" />}
+          label="居中视图"
+          shortcut="Ctrl+0"
+          onClick={() => run(onRecenter)}
+        />
+        <MenuItem
+          icon={<ChevronsUpDown className="w-3.5 h-3.5" />}
+          label="展开全部"
+          shortcut="?"
+          onClick={() => run(onExpandAll)}
+        />
+        <MenuItem
+          icon={<ChevronsDownUp className="w-3.5 h-3.5" />}
+          label="折叠全部"
+          shortcut="/"
+          onClick={() => run(onCollapseAll)}
+        />
+      </div>
+    );
+  }
+
+  const { node, isTreeRoot, isSummaryTopic, selectedCount, canMoveUp, canMoveDown } =
+    target;
+  const isMainRoot = Boolean(node.isRoot);
+  const hasChildren = Boolean(node.children && node.children.length > 0);
+  const disableSiblingAndOrder = isTreeRoot || isSummaryTopic;
+
+  const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 236));
+  const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 430));
 
   return (
     <div
       ref={menuRef}
       style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+      className="fixed z-50 w-56 p-1.5 rounded-xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.68)] select-none"
     >
       <MenuItem
         icon={<CornerDownRight className="w-3.5 h-3.5 text-sky-400" />}
@@ -132,7 +263,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         icon={<Plus className="w-3.5 h-3.5" />}
         label="同级"
         shortcut="Enter"
-        disabled={isRoot}
+        disabled={disableSiblingAndOrder}
         onClick={() => run(onAddSibling)}
       />
       <MenuItem
@@ -145,33 +276,109 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         icon={<Copy className="w-3.5 h-3.5" />}
         label="复制分支"
         shortcut="Ctrl+D"
-        disabled={isRoot}
+        disabled={disableSiblingAndOrder}
         onClick={() => run(onDuplicate)}
       />
 
-      <div className="my-1 h-px bg-white/10" />
+      <div className="my-1.5 h-px bg-white/10" />
 
-      <MenuItem
-        icon={<ArrowUp className="w-3.5 h-3.5" />}
-        label="上移"
-        disabled={isRoot || !canMoveUp}
-        onClick={() => run(onMoveUp)}
-      />
-      <MenuItem
-        icon={<ArrowDown className="w-3.5 h-3.5" />}
-        label="下移"
-        disabled={isRoot || !canMoveDown}
-        onClick={() => run(onMoveDown)}
-      />
+      <div className="grid grid-cols-2 gap-1 px-0.5">
+        <QuickTile
+          icon={<GitCommitHorizontal className="w-3 h-3 text-amber-400 shrink-0" />}
+          label="关联线"
+          title="Ctrl+L"
+          disabled={selectedCount > 2}
+          onClick={() => run(onStartRelationship)}
+        />
+        <QuickTile
+          icon={<Braces className="w-3 h-3 text-cyan-400 shrink-0" />}
+          label="概要"
+          title="Ctrl+]"
+          disabled={isTreeRoot || isSummaryTopic}
+          onClick={() => run(onInsertSummary)}
+        />
+        <QuickTile
+          icon={<SquareDashedBottom className="w-3 h-3 text-sky-400 shrink-0" />}
+          label="外框"
+          title="Ctrl+B"
+          onClick={() => run(onInsertBoundary)}
+        />
+        <QuickTile
+          icon={<MessageSquare className="w-3 h-3 text-amber-300 shrink-0" />}
+          label="标注"
+          title="Alt+C"
+          onClick={() => run(onInsertCallout)}
+        />
+        <QuickTile
+          icon={<StickyNote className="w-3 h-3 text-amber-300 shrink-0" />}
+          label="备注"
+          title="F4"
+          onClick={() => run(() => onOpenPopover('note'))}
+        />
+        <QuickTile
+          icon={<Tag className="w-3 h-3 text-sky-300 shrink-0" />}
+          label="标签"
+          title="F3"
+          onClick={() => run(() => onOpenPopover('label'))}
+        />
+        <QuickTile
+          icon={<CheckSquare className="w-3 h-3 text-emerald-400 shrink-0" />}
+          label="待办"
+          title="Ctrl+T"
+          onClick={() => run(onToggleTodo)}
+        />
+        <QuickTile
+          icon={<CalendarClock className="w-3 h-3 text-violet-300 shrink-0" />}
+          label="任务"
+          title="Shift+T"
+          onClick={() => run(() => onOpenPopover('task'))}
+        />
+        <QuickTile
+          icon={<Link2 className="w-3 h-3 text-cyan-300 shrink-0" />}
+          label="内链"
+          title="Ctrl+Shift+K"
+          onClick={() => run(() => onOpenPopover('topicLink'))}
+        />
+        <QuickTile
+          icon={<Sigma className="w-3 h-3 text-pink-300 shrink-0" />}
+          label="公式"
+          title="F6"
+          onClick={() => run(() => onOpenPopover('equation'))}
+        />
+        <QuickTile
+          icon={<ImagePlus className="w-3 h-3 text-indigo-300 shrink-0" />}
+          label="图片"
+          onClick={() => run(onPickImage)}
+        />
+        <QuickTile
+          icon={<Paperclip className="w-3 h-3 text-emerald-300 shrink-0" />}
+          label="附件"
+          onClick={() => run(() => onOpenPopover('attachment'))}
+        />
+      </div>
+
+      <div className="my-1.5 h-px bg-white/10" />
+
+      <div className="grid grid-cols-2 gap-1">
+        <MenuItem
+          icon={<ArrowUp className="w-3.5 h-3.5" />}
+          label="上移"
+          disabled={disableSiblingAndOrder || !canMoveUp}
+          onClick={() => run(onMoveUp)}
+        />
+        <MenuItem
+          icon={<ArrowDown className="w-3.5 h-3.5" />}
+          label="下移"
+          disabled={disableSiblingAndOrder || !canMoveDown}
+          onClick={() => run(onMoveDown)}
+        />
+      </div>
       <MenuItem
         icon={<ChevronsDownUp className="w-3.5 h-3.5" />}
         label={node.collapsed ? '展开子树' : '折叠子树'}
-        disabled={isRoot || !hasChildren}
+        disabled={isMainRoot || !hasChildren}
         onClick={() => run(onToggleCollapse)}
       />
-
-      <div className="my-1 h-px bg-white/10" />
-
       <MenuItem
         icon={<RotateCcw className="w-3.5 h-3.5" />}
         label="重置样式"
@@ -181,7 +388,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         icon={<Trash2 className="w-3.5 h-3.5" />}
         label="删除"
         shortcut="Del"
-        disabled={isRoot}
+        disabled={isMainRoot}
         danger
         onClick={() => run(onDelete)}
       />
