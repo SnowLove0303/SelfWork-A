@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { X, Trash2, ImagePlus, Sigma } from 'lucide-react';
 import {
   MindMapBoundary,
+  MindMapBoundaryLineStyle,
+  MindMapBoundaryShape,
   MindMapBranchStyle,
   MindMapCallout,
   MindMapCanvasBg,
@@ -68,6 +70,7 @@ interface MindMapStylePanelProps {
     patch: Partial<MindMapBoundary>
   ) => void;
   onDeleteBoundary?: (hostNodeId: string, boundaryId: string) => void;
+  onAddSummaryForBoundary?: (hostNodeId: string, boundary: MindMapBoundary) => void;
   onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
   onDeleteZone?: (id: string) => void;
   onUpdateCallout?: (
@@ -151,6 +154,79 @@ const ColorSwatch: React.FC<{
   );
 };
 
+const BOUNDARY_PRESETS: Array<{
+  id: string;
+  label: string;
+  patch: Partial<MindMapBoundary>;
+}> = [
+  {
+    id: 'classic',
+    label: '经典虚线',
+    patch: {
+      shape: 'rounded',
+      lineStyle: 'dashed',
+      dashed: true,
+      lineWidth: 2,
+      borderColor: '#38BDF8',
+      background: 'rgba(56,189,248,0.08)',
+    },
+  },
+  {
+    id: 'cloud',
+    label: '云朵高亮',
+    patch: {
+      shape: 'cloud',
+      lineStyle: 'solid',
+      dashed: false,
+      lineWidth: 2,
+      borderColor: '#C77DFF',
+      background: 'rgba(199,125,255,0.10)',
+    },
+  },
+  {
+    id: 'card',
+    label: '实线卡片',
+    patch: {
+      shape: 'rect',
+      lineStyle: 'solid',
+      dashed: false,
+      lineWidth: 2,
+      borderColor: '#10B981',
+      background: 'rgba(16,185,129,0.09)',
+    },
+  },
+  {
+    id: 'alert',
+    label: '警示红框',
+    patch: {
+      shape: 'pill',
+      lineStyle: 'dotted',
+      dashed: true,
+      lineWidth: 3,
+      borderColor: '#F43F5E',
+      background: 'rgba(244,63,94,0.10)',
+    },
+  },
+];
+
+const BOUNDARY_BORDER_COLORS = [
+  '#38BDF8',
+  '#F59E0B',
+  '#F43F5E',
+  '#10B981',
+  '#C77DFF',
+  '#F8FAFC',
+];
+
+const BOUNDARY_FILL_COLORS = [
+  'transparent',
+  'rgba(56,189,248,0.10)',
+  'rgba(245,158,11,0.12)',
+  'rgba(244,63,94,0.12)',
+  'rgba(16,185,129,0.12)',
+  'rgba(199,125,255,0.12)',
+];
+
 type PanelTab = 'style' | 'task' | 'canvas';
 
 export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
@@ -176,6 +252,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onDeleteRelationship,
   onUpdateBoundary,
   onDeleteBoundary,
+  onAddSummaryForBoundary,
   onUpdateZone,
   onDeleteZone,
   onUpdateCallout,
@@ -366,14 +443,50 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   // 2. 外框检查器
   if (selectedBoundary && !selectedNode) {
     const { hostNodeId, boundary } = selectedBoundary;
+    const curShape: MindMapBoundaryShape = boundary.shape ?? 'rounded';
+    const curLineStyle: MindMapBoundaryLineStyle =
+      boundary.lineStyle ?? (boundary.dashed === false ? 'solid' : 'dashed');
+    const curLineWidth = boundary.lineWidth ?? 2;
+    const curBorderColor = boundary.borderColor || '#38BDF8';
+    const curFill =
+      boundary.background !== undefined ? boundary.background : `${curBorderColor}14`;
+
     return (
       <div
         className="flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto"
         style={{ width: 224, minWidth: 224 }}
       >
-        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
-          外框
+        <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-200">外框</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
+            {boundary.rangeType === 'parent'
+              ? '整枝'
+              : `#${boundary.rangeStart + 1}-#${boundary.rangeEnd + 1}`}
+          </span>
         </div>
+
+        <Section label="快速风格">
+          <div className="grid grid-cols-2 gap-1.5">
+            {BOUNDARY_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, preset.patch)}
+                className="px-2 py-1 rounded text-[11px] border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 flex items-center gap-1.5 text-left"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-sm shrink-0 border"
+                  style={{
+                    borderColor: preset.patch.borderColor,
+                    backgroundColor: preset.patch.background,
+                  }}
+                />
+                <span className="truncate">{preset.label}</span>
+              </button>
+            ))}
+          </div>
+        </Section>
+
         <Section label="标题">
           <input
             type="text"
@@ -383,54 +496,146 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title: e.target.value || undefined,
               })
             }
-            placeholder="外框标题"
+            placeholder="外框标题 (Enter/Space 编辑)"
             className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
           />
         </Section>
-        <Section label="线型">
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { dashed: true })}
-              className={`flex-1 py-1 rounded text-[11px] border ${
-                boundary.dashed !== false
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400'
-              }`}
-            >
-              虚线
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { dashed: false })}
-              className={`flex-1 py-1 rounded text-[11px] border ${
-                boundary.dashed === false
-                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
-                  : 'bg-white/5 border-white/10 text-slate-400'
-              }`}
-            >
-              实线
-            </button>
-          </div>
-        </Section>
-        <Section label="颜色">
-          <div className="flex flex-wrap gap-1.5">
-            {['#38BDF8', '#F59E0B', '#F43F5E', '#10B981', '#C77DFF', '#F8FAFC'].map((c) => (
-              <ColorSwatch
-                key={c}
-                color={c}
-                isActive={(boundary.borderColor || '#38BDF8') === c}
-                onClick={() =>
-                  onUpdateBoundary?.(hostNodeId, boundary.id, {
-                    borderColor: c,
-                    background: `${c}14`,
-                  })
-                }
-              />
+
+        <Section label="造型">
+          <div className="grid grid-cols-4 gap-1">
+            {(
+              [
+                { v: 'rounded', label: '圆角' },
+                { v: 'rect', label: '直角' },
+                { v: 'pill', label: '胶囊' },
+                { v: 'cloud', label: '云朵' },
+              ] as const
+            ).map(({ v, label }) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { shape: v })}
+                className={`py-1 rounded text-[11px] border ${
+                  curShape === v
+                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
             ))}
           </div>
         </Section>
-        <div className="mt-auto px-3 py-3 border-t border-white/5">
+
+        <Section label="线条与粗细">
+          <div className="flex gap-1 mb-2">
+            {(
+              [
+                { v: 'dashed', label: '虚线' },
+                { v: 'dotted', label: '点线' },
+                { v: 'solid', label: '实线' },
+              ] as const
+            ).map(({ v, label }) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() =>
+                  onUpdateBoundary?.(hostNodeId, boundary.id, {
+                    lineStyle: v,
+                    dashed: v !== 'solid',
+                  })
+                }
+                className={`flex-1 py-1 rounded text-[11px] border ${
+                  curLineStyle === v
+                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-1">
+            {(
+              [
+                { v: 1.5, label: '细' },
+                { v: 2, label: '中' },
+                { v: 3, label: '粗' },
+              ] as const
+            ).map(({ v, label }) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { lineWidth: v })}
+                className={`flex-1 py-1 rounded text-[11px] border ${
+                  curLineWidth === v
+                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                    : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </Section>
+
+        <Section label="边框色">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {BOUNDARY_BORDER_COLORS.map((c) => (
+              <ColorSwatch
+                key={c}
+                color={c}
+                isActive={curBorderColor.toLowerCase() === c.toLowerCase()}
+                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { borderColor: c })}
+              />
+            ))}
+            <input
+              type="color"
+              title="自定义边框色"
+              value={/^#[0-9a-f]{6}$/i.test(curBorderColor) ? curBorderColor : '#38BDF8'}
+              onChange={(e) =>
+                onUpdateBoundary?.(hostNodeId, boundary.id, { borderColor: e.target.value })
+              }
+              className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
+            />
+          </div>
+        </Section>
+
+        <Section label="填充背景">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {BOUNDARY_FILL_COLORS.map((c) => (
+              <ColorSwatch
+                key={c}
+                color={c}
+                emptyTitle="无填充"
+                isActive={curFill === c}
+                onClick={() => onUpdateBoundary?.(hostNodeId, boundary.id, { background: c })}
+              />
+            ))}
+            <input
+              type="color"
+              title="自定义填充色"
+              value={/^#[0-9a-f]{6}/i.test(curFill) ? curFill.slice(0, 7) : '#38BDF8'}
+              onChange={(e) =>
+                onUpdateBoundary?.(hostNodeId, boundary.id, {
+                  background: `${e.target.value}1F`,
+                })
+              }
+              className="w-5 h-5 rounded cursor-pointer bg-transparent border border-white/15"
+            />
+          </div>
+        </Section>
+
+        <div className="mt-auto px-3 py-3 border-t border-white/5 space-y-2">
+          {boundary.rangeType === 'children' && onAddSummaryForBoundary && (
+            <button
+              type="button"
+              onClick={() => onAddSummaryForBoundary(hostNodeId, boundary)}
+              className="w-full py-1.5 rounded text-[11px] text-sky-300 border border-sky-500/30 hover:bg-sky-500/15"
+            >
+              为此范围添加概要
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onDeleteBoundary?.(hostNodeId, boundary.id)}

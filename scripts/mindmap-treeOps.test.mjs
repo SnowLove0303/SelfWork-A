@@ -10,7 +10,11 @@ import {
   findNodeInSnapshot,
   groupContiguousSiblingRanges,
 } from '../src/components/mindmap/treeOps.ts';
-import { calculateFullDocumentLayout, getNodeDimensions } from '../src/components/mindmap/layout.ts';
+import {
+  buildCloudBoundaryPath,
+  calculateFullDocumentLayout,
+  getNodeDimensions,
+} from '../src/components/mindmap/layout.ts';
 
 function makeSnapshot() {
   return {
@@ -414,6 +418,53 @@ test('callout respects offsetX/offsetY displacement and multi-label nodes expand
   });
   assert.equal(l1.callouts[0].x - l0.callouts[0].x, 60);
   assert.equal(l1.callouts[0].y - l0.callouts[0].y, -45);
+});
+
+// 19. Boundary ancestor deduplication: selecting branch + its children emits 1 single boundary around branch
+test('applyInsertBoundary prunes covered descendants when ancestor is selected', () => {
+  const snap = makeSnapshot();
+  const res = applyInsertBoundary(snap, ['b1', 'c1', 'c2']);
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.value.createdBoundaries.length, 1);
+  assert.equal(res.value.snapshot.root.boundaries?.length, 1);
+  assert.equal(res.value.snapshot.root.children[0].boundaries, undefined);
+});
+
+// 20. Scalloped cloud path & summary bracket pushes outward cleanly outside overlapping boundary
+test('buildCloudBoundaryPath returns closed scalloped path and summary avoids overlapping boundary', () => {
+  const path = buildCloudBoundaryPath(200, 120);
+  assert.equal(path.startsWith('M 0 0'), true);
+  assert.equal(path.includes(' Q '), true);
+  assert.equal(path.endsWith('Z'), true);
+
+  const snap = makeSnapshot();
+  const sOnly = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(sOnly.ok, true);
+  if (!sOnly.ok) return;
+  const layoutNoBnd = calculateFullDocumentLayout({
+    root: sOnly.value.snapshot.root,
+    floatingTopics: sOnly.value.snapshot.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+
+  const withBnd = applyInsertBoundary(sOnly.value.snapshot, ['c1', 'c2']);
+  assert.equal(withBnd.ok, true);
+  if (!withBnd.ok) return;
+  const layoutWithBnd = calculateFullDocumentLayout({
+    root: withBnd.value.snapshot.root,
+    floatingTopics: withBnd.value.snapshot.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+
+  assert.equal(
+    layoutWithBnd.summaries[0].topicLayout.x > layoutNoBnd.summaries[0].topicLayout.x,
+    true
+  );
 });
 
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

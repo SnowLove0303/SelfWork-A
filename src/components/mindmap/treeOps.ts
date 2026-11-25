@@ -286,7 +286,20 @@ export function applyInsertBoundary(
   const next = cloneValue(snapshot);
   const createdBoundaries: Array<{ hostNodeId: string; boundaryId: string }> = [];
 
-  const attachedRanges = groupContiguousSiblingRanges(next, selectedIds);
+  // 祖先包含去重：若祖先已被选中，跳过其内部被涵盖的后代，杜绝重叠嵌套外框
+  const uniqueSelected = Array.from(new Set(selectedIds));
+  const topSelectedIds = uniqueSelected.filter((id) => {
+    for (const otherId of uniqueSelected) {
+      if (otherId === id) continue;
+      const otherHit = findNodeInSnapshot(next, otherId);
+      if (otherHit && isDescendantNode(otherHit.node, id)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const attachedRanges = groupContiguousSiblingRanges(next, topSelectedIds);
   for (const r of attachedRanges) {
     const parentHit = findNodeInSnapshot(next, r.parentId);
     if (!parentHit) continue;
@@ -304,13 +317,16 @@ export function applyInsertBoundary(
       rangeType: 'children',
       rangeStart: r.rangeStart,
       rangeEnd: r.rangeEnd,
+      shape: 'rounded',
+      lineStyle: 'dashed',
+      lineWidth: 2,
       dashed: true,
     };
     parentHit.node.boundaries = [...existing, boundary];
     createdBoundaries.push({ hostNodeId: parentHit.node.id, boundaryId: boundary.id });
   }
 
-  for (const id of selectedIds) {
+  for (const id of topSelectedIds) {
     const hit = findNodeInSnapshot(next, id);
     if (!hit) continue;
     if (!hit.isTreeRoot && !hit.isSummaryTopic) continue;
@@ -322,6 +338,9 @@ export function applyInsertBoundary(
       rangeType: 'parent',
       rangeStart: 0,
       rangeEnd: 0,
+      shape: 'rounded',
+      lineStyle: 'dashed',
+      lineWidth: 2,
       dashed: true,
     };
     hit.node.boundaries = [...existing, boundary];

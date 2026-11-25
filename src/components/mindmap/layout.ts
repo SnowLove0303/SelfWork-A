@@ -205,6 +205,45 @@ function collectSubtreeLayouts(
   return out;
 }
 
+export function buildCloudBoundaryPath(width: number, height: number): string {
+  const w = Math.max(32, width);
+  const h = Math.max(24, height);
+  const pitch = 24;
+  const amp = 7;
+  const segsX = Math.max(2, Math.round(w / pitch));
+  const segsY = Math.max(2, Math.round(h / pitch));
+  const stepX = w / segsX;
+  const stepY = h / segsY;
+
+  const parts: string[] = ['M 0 0'];
+  for (let i = 0; i < segsX; i++) {
+    const x1 = i * stepX;
+    const x2 = (i + 1) * stepX;
+    const mx = (x1 + x2) / 2;
+    parts.push(`Q ${mx.toFixed(1)} ${(-amp).toFixed(1)} ${x2.toFixed(1)} 0`);
+  }
+  for (let i = 0; i < segsY; i++) {
+    const y1 = i * stepY;
+    const y2 = (i + 1) * stepY;
+    const my = (y1 + y2) / 2;
+    parts.push(`Q ${(w + amp).toFixed(1)} ${my.toFixed(1)} ${w.toFixed(1)} ${y2.toFixed(1)}`);
+  }
+  for (let i = 0; i < segsX; i++) {
+    const x1 = w - i * stepX;
+    const x2 = w - (i + 1) * stepX;
+    const mx = (x1 + x2) / 2;
+    parts.push(`Q ${mx.toFixed(1)} ${(h + amp).toFixed(1)} ${x2.toFixed(1)} ${h.toFixed(1)}`);
+  }
+  for (let i = 0; i < segsY; i++) {
+    const y1 = h - i * stepY;
+    const y2 = h - (i + 1) * stepY;
+    const my = (y1 + y2) / 2;
+    parts.push(`Q ${(-amp).toFixed(1)} ${my.toFixed(1)} 0 ${y2.toFixed(1)}`);
+  }
+  parts.push('Z');
+  return parts.join(' ');
+}
+
 function buildSummaryBracketPath(
   bx: number,
   minY: number,
@@ -319,7 +358,46 @@ function decorateTreesWithOverlays(
 
     const children = node.children ?? [];
 
-    // 1. 概要 Summaries
+    // 1. 先计算外框 Boundaries（使后续概要括号能精确外移避让，不穿框重叠）
+    if (node.boundaries && node.boundaries.length > 0) {
+      for (const b of node.boundaries) {
+        const covered: NodeLayout[] = [];
+        if (b.rangeType === 'parent') {
+          covered.push(...collectSubtreeLayouts(node, byId));
+        } else if (!node.collapsed && children.length > 0) {
+          const startIdx = Math.max(0, Math.min(b.rangeStart, children.length - 1));
+          const endIdx = Math.max(startIdx, Math.min(b.rangeEnd, children.length - 1));
+          for (let i = startIdx; i <= endIdx; i++) {
+            covered.push(...collectSubtreeLayouts(children[i], byId));
+          }
+        }
+        if (covered.length === 0) continue;
+
+        let bMinX = Infinity;
+        let bMinY = Infinity;
+        let bMaxX = -Infinity;
+        let bMaxY = -Infinity;
+        for (const l of covered) {
+          if (l.x < bMinX) bMinX = l.x;
+          if (l.y < bMinY) bMinY = l.y;
+          if (l.x + l.width > bMaxX) bMaxX = l.x + l.width;
+          if (l.y + l.height > bMaxY) bMaxY = l.y + l.height;
+        }
+
+        const topPad = b.title ? BOUNDARY_PAD + 6 : BOUNDARY_PAD;
+        boundaries.push({
+          id: b.id,
+          hostNodeId: node.id,
+          boundary: b,
+          x: bMinX - BOUNDARY_PAD,
+          y: bMinY - topPad,
+          width: bMaxX - bMinX + BOUNDARY_PAD * 2,
+          height: bMaxY - bMinY + topPad + BOUNDARY_PAD,
+        });
+      }
+    }
+
+    // 2. 再计算概要 Summaries（检测重叠外框并自动外移避让）
     if (!node.collapsed && node.summaries && node.summaries.length > 0 && children.length > 0) {
       for (const s of node.summaries) {
         const startIdx = Math.max(0, Math.min(s.rangeStart, children.length - 1));
@@ -345,7 +423,20 @@ function decorateTreesWithOverlays(
           if (l.y + l.height > cMaxY) cMaxY = l.y + l.height;
         }
 
-        const bx = dir === 'right' ? cMaxX + SUMMARY_BRACKET_GAP : cMinX - SUMMARY_BRACKET_GAP;
+        const hasOverlappingBoundary =
+          (node.boundaries ?? []).some((b) => {
+            if (b.rangeType === 'parent') return true;
+            const bStart = Math.max(0, Math.min(b.rangeStart, children.length - 1));
+            const bEnd = Math.max(bStart, Math.min(b.rangeEnd, children.length - 1));
+            return Math.max(bStart, startIdx) <= Math.min(bEnd, endIdx);
+          }) ||
+          covered.some((cl) => Boolean(cl.node.boundaries && cl.node.boundaries.length > 0));
+
+        const boundaryOffset = hasOverlappingBoundary ? BOUNDARY_PAD + 6 : 0;
+        const bx =
+          dir === 'right'
+            ? cMaxX + boundaryOffset + SUMMARY_BRACKET_GAP
+            : cMinX - boundaryOffset - SUMMARY_BRACKET_GAP;
         const bracketPath = buildSummaryBracketPath(bx, cMinY, cMaxY, dir);
 
         const sumSubtreeH = measureSubtreeHeight(s.topic, depth + 1);
@@ -380,44 +471,6 @@ function decorateTreesWithOverlays(
           summary: s,
           bracketPath,
           topicLayout,
-        });
-      }
-    }
-
-    // 2. 外框 Boundaries
-    if (node.boundaries && node.boundaries.length > 0) {
-      for (const b of node.boundaries) {
-        const covered: NodeLayout[] = [];
-        if (b.rangeType === 'parent') {
-          covered.push(...collectSubtreeLayouts(node, byId));
-        } else if (!node.collapsed && children.length > 0) {
-          const startIdx = Math.max(0, Math.min(b.rangeStart, children.length - 1));
-          const endIdx = Math.max(startIdx, Math.min(b.rangeEnd, children.length - 1));
-          for (let i = startIdx; i <= endIdx; i++) {
-            covered.push(...collectSubtreeLayouts(children[i], byId));
-          }
-        }
-        if (covered.length === 0) continue;
-
-        let bMinX = Infinity;
-        let bMinY = Infinity;
-        let bMaxX = -Infinity;
-        let bMaxY = -Infinity;
-        for (const l of covered) {
-          if (l.x < bMinX) bMinX = l.x;
-          if (l.y < bMinY) bMinY = l.y;
-          if (l.x + l.width > bMaxX) bMaxX = l.x + l.width;
-          if (l.y + l.height > bMaxY) bMaxY = l.y + l.height;
-        }
-
-        boundaries.push({
-          id: b.id,
-          hostNodeId: node.id,
-          boundary: b,
-          x: bMinX - BOUNDARY_PAD,
-          y: bMinY - BOUNDARY_PAD,
-          width: bMaxX - bMinX + BOUNDARY_PAD * 2,
-          height: bMaxY - bMinY + BOUNDARY_PAD * 2,
         });
       }
     }

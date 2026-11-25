@@ -123,12 +123,18 @@ export interface MindMapSummary {
   borderColor?: string;
 }
 
+export type MindMapBoundaryShape = 'rounded' | 'rect' | 'pill' | 'cloud';
+export type MindMapBoundaryLineStyle = 'dashed' | 'dotted' | 'solid';
+
 export interface MindMapBoundary {
   id: string;
   rangeStart: number;
   rangeEnd: number;
   rangeType: 'children' | 'parent';
   title?: string;
+  shape?: MindMapBoundaryShape;
+  lineStyle?: MindMapBoundaryLineStyle;
+  lineWidth?: number;
   background?: string;
   borderColor?: string;
   dashed?: boolean;

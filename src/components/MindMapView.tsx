@@ -155,6 +155,10 @@ export const MindMapView: React.FC = () => {
     id: string;
     seq: number;
   } | null>(null);
+  const [autoEditBoundaryKey, setAutoEditBoundaryKey] = useState<{
+    id: string;
+    seq: number;
+  } | null>(null);
   const markerMenuRef = useRef<HTMLDivElement>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -965,6 +969,28 @@ export const MindMapView: React.FC = () => {
     }
   }, [activeSnapshot, selectedIds, commitSnapshot, clearSecondarySelections]);
 
+  const handleInsertSummaryForBoundary = useCallback(
+    (hostNodeId: string, boundary: MindMapBoundary) => {
+      if (!activeSnapshot || boundary.rangeType !== 'children') return;
+      const hit = findNodeInSnapshot(activeSnapshot, hostNodeId);
+      if (!hit) return;
+      const children = hit.node.children ?? [];
+      if (children.length === 0) return;
+      const startIdx = Math.max(0, Math.min(boundary.rangeStart, children.length - 1));
+      const endIdx = Math.max(startIdx, Math.min(boundary.rangeEnd, children.length - 1));
+      const targetIds = children.slice(startIdx, endIdx + 1).map((c) => c.id);
+      const res = applyInsertSummary(activeSnapshot, targetIds);
+      if (!res.ok) return;
+      commitSnapshot(() => res.value.snapshot);
+      const firstNewTopic = res.value.createdTopicIds[0];
+      if (firstNewTopic) {
+        selectOnlyNodes([firstNewTopic]);
+        setEditingId(firstNewTopic);
+      }
+    },
+    [activeSnapshot, commitSnapshot, selectOnlyNodes]
+  );
+
   const handleCreateFloatingTopic = useCallback(
     (canvasX?: number, canvasY?: number) => {
       const newNodeId = uid('flt-node');
@@ -1693,13 +1719,21 @@ export const MindMapView: React.FC = () => {
         handleAddChild();
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        handleAddSibling();
+        if (selectedBoundaryRef && !selectedId) {
+          setAutoEditBoundaryKey({ id: selectedBoundaryRef.boundaryId, seq: Date.now() });
+        } else {
+          handleAddSibling();
+        }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         handleDeleteSelection();
       } else if (e.key === ' ') {
         e.preventDefault();
-        if (selectedId) handleToggleCollapse(selectedId);
+        if (selectedBoundaryRef && !selectedId) {
+          setAutoEditBoundaryKey({ id: selectedBoundaryRef.boundaryId, seq: Date.now() });
+        } else if (selectedId) {
+          handleToggleCollapse(selectedId);
+        }
       } else if (e.key === 'F2') {
         e.preventDefault();
         if (selectedId) setEditingId(selectedId);
@@ -1721,6 +1755,7 @@ export const MindMapView: React.FC = () => {
   }, [
     currentView,
     selectedId,
+    selectedBoundaryRef,
     editingId,
     isSearchOpen,
     popover,
@@ -2017,6 +2052,14 @@ export const MindMapView: React.FC = () => {
             onUpdateBoundaryTitle={(hostNodeId, boundaryId, title) =>
               handleUpdateBoundary(hostNodeId, boundaryId, { title })
             }
+            onUpdateBoundary={handleUpdateBoundary}
+            onDeleteBoundary={(hostNodeId, boundaryId) => {
+              mutateNode(hostNodeId, (node) => {
+                node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);
+              });
+              setSelectedBoundaryRef(null);
+            }}
+            autoEditBoundaryKey={autoEditBoundaryKey}
             onBoundaryContextMenu={(hostNodeId, boundaryId, cx, cy) =>
               setContextMenuTarget({
                 kind: 'boundary',
@@ -2230,6 +2273,7 @@ export const MindMapView: React.FC = () => {
               setSelectedRelationshipId(null);
             }}
             onUpdateBoundary={handleUpdateBoundary}
+            onAddSummaryForBoundary={handleInsertSummaryForBoundary}
             onDeleteBoundary={(hostNodeId, boundaryId) => {
               mutateNode(hostNodeId, (node) => {
                 node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);

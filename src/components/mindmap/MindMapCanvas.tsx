@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  MindMapBoundary,
   MindMapBranchStyle,
   MindMapCallout,
   MindMapCanvasBg,
@@ -26,6 +27,7 @@ import {
 } from '../../types/mindmap.ts';
 import {
   BoundaryLayout,
+  buildCloudBoundaryPath,
   calculateBothLayout,
   calculateFullDocumentLayout,
   calculateMindMapLayout,
@@ -68,6 +70,16 @@ function findNodeAcrossDoc(
     }
   }
   return null;
+}
+
+function collectSubtreeNodeIds(node: MindMapNode, out: Set<string>): void {
+  out.add(node.id);
+  if (node.children && !node.collapsed) {
+    for (const c of node.children) collectSubtreeNodeIds(c, out);
+  }
+  if (node.summaries && !node.collapsed) {
+    for (const s of node.summaries) collectSubtreeNodeIds(s.topic, out);
+  }
 }
 
 type RectBox = { x: number; y: number; width: number; height: number };
@@ -178,6 +190,13 @@ interface MindMapCanvasProps {
   onUpdateRelationship?: (id: string, patch: Partial<MindMapRelationship>) => void;
   onSelectBoundary?: (hostNodeId: string, boundaryId: string) => void;
   onUpdateBoundaryTitle?: (hostNodeId: string, boundaryId: string, title?: string) => void;
+  onUpdateBoundary?: (
+    hostNodeId: string,
+    boundaryId: string,
+    patch: Partial<MindMapBoundary>
+  ) => void;
+  onDeleteBoundary?: (hostNodeId: string, boundaryId: string) => void;
+  autoEditBoundaryKey?: { id: string; seq: number } | null;
   onBoundaryContextMenu?: (
     hostNodeId: string,
     boundaryId: string,
@@ -268,6 +287,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onUpdateRelationship,
   onSelectBoundary,
   onUpdateBoundaryTitle,
+  onUpdateBoundary,
+  onDeleteBoundary,
+  autoEditBoundaryKey,
   onBoundaryContextMenu,
   onSelectZone,
   onUpdateZone,
@@ -524,6 +546,29 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const onUpdateCalloutRef = useRef(onUpdateCallout);
   onUpdateCalloutRef.current = onUpdateCallout;
 
+  const onUpdateBoundaryRef = useRef(onUpdateBoundary);
+  onUpdateBoundaryRef.current = onUpdateBoundary;
+
+  // 外框上下同级范围调节柄拖拽（实时虚线边界预览，松手一次性提交单步 undo）
+  const boundaryRangeDragRef = useRef<{
+    hostNodeId: string;
+    boundaryId: string;
+    handle: 'start' | 'end';
+    origStart: number;
+    origEnd: number;
+    nextStart: number;
+    nextEnd: number;
+    childBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }>;
+    hasTitle: boolean;
+  } | null>(null);
+  const [boundaryRangePreview, setBoundaryRangePreview] = useState<{
+    boundaryId: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
   // 框选矩形 (默认空白左键拖拽；按住 Shift/Ctrl/Meta 时与原选区叠加)
   const marqueeRef = useRef<{
     startX: number;
@@ -689,6 +734,55 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return;
       }
 
+      // 2.6 外框上下同级范围调节柄拖拽
+      if (boundaryRangeDragRef.current && containerRef.current) {
+        const br = boundaryRangeDragRef.current;
+        const rect = containerRef.current.getBoundingClientRect();
+        const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
+        let targetIdx = br.handle === 'start' ? br.origStart : br.origEnd;
+        let bestDist = Infinity;
+        for (let i = 0; i < br.childBoxes.length; i++) {
+          const box = br.childBoxes[i];
+          const midY = (box.minY + box.maxY) / 2;
+          const dist = Math.abs(cy - midY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            targetIdx = i;
+          }
+        }
+        const nextStart =
+          br.handle === 'start' ? Math.min(targetIdx, br.origEnd) : br.origStart;
+        const nextEnd =
+          br.handle === 'end' ? Math.max(targetIdx, br.origStart) : br.origEnd;
+        br.nextStart = nextStart;
+        br.nextEnd = nextEnd;
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (let i = nextStart; i <= nextEnd; i++) {
+          const box = br.childBoxes[i];
+          if (!box) continue;
+          if (box.minX < minX) minX = box.minX;
+          if (box.minY < minY) minY = box.minY;
+          if (box.maxX > maxX) maxX = box.maxX;
+          if (box.maxY > maxY) maxY = box.maxY;
+        }
+        if (Number.isFinite(minX)) {
+          const pad = 12;
+          const topPad = br.hasTitle ? pad + 6 : pad;
+          setBoundaryRangePreview({
+            boundaryId: br.boundaryId,
+            x: minX - pad,
+            y: minY - topPad,
+            width: maxX - minX + pad * 2,
+            height: maxY - minY + topPad + pad,
+          });
+        }
+        return;
+      }
+
       // 3. Shift 框选矩形
       if (marqueeRef.current && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
@@ -841,6 +935,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           setTimeout(() => {
             didCalloutDragRef.current = false;
           }, 0);
+        }
+      }
+      if (boundaryRangeDragRef.current) {
+        const br = boundaryRangeDragRef.current;
+        boundaryRangeDragRef.current = null;
+        setBoundaryRangePreview(null);
+        if (
+          (br.nextStart !== br.origStart || br.nextEnd !== br.origEnd) &&
+          onUpdateBoundaryRef.current
+        ) {
+          onUpdateBoundaryRef.current(br.hostNodeId, br.boundaryId, {
+            rangeStart: br.nextStart,
+            rangeEnd: br.nextEnd,
+          });
         }
       }
 
@@ -1024,6 +1132,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     setCalloutDraft('');
   }, [autoEditCalloutKey]);
 
+  useEffect(() => {
+    if (!autoEditBoundaryKey) return;
+    const hit = layoutResultRef.current.boundaries.find((b) => b.id === autoEditBoundaryKey.id);
+    setEditingBoundaryKey(autoEditBoundaryKey.id);
+    setBoundaryDraft(hit?.boundary.title ?? '');
+  }, [autoEditBoundaryKey]);
+
   const bgStep = Math.max(10, Math.round(24 * zoom));
   const bgStyle: React.CSSProperties =
     canvasBg === 'plain'
@@ -1104,6 +1219,63 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return l;
   };
 
+  const startBoundaryRangeDrag = (
+    handle: 'start' | 'end',
+    b: BoundaryLayout,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (b.boundary.rangeType !== 'children') return;
+    const hostNode = findNodeAcrossDoc(
+      rootRef.current,
+      floatingRef.current,
+      b.hostNodeId
+    );
+    const children = hostNode?.children ?? [];
+    if (children.length === 0) return;
+
+    const layoutMap = new Map<string, NodeLayout>();
+    for (const l of layoutResultRef.current.layouts) layoutMap.set(l.node.id, l);
+
+    const childBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+    for (const child of children) {
+      const ids = new Set<string>();
+      collectSubtreeNodeIds(child, ids);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const id of ids) {
+        const l = layoutMap.get(id);
+        if (!l) continue;
+        if (l.x < minX) minX = l.x;
+        if (l.y < minY) minY = l.y;
+        if (l.x + l.width > maxX) maxX = l.x + l.width;
+        if (l.y + l.height > maxY) maxY = l.y + l.height;
+      }
+      childBoxes.push(
+        Number.isFinite(minX)
+          ? { minX, minY, maxX, maxY }
+          : { minX: b.x, minY: b.y, maxX: b.x + b.width, maxY: b.y + b.height }
+      );
+    }
+
+    const origStart = Math.max(0, Math.min(b.boundary.rangeStart, children.length - 1));
+    const origEnd = Math.max(origStart, Math.min(b.boundary.rangeEnd, children.length - 1));
+    boundaryRangeDragRef.current = {
+      hostNodeId: b.hostNodeId,
+      boundaryId: b.id,
+      handle,
+      origStart,
+      origEnd,
+      nextStart: origStart,
+      nextEnd: origEnd,
+      childBoxes,
+      hasTitle: Boolean(b.boundary.title),
+    };
+  };
+
   const renderRigidTreeGroup = (
     groupKey: string,
     delta: { dx: number; dy: number } | null,
@@ -1121,33 +1293,115 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
       className="absolute inset-0 pointer-events-none"
     >
-      {/* 外框图层 (Boundaries - 仅边框线与标题徽章可点，内部透传框选) */}
+      {/* 外框图层 (Boundaries - 仅边框线、标题徽章与范围控制柄可点，内部透传框选) */}
       {group.boundaries.map((b: BoundaryLayout) => {
         const isBSel = selectedBoundaryId === b.id;
+        const preview = boundaryRangePreview?.boundaryId === b.id ? boundaryRangePreview : null;
+        const effX = preview ? preview.x : b.x;
+        const effY = preview ? preview.y : b.y;
+        const effW = preview ? preview.width : b.width;
+        const effH = preview ? preview.height : b.height;
+
         const borderColor = b.boundary.borderColor || '#38BDF8';
-        const bg = b.boundary.background || `${borderColor}14`;
+        const strokeColor = isBSel ? '#FACC15' : borderColor;
+        const fillBg =
+          b.boundary.background !== undefined ? b.boundary.background : `${borderColor}14`;
+        const shape = b.boundary.shape ?? 'rounded';
+        const lineStyle =
+          b.boundary.lineStyle ?? (b.boundary.dashed === false ? 'solid' : 'dashed');
+        const lineWidth = b.boundary.lineWidth ?? 2;
+        const dashArray =
+          lineStyle === 'solid'
+            ? undefined
+            : lineStyle === 'dotted'
+            ? `${lineWidth} ${Math.max(4, lineWidth * 2.2)}`
+            : '6 4';
+
         const handleSelectBoundary = (e: React.MouseEvent) => {
           e.stopPropagation();
           onSelectBoundary?.(b.hostNodeId, b.id);
         };
+        const openBoundaryContextMenu = (e: React.MouseEvent) => {
+          if (!onBoundaryContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onSelectBoundary?.(b.hostNodeId, b.id);
+          onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
+        };
         const isBEdit = editingBoundaryKey === b.id;
+        const cloudPath = shape === 'cloud' ? buildCloudBoundaryPath(effW, effH) : '';
+        const cornerRx =
+          shape === 'rect' ? 2 : shape === 'pill' ? Math.min(28, effH / 2) : 12;
+
         return (
           <div
             key={b.id}
             style={{
-              left: `${b.x}px`,
-              top: `${b.y}px`,
-              width: `${b.width}px`,
-              height: `${b.height}px`,
-              borderColor: isBSel ? '#FACC15' : borderColor,
-              backgroundColor: bg,
-              borderStyle: b.boundary.dashed === false ? 'solid' : 'dashed',
+              left: `${effX}px`,
+              top: `${effY}px`,
+              width: `${effW}px`,
+              height: `${effH}px`,
             }}
-            className={`pointer-events-none absolute rounded-xl border-2 transition-colors ${
-              isBSel ? 'ring-2 ring-amber-400/50' : ''
-            }`}
+            className="pointer-events-none absolute"
           >
+            <svg
+              className="absolute inset-0 overflow-visible pointer-events-none"
+              width={effW}
+              height={effH}
+            >
+              {isBSel &&
+                (shape === 'cloud' ? (
+                  <path
+                    d={cloudPath}
+                    fill="none"
+                    stroke="#FACC15"
+                    strokeWidth={lineWidth + 4}
+                    strokeOpacity={0.28}
+                  />
+                ) : (
+                  <rect
+                    x={0}
+                    y={0}
+                    width={effW}
+                    height={effH}
+                    rx={cornerRx}
+                    ry={cornerRx}
+                    fill="none"
+                    stroke="#FACC15"
+                    strokeWidth={lineWidth + 4}
+                    strokeOpacity={0.28}
+                  />
+                ))}
+
+              {shape === 'cloud' ? (
+                <path
+                  d={cloudPath}
+                  fill={fillBg === 'transparent' ? 'none' : fillBg}
+                  stroke={strokeColor}
+                  strokeWidth={lineWidth}
+                  strokeDasharray={preview ? '4 4' : dashArray}
+                  strokeLinecap={lineStyle === 'dotted' ? 'round' : 'butt'}
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <rect
+                  x={0}
+                  y={0}
+                  width={effW}
+                  height={effH}
+                  rx={cornerRx}
+                  ry={cornerRx}
+                  fill={fillBg === 'transparent' ? 'none' : fillBg}
+                  stroke={strokeColor}
+                  strokeWidth={lineWidth}
+                  strokeDasharray={preview ? '4 4' : dashArray}
+                  strokeLinecap={lineStyle === 'dotted' ? 'round' : 'butt'}
+                />
+              )}
+            </svg>
+
             <div
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={handleSelectBoundary}
               onDoubleClick={(e) => {
                 e.stopPropagation();
@@ -1155,52 +1409,33 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 setEditingBoundaryKey(b.id);
                 setBoundaryDraft(b.boundary.title ?? '');
               }}
-              onContextMenu={(e) => {
-                if (!onBoundaryContextMenu) return;
-                e.preventDefault();
-                e.stopPropagation();
-                onSelectBoundary?.(b.hostNodeId, b.id);
-                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
-              }}
+              onContextMenu={openBoundaryContextMenu}
               className="mindmap-interactive pointer-events-auto absolute -top-1.5 inset-x-0 h-3 cursor-pointer"
             />
             <div
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={handleSelectBoundary}
-              onContextMenu={(e) => {
-                if (!onBoundaryContextMenu) return;
-                e.preventDefault();
-                e.stopPropagation();
-                onSelectBoundary?.(b.hostNodeId, b.id);
-                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
-              }}
+              onContextMenu={openBoundaryContextMenu}
               className="mindmap-interactive pointer-events-auto absolute -bottom-1.5 inset-x-0 h-3 cursor-pointer"
             />
             <div
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={handleSelectBoundary}
-              onContextMenu={(e) => {
-                if (!onBoundaryContextMenu) return;
-                e.preventDefault();
-                e.stopPropagation();
-                onSelectBoundary?.(b.hostNodeId, b.id);
-                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
-              }}
+              onContextMenu={openBoundaryContextMenu}
               className="mindmap-interactive pointer-events-auto absolute inset-y-0 -left-1.5 w-3 cursor-pointer"
             />
             <div
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={handleSelectBoundary}
-              onContextMenu={(e) => {
-                if (!onBoundaryContextMenu) return;
-                e.preventDefault();
-                e.stopPropagation();
-                onSelectBoundary?.(b.hostNodeId, b.id);
-                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
-              }}
+              onContextMenu={openBoundaryContextMenu}
               className="mindmap-interactive pointer-events-auto absolute inset-y-0 -right-1.5 w-3 cursor-pointer"
             />
+
             {isBEdit ? (
               <input
                 autoFocus
                 value={boundaryDraft}
+                onMouseDown={(e) => e.stopPropagation()}
                 onChange={(e) => setBoundaryDraft(e.target.value)}
                 onBlur={() => {
                   onUpdateBoundaryTitle?.(b.hostNodeId, b.id, boundaryDraft.trim() || undefined);
@@ -1215,22 +1450,72 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   }
                 }}
                 placeholder="外框标题"
-                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 w-28 px-1.5 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-slate-100 outline-none select-text z-20"
+                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 w-32 px-2 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-slate-100 outline-none select-text z-30 shadow-md"
               />
             ) : b.boundary.title ? (
               <span
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={handleSelectBoundary}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
+                  onSelectBoundary?.(b.hostNodeId, b.id);
                   setEditingBoundaryKey(b.id);
                   setBoundaryDraft(b.boundary.title ?? '');
                 }}
-                className="mindmap-interactive pointer-events-auto absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border cursor-pointer"
-                style={{ color: borderColor, borderColor: `${borderColor}66` }}
+                onContextMenu={openBoundaryContextMenu}
+                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-900/95 border cursor-pointer shadow-sm"
+                style={{ color: borderColor, borderColor: `${borderColor}88` }}
               >
                 {b.boundary.title}
               </span>
+            ) : isBSel ? (
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEditingBoundaryKey(b.id);
+                  setBoundaryDraft('');
+                }}
+                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 px-2 py-0.5 rounded-md text-[10px] text-amber-200 bg-slate-900/95 border border-amber-400/50 hover:bg-amber-500/20 shadow-sm cursor-pointer"
+              >
+                + 标题
+              </button>
             ) : null}
+
+            {isBSel && onDeleteBoundary && (
+              <button
+                type="button"
+                title="删除外框"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteBoundary(b.hostNodeId, b.id);
+                }}
+                className="mindmap-interactive pointer-events-auto absolute -top-2.5 -right-2.5 w-4 h-4 rounded-full bg-slate-900 border border-rose-500/60 text-rose-300 hover:bg-rose-500 hover:text-white flex items-center justify-center shadow cursor-pointer z-20"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+
+            {isBSel && b.boundary.rangeType === 'children' && (
+              <>
+                <div
+                  title="上下拖拽调整外框起始分支范围"
+                  onMouseDown={(e) => startBoundaryRangeDrag('start', b, e)}
+                  className="mindmap-interactive pointer-events-auto absolute -top-1.5 left-1/2 -translate-x-1/2 w-7 h-3 rounded-full bg-amber-400 border border-slate-900 shadow cursor-ns-resize flex items-center justify-center z-20"
+                >
+                  <div className="w-3 h-0.5 rounded-full bg-slate-900/80" />
+                </div>
+                <div
+                  title="上下拖拽调整外框结束分支范围"
+                  onMouseDown={(e) => startBoundaryRangeDrag('end', b, e)}
+                  className="mindmap-interactive pointer-events-auto absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-7 h-3 rounded-full bg-amber-400 border border-slate-900 shadow cursor-ns-resize flex items-center justify-center z-20"
+                >
+                  <div className="w-3 h-0.5 rounded-full bg-slate-900/80" />
+                </div>
+              </>
+            )}
           </div>
         );
       })}
