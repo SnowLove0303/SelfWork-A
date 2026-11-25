@@ -3,6 +3,7 @@ import { X, Trash2, ImagePlus, Sigma } from 'lucide-react';
 import {
   MindMapBoundary,
   MindMapBranchStyle,
+  MindMapCallout,
   MindMapCanvasBg,
   MindMapColorThemePreset,
   MindMapNode,
@@ -42,6 +43,7 @@ interface MindMapStylePanelProps {
   selectedRelationship?: MindMapRelationship | null;
   selectedBoundary?: { hostNodeId: string; boundary: MindMapBoundary } | null;
   selectedZone?: MindMapZone | null;
+  selectedCallout?: { hostNodeId: string; callout: MindMapCallout } | null;
   layoutDirection: 'right' | 'both';
   branchStyle: MindMapBranchStyle;
   canvasBg: MindMapCanvasBg;
@@ -49,6 +51,7 @@ interface MindMapStylePanelProps {
   branchColor: string;
   onUpdateNodeStyle: (nodeId: string, style: Partial<MindMapNodeStyle>) => void;
   onToggleMarker: (nodeId: string, markerId: string) => void;
+  onUpdateLabels?: (nodeId: string, labels: string[]) => void;
   onUpdateNodeLink: (nodeId: string, link: string) => void;
   onToggleTodo?: (nodeId: string) => void;
   onUpdateTask?: (nodeId: string, task?: MindMapTask) => void;
@@ -67,6 +70,12 @@ interface MindMapStylePanelProps {
   onDeleteBoundary?: (hostNodeId: string, boundaryId: string) => void;
   onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
   onDeleteZone?: (id: string) => void;
+  onUpdateCallout?: (
+    hostNodeId: string,
+    calloutId: string,
+    patch: Partial<MindMapCallout>
+  ) => void;
+  onDeleteCallout?: (hostNodeId: string, calloutId: string) => void;
   onLayoutDirectionChange: (dir: 'right' | 'both') => void;
   onBranchStyleChange: (style: MindMapBranchStyle) => void;
   onCanvasBgChange: (bg: MindMapCanvasBg) => void;
@@ -149,6 +158,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   selectedRelationship,
   selectedBoundary,
   selectedZone,
+  selectedCallout,
   layoutDirection,
   branchStyle,
   canvasBg,
@@ -156,6 +166,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   branchColor,
   onUpdateNodeStyle,
   onToggleMarker,
+  onUpdateLabels,
   onUpdateNodeLink,
   onToggleTodo,
   onUpdateTask,
@@ -167,6 +178,8 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onDeleteBoundary,
   onUpdateZone,
   onDeleteZone,
+  onUpdateCallout,
+  onDeleteCallout,
   onLayoutDirectionChange,
   onBranchStyleChange,
   onCanvasBgChange,
@@ -200,8 +213,8 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
           关联线
         </div>
-        <Section label="线型">
-          <div className="flex gap-1.5">
+        <Section label="线型与虚实">
+          <div className="flex gap-1.5 mb-2">
             {(
               [
                 { v: 'curve', label: '曲线' },
@@ -223,6 +236,78 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 {label}
               </button>
             ))}
+          </div>
+          <div className="flex gap-1.5">
+            {(
+              [
+                { dashed: true, label: '虚线' },
+                { dashed: false, label: '实线' },
+              ] as const
+            ).map(({ dashed, label }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() =>
+                  onUpdateRelationship?.(selectedRelationship.id, { dashed })
+                }
+                className={`flex-1 py-1 rounded text-[11px] border ${
+                  (selectedRelationship.dashed ?? true) === dashed
+                    ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                    : 'bg-white/5 border-white/10 text-slate-400'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </Section>
+        <Section label="箭头">
+          <div className="flex gap-1">
+            {(
+              [
+                {
+                  id: 'end',
+                  label: '单向 →',
+                  arrowStart: 'none' as const,
+                  arrowEnd: 'arrow' as const,
+                },
+                {
+                  id: 'both',
+                  label: '双向 ↔',
+                  arrowStart: 'arrow' as const,
+                  arrowEnd: 'arrow' as const,
+                },
+                {
+                  id: 'none',
+                  label: '无 —',
+                  arrowStart: 'none' as const,
+                  arrowEnd: 'none' as const,
+                },
+              ] as const
+            ).map((opt) => {
+              const curStart = selectedRelationship.arrowStart ?? 'none';
+              const curEnd = selectedRelationship.arrowEnd ?? 'arrow';
+              const active = curStart === opt.arrowStart && curEnd === opt.arrowEnd;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateRelationship?.(selectedRelationship.id, {
+                      arrowStart: opt.arrowStart,
+                      arrowEnd: opt.arrowEnd,
+                    })
+                  }
+                  className={`flex-1 py-1 rounded text-[10px] border ${
+                    active
+                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                      : 'bg-white/5 border-white/10 text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </Section>
         <Section label="说明文字">
@@ -254,11 +339,16 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           <button
             type="button"
             onClick={() =>
-              onUpdateRelationship?.(selectedRelationship.id, { controlOffset: undefined })
+              onUpdateRelationship?.(selectedRelationship.id, {
+                controlOffset: undefined,
+                control2Offset: undefined,
+                sourceAnchor: 'auto',
+                targetAnchor: 'auto',
+              })
             }
             className="w-full py-1.5 rounded text-[11px] text-slate-300 border border-white/10 hover:bg-white/5"
           >
-            重置弧度
+            重置弧度与锚点
           </button>
           <button
             type="button"
@@ -387,6 +477,38 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             ))}
           </div>
         </Section>
+        <Section label="位置与尺寸">
+          <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+            <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1.5 py-1">
+              <span className="text-slate-500">W</span>
+              <input
+                type="number"
+                min={120}
+                max={2400}
+                value={Math.round(selectedZone.width)}
+                onChange={(e) => {
+                  const val = Math.max(120, Number(e.target.value) || 120);
+                  onUpdateZone?.(selectedZone.id, { width: val });
+                }}
+                className="w-full bg-transparent text-slate-200 font-mono outline-none select-text"
+              />
+            </label>
+            <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1.5 py-1">
+              <span className="text-slate-500">H</span>
+              <input
+                type="number"
+                min={80}
+                max={2400}
+                value={Math.round(selectedZone.height)}
+                onChange={(e) => {
+                  const val = Math.max(80, Number(e.target.value) || 80);
+                  onUpdateZone?.(selectedZone.id, { height: val });
+                }}
+                className="w-full bg-transparent text-slate-200 font-mono outline-none select-text"
+              />
+            </label>
+          </div>
+        </Section>
         <div className="mt-auto px-3 py-3 border-t border-white/5">
           <button
             type="button"
@@ -395,6 +517,69 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>删除分区框</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. 标注气泡检查器
+  if (selectedCallout && !selectedNode) {
+    const { hostNodeId, callout } = selectedCallout;
+    return (
+      <div
+        className="flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto"
+        style={{ width: 224, minWidth: 224 }}
+      >
+        <div className="px-3 py-2.5 border-b border-white/10 text-xs font-semibold text-slate-200">
+          标注气泡
+        </div>
+        <Section label="文字">
+          <input
+            type="text"
+            value={callout.title}
+            onChange={(e) =>
+              onUpdateCallout?.(hostNodeId, callout.id, { title: e.target.value })
+            }
+            placeholder="标注内容"
+            className="w-full px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200 select-text"
+          />
+        </Section>
+        <Section label="配色">
+          <div className="flex flex-wrap gap-1.5">
+            {['#F59E0B', '#38BDF8', '#10B981', '#F43F5E', '#A855F7', '#F8FAFC'].map((c) => (
+              <ColorSwatch
+                key={c}
+                color={c}
+                isActive={(callout.borderColor || '#F59E0B') === c}
+                onClick={() =>
+                  onUpdateCallout?.(hostNodeId, callout.id, {
+                    borderColor: c,
+                    background: `${c}33`,
+                    color: c === '#F8FAFC' ? '#F8FAFC' : undefined,
+                  })
+                }
+              />
+            ))}
+          </div>
+        </Section>
+        <div className="mt-auto px-3 py-3 border-t border-white/5 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateCallout?.(hostNodeId, callout.id, { offsetX: 0, offsetY: 0 })
+            }
+            className="w-full py-1.5 rounded text-[11px] text-slate-300 border border-white/10 hover:bg-white/5"
+          >
+            复位默认位置
+          </button>
+          <button
+            type="button"
+            onClick={() => onDeleteCallout?.(hostNodeId, callout.id)}
+            className="w-full py-1.5 rounded text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center justify-center gap-1"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除标注气泡</span>
           </button>
         </div>
       </div>
@@ -647,6 +832,39 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </Section>
+
+          <Section label="标签">
+            <div className="flex flex-wrap gap-1.5 items-center">
+              {(selectedNode.labels ?? []).map((lbl) => (
+                <span
+                  key={lbl}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-sky-500/15 text-sky-200 border border-sky-500/35"
+                >
+                  <span>{lbl}</span>
+                  <button
+                    type="button"
+                    title="移除标签"
+                    onClick={() =>
+                      onUpdateLabels?.(
+                        nodeId,
+                        (selectedNode.labels ?? []).filter((x) => x !== lbl)
+                      )
+                    }
+                    className="hover:text-rose-300 cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={() => onOpenPopover?.('label', nodeId)}
+                className="px-2 py-0.5 rounded-full text-[10px] bg-white/5 border border-white/15 text-slate-300 hover:border-white/35"
+              >
+                + 标签
+              </button>
             </div>
           </Section>
 

@@ -7,12 +7,18 @@ import {
   Link2,
   Paperclip,
   Check,
+  GripHorizontal,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   MindMapBranchStyle,
+  MindMapCallout,
   MindMapCanvasBg,
   MindMapFloatingNode,
   MindMapNode,
+  MindMapNodeImage,
+  MindMapRelAnchorSide,
   MindMapRelationship,
   MindMapZone,
   MINDMAP_MARKER_PRESETS,
@@ -64,9 +70,45 @@ function findNodeAcrossDoc(
   return null;
 }
 
+type RectBox = { x: number; y: number; width: number; height: number };
+
+function getSideAnchorPoint(rect: RectBox, side: Exclude<MindMapRelAnchorSide, 'auto'>) {
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  if (side === 'top') return { x: cx, y: rect.y };
+  if (side === 'bottom') return { x: cx, y: rect.y + rect.height };
+  if (side === 'left') return { x: rect.x, y: cy };
+  return { x: rect.x + rect.width, y: cy };
+}
+
+function detectAnchorSide(
+  rect: RectBox,
+  px: number,
+  py: number
+): Exclude<MindMapRelAnchorSide, 'auto'> {
+  const sides: Array<{ side: Exclude<MindMapRelAnchorSide, 'auto'>; pt: { x: number; y: number } }> = [
+    { side: 'top', pt: getSideAnchorPoint(rect, 'top') },
+    { side: 'right', pt: getSideAnchorPoint(rect, 'right') },
+    { side: 'bottom', pt: getSideAnchorPoint(rect, 'bottom') },
+    { side: 'left', pt: getSideAnchorPoint(rect, 'left') },
+  ];
+  let best = sides[0].side;
+  let bestD = Infinity;
+  for (const s of sides) {
+    const d = Math.hypot(px - s.pt.x, py - s.pt.y);
+    if (d < bestD) {
+      bestD = d;
+      best = s.side;
+    }
+  }
+  return best;
+}
+
 function computeEdgeAnchors(
-  src: { x: number; y: number; width: number; height: number },
-  dst: { x: number; y: number; width: number; height: number }
+  src: RectBox,
+  dst: RectBox,
+  sourceAnchor: MindMapRelAnchorSide = 'auto',
+  targetAnchor: MindMapRelAnchorSide = 'auto'
 ): { sx: number; sy: number; tx: number; ty: number } {
   const scx = src.x + src.width / 2;
   const scy = src.y + src.height / 2;
@@ -74,15 +116,16 @@ function computeEdgeAnchors(
   const dcy = dst.y + dst.height / 2;
   const dx = dcx - scx;
   const dy = dcy - scy;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return dx >= 0
-      ? { sx: src.x + src.width, sy: scy, tx: dst.x, ty: dcy }
-      : { sx: src.x, sy: scy, tx: dst.x + dst.width, ty: dcy };
-  }
-  return dy >= 0
-    ? { sx: scx, sy: src.y + src.height, tx: dcx, ty: dst.y }
-    : { sx: scx, sy: src.y, tx: dcx, ty: dst.y + dst.height };
+  const autoSrcSide: Exclude<MindMapRelAnchorSide, 'auto'> =
+    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : dy >= 0 ? 'bottom' : 'top';
+  const autoDstSide: Exclude<MindMapRelAnchorSide, 'auto'> =
+    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'left' : 'right') : dy >= 0 ? 'top' : 'bottom';
+  const sp = getSideAnchorPoint(src, sourceAnchor !== 'auto' ? sourceAnchor : autoSrcSide);
+  const tp = getSideAnchorPoint(dst, targetAnchor !== 'auto' ? targetAnchor : autoDstSide);
+  return { sx: sp.x, sy: sp.y, tx: tp.x, ty: tp.y };
 }
+
+type ZoneResizeDir = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 interface MindMapCanvasProps {
   root: MindMapNode;
@@ -134,10 +177,28 @@ interface MindMapCanvasProps {
   onSelectRelationship?: (id: string | null) => void;
   onUpdateRelationship?: (id: string, patch: Partial<MindMapRelationship>) => void;
   onSelectBoundary?: (hostNodeId: string, boundaryId: string) => void;
+  onUpdateBoundaryTitle?: (hostNodeId: string, boundaryId: string, title?: string) => void;
+  onBoundaryContextMenu?: (
+    hostNodeId: string,
+    boundaryId: string,
+    clientX: number,
+    clientY: number
+  ) => void;
   onSelectZone?: (id: string | null) => void;
   onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
+  onMoveZoneWithEnclosed?: (id: string, dx: number, dy: number, moveEnclosed: boolean) => void;
+  onDeleteZone?: (id: string) => void;
+  onZoneContextMenu?: (zoneId: string, clientX: number, clientY: number) => void;
+  onRelationshipContextMenu?: (relId: string, clientX: number, clientY: number) => void;
   onSelectCallout?: (hostNodeId: string, calloutId: string) => void;
-  onUpdateCalloutTitle?: (hostNodeId: string, calloutId: string, title: string) => void;
+  onUpdateCallout?: (hostNodeId: string, calloutId: string, patch: Partial<MindMapCallout>) => void;
+  onCalloutContextMenu?: (
+    hostNodeId: string,
+    calloutId: string,
+    clientX: number,
+    clientY: number
+  ) => void;
+  autoEditCalloutKey?: { id: string; seq: number } | null;
   onDoubleClickCanvas?: (canvasX: number, canvasY: number) => void;
   onMoveFloatingTopic?: (
     floatingId: string,
@@ -151,12 +212,16 @@ interface MindMapCanvasProps {
     commitPrevOffset?: { x: number; y: number }
   ) => void;
   onToggleTodo?: (nodeId: string) => void;
+  onUpdateLabels?: (nodeId: string, labels: string[]) => void;
+  onUpdateImage?: (nodeId: string, image?: MindMapNodeImage) => void;
   onOpenPopover?: (
     kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment',
     nodeId: string
   ) => void;
   onJumpTopicLink?: (targetId: string) => void;
   onFilterLabel?: (label: string) => void;
+  onRemoveLabel?: (label: string) => void;
+  onResizeImage?: (width: number, height: number) => void;
 }
 
 const MIN_ZOOM = 0.35;
@@ -202,15 +267,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onSelectRelationship,
   onUpdateRelationship,
   onSelectBoundary,
+  onUpdateBoundaryTitle,
+  onBoundaryContextMenu,
   onSelectZone,
   onUpdateZone,
+  onMoveZoneWithEnclosed,
+  onDeleteZone,
+  onZoneContextMenu,
+  onRelationshipContextMenu,
   onSelectCallout,
-  onUpdateCalloutTitle,
+  onUpdateCallout,
+  onCalloutContextMenu,
+  autoEditCalloutKey,
   onDoubleClickCanvas,
   onMoveFloatingTopic,
   rootOffset,
   onMoveMainTree,
   onToggleTodo,
+  onUpdateLabels,
+  onUpdateImage,
   onOpenPopover,
   onJumpTopicLink,
   onFilterLabel,
@@ -383,28 +458,71 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
 
-  // 关联线控制柄拖动
-  const relCtrlDragRef = useRef<{
+  // 关联线双控制点 / 端点改连拖动（本地实时预览，松手一次性提交）
+  const relDragRef = useRef<{
     relId: string;
-    midX: number;
-    midY: number;
+    mode: 'c1' | 'c2' | 'sourceEnd' | 'targetEnd';
+    anchorX: number;
+    anchorY: number;
+    otherNodeId: string;
+    currentNodeId: string;
+    lastPatch: Partial<MindMapRelationship> | null;
+  } | null>(null);
+  const [relDragPreview, setRelDragPreview] = useState<{
+    relId: string;
+    patch: Partial<MindMapRelationship>;
+    freeEndPt?: { mode: 'sourceEnd' | 'targetEnd'; x: number; y: number };
+    hoverTargetNodeId?: string | null;
   } | null>(null);
   const onUpdateRelRef = useRef(onUpdateRelationship);
   onUpdateRelRef.current = onUpdateRelationship;
 
-  // Zone 分区移动/缩放拖动
+  // Zone 分区移动/8向缩放拖动（本地实时预览，松手一次性提交）
   const zoneDragRef = useRef<{
     zoneId: string;
-    mode: 'move' | 'resize';
+    mode: ZoneResizeDir;
     startClientX: number;
     startClientY: number;
     origX: number;
     origY: number;
     origW: number;
     origH: number;
+    lastBox: { x: number; y: number; width: number; height: number } | null;
+    lastDx: number;
+    lastDy: number;
+  } | null>(null);
+  const [zoneDragPreview, setZoneDragPreview] = useState<{
+    zoneId: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
   } | null>(null);
   const onUpdateZoneRef = useRef(onUpdateZone);
   onUpdateZoneRef.current = onUpdateZone;
+  const onMoveZoneEnclosedRef = useRef(onMoveZoneWithEnclosed);
+  onMoveZoneEnclosedRef.current = onMoveZoneWithEnclosed;
+
+  // 标注气泡自由拖拽定位
+  const calloutDragRef = useRef<{
+    hostNodeId: string;
+    calloutId: string;
+    startClientX: number;
+    startClientY: number;
+    origOffX: number;
+    origOffY: number;
+    active: boolean;
+    lastDx: number;
+    lastDy: number;
+  } | null>(null);
+  const [calloutDragPreview, setCalloutDragPreview] = useState<{
+    calloutId: string;
+    dx: number;
+    dy: number;
+  } | null>(null);
+  const didCalloutDragRef = useRef(false);
+  const onUpdateCalloutRef = useRef(onUpdateCallout);
+  onUpdateCalloutRef.current = onUpdateCallout;
 
   // 框选矩形 (默认空白左键拖拽；按住 Shift/Ctrl/Meta 时与原选区叠加)
   const marqueeRef = useRef<{
@@ -459,34 +577,115 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
   useEffect(() => {
     const handlePointerMove = (e: MouseEvent) => {
-      // 1. 关联线控制柄拖动
-      if (relCtrlDragRef.current && containerRef.current && onUpdateRelRef.current) {
+      // 1. 关联线控制柄与端点锚点拖动（纯局部预览，零高延迟）
+      if (relDragRef.current && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
         const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
-        const { relId, midX, midY } = relCtrlDragRef.current;
-        onUpdateRelRef.current(relId, {
-          controlOffset: { dx: Math.round(cx - midX), dy: Math.round(cy - midY) },
-        });
+        const drag = relDragRef.current;
+
+        if (drag.mode === 'c1' || drag.mode === 'c2') {
+          const offset = {
+            dx: Math.round(cx - drag.anchorX),
+            dy: Math.round(cy - drag.anchorY),
+          };
+          const patch: Partial<MindMapRelationship> =
+            drag.mode === 'c1'
+              ? { style: 'curve', controlOffset: offset }
+              : { style: 'curve', control2Offset: offset };
+          drag.lastPatch = patch;
+          setRelDragPreview({ relId: drag.relId, patch });
+        } else {
+          // 端点拖拽：检测是否悬浮在可改连节点上，或在原节点边上换锚点方向
+          let hovered: NodeLayout | null = null;
+          for (const l of layoutResultRef.current.layouts) {
+            if (l.node.id === drag.otherNodeId) continue;
+            if (
+              cx >= l.x - 10 &&
+              cx <= l.x + l.width + 10 &&
+              cy >= l.y - 10 &&
+              cy <= l.y + l.height + 10
+            ) {
+              hovered = l;
+              break;
+            }
+          }
+          if (hovered) {
+            const side = detectAnchorSide(hovered, cx, cy);
+            const patch: Partial<MindMapRelationship> =
+              drag.mode === 'sourceEnd'
+                ? { sourceId: hovered.node.id, sourceAnchor: side }
+                : { targetId: hovered.node.id, targetAnchor: side };
+            drag.lastPatch = patch;
+            setRelDragPreview({
+              relId: drag.relId,
+              patch,
+              hoverTargetNodeId: hovered.node.id,
+            });
+          } else {
+            drag.lastPatch = null;
+            setRelDragPreview({
+              relId: drag.relId,
+              patch: {},
+              freeEndPt: { mode: drag.mode, x: cx, y: cy },
+            });
+          }
+        }
         return;
       }
 
-      // 2. 分区框移动/缩放
-      if (zoneDragRef.current && onUpdateZoneRef.current) {
+      // 2. 分区框移动/8向缩放（纯局部预览）
+      if (zoneDragRef.current) {
         const z = zoneDragRef.current;
-        const dx = (e.clientX - z.startClientX) / zoomRef.current;
-        const dy = (e.clientY - z.startClientY) / zoomRef.current;
+        const dx = Math.round((e.clientX - z.startClientX) / zoomRef.current);
+        const dy = Math.round((e.clientY - z.startClientY) / zoomRef.current);
         if (z.mode === 'move') {
-          onUpdateZoneRef.current(z.zoneId, {
-            x: Math.round(z.origX + dx),
-            y: Math.round(z.origY + dy),
-          });
+          z.lastDx = dx;
+          z.lastDy = dy;
+          const nextBox = {
+            x: z.origX + dx,
+            y: z.origY + dy,
+            width: z.origW,
+            height: z.origH,
+          };
+          z.lastBox = nextBox;
+          setZoneDragPreview({ zoneId: z.zoneId, ...nextBox });
         } else {
-          onUpdateZoneRef.current(z.zoneId, {
-            width: Math.max(120, Math.round(z.origW + dx)),
-            height: Math.max(80, Math.round(z.origH + dy)),
-          });
+          let x = z.origX;
+          let y = z.origY;
+          let w = z.origW;
+          let h = z.origH;
+          if (z.mode.includes('e')) w = Math.max(120, z.origW + dx);
+          if (z.mode.includes('s')) h = Math.max(80, z.origH + dy);
+          if (z.mode.includes('w')) {
+            const nw = Math.max(120, z.origW - dx);
+            x = z.origX + (z.origW - nw);
+            w = nw;
+          }
+          if (z.mode.includes('n')) {
+            const nh = Math.max(80, z.origH - dy);
+            y = z.origY + (z.origH - nh);
+            h = nh;
+          }
+          const nextBox = { x, y, width: w, height: h };
+          z.lastBox = nextBox;
+          setZoneDragPreview({ zoneId: z.zoneId, ...nextBox });
         }
+        return;
+      }
+
+      // 2.5 标注气泡自由拖拽偏移
+      if (calloutDragRef.current) {
+        const cd = calloutDragRef.current;
+        const dist = Math.hypot(e.clientX - cd.startClientX, e.clientY - cd.startClientY);
+        if (!cd.active && dist < 5) return;
+        cd.active = true;
+        didCalloutDragRef.current = true;
+        const dx = Math.round((e.clientX - cd.startClientX) / zoomRef.current);
+        const dy = Math.round((e.clientY - cd.startClientY) / zoomRef.current);
+        cd.lastDx = dx;
+        cd.lastDy = dy;
+        setCalloutDragPreview({ calloutId: cd.calloutId, dx, dy });
         return;
       }
 
@@ -597,9 +796,53 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
     };
 
-    const handlePointerUp = () => {
-      if (relCtrlDragRef.current) relCtrlDragRef.current = null;
-      if (zoneDragRef.current) zoneDragRef.current = null;
+    const handlePointerUp = (e: MouseEvent) => {
+      if (relDragRef.current) {
+        const drag = relDragRef.current;
+        relDragRef.current = null;
+        setRelDragPreview(null);
+        if (drag.lastPatch && onUpdateRelRef.current) {
+          onUpdateRelRef.current(drag.relId, drag.lastPatch);
+        }
+      }
+      if (zoneDragRef.current) {
+        const zd = zoneDragRef.current;
+        zoneDragRef.current = null;
+        setZoneDragPreview(null);
+        if (zd.mode === 'move' && (zd.lastDx !== 0 || zd.lastDy !== 0)) {
+          if (onMoveZoneEnclosedRef.current) {
+            onMoveZoneEnclosedRef.current(
+              zd.zoneId,
+              zd.lastDx,
+              zd.lastDy,
+              !e.ctrlKey && !e.shiftKey
+            );
+          } else {
+            onUpdateZoneRef.current?.(zd.zoneId, {
+              x: zd.origX + zd.lastDx,
+              y: zd.origY + zd.lastDy,
+            });
+          }
+        } else if (zd.mode !== 'move' && zd.lastBox) {
+          onUpdateZoneRef.current?.(zd.zoneId, zd.lastBox);
+        }
+      }
+      if (calloutDragRef.current) {
+        const cd = calloutDragRef.current;
+        calloutDragRef.current = null;
+        setCalloutDragPreview(null);
+        if (cd.active && (cd.lastDx !== 0 || cd.lastDy !== 0)) {
+          onUpdateCalloutRef.current?.(cd.hostNodeId, cd.calloutId, {
+            offsetX: cd.origOffX + cd.lastDx,
+            offsetY: cd.origOffY + cd.lastDy,
+          });
+        }
+        if (didCalloutDragRef.current) {
+          setTimeout(() => {
+            didCalloutDragRef.current = false;
+          }, 0);
+        }
+      }
 
       if (marqueeRef.current) {
         const m = marqueeRef.current;
@@ -772,6 +1015,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const [calloutDraft, setCalloutDraft] = useState('');
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [zoneDraft, setZoneDraft] = useState('');
+  const [editingBoundaryKey, setEditingBoundaryKey] = useState<string | null>(null);
+  const [boundaryDraft, setBoundaryDraft] = useState('');
+
+  useEffect(() => {
+    if (!autoEditCalloutKey) return;
+    setEditingCalloutKey(autoEditCalloutKey.id);
+    setCalloutDraft('');
+  }, [autoEditCalloutKey]);
 
   const bgStep = Math.max(10, Math.round(24 * zoom));
   const bgStyle: React.CSSProperties =
@@ -879,6 +1130,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           e.stopPropagation();
           onSelectBoundary?.(b.hostNodeId, b.id);
         };
+        const isBEdit = editingBoundaryKey === b.id;
         return (
           <div
             key={b.id}
@@ -897,29 +1149,88 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           >
             <div
               onClick={handleSelectBoundary}
-              className="mindmap-interactive pointer-events-auto absolute -top-1 inset-x-0 h-2 cursor-pointer"
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onSelectBoundary?.(b.hostNodeId, b.id);
+                setEditingBoundaryKey(b.id);
+                setBoundaryDraft(b.boundary.title ?? '');
+              }}
+              onContextMenu={(e) => {
+                if (!onBoundaryContextMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectBoundary?.(b.hostNodeId, b.id);
+                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
+              }}
+              className="mindmap-interactive pointer-events-auto absolute -top-1.5 inset-x-0 h-3 cursor-pointer"
             />
             <div
               onClick={handleSelectBoundary}
-              className="mindmap-interactive pointer-events-auto absolute -bottom-1 inset-x-0 h-2 cursor-pointer"
+              onContextMenu={(e) => {
+                if (!onBoundaryContextMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectBoundary?.(b.hostNodeId, b.id);
+                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
+              }}
+              className="mindmap-interactive pointer-events-auto absolute -bottom-1.5 inset-x-0 h-3 cursor-pointer"
             />
             <div
               onClick={handleSelectBoundary}
-              className="mindmap-interactive pointer-events-auto absolute inset-y-0 -left-1 w-2 cursor-pointer"
+              onContextMenu={(e) => {
+                if (!onBoundaryContextMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectBoundary?.(b.hostNodeId, b.id);
+                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
+              }}
+              className="mindmap-interactive pointer-events-auto absolute inset-y-0 -left-1.5 w-3 cursor-pointer"
             />
             <div
               onClick={handleSelectBoundary}
-              className="mindmap-interactive pointer-events-auto absolute inset-y-0 -right-1 w-2 cursor-pointer"
+              onContextMenu={(e) => {
+                if (!onBoundaryContextMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectBoundary?.(b.hostNodeId, b.id);
+                onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
+              }}
+              className="mindmap-interactive pointer-events-auto absolute inset-y-0 -right-1.5 w-3 cursor-pointer"
             />
-            {b.boundary.title && (
+            {isBEdit ? (
+              <input
+                autoFocus
+                value={boundaryDraft}
+                onChange={(e) => setBoundaryDraft(e.target.value)}
+                onBlur={() => {
+                  onUpdateBoundaryTitle?.(b.hostNodeId, b.id, boundaryDraft.trim() || undefined);
+                  setEditingBoundaryKey(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    onUpdateBoundaryTitle?.(b.hostNodeId, b.id, boundaryDraft.trim() || undefined);
+                    setEditingBoundaryKey(null);
+                  } else if (e.key === 'Escape') {
+                    setEditingBoundaryKey(null);
+                  }
+                }}
+                placeholder="外框标题"
+                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 w-28 px-1.5 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-slate-100 outline-none select-text z-20"
+              />
+            ) : b.boundary.title ? (
               <span
                 onClick={handleSelectBoundary}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingBoundaryKey(b.id);
+                  setBoundaryDraft(b.boundary.title ?? '');
+                }}
                 className="mindmap-interactive pointer-events-auto absolute -top-2.5 left-3 px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-900/90 border cursor-pointer"
                 style={{ color: borderColor, borderColor: `${borderColor}66` }}
               >
                 {b.boundary.title}
               </span>
-            )}
+            ) : null}
           </div>
         );
       })}
@@ -960,19 +1271,41 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           />
         ))}
 
-        {group.callouts.map((cal: CalloutLayout) => (
-          <path
-            key={`tail-${cal.id}`}
-            d={cal.tailPath}
-            fill={cal.callout.background || 'rgba(245, 158, 11, 0.22)'}
-            stroke={
-              selectedCalloutId === cal.id
-                ? '#38BDF8'
-                : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'
-            }
-            strokeWidth={1.2}
-          />
-        ))}
+        {group.callouts.map((cal: CalloutLayout) => {
+          const liveOff =
+            calloutDragPreview?.calloutId === cal.id
+              ? { dx: calloutDragPreview.dx, dy: calloutDragPreview.dy }
+              : { dx: 0, dy: 0 };
+          const hostL = layoutById.get(cal.hostNodeId);
+          const cx = cal.x + liveOff.dx;
+          const cy = cal.y + liveOff.dy;
+          let dynamicTail = cal.tailPath;
+          if (hostL && (liveOff.dx !== 0 || liveOff.dy !== 0)) {
+            const ccx = cx + cal.width / 2;
+            const ccy = cy + cal.height / 2;
+            const ax = Math.max(hostL.x + 4, Math.min(hostL.x + hostL.width - 4, ccx));
+            const ay = Math.max(hostL.y + 4, Math.min(hostL.y + hostL.height - 4, ccy));
+            const dx = ax - ccx;
+            const dy = ay - ccy;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            const px = (-dy / len) * 6;
+            const py = (dx / len) * 6;
+            dynamicTail = `M ${(ccx + px).toFixed(1)} ${(ccy + py).toFixed(1)} L ${ax.toFixed(1)} ${ay.toFixed(1)} L ${(ccx - px).toFixed(1)} ${(ccy - py).toFixed(1)} Z`;
+          }
+          return (
+            <path
+              key={`tail-${cal.id}`}
+              d={dynamicTail}
+              fill={cal.callout.background || 'rgba(245, 158, 11, 0.22)'}
+              stroke={
+                selectedCalloutId === cal.id
+                  ? '#38BDF8'
+                  : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'
+              }
+              strokeWidth={1.2}
+            />
+          );
+        })}
       </svg>
 
       {/* 节点卡片图层 */}
@@ -1000,7 +1333,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             layout={layout}
             isSelected={
               effectiveSelectedSet.has(layout.node.id) ||
-              marqueePreviewSet.has(layout.node.id)
+              marqueePreviewSet.has(layout.node.id) ||
+              relDragPreview?.hoverTargetNodeId === layout.node.id
             }
             isEditing={editingId === layout.node.id}
             isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
@@ -1091,20 +1425,43 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             }
             onJumpTopicLink={onJumpTopicLink}
             onFilterLabel={onFilterLabel}
+            onRemoveLabel={
+              onUpdateLabels
+                ? (lbl) =>
+                    onUpdateLabels(
+                      layout.node.id,
+                      (layout.node.labels ?? []).filter((x) => x !== lbl)
+                    )
+                : undefined
+            }
+            onResizeImage={
+              onUpdateImage && layout.node.image
+                ? (w, h) =>
+                    onUpdateImage(layout.node.id, {
+                      ...layout.node.image!,
+                      width: w,
+                      height: h,
+                    })
+                : undefined
+            }
           />
         );
       })}
 
-      {/* 标注气泡图层 (Callouts) */}
+      {/* 标注气泡图层 (Callouts - 支持自动编辑及拖拽围绕宿主节点自由摆位) */}
       {group.callouts.map((cal: CalloutLayout) => {
         const isCSel = selectedCalloutId === cal.id;
         const isCEdit = editingCalloutKey === cal.id;
+        const liveOff =
+          calloutDragPreview?.calloutId === cal.id
+            ? { dx: calloutDragPreview.dx, dy: calloutDragPreview.dy }
+            : { dx: 0, dy: 0 };
         return (
           <div
             key={cal.id}
             style={{
-              left: `${cal.x}px`,
-              top: `${cal.y}px`,
+              left: `${cal.x + liveOff.dx}px`,
+              top: `${cal.y + liveOff.dy}px`,
               width: `${cal.width}px`,
               height: `${cal.height}px`,
               backgroundColor: cal.callout.background || 'rgba(245, 158, 11, 0.22)',
@@ -1113,8 +1470,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)',
               color: cal.callout.color || '#FDE68A',
             }}
+            onMouseDown={(e) => {
+              if (e.button !== 0 || isCEdit) return;
+              e.stopPropagation();
+              calloutDragRef.current = {
+                hostNodeId: cal.hostNodeId,
+                calloutId: cal.id,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                origOffX: cal.callout.offsetX ?? 0,
+                origOffY: cal.callout.offsetY ?? 0,
+                active: false,
+                lastDx: 0,
+                lastDy: 0,
+              };
+            }}
             onClick={(e) => {
               e.stopPropagation();
+              if (didCalloutDragRef.current) return;
               onSelectCallout?.(cal.hostNodeId, cal.id);
             }}
             onDoubleClick={(e) => {
@@ -1123,7 +1496,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               setEditingCalloutKey(cal.id);
               setCalloutDraft(cal.callout.title);
             }}
-            className={`mindmap-interactive pointer-events-auto absolute rounded-full border px-2 flex items-center justify-center text-[11px] font-medium cursor-pointer shadow-md ${
+            onContextMenu={(e) => {
+              if (!onCalloutContextMenu) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onSelectCallout?.(cal.hostNodeId, cal.id);
+              onCalloutContextMenu(cal.hostNodeId, cal.id, e.clientX, e.clientY);
+            }}
+            className={`mindmap-interactive pointer-events-auto absolute rounded-full border px-2 flex items-center justify-center text-[11px] font-medium cursor-move shadow-md ${
               isCSel ? 'ring-2 ring-sky-400' : ''
             }`}
           >
@@ -1133,26 +1513,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 value={calloutDraft}
                 onChange={(e) => setCalloutDraft(e.target.value)}
                 onBlur={() => {
-                  onUpdateCalloutTitle?.(
-                    cal.hostNodeId,
-                    cal.id,
-                    calloutDraft.trim() || cal.callout.title
-                  );
+                  onUpdateCallout?.(cal.hostNodeId, cal.id, {
+                    title: calloutDraft.trim() || cal.callout.title || '标注',
+                  });
                   setEditingCalloutKey(null);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    onUpdateCalloutTitle?.(
-                      cal.hostNodeId,
-                      cal.id,
-                      calloutDraft.trim() || cal.callout.title
-                    );
+                    onUpdateCallout?.(cal.hostNodeId, cal.id, {
+                      title: calloutDraft.trim() || cal.callout.title || '标注',
+                    });
                     setEditingCalloutKey(null);
                   } else if (e.key === 'Escape') {
                     setEditingCalloutKey(null);
                   }
                 }}
-                className="w-full bg-transparent border-none text-center text-[11px] outline-none select-text"
+                placeholder="输入标注"
+                className="w-full bg-transparent border-none text-center text-[11px] outline-none select-text cursor-text"
               />
             ) : (
               <span className="truncate">{cal.callout.title}</span>
@@ -1211,66 +1588,107 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* 1. 分区框图层 (Zones - 仅标题栏/边框热区/缩放柄可交互，内部透传框选) */}
+        {/* 1. 分区框图层 (Zones - 醒目顶部标题抓手栏 + 12px 宽边框 + 8向全向缩放柄；内部空白继续透传) */}
         {(zones ?? []).map((z) => {
           const isZSel = selectedZoneId === z.id;
           const baseColor = z.color || '#38BDF8';
-          const startZoneMove = (e: React.MouseEvent) => {
-            if (e.button !== 0 || (e.target as HTMLElement).closest('input')) return;
+          const box =
+            zoneDragPreview?.zoneId === z.id
+              ? zoneDragPreview
+              : { x: z.x, y: z.y, width: z.width, height: z.height };
+
+          const startZoneDrag = (mode: ZoneResizeDir) => (e: React.MouseEvent) => {
+            if (e.button !== 0 || (e.target as HTMLElement).closest('input, button')) return;
             e.stopPropagation();
             onSelectZone?.(z.id);
             zoneDragRef.current = {
               zoneId: z.id,
-              mode: 'move',
+              mode,
               startClientX: e.clientX,
               startClientY: e.clientY,
-              origX: z.x,
-              origY: z.y,
-              origW: z.width,
-              origH: z.height,
+              origX: box.x,
+              origY: box.y,
+              origW: box.width,
+              origH: box.height,
+              lastBox: null,
+              lastDx: 0,
+              lastDy: 0,
             };
           };
+
+          const handleZoneCtx = (e: React.MouseEvent) => {
+            if (!onZoneContextMenu) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onSelectZone?.(z.id);
+            onZoneContextMenu(z.id, e.clientX, e.clientY);
+          };
+
+          const resizeHandles: Array<{
+            dir: Exclude<ZoneResizeDir, 'move'>;
+            posClass: string;
+          }> = [
+            { dir: 'nw', posClass: '-top-1.5 -left-1.5 cursor-nwse-resize' },
+            { dir: 'n', posClass: '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize' },
+            { dir: 'ne', posClass: '-top-1.5 -right-1.5 cursor-nesw-resize' },
+            { dir: 'e', posClass: 'top-1/2 -translate-y-1/2 -right-1.5 cursor-ew-resize' },
+            { dir: 'se', posClass: '-bottom-1.5 -right-1.5 cursor-nwse-resize' },
+            { dir: 's', posClass: '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize' },
+            { dir: 'sw', posClass: '-bottom-1.5 -left-1.5 cursor-nesw-resize' },
+            { dir: 'w', posClass: 'top-1/2 -translate-y-1/2 -left-1.5 cursor-ew-resize' },
+          ];
+
           return (
             <div
               key={z.id}
               style={{
-                left: `${z.x}px`,
-                top: `${z.y}px`,
-                width: `${z.width}px`,
-                height: `${z.height}px`,
-                borderColor: isZSel ? '#38BDF8' : `${baseColor}66`,
+                left: `${box.x}px`,
+                top: `${box.y}px`,
+                width: `${box.width}px`,
+                height: `${box.height}px`,
+                borderColor: isZSel ? '#38BDF8' : `${baseColor}77`,
                 backgroundColor: `${baseColor}14`,
               }}
-              className={`pointer-events-none absolute rounded-xl border transition-colors ${
-                isZSel ? 'ring-2 ring-sky-400/60' : ''
+              className={`pointer-events-none absolute rounded-xl border-2 transition-colors ${
+                isZSel ? 'ring-2 ring-sky-400/50' : ''
               }`}
             >
-              {/* 边框四周 6px 热区 */}
+              {/* 四周 12px 易命中边框移动区 */}
               <div
-                onMouseDown={startZoneMove}
-                className="mindmap-interactive pointer-events-auto absolute -top-1 inset-x-2 h-2 cursor-move"
+                onMouseDown={startZoneDrag('move')}
+                onContextMenu={handleZoneCtx}
+                className="mindmap-interactive pointer-events-auto absolute -top-1.5 inset-x-2 h-3 cursor-move"
               />
               <div
-                onMouseDown={startZoneMove}
-                className="mindmap-interactive pointer-events-auto absolute -bottom-1 inset-x-2 h-2 cursor-move"
+                onMouseDown={startZoneDrag('move')}
+                onContextMenu={handleZoneCtx}
+                className="mindmap-interactive pointer-events-auto absolute -bottom-1.5 inset-x-2 h-3 cursor-move"
               />
               <div
-                onMouseDown={startZoneMove}
-                className="mindmap-interactive pointer-events-auto absolute inset-y-2 -left-1 w-2 cursor-move"
+                onMouseDown={startZoneDrag('move')}
+                onContextMenu={handleZoneCtx}
+                className="mindmap-interactive pointer-events-auto absolute inset-y-2 -left-1.5 w-3 cursor-move"
               />
               <div
-                onMouseDown={startZoneMove}
-                className="mindmap-interactive pointer-events-auto absolute inset-y-2 -right-1 w-2 cursor-move"
+                onMouseDown={startZoneDrag('move')}
+                onContextMenu={handleZoneCtx}
+                className="mindmap-interactive pointer-events-auto absolute inset-y-2 -right-1.5 w-3 cursor-move"
               />
+
+              {/* 顶部显式标题抓手栏 */}
               <div
-                onMouseDown={startZoneMove}
+                onMouseDown={startZoneDrag('move')}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
+                  onSelectZone?.(z.id);
                   setEditingZoneId(z.id);
                   setZoneDraft(z.title || '分区');
                 }}
-                className="mindmap-interactive pointer-events-auto px-2.5 py-1 text-[11px] font-medium text-slate-300/90 inline-block cursor-move"
+                onContextMenu={handleZoneCtx}
+                style={{ borderColor: isZSel ? '#38BDF8' : `${baseColor}66` }}
+                className="mindmap-interactive pointer-events-auto absolute -top-6 left-2 h-6 px-2 rounded-t-lg bg-slate-900/90 border border-b-0 flex items-center gap-1.5 text-[11px] font-medium text-slate-200 cursor-move shadow-sm"
               >
+                <GripHorizontal className="w-3 h-3 opacity-60 shrink-0" />
                 {editingZoneId === z.id ? (
                   <input
                     autoFocus
@@ -1288,30 +1706,35 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         setEditingZoneId(null);
                       }
                     }}
-                    className="bg-black/50 border border-sky-400/50 rounded px-1.5 py-0.5 text-[11px] text-slate-100 outline-none select-text"
+                    className="w-24 bg-black/50 border border-sky-400/50 rounded px-1 py-0.2 text-[11px] text-slate-100 outline-none select-text cursor-text"
                   />
                 ) : (
-                  <span>{z.title || '分区'}</span>
+                  <span className="truncate max-w-[140px]">{z.title || '分区'}</span>
+                )}
+                {isZSel && onDeleteZone && editingZoneId !== z.id && (
+                  <button
+                    type="button"
+                    title="删除分区框"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteZone(z.id);
+                    }}
+                    className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-white/10"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
                 )}
               </div>
-              {isZSel && (
-                <div
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    zoneDragRef.current = {
-                      zoneId: z.id,
-                      mode: 'resize',
-                      startClientX: e.clientX,
-                      startClientY: e.clientY,
-                      origX: z.x,
-                      origY: z.y,
-                      origW: z.width,
-                      origH: z.height,
-                    };
-                  }}
-                  className="mindmap-interactive pointer-events-auto absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-sky-400 border border-slate-900 cursor-nwse-resize"
-                />
-              )}
+
+              {/* 8 向全向缩放方形控制柄 */}
+              {isZSel &&
+                resizeHandles.map(({ dir, posClass }) => (
+                  <div
+                    key={dir}
+                    onMouseDown={startZoneDrag(dir)}
+                    className={`mindmap-interactive pointer-events-auto absolute w-2.5 h-2.5 rounded-[2px] bg-white border-2 border-sky-500 shadow ${posClass}`}
+                  />
+                ))}
             </div>
           );
         })}
@@ -1337,7 +1760,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         >
           <defs>
             <marker
-              id="mindmap-rel-arrow"
+              id="mindmap-rel-arrow-end"
               markerWidth="8"
               markerHeight="8"
               refX="6.5"
@@ -1347,7 +1770,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               <path d="M 0 1 L 7 4 L 0 7 z" fill="#F59E0B" />
             </marker>
             <marker
-              id="mindmap-rel-arrow-selected"
+              id="mindmap-rel-arrow-end-selected"
               markerWidth="8"
               markerHeight="8"
               refX="6.5"
@@ -1356,57 +1779,129 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             >
               <path d="M 0 1 L 7 4 L 0 7 z" fill="#38BDF8" />
             </marker>
+            <marker
+              id="mindmap-rel-arrow-start"
+              markerWidth="8"
+              markerHeight="8"
+              refX="1"
+              refY="4"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#F59E0B" />
+            </marker>
+            <marker
+              id="mindmap-rel-arrow-start-selected"
+              markerWidth="8"
+              markerHeight="8"
+              refX="1"
+              refY="4"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" fill="#38BDF8" />
+            </marker>
           </defs>
 
-          {/* 关联线 Relationships（实时叠加拖动位移保持不断钩） */}
-          {(relationships ?? []).map((rel) => {
+          {/* 关联线 Relationships（Xmind 双三次贝塞尔控制柄 + 端点重连 + 虚实/双向箭头） */}
+          {(relationships ?? []).map((rawRel) => {
+            const rel =
+              relDragPreview?.relId === rawRel.id
+                ? { ...rawRel, ...relDragPreview.patch }
+                : rawRel;
             const rawSrc = layoutById.get(rel.sourceId);
             const rawDst = layoutById.get(rel.targetId);
             if (!rawSrc || !rawDst) return null;
             const srcLayout = getEffectiveNodeRect(rawSrc);
             const dstLayout = getEffectiveNodeRect(rawDst);
 
-            const { sx, sy, tx, ty } = computeEdgeAnchors(srcLayout, dstLayout);
-            const midX = (sx + tx) / 2;
-            const midY = (sy + ty) / 2;
+            const anchors = computeEdgeAnchors(
+              srcLayout,
+              dstLayout,
+              rel.sourceAnchor ?? 'auto',
+              rel.targetAnchor ?? 'auto'
+            );
+            const sx =
+              relDragPreview?.relId === rawRel.id &&
+              relDragPreview.freeEndPt?.mode === 'sourceEnd'
+                ? relDragPreview.freeEndPt.x
+                : anchors.sx;
+            const sy =
+              relDragPreview?.relId === rawRel.id &&
+              relDragPreview.freeEndPt?.mode === 'sourceEnd'
+                ? relDragPreview.freeEndPt.y
+                : anchors.sy;
+            const tx =
+              relDragPreview?.relId === rawRel.id &&
+              relDragPreview.freeEndPt?.mode === 'targetEnd'
+                ? relDragPreview.freeEndPt.x
+                : anchors.tx;
+            const ty =
+              relDragPreview?.relId === rawRel.id &&
+              relDragPreview.freeEndPt?.mode === 'targetEnd'
+                ? relDragPreview.freeEndPt.y
+                : anchors.ty;
+
             const dx = tx - sx;
             const dy = ty - sy;
             const len = Math.max(1, Math.hypot(dx, dy));
-            const defaultOffX = (-dy / len) * Math.min(48, len * 0.16);
-            const defaultOffY = (dx / len) * Math.min(48, len * 0.16);
-            const offX = rel.controlOffset?.dx ?? defaultOffX;
-            const offY = rel.controlOffset?.dy ?? defaultOffY;
-            const cx = midX + offX;
-            const cy = midY + offY;
+            const defaultOff1 = {
+              dx: (-dy / len) * Math.min(48, len * 0.18),
+              dy: (dx / len) * Math.min(48, len * 0.18),
+            };
+            const off1 = rel.controlOffset ?? defaultOff1;
+            const off2 = rel.control2Offset ?? rel.controlOffset ?? defaultOff1;
+
+            const anchor1X = sx + dx * 0.3;
+            const anchor1Y = sy + dy * 0.3;
+            const anchor2X = sx + dx * 0.7;
+            const anchor2Y = sy + dy * 0.7;
+            const c1x = anchor1X + off1.dx;
+            const c1y = anchor1Y + off1.dy;
+            const c2x = anchor2X + off2.dx;
+            const c2y = anchor2Y + off2.dy;
+            const midX = (sx + tx) / 2;
+            const midY = (sy + ty) / 2;
 
             const isStraight = rel.style === 'straight';
             const pathD = isStraight
               ? `M ${sx} ${sy} L ${tx} ${ty}`
-              : `M ${sx} ${sy} Q ${cx} ${cy} ${tx} ${ty}`;
+              : `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${tx} ${ty}`;
 
-            const labelX = isStraight ? midX : 0.25 * sx + 0.5 * cx + 0.25 * tx;
-            const labelY = isStraight ? midY : 0.25 * sy + 0.5 * cy + 0.25 * ty;
+            const labelX = isStraight
+              ? midX
+              : 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * tx;
+            const labelY = isStraight
+              ? midY
+              : 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ty;
 
-            const isRSel = selectedRelationshipId === rel.id;
+            const isRSel = selectedRelationshipId === rawRel.id;
             const strokeCol = isRSel ? '#38BDF8' : rel.color || '#F59E0B';
+            const useEndArrow = (rel.arrowEnd ?? 'arrow') === 'arrow';
+            const useStartArrow = rel.arrowStart === 'arrow';
 
             return (
-              <g key={rel.id} className="mindmap-interactive pointer-events-auto">
+              <g key={rawRel.id} className="mindmap-interactive pointer-events-auto">
                 <path
                   d={pathD}
                   fill="none"
                   stroke="transparent"
-                  strokeWidth={14}
+                  strokeWidth={16}
                   className="cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSelectRelationship?.(rel.id);
+                    onSelectRelationship?.(rawRel.id);
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
-                    onSelectRelationship?.(rel.id);
-                    setEditingRelId(rel.id);
+                    onSelectRelationship?.(rawRel.id);
+                    setEditingRelId(rawRel.id);
                     setRelLabelDraft(rel.label ?? '');
+                  }}
+                  onContextMenu={(e) => {
+                    if (!onRelationshipContextMenu) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelectRelationship?.(rawRel.id);
+                    onRelationshipContextMenu(rawRel.id, e.clientX, e.clientY);
                   }}
                 />
                 <path
@@ -1414,28 +1909,208 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   fill="none"
                   stroke={strokeCol}
                   strokeWidth={isRSel ? 2.4 : 1.8}
-                  strokeDasharray="6 4"
+                  strokeDasharray={rel.dashed === false ? undefined : '6 4'}
                   markerEnd={
-                    isRSel ? 'url(#mindmap-rel-arrow-selected)' : 'url(#mindmap-rel-arrow)'
+                    useEndArrow
+                      ? isRSel
+                        ? 'url(#mindmap-rel-arrow-end-selected)'
+                        : 'url(#mindmap-rel-arrow-end)'
+                      : undefined
+                  }
+                  markerStart={
+                    useStartArrow
+                      ? isRSel
+                        ? 'url(#mindmap-rel-arrow-start-selected)'
+                        : 'url(#mindmap-rel-arrow-start)'
+                      : undefined
                   }
                   className="pointer-events-none"
                 />
-                {isRSel && !isStraight && (
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={5}
-                    fill="#38BDF8"
-                    stroke="#0F172A"
-                    strokeWidth={1.5}
-                    className="cursor-move"
-                    onMouseDown={(e) => {
-                      e.stopPropagation();
-                      relCtrlDragRef.current = { relId: rel.id, midX, midY };
-                    }}
-                  />
+
+                {/* 选中态：切线引导虚线 + 双控制柄 C1/C2 + 可重连端点手柄 */}
+                {isRSel && (
+                  <>
+                    {!isStraight ? (
+                      <>
+                        <line
+                          x1={sx}
+                          y1={sy}
+                          x2={c1x}
+                          y2={c1y}
+                          stroke="rgba(56,189,248,0.45)"
+                          strokeWidth={1}
+                          strokeDasharray="3 3"
+                          className="pointer-events-none"
+                        />
+                        <line
+                          x1={tx}
+                          y1={ty}
+                          x2={c2x}
+                          y2={c2y}
+                          stroke="rgba(56,189,248,0.45)"
+                          strokeWidth={1}
+                          strokeDasharray="3 3"
+                          className="pointer-events-none"
+                        />
+                        {/* C1 控制柄 */}
+                        <g className="cursor-move">
+                          <circle
+                            cx={c1x}
+                            cy={c1y}
+                            r={11}
+                            fill="transparent"
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              relDragRef.current = {
+                                relId: rawRel.id,
+                                mode: 'c1',
+                                anchorX: anchor1X,
+                                anchorY: anchor1Y,
+                                otherNodeId: rel.targetId,
+                                currentNodeId: rel.sourceId,
+                                lastPatch: null,
+                              };
+                            }}
+                          />
+                          <circle
+                            cx={c1x}
+                            cy={c1y}
+                            r={5}
+                            fill="#FBBF24"
+                            stroke="#0F172A"
+                            strokeWidth={1.5}
+                            className="pointer-events-none"
+                          />
+                        </g>
+                        {/* C2 控制柄 */}
+                        <g className="cursor-move">
+                          <circle
+                            cx={c2x}
+                            cy={c2y}
+                            r={11}
+                            fill="transparent"
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              relDragRef.current = {
+                                relId: rawRel.id,
+                                mode: 'c2',
+                                anchorX: anchor2X,
+                                anchorY: anchor2Y,
+                                otherNodeId: rel.sourceId,
+                                currentNodeId: rel.targetId,
+                                lastPatch: null,
+                              };
+                            }}
+                          />
+                          <circle
+                            cx={c2x}
+                            cy={c2y}
+                            r={5}
+                            fill="#FBBF24"
+                            stroke="#0F172A"
+                            strokeWidth={1.5}
+                            className="pointer-events-none"
+                          />
+                        </g>
+                      </>
+                    ) : (
+                      /* 直线模式也提供中点拉弯手柄：一拖即转为可调曲线 */
+                      <g className="cursor-move">
+                        <circle
+                          cx={midX}
+                          cy={midY}
+                          r={11}
+                          fill="transparent"
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            relDragRef.current = {
+                              relId: rawRel.id,
+                              mode: 'c1',
+                              anchorX: anchor1X,
+                              anchorY: anchor1Y,
+                              otherNodeId: rel.targetId,
+                              currentNodeId: rel.sourceId,
+                              lastPatch: null,
+                            };
+                          }}
+                        />
+                        <circle
+                          cx={midX}
+                          cy={midY}
+                          r={4.5}
+                          fill="#38BDF8"
+                          stroke="#0F172A"
+                          strokeWidth={1.5}
+                          className="pointer-events-none"
+                        />
+                      </g>
+                    )}
+
+                    {/* 起点改连/换边手柄 */}
+                    <g className="cursor-grab">
+                      <circle
+                        cx={sx}
+                        cy={sy}
+                        r={10}
+                        fill="transparent"
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          relDragRef.current = {
+                            relId: rawRel.id,
+                            mode: 'sourceEnd',
+                            anchorX: sx,
+                            anchorY: sy,
+                            otherNodeId: rel.targetId,
+                            currentNodeId: rel.sourceId,
+                            lastPatch: null,
+                          };
+                        }}
+                      />
+                      <circle
+                        cx={sx}
+                        cy={sy}
+                        r={4.5}
+                        fill="#FFFFFF"
+                        stroke="#38BDF8"
+                        strokeWidth={2}
+                        className="pointer-events-none"
+                      />
+                    </g>
+
+                    {/* 终点改连/换边手柄 */}
+                    <g className="cursor-grab">
+                      <circle
+                        cx={tx}
+                        cy={ty}
+                        r={10}
+                        fill="transparent"
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          relDragRef.current = {
+                            relId: rawRel.id,
+                            mode: 'targetEnd',
+                            anchorX: tx,
+                            anchorY: ty,
+                            otherNodeId: rel.sourceId,
+                            currentNodeId: rel.targetId,
+                            lastPatch: null,
+                          };
+                        }}
+                      />
+                      <circle
+                        cx={tx}
+                        cy={ty}
+                        r={4.5}
+                        fill="#FFFFFF"
+                        stroke="#38BDF8"
+                        strokeWidth={2}
+                        className="pointer-events-none"
+                      />
+                    </g>
+                  </>
                 )}
-                {(rel.label || editingRelId === rel.id) && (
+
+                {(rel.label || editingRelId === rawRel.id) && (
                   <foreignObject
                     x={labelX - 60}
                     y={labelY - 12}
@@ -1444,20 +2119,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     className="overflow-visible"
                   >
                     <div className="flex items-center justify-center">
-                      {editingRelId === rel.id ? (
+                      {editingRelId === rawRel.id ? (
                         <input
                           autoFocus
                           value={relLabelDraft}
                           onChange={(e) => setRelLabelDraft(e.target.value)}
                           onBlur={() => {
-                            onUpdateRelationship?.(rel.id, {
+                            onUpdateRelationship?.(rawRel.id, {
                               label: relLabelDraft.trim() || undefined,
                             });
                             setEditingRelId(null);
                           }}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
-                              onUpdateRelationship?.(rel.id, {
+                              onUpdateRelationship?.(rawRel.id, {
                                 label: relLabelDraft.trim() || undefined,
                               });
                               setEditingRelId(null);
@@ -1465,17 +2140,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                               setEditingRelId(null);
                             }
                           }}
+                          placeholder="说明文字"
                           className="w-24 px-1.5 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-center text-slate-100 outline-none select-text"
                         />
                       ) : (
                         <span
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectRelationship?.(rel.id);
+                            onSelectRelationship?.(rawRel.id);
                           }}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
-                            setEditingRelId(rel.id);
+                            setEditingRelId(rawRel.id);
                             setRelLabelDraft(rel.label ?? '');
                           }}
                           className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-amber-400/50 text-[10px] text-amber-200 cursor-pointer whitespace-nowrap"
@@ -1567,6 +2243,8 @@ interface NodeCardItemProps {
   ) => void;
   onJumpTopicLink?: (targetId: string) => void;
   onFilterLabel?: (label: string) => void;
+  onRemoveLabel?: (label: string) => void;
+  onResizeImage?: (width: number, height: number) => void;
 }
 
 const PRIORITY_COLORS = [
@@ -1599,10 +2277,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   onOpenPopover,
   onJumpTopicLink,
   onFilterLabel,
+  onRemoveLabel,
+  onResizeImage,
 }) => {
   const { node, x, y, width, height, depth, isSummaryTopic, isFloatingRoot } = layout;
   const [editText, setEditText] = useState(node.title);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [imgSizePreview, setImgSizePreview] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
     setEditText(node.title);
@@ -1747,13 +2428,52 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         <div className="absolute -bottom-1.5 left-0 right-0 h-0.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)] pointer-events-none" />
       )}
 
-      {/* 图像槽 */}
+      {/* 图像槽（选中支持右下角等比缩放大小） */}
       {node.image && (
-        <img
-          src={node.image.dataUrl}
-          alt={node.image.name || ''}
-          className="rounded max-w-[180px] max-h-[116px] object-contain pointer-events-none"
-        />
+        <div className="relative inline-block group/img">
+          <img
+            src={node.image.dataUrl}
+            alt={node.image.name || ''}
+            style={{
+              width: imgSizePreview?.w ?? node.image.width,
+              height: imgSizePreview?.h ?? node.image.height,
+            }}
+            className="rounded object-contain pointer-events-none"
+          />
+          {isSelected && !isEditing && onResizeImage && (
+            <div
+              title="拖拽调整图片大小"
+              onMouseDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                const startX = e.clientX;
+                const origW = node.image!.width;
+                const origH = node.image!.height;
+                const aspect = origH / Math.max(1, origW);
+                let finalW = origW;
+                let finalH = origH;
+                const onMove = (me: MouseEvent) => {
+                  const nw = Math.max(48, Math.min(320, Math.round(origW + (me.clientX - startX))));
+                  const nh = Math.max(36, Math.min(260, Math.round(nw * aspect)));
+                  finalW = nw;
+                  finalH = nh;
+                  setImgSizePreview({ w: nw, h: nh });
+                };
+                const onUp = () => {
+                  window.removeEventListener('mousemove', onMove);
+                  window.removeEventListener('mouseup', onUp);
+                  setImgSizePreview(null);
+                  if (finalW !== origW || finalH !== origH) {
+                    onResizeImage(finalW, finalH);
+                  }
+                };
+                window.addEventListener('mousemove', onMove);
+                window.addEventListener('mouseup', onUp);
+              }}
+              className="absolute -right-1 -bottom-1 w-2.5 h-2.5 rounded-[2px] bg-white border border-sky-500 cursor-nwse-resize opacity-85 hover:opacity-100"
+            />
+          )}
+        </div>
       )}
 
       {/* 主标题与徽章行 */}
@@ -1905,22 +2625,42 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         />
       )}
 
-      {/* 标签与任务摘要底行 */}
+      {/* 标签与任务摘要底行（彻底无 #，完整显示且支持悬停直接 × 删除） */}
       {(hasLabels || (node.task && (node.task.endDate || node.task.progress !== undefined)) || todoRollup) &&
         !isEditing && (
           <div className="flex flex-wrap items-center justify-center gap-1 max-w-full">
-            {(node.labels ?? []).slice(0, 3).map((lbl) => (
-              <button
+            {(node.labels ?? []).map((lbl) => (
+              <span
                 key={lbl}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onFilterLabel?.(lbl);
-                }}
-                className="px-1 py-0.2 rounded bg-white/10 hover:bg-sky-500/25 text-[9px] text-slate-300 leading-tight"
+                className="group/lbl inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/25 text-[9px] text-sky-200 leading-tight"
               >
-                #{lbl}
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onFilterLabel?.(lbl);
+                  }}
+                  title={`筛选标签: ${lbl}`}
+                  className="cursor-pointer"
+                >
+                  {lbl}
+                </button>
+                {onRemoveLabel && (
+                  <button
+                    type="button"
+                    title="移除标签"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveLabel(lbl);
+                    }}
+                    className={`hover:text-rose-300 transition-opacity cursor-pointer ${
+                      isSelected ? 'opacity-80' : 'opacity-0 group-hover/lbl:opacity-100'
+                    }`}
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </span>
             ))}
             {todoRollup && (
               <span className="px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-mono leading-tight">

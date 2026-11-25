@@ -26,7 +26,11 @@ import {
   Maximize2,
   ChevronsUpDown,
 } from 'lucide-react';
-import type { MindMapNode } from '../../types/mindmap.ts';
+import type {
+  MindMapNode,
+  MindMapRelationship,
+  MindMapZone,
+} from '../../types/mindmap.ts';
 
 export type ContextMenuTarget =
   | {
@@ -46,6 +50,32 @@ export type ContextMenuTarget =
       y: number;
       canvasX: number;
       canvasY: number;
+    }
+  | {
+      kind: 'relationship';
+      x: number;
+      y: number;
+      relationship: MindMapRelationship;
+    }
+  | {
+      kind: 'zone';
+      x: number;
+      y: number;
+      zone: MindMapZone;
+    }
+  | {
+      kind: 'boundary';
+      x: number;
+      y: number;
+      hostNodeId: string;
+      boundaryId: string;
+    }
+  | {
+      kind: 'callout';
+      x: number;
+      y: number;
+      hostNodeId: string;
+      calloutId: string;
     };
 
 interface MindMapContextMenuProps {
@@ -73,6 +103,17 @@ interface MindMapContextMenuProps {
   onRecenter: () => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
+  onEditRelLabel?: (id: string) => void;
+  onToggleRelStyle?: (rel: MindMapRelationship) => void;
+  onResetRelCurve?: (id: string) => void;
+  onDeleteRel?: (id: string) => void;
+  onRenameZone?: (zone: MindMapZone) => void;
+  onDeleteZone?: (id: string) => void;
+  onEditBoundaryTitle?: (hostNodeId: string, boundaryId: string) => void;
+  onDeleteBoundary?: (hostNodeId: string, boundaryId: string) => void;
+  onEditCalloutTitle?: (hostNodeId: string, calloutId: string) => void;
+  onResetCalloutPos?: (hostNodeId: string, calloutId: string) => void;
+  onDeleteCallout?: (hostNodeId: string, calloutId: string) => void;
   onClose: () => void;
 }
 
@@ -167,6 +208,17 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onRecenter,
   onExpandAll,
   onCollapseAll,
+  onEditRelLabel,
+  onToggleRelStyle,
+  onResetRelCurve,
+  onDeleteRel,
+  onRenameZone,
+  onDeleteZone,
+  onEditBoundaryTitle,
+  onDeleteBoundary,
+  onEditCalloutTitle,
+  onResetCalloutPos,
+  onDeleteCallout,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -232,6 +284,127 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           label="折叠全部"
           shortcut="/"
           onClick={() => run(onCollapseAll)}
+        />
+      </div>
+    );
+  }
+
+  if (target.kind === 'relationship') {
+    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
+    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 180));
+    const rel = target.relationship;
+    return (
+      <div
+        ref={menuRef}
+        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+      >
+        <MenuItem
+          icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
+          label="编辑说明"
+          onClick={() => run(() => onEditRelLabel?.(rel.id))}
+        />
+        <MenuItem
+          icon={<GitCommitHorizontal className="w-3.5 h-3.5 text-amber-400" />}
+          label={rel.style === 'straight' ? '转为曲线' : '转为直线'}
+          onClick={() => run(() => onToggleRelStyle?.(rel))}
+        />
+        <MenuItem
+          icon={<RotateCcw className="w-3.5 h-3.5" />}
+          label="重设弧度"
+          onClick={() => run(() => onResetRelCurve?.(rel.id))}
+        />
+        <div className="my-1 h-px bg-white/10" />
+        <MenuItem
+          icon={<Trash2 className="w-3.5 h-3.5" />}
+          label="删除联系线"
+          shortcut="Del"
+          danger
+          onClick={() => run(() => onDeleteRel?.(rel.id))}
+        />
+      </div>
+    );
+  }
+
+  if (target.kind === 'zone') {
+    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
+    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 130));
+    return (
+      <div
+        ref={menuRef}
+        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+      >
+        <MenuItem
+          icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
+          label="重命名分区"
+          onClick={() => run(() => onRenameZone?.(target.zone))}
+        />
+        <MenuItem
+          icon={<Trash2 className="w-3.5 h-3.5" />}
+          label="删除分区框"
+          shortcut="Del"
+          danger
+          onClick={() => run(() => onDeleteZone?.(target.zone.id))}
+        />
+      </div>
+    );
+  }
+
+  if (target.kind === 'boundary') {
+    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
+    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 130));
+    return (
+      <div
+        ref={menuRef}
+        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+      >
+        <MenuItem
+          icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
+          label="编辑外框标题"
+          onClick={() => run(() => onEditBoundaryTitle?.(target.hostNodeId, target.boundaryId))}
+        />
+        <MenuItem
+          icon={<Trash2 className="w-3.5 h-3.5" />}
+          label="删除外框"
+          shortcut="Del"
+          danger
+          onClick={() => run(() => onDeleteBoundary?.(target.hostNodeId, target.boundaryId))}
+        />
+      </div>
+    );
+  }
+
+  if (target.kind === 'callout') {
+    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
+    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 150));
+    return (
+      <div
+        ref={menuRef}
+        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+      >
+        <MenuItem
+          icon={<Edit3 className="w-3.5 h-3.5 text-amber-300" />}
+          label="编辑标注"
+          onClick={() => run(() => onEditCalloutTitle?.(target.hostNodeId, target.calloutId))}
+        />
+        <MenuItem
+          icon={<RotateCcw className="w-3.5 h-3.5" />}
+          label="复位气泡位置"
+          onClick={() => run(() => onResetCalloutPos?.(target.hostNodeId, target.calloutId))}
+        />
+        <MenuItem
+          icon={<Trash2 className="w-3.5 h-3.5" />}
+          label="删除标注气泡"
+          shortcut="Del"
+          danger
+          onClick={() => run(() => onDeleteCallout?.(target.hostNodeId, target.calloutId))}
         />
       </div>
     );

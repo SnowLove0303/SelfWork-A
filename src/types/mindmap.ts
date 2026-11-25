@@ -111,6 +111,8 @@ export interface MindMapCallout {
   background?: string;
   borderColor?: string;
   color?: string;
+  offsetX?: number;
+  offsetY?: number;
 }
 
 export interface MindMapSummary {
@@ -132,14 +134,22 @@ export interface MindMapBoundary {
   dashed?: boolean;
 }
 
+export type MindMapRelAnchorSide = 'auto' | 'top' | 'right' | 'bottom' | 'left';
+
 export interface MindMapRelationship {
   id: string;
   sourceId: string;
   targetId: string;
   label?: string;
   style?: 'curve' | 'straight';
+  dashed?: boolean;
+  arrowStart?: 'arrow' | 'none';
+  arrowEnd?: 'arrow' | 'none';
   color?: string;
   controlOffset?: { dx: number; dy: number };
+  control2Offset?: { dx: number; dy: number };
+  sourceAnchor?: MindMapRelAnchorSide;
+  targetAnchor?: MindMapRelAnchorSide;
 }
 
 export interface MindMapFloatingNode {

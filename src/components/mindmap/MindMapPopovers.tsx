@@ -12,6 +12,7 @@ export type MindMapPopoverKind =
   | { type: 'note'; nodeId: string }
   | { type: 'label'; nodeId: string }
   | { type: 'topicLink'; nodeId: string }
+  | { type: 'webLink'; nodeId: string }
   | { type: 'equation'; nodeId: string }
   | { type: 'task'; nodeId: string }
   | { type: 'attachment'; nodeId: string };
@@ -20,23 +21,42 @@ interface MindMapPopoversProps {
   popover: MindMapPopoverKind | null;
   node: MindMapNode | null;
   allNodes: Array<{ id: string; title: string; scopeLabel: string }>;
+  allLabels?: string[];
   onClose: () => void;
   onSaveNote: (nodeId: string, note: string) => void;
   onUpdateLabels: (nodeId: string, labels: string[]) => void;
   onUpdateTopicLink: (nodeId: string, targetId?: string) => void;
+  onUpdateNodeLink?: (nodeId: string, link: string) => void;
+  onOpenLink?: (link: string) => void;
   onUpdateEquation: (nodeId: string, equation?: string) => void;
   onUpdateTask: (nodeId: string, task?: MindMapTask) => void;
   onUpdateAttachments: (nodeId: string, attachments: MindMapAttachment[]) => void;
 }
 
+const EQ_SNIPPETS: Array<{ label: string; tex: string }> = [
+  { label: '分式', tex: '\\frac{a}{b}' },
+  { label: '根号', tex: '\\sqrt{x}' },
+  { label: '上标', tex: 'x^2' },
+  { label: '下标', tex: 'x_i' },
+  { label: '求和', tex: '\\sum_{i=1}^{n}' },
+  { label: '积分', tex: '\\int_{a}^{b}' },
+  { label: 'α', tex: '\\alpha' },
+  { label: '≤', tex: '\\le' },
+  { label: '≥', tex: '\\ge' },
+  { label: '≠', tex: '\\neq' },
+];
+
 export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
   popover,
   node,
   allNodes,
+  allLabels = [],
   onClose,
   onSaveNote,
   onUpdateLabels,
   onUpdateTopicLink,
+  onUpdateNodeLink,
+  onOpenLink,
   onUpdateEquation,
   onUpdateTask,
   onUpdateAttachments,
@@ -44,6 +64,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
   const [noteDraft, setNoteDraft] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
+  const [webLinkDraft, setWebLinkDraft] = useState('');
   const [eqDraft, setEqDraft] = useState('');
   const [taskDraft, setTaskDraft] = useState<MindMapTask>({
     status: 'todo',
@@ -66,6 +87,12 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     } else if (popover.type === 'topicLink') {
       setTopicFilter('');
       requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (popover.type === 'webLink') {
+      setWebLinkDraft(node.link ?? '');
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
     } else if (popover.type === 'equation') {
       setEqDraft(node.equation ?? '');
       requestAnimationFrame(() => inputRef.current?.focus());
@@ -96,15 +123,21 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [popover, onClose]);
 
-  const katexPreviewHtml = useMemo(() => {
-    if (popover?.type !== 'equation' || !eqDraft.trim()) return '';
+  const katexState = useMemo(() => {
+    if (popover?.type !== 'equation' || !eqDraft.trim()) {
+      return { html: '', error: '' };
+    }
     try {
-      return katex.renderToString(eqDraft, {
-        throwOnError: false,
+      const html = katex.renderToString(eqDraft, {
+        throwOnError: true,
         displayMode: false,
       });
-    } catch {
-      return '';
+      return { html, error: '' };
+    } catch (err) {
+      return {
+        html: '',
+        error: err instanceof Error ? err.message : '公式语法错误',
+      };
     }
   }, [popover?.type, eqDraft]);
 
@@ -114,9 +147,22 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     note: '笔记',
     label: '标签',
     topicLink: '主题内链',
+    webLink: '网页 / 路径链接',
     equation: '公式',
     task: '任务',
     attachment: '附件',
+  };
+
+  const nodeLabels = node.labels ?? [];
+  const toggleLabel = (lbl: string) => {
+    if (nodeLabels.includes(lbl)) {
+      onUpdateLabels(
+        node.id,
+        nodeLabels.filter((x) => x !== lbl)
+      );
+    } else {
+      onUpdateLabels(node.id, [...nodeLabels, lbl]);
+    }
   };
 
   return (
@@ -187,40 +233,49 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
           </div>
         )}
 
-        {/* 2. 标签 (Labels) */}
+        {/* 2. 标签 (Labels - 无 # 前缀，支持批量输入与导图已有标签一键复用) */}
         {popover.type === 'label' && (
           <div className="p-3.5 flex flex-col gap-3">
-            <div className="flex flex-wrap gap-1.5 min-h-[28px]">
-              {(node.labels ?? []).map((lbl) => (
-                <span
-                  key={lbl}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-300 border border-sky-500/30"
-                >
-                  <span>#{lbl}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateLabels(
-                        node.id,
-                        (node.labels ?? []).filter((x) => x !== lbl)
-                      )
-                    }
-                    className="hover:text-rose-300"
+            <div className="flex flex-wrap items-center gap-1.5 min-h-[28px]">
+              {nodeLabels.length > 0 ? (
+                nodeLabels.map((lbl) => (
+                  <span
+                    key={lbl}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-200 border border-sky-500/35"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    <span>{lbl}</span>
+                    <button
+                      type="button"
+                      title="删除标签"
+                      onClick={() =>
+                        onUpdateLabels(
+                          node.id,
+                          nodeLabels.filter((x) => x !== lbl)
+                        )
+                      }
+                      className="hover:text-rose-300 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))
+              ) : (
+                <span className="text-[11px] text-slate-500">暂无标签，输入名称或从下方点选添加</span>
+              )}
             </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const clean = labelInput.trim().replace(/^#/, '');
-                if (!clean) return;
-                const cur = node.labels ?? [];
-                if (!cur.includes(clean)) {
-                  onUpdateLabels(node.id, [...cur, clean]);
+                const parts = labelInput
+                  .split(/[,，]/)
+                  .map((s) => s.trim().replace(/^#+/, ''))
+                  .filter(Boolean);
+                if (parts.length === 0) return;
+                const merged = [...nodeLabels];
+                for (const p of parts) {
+                  if (!merged.includes(p)) merged.push(p);
                 }
+                onUpdateLabels(node.id, merged);
                 setLabelInput('');
               }}
               className="flex gap-1.5"
@@ -230,7 +285,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 type="text"
                 value={labelInput}
                 onChange={(e) => setLabelInput(e.target.value)}
-                placeholder="输入标签名按 Enter"
+                placeholder="输入标签名（支持逗号分隔多条）"
                 className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
               />
               <button
@@ -241,6 +296,41 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 <span>添加</span>
               </button>
             </form>
+            {allLabels.length > 0 && (
+              <div className="pt-2 border-t border-white/10 flex flex-col gap-1.5">
+                <span className="text-[10px] text-slate-400">本导图已有标签（点击开关）</span>
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {allLabels.map((lbl) => {
+                    const active = nodeLabels.includes(lbl);
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => toggleLabel(lbl)}
+                        className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
+                            : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {nodeLabels.length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => onUpdateLabels(node.id, [])}
+                  className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+                >
+                  清空当前节点标签
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -309,9 +399,77 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
           </div>
         )}
 
-        {/* 4. LaTeX 公式 (Equation) */}
+        {/* 3.5 网页 / 本地路径链接 (Web Link) */}
+        {popover.type === 'webLink' && (
+          <div className="p-3.5 flex flex-col gap-3">
+            <input
+              ref={inputRef}
+              type="text"
+              value={webLinkDraft}
+              onChange={(e) => setWebLinkDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  onUpdateNodeLink?.(node.id, webLinkDraft.trim());
+                  onClose();
+                }
+              }}
+              placeholder="输入 https:// 网址或本地文件/目录路径"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateNodeLink?.(node.id, '');
+                    onClose();
+                  }}
+                  className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+                >
+                  清除链接
+                </button>
+                {webLinkDraft.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenLink?.(webLinkDraft.trim())}
+                    className="px-2.5 py-1 rounded text-[11px] text-slate-300 border border-white/15 hover:bg-white/10"
+                  >
+                    打开测试
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateNodeLink?.(node.id, webLinkDraft.trim());
+                  onClose();
+                }}
+                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 4. LaTeX 公式 (Equation - 带快捷符号条与语法报错反馈) */}
         {popover.type === 'equation' && (
           <div className="p-3.5 flex flex-col gap-3">
+            <div className="flex flex-wrap gap-1">
+              {EQ_SNIPPETS.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() =>
+                    setEqDraft((prev) => (prev ? `${prev} ${s.tex}` : s.tex))
+                  }
+                  className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-sky-500/20 border border-white/10 text-[10px] text-slate-300"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
             <input
               ref={inputRef}
               type="text"
@@ -328,8 +486,10 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
               className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
             />
             <div className="min-h-[44px] px-3 py-2 rounded-lg bg-black/30 border border-white/10 flex items-center justify-center text-slate-100 overflow-x-auto">
-              {katexPreviewHtml ? (
-                <div dangerouslySetInnerHTML={{ __html: katexPreviewHtml }} />
+              {katexState.html ? (
+                <div dangerouslySetInnerHTML={{ __html: katexState.html }} />
+              ) : katexState.error ? (
+                <span className="text-[11px] text-rose-300 truncate">{katexState.error}</span>
               ) : (
                 <span className="text-[11px] text-slate-500">公式预览</span>
               )}

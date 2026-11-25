@@ -385,4 +385,35 @@ test('calculateFullDocumentLayout translates main tree rigidly by rootOffset whi
   assert.equal(shiftedFloat.y, baseFloat.y);
 });
 
+// 18. Callout free offset & multi-label vertical expansion
+test('callout respects offsetX/offsetY displacement and multi-label nodes expand height dynamically', () => {
+  const dimFew = getNodeDimensions(1, 'Node', { id: 'n1', title: 'Node', labels: ['A', 'B'] });
+  const dimMany = getNodeDimensions(1, 'Node', {
+    id: 'n1',
+    title: 'Node',
+    labels: ['L1', 'L2', 'L3', 'L4', 'L5'],
+  });
+  assert.equal(dimMany.height > dimFew.height, true);
+
+  const snap = makeSnapshot();
+  snap.root.children[0].callouts = [{ id: 'cal-1', title: 'Tip' }];
+  const l0 = calculateFullDocumentLayout({
+    root: snap.root,
+    floatingTopics: snap.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+  snap.root.children[0].callouts = [{ id: 'cal-1', title: 'Tip', offsetX: 60, offsetY: -45 }];
+  const l1 = calculateFullDocumentLayout({
+    root: snap.root,
+    floatingTopics: snap.floatingTopics,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+  });
+  assert.equal(l1.callouts[0].x - l0.callouts[0].x, 60);
+  assert.equal(l1.callouts[0].y - l0.callouts[0].y, -45);
+});
+
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

@@ -1,0 +1,11 @@
+# Proposal: 对标 Xmind 深度重构悬浮工具胶囊全量功能与交互 (`2026-11-25-xmind-tools-deep-redesign`)
+
+## 1. 需求零损耗 1:1 对账矩阵 (Spec-Kit RTM)
+
+| RTM ID | 原始用户指令要点 | 因果根因诊断 | 预期目标 |
+| :--- | :--- | :--- | :--- |
+| **REQ-OPT-01** | `联系确认后无法进行调整` | `[Root Source]` [`MindMapCanvas.tsx`](file:///F:/App%20Location/SelfWork/src/components/mindmap/MindMapCanvas.tsx#L1361-L1490) 联系线仅 1 个二次贝塞尔中点小圆点（直线模式下甚至完全隐藏手柄），无切线引导臂、无双控制柄、不支持拖动端点改接目标节点、缺少虚实线与单/双/无箭头样式，且拖动弧度时高频刷 `setStorage` 滞后 | 重构为 **Xmind 双控制点三次贝塞尔曲线 + 切线虚线引导臂 + 首尾可拖拽重连锚点手柄**；支持曲线/直线、虚/实线、单向/双向/无箭头切换、双击线体或文字原地编辑、专属右键菜单，合成层流畅拖动后松手一次压入撤销栈 |
+| **REQ-OPT-02** | `分区框无法调整位置和大小` | `[Root Source]` [`MindMapCanvas.tsx`](file:///F:/App%20Location/SelfWork/src/components/mindmap/MindMapCanvas.tsx#L1234-L1317) 分区框仅留 8px 细边缘且选中态只有右下角 1 个圆点，缺少顶部可抓移标题栏与 **8 向缩放控制柄（N/NE/E/SE/S/SW/W/NW）**；检查器无宽高数字微调，且拖动未与内部自由主题联动 | 为分区框配齐**顶部实体标题抓手栏（含重命名与删框快捷按钮）+ 12px 宽边框命中区 + 8 向白色方形缩放柄**；支持拖标题栏平滑移动（默认同步带动完全落入框内的自由主题，按住 `Ctrl/Shift` 可单移边框）、检查器 `W/H` 数值精确调整，同时内部空白继续透传节点选择与框选 |
+| **REQ-OPT-03** | `标签无法删除，以及标签还带#号等` | `[Root Source]` [`MindMapCanvas.tsx`](file:///F:/App%20Location/SelfWork/src/components/mindmap/MindMapCanvas.tsx#L1912-L1924)、[`MindMapPopovers.tsx`](file:///F:/App%20Location/SelfWork/src/components/mindmap/MindMapPopovers.tsx#L199) 强制渲染 `#{lbl}` 且卡片截断只显示前 3 个标签并无 `×` 删除按钮；[`MindMapView.tsx`](file:///F:/App%20Location/SelfWork/src/components/MindMapView.tsx#L2004-L2006) 点击标签也拼入 `#`；右侧面板无标签管理 | 全链路**彻底剔除 `#` 前缀**；节点卡片完整展示全部标签胶囊并在悬浮/选中态直接附带 **`×` 一键删除按钮**；标签弹窗与右侧检查器「样式」页联动，支持逗号批量新增与**全导图已有标签库一键点击切换复用**；搜索原生无 `#` 匹配 |
+| **REQ-OPT-04** | 「不止这些问题」标注气泡与自由主题优化 | `[State Transition]` [`MindMapView.tsx`](file:///F:/App%20Location/SelfWork/src/components/MindMapView.tsx#L969) 插入标注气泡不进入编辑态、气泡固定死不能拖移位置、[`MindMapStylePanel.tsx`](file:///F:/App%20Location/SelfWork/src/components/mindmap/MindMapStylePanel.tsx) 缺少标注气泡检查器；连续创建自由主题全叠死于中心 | 标注气泡插入后**自动进入内联编辑**、支持围绕宿主节点**自由拖拽调整 `(offsetX, offsetY)` 位置**、尾尖实时指回宿主并配齐专属检查器（改字/改色/复位/删除）；连续插入自由主题自动阶梯错开防重叠 |
+| **REQ-OPT-05** | 外框、网页链接、图片、公式、胶囊状态深度对齐 Xmind | `[State Transition]` 外框不可双击改标题；网页链接依赖右侧面板导致关闭侧栏时无响应；图片尺寸写死不能按需放缩；公式缺少符号快输与语法反馈；顶部胶囊未高亮已有标签/任务状态 | 外框支持**边框/标题双击内联编辑**；新增独立轻量 **`webLink` 居中弹窗**；节点图片选中时右下角提供**等比拖拽放缩柄**；公式弹窗配备常用 LaTeX 符号快捷输入栏；顶部胶囊图标实时反映选中节点的标签/任务/待办挂载状态 |

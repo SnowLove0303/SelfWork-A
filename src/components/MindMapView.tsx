@@ -4,6 +4,7 @@ import {
   MindMapAttachment,
   MindMapBoundary,
   MindMapBranchStyle,
+  MindMapCallout,
   MindMapCanvasBg,
   MindMapDocument,
   MindMapHistorySnapshot,
@@ -150,7 +151,10 @@ export const MindMapView: React.FC = () => {
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTarget | null>(null);
   const [isInspectorOpen, setIsInspectorOpen] = useState(true);
   const [isMarkerMenuOpen, setIsMarkerMenuOpen] = useState(false);
-  const [focusLinkSignal, setFocusLinkSignal] = useState(0);
+  const [autoEditCalloutKey, setAutoEditCalloutKey] = useState<{
+    id: string;
+    seq: number;
+  } | null>(null);
   const markerMenuRef = useRef<HTMLDivElement>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -291,6 +295,26 @@ export const MindMapView: React.FC = () => {
     if (!selectedZoneId || !activeSnapshot) return null;
     return activeSnapshot.zones.find((z) => z.id === selectedZoneId) ?? null;
   }, [selectedZoneId, activeSnapshot]);
+
+  const selectedCalloutObj = useMemo(() => {
+    if (!selectedCalloutRef || !activeSnapshot) return null;
+    const hit = findNodeInSnapshot(activeSnapshot, selectedCalloutRef.hostNodeId);
+    const callout = hit?.node.callouts?.find((c) => c.id === selectedCalloutRef.calloutId);
+    return callout ? { hostNodeId: selectedCalloutRef.hostNodeId, callout } : null;
+  }, [selectedCalloutRef, activeSnapshot]);
+
+  const allDocLabels = useMemo(() => {
+    if (!activeSnapshot) return [];
+    const set = new Set<string>();
+    const walk = (n: MindMapNode) => {
+      n.labels?.forEach((l) => set.add(l));
+      n.children?.forEach(walk);
+      n.summaries?.forEach((s) => walk(s.topic));
+    };
+    walk(activeSnapshot.root);
+    activeSnapshot.floatingTopics.forEach((ft) => walk(ft.node));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [activeSnapshot]);
 
   // ==================== 快照式 Undo / Redo 与统一原子变更 ====================
 
@@ -945,20 +969,34 @@ export const MindMapView: React.FC = () => {
     (canvasX?: number, canvasY?: number) => {
       const newNodeId = uid('flt-node');
       const wrapId = uid('flt');
-      const fallbackX =
-        viewportSize.width > 0
+      let targetX =
+        canvasX ??
+        (viewportSize.width > 0
           ? Math.round((viewportSize.width / 2 - pan.x) / zoom)
-          : 420;
-      const fallbackY =
-        viewportSize.height > 0
+          : 420);
+      let targetY =
+        canvasY ??
+        (viewportSize.height > 0
           ? Math.round((viewportSize.height / 2 - pan.y) / zoom)
-          : 260;
+          : 260);
+
+      // 无指定坐标连续插入时自动阶梯错开，防止完全重叠堆叠
+      if (canvasX === undefined && canvasY === undefined && activeSnapshot) {
+        for (let step = 0; step < 12; step++) {
+          const occupied = activeSnapshot.floatingTopics.some(
+            (f) => Math.abs(f.x - targetX) < 32 && Math.abs(f.y - targetY) < 26
+          );
+          if (!occupied) break;
+          targetX += 38;
+          targetY += 32;
+        }
+      }
 
       commitSnapshot((snap) => {
         snap.floatingTopics.push({
           id: wrapId,
-          x: canvasX ?? fallbackX,
-          y: canvasY ?? fallbackY,
+          x: targetX,
+          y: targetY,
           node: { id: newNodeId, title: '自由主题', children: [] },
         });
         return snap;
@@ -966,7 +1004,7 @@ export const MindMapView: React.FC = () => {
       selectOnlyNodes([newNodeId]);
       setEditingId(newNodeId);
     },
-    [viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
+    [activeSnapshot, viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
   );
 
   const commitDocPositionMove = useCallback(
@@ -1044,7 +1082,47 @@ export const MindMapView: React.FC = () => {
     setSelectedIds([]);
     clearSecondarySelections();
     setSelectedCalloutRef({ hostNodeId: selectedId, calloutId: newId });
+    setAutoEditCalloutKey({ id: newId, seq: Date.now() });
   }, [selectedId, mutateNode, clearSecondarySelections]);
+
+  const handleUpdateCallout = useCallback(
+    (hostNodeId: string, calloutId: string, patch: Partial<MindMapCallout>) => {
+      mutateNode(hostNodeId, (node) => {
+        node.callouts = (node.callouts ?? []).map((c) =>
+          c.id === calloutId ? { ...c, ...patch } : c
+        );
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleMoveZoneWithEnclosed = useCallback(
+    (zoneId: string, dx: number, dy: number, moveEnclosed: boolean) => {
+      if (dx === 0 && dy === 0) return;
+      commitSnapshot((snap) => {
+        const z = snap.zones.find((item) => item.id === zoneId);
+        if (!z) return null;
+        const origX = z.x;
+        const origY = z.y;
+        const origW = z.width;
+        const origH = z.height;
+        z.x += dx;
+        z.y += dy;
+        if (moveEnclosed) {
+          snap.floatingTopics = snap.floatingTopics.map((ft) => {
+            const cx = ft.x + 56;
+            const cy = ft.y + 18;
+            if (cx >= origX && cx <= origX + origW && cy >= origY && cy <= origY + origH) {
+              return { ...ft, x: ft.x + dx, y: ft.y + dy };
+            }
+            return ft;
+          });
+        }
+        return snap;
+      });
+    },
+    [commitSnapshot]
+  );
 
   const handleCreateZone = useCallback(
     (canvasX: number, canvasY: number) => {
@@ -1764,6 +1842,8 @@ export const MindMapView: React.FC = () => {
             canSummary={summaryEligibleIds.length >= 1}
             canBoundary={selectedIds.length >= 1 && Boolean(selectedNode)}
             canTask={selectedIds.length === 1 && Boolean(selectedNode)}
+            hasLabels={Boolean(selectedNode?.labels && selectedNode.labels.length > 0)}
+            hasTaskOrTodo={Boolean(selectedNode?.task || selectedNode?.todo)}
             isRelationshipMode={Boolean(relationshipCreation)}
             onRelationship={() =>
               relationshipCreation
@@ -1792,11 +1872,9 @@ export const MindMapView: React.FC = () => {
             onTopicLink={() =>
               selectedId && setPopover({ type: 'topicLink', nodeId: selectedId })
             }
-            onFocusWebLink={() => {
-              if (!selectedId) return;
-              setIsInspectorOpen(true);
-              setFocusLinkSignal((n) => n + 1);
-            }}
+            onFocusWebLink={() =>
+              selectedId && setPopover({ type: 'webLink', nodeId: selectedId })
+            }
             onImage={() => selectedId && handleTriggerImagePicker(selectedId)}
             onEquation={() =>
               selectedId && setPopover({ type: 'equation', nodeId: selectedId })
@@ -1936,24 +2014,63 @@ export const MindMapView: React.FC = () => {
               clearSecondarySelections();
               setSelectedBoundaryRef({ hostNodeId, boundaryId });
             }}
+            onUpdateBoundaryTitle={(hostNodeId, boundaryId, title) =>
+              handleUpdateBoundary(hostNodeId, boundaryId, { title })
+            }
+            onBoundaryContextMenu={(hostNodeId, boundaryId, cx, cy) =>
+              setContextMenuTarget({
+                kind: 'boundary',
+                x: cx,
+                y: cy,
+                hostNodeId,
+                boundaryId,
+              })
+            }
             onSelectZone={(id) => {
               setSelectedIds([]);
               clearSecondarySelections();
               setSelectedZoneId(id);
             }}
             onUpdateZone={handleUpdateZone}
+            onMoveZoneWithEnclosed={handleMoveZoneWithEnclosed}
+            onDeleteZone={(id) => {
+              commitSnapshot((snap) => ({
+                ...snap,
+                zones: snap.zones.filter((z) => z.id !== id),
+              }));
+              setSelectedZoneId(null);
+            }}
+            onZoneContextMenu={(zoneId, cx, cy) => {
+              const zone = activeSnapshot.zones.find((z) => z.id === zoneId);
+              if (zone) setContextMenuTarget({ kind: 'zone', x: cx, y: cy, zone });
+            }}
+            onRelationshipContextMenu={(relId, cx, cy) => {
+              const rel = activeSnapshot.relationships.find((r) => r.id === relId);
+              if (rel) {
+                setContextMenuTarget({
+                  kind: 'relationship',
+                  x: cx,
+                  y: cy,
+                  relationship: rel,
+                });
+              }
+            }}
             onSelectCallout={(hostNodeId, calloutId) => {
               setSelectedIds([]);
               clearSecondarySelections();
               setSelectedCalloutRef({ hostNodeId, calloutId });
             }}
-            onUpdateCalloutTitle={(hostNodeId, calloutId, title) => {
-              mutateNode(hostNodeId, (node) => {
-                node.callouts = (node.callouts ?? []).map((c) =>
-                  c.id === calloutId ? { ...c, title } : c
-                );
-              });
-            }}
+            onUpdateCallout={handleUpdateCallout}
+            onCalloutContextMenu={(hostNodeId, calloutId, cx, cy) =>
+              setContextMenuTarget({
+                kind: 'callout',
+                x: cx,
+                y: cy,
+                hostNodeId,
+                calloutId,
+              })
+            }
+            autoEditCalloutKey={autoEditCalloutKey}
             onDoubleClickCanvas={(cx, cy) => handleCreateFloatingTopic(cx, cy)}
             onMoveFloatingTopic={handleMoveFloatingTopic}
             onStartEdit={(id) => {
@@ -1999,10 +2116,12 @@ export const MindMapView: React.FC = () => {
             }}
             onOpenLink={handleOpenLink}
             onToggleTodo={handleToggleTodo}
+            onUpdateLabels={handleUpdateLabels}
+            onUpdateImage={handleUpdateImage}
             onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
             onJumpTopicLink={(targetId) => focusNodeInViewport(targetId)}
             onFilterLabel={(label) => {
-              setSearchQuery(`#${label}`);
+              setSearchQuery(label);
               setIsSearchOpen(true);
             }}
             searchMatchIds={searchMatchIds}
@@ -2029,7 +2148,7 @@ export const MindMapView: React.FC = () => {
                     setIsSearchOpen(false);
                   }
                 }}
-                placeholder="搜索节点或 #标签"
+                placeholder="搜索节点或标签"
                 className="w-40 bg-transparent border-none text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none select-text"
               />
               <span className="text-[10px] font-mono text-slate-400 min-w-[34px] text-center">
@@ -2088,6 +2207,7 @@ export const MindMapView: React.FC = () => {
             selectedRelationship={selectedRelationship}
             selectedBoundary={selectedBoundaryObj}
             selectedZone={selectedZone}
+            selectedCallout={selectedCalloutObj}
             layoutDirection={layoutDirection}
             branchStyle={branchStyle}
             canvasBg={canvasBg}
@@ -2095,6 +2215,7 @@ export const MindMapView: React.FC = () => {
             branchColor={branchColor}
             onUpdateNodeStyle={handleUpdateNodeStyle}
             onToggleMarker={handleToggleMarker}
+            onUpdateLabels={handleUpdateLabels}
             onUpdateNodeLink={handleUpdateNodeLink}
             onToggleTodo={handleToggleTodoPresence}
             onUpdateTask={handleUpdateTask}
@@ -2123,6 +2244,13 @@ export const MindMapView: React.FC = () => {
               }));
               setSelectedZoneId(null);
             }}
+            onUpdateCallout={handleUpdateCallout}
+            onDeleteCallout={(hostNodeId, calloutId) => {
+              mutateNode(hostNodeId, (node) => {
+                node.callouts = (node.callouts ?? []).filter((c) => c.id !== calloutId);
+              });
+              setSelectedCalloutRef(null);
+            }}
             onLayoutDirectionChange={(dir) => updateActiveDocConfig({ layout: dir })}
             onBranchStyleChange={(s) => updateActiveDocConfig({ branchStyle: s })}
             onCanvasBgChange={(bg) => updateActiveDocConfig({ canvasBg: bg })}
@@ -2135,7 +2263,6 @@ export const MindMapView: React.FC = () => {
                 canvasBg: theme.canvasBg,
               })
             }
-            focusLinkSignal={focusLinkSignal}
             onResetNodeStyle={handleResetNodeStyle}
           />
         )}
@@ -2190,19 +2317,71 @@ export const MindMapView: React.FC = () => {
           onRecenter={handleResetViewAndRecenter}
           onExpandAll={handleExpandAll}
           onCollapseAll={handleCollapseAll}
+          onEditRelLabel={() => setIsInspectorOpen(true)}
+          onToggleRelStyle={(rel) =>
+            handleUpdateRelationship(rel.id, {
+              style: rel.style === 'straight' ? 'curve' : 'straight',
+            })
+          }
+          onResetRelCurve={(id) =>
+            handleUpdateRelationship(id, {
+              controlOffset: undefined,
+              control2Offset: undefined,
+              sourceAnchor: 'auto',
+              targetAnchor: 'auto',
+            })
+          }
+          onDeleteRel={(id) => {
+            commitSnapshot((snap) => ({
+              ...snap,
+              relationships: snap.relationships.filter((r) => r.id !== id),
+            }));
+            setSelectedRelationshipId(null);
+          }}
+          onRenameZone={() => setIsInspectorOpen(true)}
+          onDeleteZone={(id) => {
+            commitSnapshot((snap) => ({
+              ...snap,
+              zones: snap.zones.filter((z) => z.id !== id),
+            }));
+            setSelectedZoneId(null);
+          }}
+          onEditBoundaryTitle={() => setIsInspectorOpen(true)}
+          onDeleteBoundary={(hostNodeId, boundaryId) => {
+            mutateNode(hostNodeId, (node) => {
+              node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);
+            });
+            setSelectedBoundaryRef(null);
+          }}
+          onEditCalloutTitle={(hostNodeId, calloutId) => {
+            setSelectedCalloutRef({ hostNodeId, calloutId });
+            setAutoEditCalloutKey({ id: calloutId, seq: Date.now() });
+          }}
+          onResetCalloutPos={(hostNodeId, calloutId) =>
+            handleUpdateCallout(hostNodeId, calloutId, { offsetX: 0, offsetY: 0 })
+          }
+          onDeleteCallout={(hostNodeId, calloutId) => {
+            mutateNode(hostNodeId, (node) => {
+              node.callouts = (node.callouts ?? []).filter((c) => c.id !== calloutId);
+            });
+            setSelectedCalloutRef(null);
+          }}
           onClose={() => setContextMenuTarget(null)}
         />
       )}
 
-      {/* 笔记 / 标签 / 内链 / 公式 / 任务 / 附件 就地浮层编辑器 */}
+      {/* 笔记 / 标签 / 内链 / 网页链接 / 公式 / 任务 / 附件 就地浮层编辑器 */}
       <MindMapPopovers
         popover={popover}
         node={popoverNode}
         allNodes={allNodeOptions}
+        allLabels={allDocLabels}
         onClose={() => setPopover(null)}
         onSaveNote={handleSaveNote}
         onUpdateLabels={handleUpdateLabels}
         onUpdateTopicLink={handleUpdateTopicLink}
+        onUpdateNodeLink={handleUpdateNodeLink}
+        onOpenLink={handleOpenLink}
         onUpdateEquation={handleUpdateEquation}
         onUpdateTask={handleUpdateTask}
         onUpdateAttachments={handleUpdateAttachments}

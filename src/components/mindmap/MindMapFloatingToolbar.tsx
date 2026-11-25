@@ -25,6 +25,8 @@ interface MindMapFloatingToolbarProps {
   canSummary: boolean;
   canBoundary: boolean;
   canTask: boolean;
+  hasLabels?: boolean;
+  hasTaskOrTodo?: boolean;
   isRelationshipMode: boolean;
   onRelationship: () => void;
   onSummary: () => void;
@@ -114,6 +116,8 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
   canSummary,
   canBoundary,
   canTask,
+  hasLabels = false,
+  hasTaskOrTodo = false,
   isRelationshipMode,
   onRelationship,
   onSummary,
@@ -195,12 +199,14 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
           icon={<Tag className="w-4 h-4" />}
           title="标签 (F3)"
           disabled={!hasSingleNode}
+          active={hasLabels}
           onClick={onLabel}
         />
         <PillIconBtn
           icon={<CalendarClock className="w-4 h-4" />}
           title="任务 (Shift+T)"
           disabled={!canTask}
+          active={hasTaskOrTodo}
           onClick={onTask}
         />
 

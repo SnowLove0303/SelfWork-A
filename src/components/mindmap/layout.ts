@@ -153,7 +153,8 @@ export function getNodeDimensions(
   const imageH = node?.image ? Math.min(130, Math.max(36, node.image.height)) + 8 : 0;
   const eqH = node?.equation && node.equation.trim().length > 0 ? 28 : 0;
   const eqW = node?.equation && node.equation.trim().length > 0 ? 150 : 0;
-  const labelsH = node?.labels && node.labels.length > 0 ? 20 : 0;
+  const labelCount = node?.labels?.length ?? 0;
+  const labelsH = labelCount > 0 ? Math.max(1, Math.ceil(labelCount / 3)) * 19 : 0;
   const taskRowH = hasTaskInfo ? 16 : 0;
 
   const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
@@ -435,7 +436,7 @@ function decorateTreesWithOverlays(
     processNodeOverlays(r.node, 0, r.floatingId);
   }
 
-  // 3. 标注气泡 Callouts（面向全部最终可见布局节点）
+  // 3. 标注气泡 Callouts（支持自由相对偏移与四向吸附尾尖）
   const callouts: CalloutLayout[] = [];
   for (const l of layouts) {
     const list = l.node.callouts;
@@ -443,10 +444,18 @@ function decorateTreesWithOverlays(
     list.forEach((c, idx) => {
       const cw = Math.min(200, Math.max(68, estimateTextWidth(c.title, 11, false) + 20));
       const ch = 26;
-      const cx = l.x + l.width * 0.45 + idx * 14;
-      const cy = l.y - 34 - idx * 30;
-      const ax = Math.min(cx + cw - 10, l.x + l.width * 0.65);
-      const tailPath = `M ${cx + 12} ${cy + ch} L ${ax} ${l.y - 1} L ${cx + 22} ${cy + ch}`;
+      const cx = Math.round(l.x + l.width * 0.45 + idx * 14 + (c.offsetX ?? 0));
+      const cy = Math.round(l.y - 34 - idx * 30 + (c.offsetY ?? 0));
+      const ccx = cx + cw / 2;
+      const ccy = cy + ch / 2;
+      const ax = Math.max(l.x + 4, Math.min(l.x + l.width - 4, ccx));
+      const ay = Math.max(l.y + 4, Math.min(l.y + l.height - 4, ccy));
+      const dx = ax - ccx;
+      const dy = ay - ccy;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const px = (-dy / len) * 6;
+      const py = (dx / len) * 6;
+      const tailPath = `M ${(ccx + px).toFixed(1)} ${(ccy + py).toFixed(1)} L ${ax.toFixed(1)} ${ay.toFixed(1)} L ${(ccx - px).toFixed(1)} ${(ccy - py).toFixed(1)} Z`;
       callouts.push({
         id: c.id,
         hostNodeId: l.node.id,
