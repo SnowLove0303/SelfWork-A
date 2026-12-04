@@ -43,6 +43,8 @@ import {
 } from '../services/db.ts';
 import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
+import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
+import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { MindMapFloatingToolbar } from './mindmap/MindMapFloatingToolbar.tsx';
 import {
   MindMapStylePanel,
@@ -200,6 +202,17 @@ export const MindMapView: React.FC = () => {
   const pendingFocusNodeIdRef = useRef<string | null>(null);
   const hiddenImageInputRef = useRef<HTMLInputElement>(null);
   const imageTargetNodeIdRef = useRef<string | null>(null);
+  const canvasStageRowRef = useRef<HTMLDivElement>(null);
+  const outlinePanelResize = useResizablePanel({
+    id: 'mindmap-outline',
+    defaultWidth: 228,
+    minWidth: 172,
+    maxWidth: 340,
+    containerRef: canvasStageRowRef,
+    minRemainingWidth: (rightPanelMode !== 'closed' ? 268 : 0) + 400,
+    direction: 'right',
+    disabled: isZenMode || !isOutlineOpen,
+  });
   const [isHydrated, setIsHydrated] = useState(false);
 
   // 文档级完整历史快照撤销栈
@@ -2113,60 +2126,75 @@ export const MindMapView: React.FC = () => {
         }}
       />
 
-      {/* 主内容区域：可选左侧停靠大纲 + 全幅画布 + 右侧属性面板 */}
-      <div className="flex-1 flex flex-row overflow-hidden min-w-0 relative bg-canvas-default">
-        {/* 左侧停靠 Xmind 树形大纲导航栏（停靠式不遮挡画布中心主题，带虚线层级导引） */}
+      {/* 主内容区域：可选左侧停靠可调大纲 + 全幅画布 + 右侧属性面板（总宽严格守恒） */}
+      <div
+        ref={canvasStageRowRef}
+        className="flex-1 flex flex-row overflow-hidden min-w-0 relative bg-canvas-default"
+      >
+        {/* 左侧停靠 Xmind 树形大纲导航栏（停靠式不遮挡画布中心主题，支持边缘自由调宽） */}
         {!isZenMode && isOutlineOpen && (
-          <div className="w-[228px] shrink-0 h-full vk-seam-r bg-canvas-sidebar flex flex-col overflow-hidden select-none">
-            <div className="h-[49px] px-3.5 vk-header-bar border-b border-border-subtle flex items-center justify-between shrink-0">
-              <span className="text-[12.5px] font-semibold text-fg-primary">大纲导航</span>
-              <button
-                type="button"
-                onClick={() => setIsOutlineOpen(false)}
-                title="收起大纲导航"
-                className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-              {(() => {
-                const renderOutlineTree = (node: MindMapNode, depth: number): React.ReactNode => {
-                  const isCur = selectedIds.includes(node.id);
-                  return (
-                    <div key={node.id}>
-                      <button
-                        type="button"
-                        onClick={() => focusNodeInViewport(node.id)}
-                        style={{ paddingLeft: `${8 + depth * 14}px` }}
-                        className={`w-full text-left pr-2 py-1 rounded-[5px] text-[12px] truncate transition-colors flex items-center gap-1.5 ${
-                          isCur
-                            ? 'bg-brand-subtle text-[#99c7f2] font-medium'
-                            : depth === 0
-                            ? 'text-fg-primary font-semibold hover:bg-mist-hover'
-                            : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
-                        }`}
-                        title={node.title}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            isCur ? 'bg-brand-primary' : depth === 0 ? 'bg-fg-secondary' : 'bg-fg-subtle'
+          <>
+            <div
+              style={{ width: outlinePanelResize.width }}
+              className="shrink-0 h-full vk-seam-r bg-canvas-sidebar flex flex-col overflow-hidden select-none min-w-0"
+            >
+              <div className="h-[49px] px-3.5 vk-header-bar border-b border-border-subtle flex items-center justify-between shrink-0">
+                <span className="text-[12.5px] font-semibold text-fg-primary">大纲导航</span>
+                <button
+                  type="button"
+                  onClick={() => setIsOutlineOpen(false)}
+                  title="收起大纲导航"
+                  className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+                {(() => {
+                  const renderOutlineTree = (node: MindMapNode, depth: number): React.ReactNode => {
+                    const isCur = selectedIds.includes(node.id);
+                    return (
+                      <div key={node.id}>
+                        <button
+                          type="button"
+                          onClick={() => focusNodeInViewport(node.id)}
+                          style={{ paddingLeft: `${8 + depth * 14}px` }}
+                          className={`w-full text-left pr-2 py-1 rounded-[5px] text-[12px] truncate transition-colors flex items-center gap-1.5 ${
+                            isCur
+                              ? 'bg-brand-subtle text-[#99c7f2] font-medium'
+                              : depth === 0
+                              ? 'text-fg-primary font-semibold hover:bg-mist-hover'
+                              : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                           }`}
-                        />
-                        <span className="truncate">{node.title || '未命名主题'}</span>
-                      </button>
-                      {node.children && node.children.length > 0 && (
-                        <div className="ml-2.5 border-l border-dashed border-border-default">
-                          {node.children.map((child) => renderOutlineTree(child, depth + 1))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                };
-                return renderOutlineTree(activeSnapshot.root, 0);
-              })()}
+                          title={node.title}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isCur ? 'bg-brand-primary' : depth === 0 ? 'bg-fg-secondary' : 'bg-fg-subtle'
+                            }`}
+                          />
+                          <span className="truncate">{node.title || '未命名主题'}</span>
+                        </button>
+                        {node.children && node.children.length > 0 && (
+                          <div className="ml-2.5 border-l border-dashed border-border-default">
+                            {node.children.map((child) => renderOutlineTree(child, depth + 1))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+                  return renderOutlineTree(activeSnapshot.root, 0);
+                })()}
+              </div>
             </div>
-          </div>
+            <PanelResizeHandle
+              isDragging={outlinePanelResize.isDragging}
+              onPointerDown={outlinePanelResize.handlePointerDown}
+              onDoubleClick={outlinePanelResize.resetWidth}
+              onKeyDown={outlinePanelResize.handleKeyDown}
+              ariaLabel="调整思维导图大纲导航宽度"
+            />
+          </>
         )}
 
         <div className="flex-1 relative overflow-hidden min-w-0 h-full">

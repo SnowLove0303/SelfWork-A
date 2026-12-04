@@ -43,6 +43,8 @@ import {
 } from '../types/launcher.ts';
 import { TelemetryPanel } from './launcher/TelemetryPanel.tsx';
 import { ProcessManifestModal } from './launcher/ProcessManifestModal.tsx';
+import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
+import { useResizablePanel, useElementWidth } from '../hooks/useResizablePanel.ts';
 import {
   loadLauncherStorage,
   saveLauncherStorage,
@@ -257,6 +259,32 @@ interface LauncherProcessStatus {
 
   // 执行报文终端控制台状态 (REQ-01 & REQ-02)
   const [isTelemetryOpen, setIsTelemetryOpen] = useState<boolean>(false);
+
+  // 总宽严格守恒的左右双伸缩分栏（分类子导航栏 + 右侧报文抽屉）与中间大盘宽度感知
+  const launcherContainerRef = useRef<HTMLDivElement>(null);
+  const centerStageRef = useRef<HTMLDivElement>(null);
+  const categoryPanelResize = useResizablePanel({
+    id: 'launcher-categories',
+    defaultWidth: 196,
+    minWidth: 148,
+    maxWidth: 320,
+    containerRef: launcherContainerRef,
+    minRemainingWidth: (isTelemetryOpen ? 236 : 0) + 460,
+    direction: 'right',
+  });
+  const telemetryPanelResize = useResizablePanel({
+    id: 'launcher-telemetry',
+    defaultWidth: 280,
+    minWidth: 236,
+    maxWidth: 440,
+    containerRef: launcherContainerRef,
+    minRemainingWidth: categoryPanelResize.width + 460,
+    direction: 'left',
+    disabled: !isTelemetryOpen,
+  });
+  const centerStageWidth = useElementWidth(centerStageRef);
+  const isCompactToolbar =
+    isTelemetryOpen || (centerStageWidth > 0 && centerStageWidth < 680);
   const [logs, setLogs] = useState<TelemetryLogEntry[]>([
     {
       id: 'init-1',
@@ -1345,9 +1373,15 @@ interface LauncherProcessStatus {
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden vk-stage-ambient select-none relative">
-      {/* ================= 左侧分类管理侧栏 ================= */}
-      <div className="w-44 lg:w-52 vk-seam-r bg-canvas-sidebar flex flex-col shrink-0">
+    <div
+      ref={launcherContainerRef}
+      className="flex-1 flex w-full overflow-hidden vk-stage-ambient select-none relative min-w-0"
+    >
+      {/* ================= 左侧分类管理侧栏（可拖拽自由伸缩，总宽守恒） ================= */}
+      <div
+        style={{ width: categoryPanelResize.width }}
+        className="vk-seam-r bg-canvas-sidebar flex flex-col shrink-0 min-w-0 overflow-hidden"
+      >
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
         <div className="h-[49px] px-3.5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
@@ -1482,9 +1516,20 @@ interface LauncherProcessStatus {
         </div>
       </div>
 
+      <PanelResizeHandle
+        isDragging={categoryPanelResize.isDragging}
+        onPointerDown={categoryPanelResize.handlePointerDown}
+        onDoubleClick={categoryPanelResize.resetWidth}
+        onKeyDown={categoryPanelResize.handleKeyDown}
+        ariaLabel="调整快速启动分类栏宽度"
+      />
+
       {/* ================= 右侧启动项卡片大盘 ================= */}
-      <div className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden">
-        {/* 顶部工具栏：严格对齐 h-[49px]，统一 Xmind 6px 控件高度与单主视觉焦点，报文抽屉展开时自动紧凑不溢出 */}
+      <div
+        ref={centerStageRef}
+        className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden"
+      >
+        {/* 顶部工具栏：严格对齐 h-[49px]，随中间列宽度自适应紧凑不溢出 */}
         <div className="h-[49px] px-4 md:px-5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
           {isSelectMode ? (
             <div className="flex items-center gap-2 min-w-0 shrink">
@@ -1505,7 +1550,7 @@ interface LauncherProcessStatus {
               <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap">
                 {activeCategory?.name || '默认工具'}
               </h2>
-              {!isTelemetryOpen && (
+              {!isCompactToolbar && (
                 <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
                   {currentItems.length} 项
                 </span>
@@ -1604,13 +1649,13 @@ interface LauncherProcessStatus {
                 {/* 搜索框 */}
                 <div
                   className={`relative shrink ${
-                    isTelemetryOpen ? 'w-24' : 'w-28 sm:w-36 md:w-44 min-w-[88px]'
+                    isCompactToolbar ? 'w-24' : 'w-28 sm:w-36 md:w-44 min-w-[88px]'
                   }`}
                 >
                   <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder={isTelemetryOpen ? '搜索...' : '搜索启动项...'}
+                    placeholder={isCompactToolbar ? '搜索...' : '搜索启动项...'}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="w-full h-7 vk-input rounded-[6px] pl-8 pr-6 text-xs"
@@ -1634,11 +1679,11 @@ interface LauncherProcessStatus {
                     }}
                     title="多选启动或分屏"
                     className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
-                      isTelemetryOpen ? 'w-7 px-0' : 'px-2'
+                      isCompactToolbar ? 'w-7 px-0' : 'px-2'
                     }`}
                   >
                     <CheckSquare className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
-                    {!isTelemetryOpen && <span>多选</span>}
+                    {!isCompactToolbar && <span>多选</span>}
                   </button>
                 )}
 
@@ -1648,11 +1693,11 @@ interface LauncherProcessStatus {
                     onClick={handleBatchLaunchAll}
                     title="启动当前分类全部项目"
                     className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
-                      isTelemetryOpen ? 'w-7 px-0' : 'px-2'
+                      isCompactToolbar ? 'w-7 px-0' : 'px-2'
                     }`}
                   >
                     <Zap className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
-                    {!isTelemetryOpen && <span>全启动</span>}
+                    {!isCompactToolbar && <span>全启动</span>}
                   </button>
                 )}
 
@@ -1661,11 +1706,11 @@ interface LauncherProcessStatus {
                   onClick={() => handleOpenCreateComboModal()}
                   title="创建组合并编排分屏"
                   className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
-                    isTelemetryOpen ? 'w-7 px-0' : 'px-2'
+                    isCompactToolbar ? 'w-7 px-0' : 'px-2'
                   }`}
                 >
                   <Monitor className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
-                  {!isTelemetryOpen && <span>分屏组合</span>}
+                  {!isCompactToolbar && <span>分屏组合</span>}
                 </button>
 
                 <div className="w-px h-3.5 bg-white/[0.08] mx-0.5 shrink-0" />
@@ -1678,7 +1723,7 @@ interface LauncherProcessStatus {
                   }}
                   title="查看运行中的进程"
                   className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
-                    isTelemetryOpen ? 'px-2' : 'px-2.5'
+                    isCompactToolbar ? 'px-2' : 'px-2.5'
                   } ${
                     totalRunningAppsCount > 0
                       ? 'bg-[#3fb97d]/14 hover:bg-[#3fb97d]/22 text-[#80e0b2]'
@@ -1690,7 +1735,7 @@ interface LauncherProcessStatus {
                       totalRunningAppsCount > 0 ? 'text-[#54ca8e]' : 'text-fg-muted'
                     }`}
                   />
-                  {!isTelemetryOpen && <span>运行</span>}
+                  {!isCompactToolbar && <span>运行</span>}
                   <span className="text-[11px] tabular-nums opacity-85">
                     {totalRunningAppsCount}
                   </span>
@@ -1701,7 +1746,7 @@ interface LauncherProcessStatus {
                   onClick={() => setIsTelemetryOpen((prev) => !prev)}
                   title={isTelemetryOpen ? '收起报文面板' : '展开报文面板'}
                   className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
-                    isTelemetryOpen ? 'px-2' : 'px-2.5'
+                    isCompactToolbar ? 'px-2' : 'px-2.5'
                   } ${
                     isTelemetryOpen
                       ? 'bg-mist-active text-fg-primary'
@@ -1709,7 +1754,7 @@ interface LauncherProcessStatus {
                   }`}
                 >
                   <Terminal className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
-                  {!isTelemetryOpen && <span>报文</span>}
+                  {!isCompactToolbar && <span>报文</span>}
                   <span className="text-[11px] tabular-nums opacity-75">
                     {logs.length}
                   </span>
@@ -2222,13 +2267,25 @@ interface LauncherProcessStatus {
       />
 
       {isTelemetryOpen && (
-        <div className="w-[280px] 2xl:w-[330px] shrink-0 h-full flex flex-col overflow-hidden">
-          <TelemetryPanel
-            logs={logs}
-            onClearLogs={handleClearLogs}
-            onClose={() => setIsTelemetryOpen(false)}
+        <>
+          <PanelResizeHandle
+            isDragging={telemetryPanelResize.isDragging}
+            onPointerDown={telemetryPanelResize.handlePointerDown}
+            onDoubleClick={telemetryPanelResize.resetWidth}
+            onKeyDown={telemetryPanelResize.handleKeyDown}
+            ariaLabel="调整执行报文面板宽度"
           />
-        </div>
+          <div
+            style={{ width: telemetryPanelResize.width }}
+            className="shrink-0 h-full flex flex-col overflow-hidden min-w-0"
+          >
+            <TelemetryPanel
+              logs={logs}
+              onClearLogs={handleClearLogs}
+              onClose={() => setIsTelemetryOpen(false)}
+            />
+          </div>
+        </>
       )}
 
       {/* ================= 启动组合创建与编辑模态框 ================= */}

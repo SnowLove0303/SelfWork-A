@@ -15,6 +15,8 @@ interface SidebarProps {
   onSelectModule: (id: ModuleId) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  width?: number;
+  isResizing?: boolean;
 }
 
 export const MODULES: ModuleItem[] = [
@@ -86,11 +88,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectModule,
   collapsed,
   onToggleCollapse,
+  width = 162,
+  isResizing = false,
 }) => {
   return (
     <aside
-      className={`relative z-10 flex flex-col bg-canvas-sidebar vk-seam-r transition-[width] duration-200 ease-out select-none overflow-x-hidden shrink-0 ${
-        collapsed ? 'w-[54px]' : 'w-[162px]'
+      style={{ width: collapsed ? 54 : width }}
+      className={`relative z-10 flex flex-col bg-canvas-sidebar vk-seam-r select-none overflow-x-hidden shrink-0 ${
+        isResizing ? '' : 'transition-[width] duration-200 ease-out'
       }`}
     >
       {/* 顶部控制行：严格对齐各模块 h-[49px] 水平基线 */}
@@ -153,10 +158,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {renderIcon(mod.iconName, 'h-3.5 w-3.5')}
               </span>
               <span
-                className={`truncate transition-all duration-150 ${
+                className={`truncate text-left transition-opacity duration-150 ${
                   collapsed
                     ? 'opacity-0 max-w-0 pointer-events-none'
-                    : 'opacity-100 max-w-[100px]'
+                    : 'opacity-100 flex-1 min-w-0'
                 }`}
               >
                 {mod.name}

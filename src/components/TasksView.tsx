@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { TaskItem, MemoItem, TaskPriority, TaskStatus } from '../types/tasks.ts';
 import { INITIAL_TASKS, INITIAL_MEMOS } from './tasks/initialData.ts';
 import { TasksPanel } from './tasks/TasksPanel.tsx';
 import { MemoBoard } from './tasks/MemoBoard.tsx';
+import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
+import { useResizableSplitRatio } from '../hooks/useResizablePanel.ts';
 import {
   loadTasks,
   saveTasks,
@@ -212,10 +214,27 @@ export const TasksView: React.FC = () => {
     saveMemos(newMemos);
   };
 
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const tasksSplit = useResizableSplitRatio({
+    id: 'tasks-split-ratio',
+    defaultRatio: 58,
+    minRatio: 34,
+    maxRatio: 74,
+    minLeftPx: 340,
+    minRightPx: 260,
+    containerRef: splitContainerRef,
+  });
+
   return (
-    <div className="flex-1 flex h-full w-full overflow-hidden min-w-0">
-      {/* 左侧 58%：GTD 待办清单工作台 (设置最小安全宽度 380px，支持弹性自适应伸缩) */}
-      <div className="w-[58%] min-w-[380px] flex-1 h-full flex flex-col min-w-0">
+    <div
+      ref={splitContainerRef}
+      className="flex-1 flex h-full w-full overflow-hidden min-w-0"
+    >
+      {/* 左侧：GTD 待办清单工作台（按百分比总宽 100% 守恒伸缩） */}
+      <div
+        style={{ flex: `0 0 ${tasksSplit.ratio}%` }}
+        className="h-full flex flex-col min-w-0 overflow-hidden"
+      >
         <TasksPanel
           tasks={tasks}
           onAddTask={handleAddTask}
@@ -228,8 +247,16 @@ export const TasksView: React.FC = () => {
         />
       </div>
 
-      {/* 右侧 42%：灵感便签墙 (设置最小安全宽度 280px) */}
-      <div className="w-[42%] min-w-[280px] h-full flex flex-col min-w-0">
+      <PanelResizeHandle
+        isDragging={tasksSplit.isDragging}
+        onPointerDown={tasksSplit.handlePointerDown}
+        onDoubleClick={tasksSplit.resetRatio}
+        onKeyDown={tasksSplit.handleKeyDown}
+        ariaLabel="调整待办清单与灵感便签宽度比例"
+      />
+
+      {/* 右侧：灵感便签墙（严格吸收剩余宽度，零溢出） */}
+      <div className="flex-1 h-full flex flex-col min-w-0 overflow-hidden">
         <MemoBoard
           memos={memos}
           onAddMemo={handleAddMemo}

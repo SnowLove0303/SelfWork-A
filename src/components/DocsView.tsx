@@ -1,5 +1,7 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { DocPage, DbCollection, DocPartition } from '../types/docs.ts';
+import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
+import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import {
   loadDocPartitions,
   saveDocPartition,
@@ -495,12 +497,28 @@ export const DocsView: React.FC = () => {
     return '';
   }, [activeType, selectedPage, selectedCollection, partitions]);
 
+  const docsContainerRef = useRef<HTMLDivElement>(null);
+  const docsSidebarResize = useResizablePanel({
+    id: 'docs-sidebar',
+    defaultWidth: 240,
+    minWidth: 184,
+    maxWidth: 360,
+    containerRef: docsContainerRef,
+    minRemainingWidth: 460,
+    direction: 'right',
+    disabled: sidebarCollapsed,
+  });
+
   return (
-    <div className="flex-1 flex h-full w-full bg-[#080b11] text-slate-100 overflow-hidden select-none">
-      {/* 左侧静谧三分区侧栏 */}
+    <div
+      ref={docsContainerRef}
+      className="flex-1 flex h-full w-full bg-canvas-default text-fg-primary overflow-hidden select-none min-w-0"
+    >
+      {/* 左侧静谧三分区侧栏（展开态支持总宽守恒自由伸缩） */}
       <div
-        className={`border-r border-border-default bg-canvas-sidebar flex flex-col shrink-0 transition-[width] duration-200 relative ${
-          sidebarCollapsed ? 'w-11' : 'w-60'
+        style={{ width: sidebarCollapsed ? 44 : docsSidebarResize.width }}
+        className={`vk-seam-r bg-canvas-sidebar flex flex-col shrink-0 relative min-w-0 overflow-hidden ${
+          docsSidebarResize.isDragging ? '' : 'transition-[width] duration-200'
         }`}
       >
         {/* 侧栏顶端检索栏 */}
@@ -1126,6 +1144,16 @@ export const DocsView: React.FC = () => {
           </div>
         )}
       </div>
+
+      {!sidebarCollapsed && (
+        <PanelResizeHandle
+          isDragging={docsSidebarResize.isDragging}
+          onPointerDown={docsSidebarResize.handlePointerDown}
+          onDoubleClick={docsSidebarResize.resetWidth}
+          onKeyDown={docsSidebarResize.handleKeyDown}
+          ariaLabel="调整文档目录侧栏宽度"
+        />
+      )}
 
       {/* 右侧主工作区 */}
       <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient">

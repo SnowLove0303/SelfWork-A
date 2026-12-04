@@ -21,6 +21,8 @@ import {
   MindMapNode,
   RECYCLE_BIN_PARTITION_ID,
 } from '../../types/mindmap.ts';
+import { PanelResizeHandle } from '../ui/PanelResizeHandle.tsx';
+import { useResizablePanel } from '../../hooks/useResizablePanel.ts';
 
 interface MindMapPartitionViewProps {
   partitions: MindMapPartition[];
@@ -209,6 +211,16 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
 
   const partitionInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+  const partitionContainerRef = useRef<HTMLDivElement>(null);
+  const partitionSidebarResize = useResizablePanel({
+    id: 'mindmap-partitions',
+    defaultWidth: 224,
+    minWidth: 168,
+    maxWidth: 340,
+    containerRef: partitionContainerRef,
+    minRemainingWidth: 460,
+    direction: 'right',
+  });
 
   useEffect(() => {
     if (isCreatingPartition && partitionInputRef.current) {
@@ -303,9 +315,15 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
   };
 
   return (
-    <div className="flex h-full w-full bg-canvas-default text-fg-primary select-none overflow-hidden min-w-0">
-      {/* ================= 左侧分区管理侧栏 ================= */}
-      <div className="w-56 flex-shrink-0 flex flex-col border-r border-border-default bg-canvas-sidebar min-w-0">
+    <div
+      ref={partitionContainerRef}
+      className="flex h-full w-full bg-canvas-default text-fg-primary select-none overflow-hidden min-w-0"
+    >
+      {/* ================= 左侧分区管理侧栏（总宽守恒自由伸缩） ================= */}
+      <div
+        style={{ width: partitionSidebarResize.width }}
+        className="flex-shrink-0 flex flex-col vk-seam-r bg-canvas-sidebar min-w-0 overflow-hidden"
+      >
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
         <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
@@ -465,6 +483,14 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
           </div>
         </div>
       </div>
+
+      <PanelResizeHandle
+        isDragging={partitionSidebarResize.isDragging}
+        onPointerDown={partitionSidebarResize.handlePointerDown}
+        onDoubleClick={partitionSidebarResize.resetWidth}
+        onKeyDown={partitionSidebarResize.handleKeyDown}
+        ariaLabel="调整思维导图分区侧栏宽度"
+      />
 
       {/* ================= 右侧导图卡片大盘 ================= */}
       <div className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden">

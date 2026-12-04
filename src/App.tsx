@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Titlebar } from './components/Titlebar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { SlotContainer } from './components/SlotContainer.tsx';
+import { PanelResizeHandle } from './components/ui/PanelResizeHandle.tsx';
+import { useResizablePanel } from './hooks/useResizablePanel.ts';
 import { ModuleId, WorkbenchKernelStatus } from './types/workbench.ts';
 import {
   AppearanceSettings,
@@ -114,6 +116,18 @@ export default function App(): React.JSX.Element {
     setSidebarCollapsed((prev) => !prev);
   }, []);
 
+  const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const workspaceSidebarResize = useResizablePanel({
+    id: 'workspace-sidebar',
+    defaultWidth: 162,
+    minWidth: 128,
+    maxWidth: 248,
+    containerRef: workspaceContainerRef,
+    minRemainingWidth: 680,
+    direction: 'right',
+    disabled: sidebarCollapsed,
+  });
+
   useEffect(() => {
     refreshKernel();
     const timer = setInterval(refreshKernel, 15000);
@@ -125,8 +139,11 @@ export default function App(): React.JSX.Element {
       {/* 贯穿全窗体的静谧石墨顶栏 (Xmind Chrome #121416) */}
       <Titlebar activeModule={activeModule} />
 
-      {/* 主体工作区容器 (导航侧栏 + 无缝贴边主舞台) */}
-      <div className="relative flex flex-1 overflow-hidden min-w-0 bg-canvas-default">
+      {/* 主体工作区容器 (导航侧栏 + 隐形伸缩手柄 + 无缝贴边主舞台，总宽度恒等于 100%) */}
+      <div
+        ref={workspaceContainerRef}
+        className="relative flex flex-1 overflow-hidden min-w-0 bg-canvas-default"
+      >
         {/* 当 scope === 'window' 且有自定义壁纸时，在视口渲染底层全景壁纸与防眩遮罩 */}
         {appearanceSettings.scope === 'window' &&
           appearanceSettings.type !== 'fluid' &&
@@ -152,7 +169,19 @@ export default function App(): React.JSX.Element {
           onSelectModule={setActiveModule}
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
+          width={workspaceSidebarResize.width}
+          isResizing={workspaceSidebarResize.isDragging}
         />
+
+        {!sidebarCollapsed && (
+          <PanelResizeHandle
+            isDragging={workspaceSidebarResize.isDragging}
+            onPointerDown={workspaceSidebarResize.handlePointerDown}
+            onDoubleClick={workspaceSidebarResize.resetWidth}
+            onKeyDown={workspaceSidebarResize.handleKeyDown}
+            ariaLabel="调整工作区导航栏宽度"
+          />
+        )}
 
         {/* 模块插槽画布 */}
         <div className="relative z-10 flex flex-1 flex-col overflow-hidden min-w-0">
