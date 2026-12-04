@@ -44,6 +44,7 @@ export interface SystemMonitorInfo {
 export interface LauncherItem {
   id: string;
   categoryId: string;
+  groupId?: string; // 所属分类内二级子分组 ID（可选；为空或失效时自动归属未分组区）
   name: string;
   type: LauncherItemType;
   target: string; // 应用程序路径、文件夹路径、网址或脚本命令 (bundle类型可填说明)
@@ -67,8 +68,17 @@ export interface LauncherCategory {
   isDefault?: boolean;
 }
 
+export interface LauncherSubGroup {
+  id: string;
+  categoryId: string;
+  name: string;
+  order: number;
+  createdAt: number;
+}
+
 export interface LauncherStorageData {
   categories: LauncherCategory[];
+  groups?: LauncherSubGroup[]; // 可选二级子分组列表（任意分类通用）
   items: LauncherItem[];
   activeCategoryId: string;
 }

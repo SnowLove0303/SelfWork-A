@@ -27,6 +27,8 @@ import {
   Square,
   Loader2,
   Activity,
+  ChevronDown,
+  FolderInput,
 } from 'lucide-react';
 import {
   LauncherItem,
@@ -43,8 +45,22 @@ import {
 } from '../types/launcher.ts';
 import { TelemetryPanel } from './launcher/TelemetryPanel.tsx';
 import { ProcessManifestModal } from './launcher/ProcessManifestModal.tsx';
+import { CollapsibleSectionHeader } from './launcher/CollapsibleSectionHeader.tsx';
+import {
+  getCategorySubGroups,
+  partitionStandardItems,
+  createSubGroupInStorage,
+  renameSubGroupInStorage,
+  removeSubGroupSafely,
+  moveItemsToSubGroup,
+  deleteCategoryAndCleanGroups,
+  resolveEffectiveCollapsed,
+  makeSectionCollapseKey,
+  makeComboCollapseKey,
+} from './launcher/launcherGrouping.ts';
 import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
 import { useResizablePanel, useElementWidth } from '../hooks/useResizablePanel.ts';
+import { useCollapsibleSet } from '../hooks/useCollapsibleSet.ts';
 import {
   loadLauncherStorage,
   saveLauncherStorage,
@@ -198,6 +214,15 @@ export const LauncherDashboard: React.FC = () => {
   const [renamingCategoryId, setRenamingCategoryId] = useState<string | null>(null);
   const [editingCategoryName, setEditingCategoryName] = useState('');
 
+  // 分类内通用二级子分组管理与折叠持久化状态
+  const collapsible = useCollapsibleSet('sw_launcher_collapse_state_v1');
+  const [isCreatingSubGroup, setIsCreatingSubGroup] = useState(false);
+  const [newSubGroupName, setNewSubGroupName] = useState('');
+  const [renamingSubGroupId, setRenamingSubGroupId] = useState<string | null>(null);
+  const [editingSubGroupName, setEditingSubGroupName] = useState('');
+  const [isBatchGroupMenuOpen, setIsBatchGroupMenuOpen] = useState(false);
+  const [batchNewGroupName, setBatchNewGroupName] = useState('');
+
   // 启动项创建与编辑弹窗状态
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<LauncherItem | null>(null);
@@ -208,6 +233,7 @@ export const LauncherDashboard: React.FC = () => {
   const [formWorkingDir, setFormWorkingDir] = useState('');
   const [formDescription, setFormDescription] = useState('');
   const [formCategoryId, setFormCategoryId] = useState(activeCategoryId);
+  const [formGroupId, setFormGroupId] = useState('');
   const [formBundleItemIds, setFormBundleItemIds] = useState<string[]>([]);
 
   // 组合专属创建与编辑模态框状态
@@ -284,7 +310,7 @@ interface LauncherProcessStatus {
   });
   const centerStageWidth = useElementWidth(centerStageRef);
   const isCompactToolbar =
-    isTelemetryOpen || (centerStageWidth > 0 && centerStageWidth < 680);
+    isTelemetryOpen || (centerStageWidth > 0 && centerStageWidth < 740);
   const [logs, setLogs] = useState<TelemetryLogEntry[]>([
     {
       id: 'init-1',
@@ -456,6 +482,8 @@ interface LauncherProcessStatus {
   }, [storage.items, activeCategoryId, searchQuery]);
 
   // 派生分屏组合套件列表与常规单品列表 (单拎显示重构)
+  const hasSearchQuery = searchQuery.trim().length > 0;
+
   const comboSuites = useMemo(() => {
     return currentItems.filter((item) => item.type === 'bundle');
   }, [currentItems]);
@@ -463,6 +491,34 @@ interface LauncherProcessStatus {
   const standardItems = useMemo(() => {
     return currentItems.filter((item) => item.type !== 'bundle');
   }, [currentItems]);
+
+  // 当前分类的通用二级子分组与分区结果
+  const categorySubGroups = useMemo(
+    () => getCategorySubGroups(storage.groups, activeCategoryId),
+    [storage.groups, activeCategoryId]
+  );
+
+  const partitionedStandard = useMemo(
+    () => partitionStandardItems(standardItems, categorySubGroups, hasSearchQuery),
+    [standardItems, categorySubGroups, hasSearchQuery]
+  );
+
+  const formCategorySubGroups = useMemo(
+    () => getCategorySubGroups(storage.groups, formCategoryId),
+    [storage.groups, formCategoryId]
+  );
+
+  const selectedStandardItemIds = useMemo(() => {
+    const standardIdSet = new Set(standardItems.map((it) => it.id));
+    return selectedItemIds.filter((id) => standardIdSet.has(id));
+  }, [selectedItemIds, standardItems]);
+
+  // 统计任意组合列表中当前运行中的组合数（用于折叠态微感知）
+  const runningCombosCount = useMemo(() => {
+    return comboSuites.filter((combo) =>
+      (combo.bundleItemIds || []).some((subId) => processStatusMap[subId]?.is_running)
+    ).length;
+  }, [comboSuites, processStatusMap]);
 
   // 可用于组成 Bundle 套件的全部候选子项 (排除 bundle 自身以防死循环)
   const candidateBundleItems = useMemo(() => {
@@ -1039,26 +1095,112 @@ interface LauncherProcessStatus {
       storage.categories.find((c) => c.isDefault)?.id ||
       DEFAULT_LAUNCHER_CATEGORY_ID;
 
-    setStorage((prev) => {
-      const updatedItems = prev.items.map((i) =>
-        i.categoryId === id ? { ...i, categoryId: defaultCat } : i
-      );
-      return {
-        ...prev,
-        categories: prev.categories.filter((c) => c.id !== id),
-        items: updatedItems,
-        activeCategoryId: prev.activeCategoryId === id ? defaultCat : prev.activeCategoryId,
-      };
-    });
+    setStorage((prev) => deleteCategoryAndCleanGroups(prev, id, defaultCat));
 
     if (activeCategoryId === id) {
       setActiveCategoryId(defaultCat);
     }
   };
 
+  // ==================== 分类内通用二级子分组增删改与归组 ====================
+
+  const handleConfirmCreateSubGroup = () => {
+    const trimmed = newSubGroupName.trim();
+    if (!trimmed) return;
+    const now = Date.now();
+    const idSuffix = Math.random().toString(36).slice(2, 6);
+    const createdId = `grp-${now}-${idSuffix}`;
+    setStorage((prev) =>
+      createSubGroupInStorage(prev, activeCategoryId, trimmed, now, idSuffix).nextStorage
+    );
+    collapsible.expand(makeSectionCollapseKey(activeCategoryId, 'group', createdId));
+    setNewSubGroupName('');
+    setIsCreatingSubGroup(false);
+    setFeedback({ type: 'success', message: `已新建子分组「${trimmed}」` });
+  };
+
+  const handleConfirmRenameSubGroup = (groupId: string) => {
+    const trimmed = editingSubGroupName.trim();
+    if (!trimmed) {
+      setRenamingSubGroupId(null);
+      return;
+    }
+    setStorage((prev) => renameSubGroupInStorage(prev, groupId, trimmed));
+    setRenamingSubGroupId(null);
+    setEditingSubGroupName('');
+  };
+
+  const handleDeleteSubGroup = (groupId: string, groupName: string) => {
+    setStorage((prev) => removeSubGroupSafely(prev, groupId));
+    collapsible.removeKey(makeSectionCollapseKey(activeCategoryId, 'group', groupId));
+    collapsible.expand(makeSectionCollapseKey(activeCategoryId, 'ungrouped'));
+    setFeedback({
+      type: 'success',
+      message: `已解散分组「${groupName}」，组内启动项已移回未分组`,
+    });
+  };
+
+  const handleMoveItemsToSubGroup = (
+    itemIds: string[],
+    targetGroupId: string | undefined,
+    targetGroupName?: string
+  ) => {
+    if (itemIds.length === 0) return;
+    setStorage((prev) =>
+      moveItemsToSubGroup(prev, itemIds, activeCategoryId, targetGroupId, Date.now())
+    );
+    collapsible.expand(
+      targetGroupId
+        ? makeSectionCollapseKey(activeCategoryId, 'group', targetGroupId)
+        : makeSectionCollapseKey(activeCategoryId, 'ungrouped')
+    );
+    setIsBatchGroupMenuOpen(false);
+    setActiveMenuDocId(null);
+    setFeedback({
+      type: 'success',
+      message: targetGroupId
+        ? `已移入「${targetGroupName || '目标分组'}」(${itemIds.length} 项)`
+        : `已移回未分组 (${itemIds.length} 项)`,
+    });
+  };
+
+  const handleBatchCreateAndMoveSubGroup = () => {
+    const trimmed = batchNewGroupName.trim();
+    if (!trimmed || selectedStandardItemIds.length === 0) return;
+    const now = Date.now();
+    const idSuffix = Math.random().toString(36).slice(2, 6);
+    const createdId = `grp-${now}-${idSuffix}`;
+    setStorage((prev) => {
+      const { nextStorage, createdGroup } = createSubGroupInStorage(
+        prev,
+        activeCategoryId,
+        trimmed,
+        now,
+        idSuffix
+      );
+      if (!createdGroup) return prev;
+      return moveItemsToSubGroup(
+        nextStorage,
+        selectedStandardItemIds,
+        activeCategoryId,
+        createdGroup.id,
+        now
+      );
+    });
+    collapsible.expand(makeSectionCollapseKey(activeCategoryId, 'group', createdId));
+    setBatchNewGroupName('');
+    setIsBatchGroupMenuOpen(false);
+    setIsSelectMode(false);
+    setSelectedItemIds([]);
+    setFeedback({
+      type: 'success',
+      message: `已创建分组「${trimmed}」并移入 ${selectedStandardItemIds.length} 项`,
+    });
+  };
+
   // ==================== 启动项增删改查 ====================
 
-  const handleOpenAddModal = () => {
+  const handleOpenAddModal = (presetGroupId = '') => {
     setEditingItem(null);
     setFormName('');
     setFormType('app');
@@ -1067,6 +1209,7 @@ interface LauncherProcessStatus {
     setFormWorkingDir('');
     setFormDescription('');
     setFormCategoryId(activeCategoryId);
+    setFormGroupId(presetGroupId);
     setFormBundleItemIds([]);
     setIsItemModalOpen(true);
   };
@@ -1080,6 +1223,7 @@ interface LauncherProcessStatus {
     setFormWorkingDir(item.workingDir || '');
     setFormDescription(item.description || '');
     setFormCategoryId(item.categoryId);
+    setFormGroupId(item.groupId || '');
     setFormBundleItemIds(item.bundleItemIds || []);
     setIsItemModalOpen(true);
   };
@@ -1203,6 +1347,9 @@ interface LauncherProcessStatus {
         ...prev,
         items: [newComboItem, ...prev.items],
       }));
+      collapsible.expand(
+        makeSectionCollapseKey(comboFormCategoryId || activeCategoryId, 'bundles')
+      );
       setFeedback({
         type: 'success',
         message: `组合【${trimmedName}】创建成功 (包含 ${comboFormItemIds.length} 项)`,
@@ -1317,6 +1464,17 @@ interface LauncherProcessStatus {
       }
     }
 
+    const resolvedTargetCategoryId = formCategoryId || activeCategoryId;
+    const resolvedGroupId =
+      formType === 'bundle'
+        ? undefined
+        : formGroupId &&
+          (storage.groups || []).some(
+            (g) => g.id === formGroupId && g.categoryId === resolvedTargetCategoryId
+          )
+        ? formGroupId
+        : undefined;
+
     if (editingItem) {
       // 更新现有项
       setStorage((prev) => ({
@@ -1331,7 +1489,8 @@ interface LauncherProcessStatus {
                 args: formArgs.trim() || undefined,
                 workingDir: effectiveWorkingDir || undefined,
                 description: formDescription.trim() || undefined,
-                categoryId: formCategoryId,
+                categoryId: resolvedTargetCategoryId,
+                groupId: resolvedGroupId,
                 icon: targetIcon,
                 bundleItemIds: formType === 'bundle' ? formBundleItemIds : undefined,
                 updatedAt: now,
@@ -1343,7 +1502,8 @@ interface LauncherProcessStatus {
       // 新建项
       const newItem: LauncherItem = {
         id: `item-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        categoryId: formCategoryId || activeCategoryId,
+        categoryId: resolvedTargetCategoryId,
+        groupId: resolvedGroupId,
         name: trimmedName,
         type: formType,
         target: formType === 'bundle' ? '捆绑启动组合' : trimmedTarget,
@@ -1362,6 +1522,15 @@ interface LauncherProcessStatus {
       }));
     }
 
+    // 新建或归组到折叠区块时自动展开目标区块，避免操作后看不见
+    collapsible.expand(
+      formType === 'bundle'
+        ? makeSectionCollapseKey(resolvedTargetCategoryId, 'bundles')
+        : resolvedGroupId
+        ? makeSectionCollapseKey(resolvedTargetCategoryId, 'group', resolvedGroupId)
+        : makeSectionCollapseKey(resolvedTargetCategoryId, 'ungrouped')
+    );
+
     setIsItemModalOpen(false);
   };
 
@@ -1370,6 +1539,212 @@ interface LauncherProcessStatus {
       ...prev,
       items: prev.items.filter((i) => i.id !== id),
     }));
+    collapsible.removeKey(makeComboCollapseKey(id));
+  };
+
+  // 单项启动卡片统一渲染（供自定义子分组与未分组区复用，零克隆）
+  const renderStandardItemTile = (item: LauncherItem) => {
+    const badge = renderTypeBadge(item.type);
+    const isRunning = runningItemIds[item.id];
+    const procStatus = processStatusMap[item.id];
+    const isTerminating = terminatingItemIds[item.id];
+    const isMenuOpen = activeMenuDocId === item.id;
+    const isSelected = selectedItemIds.includes(item.id);
+
+    return (
+      <div
+        key={item.id}
+        onClick={() => {
+          if (isSelectMode) {
+            handleToggleSelectItem(item.id);
+          } else {
+            handleLaunchItem(item);
+          }
+        }}
+        title={item.target ? `${item.name}\n${item.target}` : item.name}
+        className={`group relative flex flex-col justify-between h-[126px] rounded-[12px] cursor-pointer transition-all p-3 select-none ${
+          isMenuOpen ? 'z-30' : ''
+        } ${
+          isSelectMode && isSelected
+            ? 'border border-brand-primary bg-brand-subtle'
+            : `vk-tile ${procStatus?.is_running ? '!border-t-[#4cc38a]/35' : ''}`
+        }`}
+      >
+        {/* 顶栏：类型文字 / 右上角柔和运行态微环灯（悬停变×）+ 菜单 */}
+        <div className="flex items-center justify-between gap-1.5 h-5">
+          {isSelectMode ? (
+            <div
+              className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${
+                isSelected
+                  ? 'bg-brand-primary border-brand-primary text-white'
+                  : 'border-border-strong bg-canvas-inset'
+              }`}
+            >
+              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+            </div>
+          ) : (
+            <span className="text-[10px] text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity">
+              {badge.label}
+            </span>
+          )}
+
+          {!isSelectMode && (
+            <div
+              className="flex items-center gap-1 flex-shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {procStatus?.is_running && (
+                <button
+                  type="button"
+                  onClick={(e) => handleTerminateProcess(item, e)}
+                  title="运行中 · 点击关闭"
+                  className="group/proc w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/22"
+                >
+                  {isTerminating ? (
+                    <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
+                  ) : (
+                    <>
+                      <span className="flex group-hover/proc:hidden w-[6px] h-[6px] rounded-full bg-[#4cc38a] ring-[3px] ring-[#4cc38a]/20" />
+                      <X className="hidden group-hover/proc:inline w-3 h-3 text-[#f8a0a0] stroke-[2.5]" />
+                    </>
+                  )}
+                </button>
+              )}
+
+              <div className="relative flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveMenuDocId(isMenuOpen ? null : item.id);
+                  }}
+                  title="更多操作"
+                  className={`w-6 h-6 rounded-[5px] flex items-center justify-center cursor-pointer transition-opacity ${
+                    isMenuOpen
+                      ? 'opacity-100 bg-mist-hover text-fg-primary'
+                      : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                  }`}
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+
+                {isMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1 w-36 rounded-[8px] vk-surface-popover py-1 z-30">
+                    {procStatus?.is_running && (
+                      <>
+                        <button
+                          onClick={() => {
+                            handleTerminateProcess(item);
+                            setActiveMenuDocId(null);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>结束 ({procStatus.instance_count})</span>
+                        </button>
+                        <div className="h-px bg-border-subtle my-1" />
+                      </>
+                    )}
+                    <button
+                      onClick={() => {
+                        handleOpenEditModal(item);
+                        setActiveMenuDocId(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                      <span>编辑</span>
+                    </button>
+                    {categorySubGroups.length > 0 && (
+                      <>
+                        <div className="h-px bg-border-subtle my-1" />
+                        <div className="px-3 py-0.5 text-[10px] text-fg-muted">移至分组</div>
+                        {categorySubGroups.map((grp) => {
+                          const isCurrent = item.groupId === grp.id;
+                          return (
+                            <button
+                              key={grp.id}
+                              type="button"
+                              disabled={isCurrent}
+                              onClick={() =>
+                                handleMoveItemsToSubGroup([item.id], grp.id, grp.name)
+                              }
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors ${
+                                isCurrent
+                                  ? 'text-brand-primary cursor-default'
+                                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                              }`}
+                            >
+                              <span className="truncate">{grp.name}</span>
+                              {isCurrent && <Check className="w-3 h-3 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                        {item.groupId && (
+                          <button
+                            type="button"
+                            onClick={() => handleMoveItemsToSubGroup([item.id], undefined)}
+                            className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                          >
+                            <span>移出分组</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <div className="h-px bg-border-subtle my-1" />
+                    <button
+                      onClick={() => {
+                        handleDeleteItem(item.id);
+                        setActiveMenuDocId(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>删除</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 核心视觉焦点：纯净居中 40x40 宝石色图标 + 名称 */}
+        <div className="my-auto flex flex-col items-center justify-center min-w-0">
+          <div className="w-10 h-10 flex items-center justify-center shrink-0 relative">
+            {item.icon && item.icon.startsWith('data:image/') ? (
+              <div className="w-10 h-10 rounded-[10px] bg-gradient-to-b from-white/[0.06] to-black/20 border border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center">
+                <img
+                  src={item.icon}
+                  alt={item.name}
+                  className="w-8 h-8 object-contain rounded-[6px]"
+                />
+              </div>
+            ) : (
+              <div
+                className={`w-10 h-10 rounded-[10px] border flex items-center justify-center transition-all ${badge.medallion}`}
+              >
+                <badge.Icon className="w-[18px] h-[18px]" />
+              </div>
+            )}
+          </div>
+
+          <h3 className="mt-2.5 text-[12.5px] font-medium truncate max-w-full text-center px-1 text-fg-primary">
+            {item.name}
+          </h3>
+        </div>
+
+        {/* 底部极简状态位 */}
+        <div className="h-3.5 flex items-center justify-center text-[10px]">
+          {isRunning && (
+            <span className="flex items-center gap-1 text-brand-primary font-medium">
+              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+              <span>启动中</span>
+            </span>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -1448,6 +1823,10 @@ interface LauncherProcessStatus {
                 key={cat.id}
                 onClick={() => {
                   setActiveCategoryId(cat.id);
+                  setIsCreatingSubGroup(false);
+                  setRenamingSubGroupId(null);
+                  setIsBatchGroupMenuOpen(false);
+                  setActiveMenuDocId(null);
                   if (isSelectMode) setSelectedItemIds([]);
                 }}
                 className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[7px] cursor-pointer text-[12.5px] transition-all ${
@@ -1562,6 +1941,94 @@ interface LauncherProcessStatus {
           <div className="flex items-center gap-1.5 min-w-0 shrink-0 py-0.5">
             {isSelectMode ? (
               <>
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    disabled={selectedStandardItemIds.length === 0}
+                    onClick={() => setIsBatchGroupMenuOpen((prev) => !prev)}
+                    title="将所选单项批量移入子分组"
+                    className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
+                      selectedStandardItemIds.length > 0
+                        ? 'vk-btn text-fg-primary'
+                        : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
+                    }`}
+                  >
+                    <FolderInput className="w-3.5 h-3.5 shrink-0" />
+                    <span>归组</span>
+                  </button>
+
+                  {isBatchGroupMenuOpen && selectedStandardItemIds.length > 0 && (
+                    <div className="absolute right-0 top-full mt-1.5 w-52 rounded-[8px] vk-surface-popover p-1.5 z-40 space-y-1">
+                      {categorySubGroups.length > 0 ? (
+                        <div className="max-h-40 overflow-y-auto space-y-0.5">
+                          {categorySubGroups.map((grp) => (
+                            <button
+                              key={grp.id}
+                              type="button"
+                              onClick={() => {
+                                handleMoveItemsToSubGroup(
+                                  selectedStandardItemIds,
+                                  grp.id,
+                                  grp.name
+                                );
+                                setIsSelectMode(false);
+                                setSelectedItemIds([]);
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors text-left"
+                            >
+                              <Folder className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                              <span className="truncate">{grp.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="px-2.5 py-1 text-[11px] text-fg-muted">
+                          暂无子分组，可在下方新建
+                        </div>
+                      )}
+
+                      {categorySubGroups.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleMoveItemsToSubGroup(selectedStandardItemIds, undefined);
+                            setIsSelectMode(false);
+                            setSelectedItemIds([]);
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors text-left"
+                        >
+                          <X className="w-3.5 h-3.5 shrink-0" />
+                          <span>移回未分组</span>
+                        </button>
+                      )}
+
+                      <div className="h-px bg-border-subtle my-1" />
+                      <div className="flex items-center gap-1 px-1 pb-0.5">
+                        <input
+                          type="text"
+                          value={batchNewGroupName}
+                          onChange={(e) => setBatchNewGroupName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleBatchCreateAndMoveSubGroup();
+                            if (e.key === 'Escape') setIsBatchGroupMenuOpen(false);
+                          }}
+                          placeholder="新建分组并移入..."
+                          className="flex-1 h-7 px-2 rounded-[5px] vk-input text-[11.5px] min-w-0"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleBatchCreateAndMoveSubGroup}
+                          disabled={!batchNewGroupName.trim()}
+                          title="创建并归组"
+                          className="h-7 px-2 rounded-[5px] vk-btn-primary text-[11px] font-medium shrink-0 disabled:opacity-40"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   disabled={selectedItemIds.length === 0}
@@ -1636,6 +2103,7 @@ interface LauncherProcessStatus {
                   type="button"
                   onClick={() => {
                     setIsSelectMode(false);
+                    setIsBatchGroupMenuOpen(false);
                     setSelectedItemIds([]);
                   }}
                   className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs vk-btn"
@@ -1713,6 +2181,25 @@ interface LauncherProcessStatus {
                   {!isCompactToolbar && <span>分屏组合</span>}
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCreatingSubGroup((prev) => !prev);
+                    setNewSubGroupName('');
+                  }}
+                  title="在当前分类新建子分组"
+                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                    isCompactToolbar ? 'w-7 px-0' : 'px-2'
+                  } ${
+                    isCreatingSubGroup
+                      ? 'bg-mist-active text-fg-primary'
+                      : 'vk-btn-ghost'
+                  }`}
+                >
+                  <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
+                  {!isCompactToolbar && <span>分组</span>}
+                </button>
+
                 <div className="w-px h-3.5 bg-white/[0.08] mx-0.5 shrink-0" />
 
                 <button
@@ -1763,7 +2250,7 @@ interface LauncherProcessStatus {
                 {/* 唯一主视觉 CTA */}
                 <button
                   type="button"
-                  onClick={handleOpenAddModal}
+                  onClick={() => handleOpenAddModal()}
                   className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -1793,461 +2280,574 @@ interface LauncherProcessStatus {
         )}
 
         {/* 启动项主容器 */}
-        <div className="flex-1 overflow-y-auto p-5 min-w-0 space-y-6">
-          {/* ================= 置顶专区：屏幕分屏与工作流套件 ================= */}
-          {comboSuites.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Layers className="w-3.5 h-3.5 text-fg-muted" />
-                <span className="text-xs font-semibold text-fg-secondary tabular-nums">
-                  工作流组合 ({comboSuites.length})
-                </span>
+        <div
+          className="flex-1 overflow-y-auto p-5 min-w-0 space-y-5"
+          onClick={() => {
+            if (activeMenuDocId) setActiveMenuDocId(null);
+            if (isBatchGroupMenuOpen) setIsBatchGroupMenuOpen(false);
+          }}
+        >
+          {/* 行内新建二级子分组输入条 */}
+          {isCreatingSubGroup && !isSelectMode && (
+            <div className="flex items-center gap-2 max-w-sm">
+              <div className="flex-1 flex items-center gap-1.5 px-2.5 h-8 rounded-[7px] vk-input">
+                <FolderPlus className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder="输入子分组名称..."
+                  value={newSubGroupName}
+                  onChange={(e) => setNewSubGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConfirmCreateSubGroup();
+                    if (e.key === 'Escape') {
+                      setIsCreatingSubGroup(false);
+                      setNewSubGroupName('');
+                    }
+                  }}
+                  className="w-full bg-transparent text-xs text-fg-primary placeholder-fg-muted outline-none"
+                />
               </div>
+              <button
+                type="button"
+                onClick={handleConfirmCreateSubGroup}
+                disabled={!newSubGroupName.trim()}
+                className="h-8 px-3 rounded-[7px] text-xs font-medium vk-btn-primary disabled:opacity-40 shrink-0"
+              >
+                创建
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCreatingSubGroup(false);
+                  setNewSubGroupName('');
+                }}
+                title="取消"
+                className="h-8 w-8 rounded-[7px] vk-btn-ghost flex items-center justify-center shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {comboSuites.map((combo) => {
-                  const isRunning = runningItemIds[combo.id];
-                  const isMenuOpen = activeMenuDocId === combo.id;
-                  const isSelected = selectedItemIds.includes(combo.id);
-                  const subItems = (combo.bundleItemIds || [])
-                    .map((subId) => storage.items.find((it) => it.id === subId))
-                    .filter(Boolean) as LauncherItem[];
-                  const runningSubCount = subItems.filter((sIt) => processStatusMap[sIt.id]?.is_running).length;
-                  const isComboAllRunning = subItems.length > 0 && runningSubCount === subItems.length;
-                  const isComboAnyRunning = runningSubCount > 0;
-                  const isComboTerminating = terminatingItemIds[combo.id];
+          {/* ================= 置顶专区：屏幕分屏与工作流套件 ================= */}
+          {comboSuites.length > 0 && (() => {
+            const bundlesSectionKey = makeSectionCollapseKey(activeCategoryId, 'bundles');
+            const isBundlesCollapsed = resolveEffectiveCollapsed(
+              collapsible.isCollapsed(bundlesSectionKey),
+              hasSearchQuery,
+              comboSuites.length
+            );
+            return (
+              <div className="space-y-3">
+                <CollapsibleSectionHeader
+                  title="工作流组合"
+                  count={comboSuites.length}
+                  icon={Layers}
+                  runningCount={runningCombosCount}
+                  isCollapsed={isBundlesCollapsed}
+                  onToggle={() => collapsible.toggle(bundlesSectionKey)}
+                />
 
-                  return (
-                    <div
-                      key={combo.id}
-                      onClick={() => {
-                        if (isSelectMode) {
-                          handleToggleSelectItem(combo.id);
-                        }
-                      }}
-                      className={`group relative rounded-[12px] transition-all p-3.5 select-none flex flex-col justify-between ${
-                        isSelectMode && isSelected
-                          ? 'border border-brand-primary bg-brand-subtle'
-                          : `vk-tile ${isComboAllRunning ? '!border-t-[#4cc38a]/35' : ''}`
-                      }`}
-                    >
-                      {/* 顶栏：宝石徽章 + 无框副标元数据 + 合一悬停关闭状态胶囊 */}
-                      <div className="flex items-start justify-between gap-2 mb-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
-                            <Layers className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <h3 className="text-[13px] font-semibold text-fg-primary truncate leading-snug">
-                              {combo.name}
-                            </h3>
-                            <div className="flex items-center gap-1 mt-0.5 text-[11px] text-fg-muted">
-                              {combo.windowLayout?.enabled ? (
-                                <>
-                                  <Monitor className="w-3 h-3 text-[#6cbaff]/80 shrink-0" />
-                                  <span className="truncate">
-                                    {typeof combo.windowLayout.targetMonitorIndex === 'number'
-                                      ? `屏幕 ${combo.windowLayout.targetMonitorIndex + 1} · `
-                                      : ''}
-                                    {combo.windowLayout.layout === 'grid-4'
-                                      ? '四分屏'
-                                      : combo.windowLayout.layout === 'split-h'
-                                      ? '左右双分屏'
-                                      : combo.windowLayout.layout === 'split-v'
-                                      ? '上下双分屏'
-                                      : '三分屏'}
-                                  </span>
-                                </>
-                              ) : (
-                                <span>顺序唤起 · {subItems.length} 项</span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                {!isBundlesCollapsed && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+                    {comboSuites.map((combo) => {
+                      const isRunning = runningItemIds[combo.id];
+                      const isMenuOpen = activeMenuDocId === combo.id;
+                      const isSelected = selectedItemIds.includes(combo.id);
+                      const comboCollapseKey = makeComboCollapseKey(combo.id);
+                      const isComboCollapsed = collapsible.isCollapsed(comboCollapseKey);
+                      const subItems = (combo.bundleItemIds || [])
+                        .map((subId) => storage.items.find((it) => it.id === subId))
+                        .filter(Boolean) as LauncherItem[];
+                      const runningSubCount = subItems.filter(
+                        (sIt) => processStatusMap[sIt.id]?.is_running
+                      ).length;
+                      const isComboAllRunning =
+                        subItems.length > 0 && runningSubCount === subItems.length;
+                      const isComboAnyRunning = runningSubCount > 0;
+                      const isComboTerminating = terminatingItemIds[combo.id];
+                      const layoutSummaryText = combo.windowLayout?.enabled
+                        ? `${
+                            typeof combo.windowLayout.targetMonitorIndex === 'number'
+                              ? `屏幕 ${combo.windowLayout.targetMonitorIndex + 1} · `
+                              : ''
+                          }${
+                            combo.windowLayout.layout === 'grid-4'
+                              ? '四分屏'
+                              : combo.windowLayout.layout === 'split-h'
+                              ? '左右双分屏'
+                              : combo.windowLayout.layout === 'split-v'
+                              ? '上下双分屏'
+                              : '三分屏'
+                          }`
+                        : `顺序唤起 · ${subItems.length} 项`;
+                      const launchTooltip = isRunning
+                        ? '正在启动...'
+                        : isComboAllRunning
+                        ? `重新对齐 (${subItems.length} 项)`
+                        : `启动套件 (${subItems.length} 项)`;
 
-                        {isSelectMode ? (
+                      return (
+                        <div
+                          key={combo.id}
+                          onClick={() => {
+                            if (isSelectMode) {
+                              handleToggleSelectItem(combo.id);
+                            }
+                          }}
+                          className={`group relative rounded-[12px] transition-all select-none flex flex-col ${
+                            isMenuOpen ? 'z-30' : ''
+                          } ${
+                            isComboCollapsed ? 'px-3.5 py-2.5' : 'p-3.5 justify-between'
+                          } ${
+                            isSelectMode && isSelected
+                              ? 'border border-brand-primary bg-brand-subtle'
+                              : `vk-tile ${isComboAllRunning ? '!border-t-[#4cc38a]/35' : ''}`
+                          }`}
+                        >
+                          {/* 顶栏：宝石徽章 + 摘要 + 折叠/展开控件（折叠态将无文字纯图标启动按钮置于最右） */}
                           <div
-                            className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors shrink-0 mt-1 ${
-                              isSelected
-                                ? 'bg-brand-primary border-brand-primary text-white'
-                                : 'border-border-strong bg-canvas-inset'
+                            className={`flex items-center justify-between gap-2 ${
+                              isComboCollapsed ? '' : 'mb-3'
                             }`}
                           >
-                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                            {isComboAnyRunning && (
-                              <button
-                                type="button"
-                                onClick={(e) => handleTerminateComboSuite(combo, e)}
-                                title={`点击关闭组合进程 (${runningSubCount})`}
-                                className={`group/stop h-6 px-2.5 rounded-full text-[11px] font-medium tabular-nums flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                  isComboAllRunning
-                                    ? 'bg-[#3fb97d]/14 hover:bg-[#e95454]/18 text-[#7be0ae] hover:text-[#f8a0a0]'
-                                    : 'bg-[#e59234]/14 hover:bg-[#e95454]/18 text-[#f6ba6f] hover:text-[#f8a0a0]'
+                            <div
+                              onClick={(e) => {
+                                if (!isSelectMode) {
+                                  e.stopPropagation();
+                                  collapsible.toggle(comboCollapseKey);
+                                }
+                              }}
+                              title={isSelectMode ? undefined : isComboCollapsed ? '点击展开子项' : '点击折叠子项'}
+                              className={`flex items-center gap-2.5 min-w-0 flex-1 ${
+                                isSelectMode ? '' : 'cursor-pointer'
+                              }`}
+                            >
+                              <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
+                                <Layers className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <h3 className="text-[13px] font-semibold text-fg-primary truncate leading-snug">
+                                  {combo.name}
+                                </h3>
+                                <div className="flex items-center gap-1 mt-0.5 text-[11px] text-fg-muted">
+                                  {combo.windowLayout?.enabled && (
+                                    <Monitor className="w-3 h-3 text-[#6cbaff]/80 shrink-0" />
+                                  )}
+                                  <span className="truncate tabular-nums">
+                                    {isComboCollapsed && combo.windowLayout?.enabled
+                                      ? `${layoutSummaryText} · ${subItems.length} 项`
+                                      : layoutSummaryText}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {isSelectMode ? (
+                              <div
+                                className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors shrink-0 ${
+                                  isSelected
+                                    ? 'bg-brand-primary border-brand-primary text-white'
+                                    : 'border-border-strong bg-canvas-inset'
                                 }`}
                               >
-                                {isComboTerminating ? (
-                                  <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
-                                ) : (
-                                  <>
-                                    <span className="inline-flex group-hover/stop:hidden items-center gap-1.5">
-                                      <span
-                                        className={`w-1.5 h-1.5 rounded-full ${
-                                          isComboAllRunning ? 'bg-[#4cc38a]' : 'bg-[#f4913a]'
-                                        }`}
-                                      />
-                                      <span>
-                                        {isComboAllRunning ? '运行中' : `${runningSubCount}/${subItems.length}`}
-                                      </span>
-                                    </span>
-                                    <span className="hidden group-hover/stop:inline-flex items-center gap-1">
-                                      <Square className="w-2.5 h-2.5 fill-current" />
-                                      <span>关闭</span>
-                                    </span>
-                                  </>
-                                )}
-                              </button>
-                            )}
-
-                            <div className="relative shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => setActiveMenuDocId(isMenuOpen ? null : combo.id)}
-                                title="更多操作"
-                                className="p-1 rounded-[6px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+                                {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                              </div>
+                            ) : (
+                              <div
+                                className="flex items-center gap-1 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
                               >
-                                <MoreVertical className="w-3.5 h-3.5" />
-                              </button>
-                              {isMenuOpen && (
-                                <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
-                                  {isComboAnyRunning && (
-                                    <>
-                                      <button
-                                        onClick={() => {
-                                          handleTerminateComboSuite(combo);
-                                          setActiveMenuDocId(null);
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
-                                      >
-                                        <Square className="w-3 h-3 fill-current" />
-                                        <span>关闭进程 ({runningSubCount})</span>
-                                      </button>
-                                      <div className="h-px bg-border-subtle my-1" />
-                                    </>
-                                  )}
-                                  <button
-                                    onClick={() => {
-                                      handleOpenEditComboModal(combo);
-                                      setActiveMenuDocId(null);
-                                    }}
-                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
-                                  >
-                                    <Edit2 className="w-3 h-3" />
-                                    <span>编辑组合</span>
-                                  </button>
-                                  <div className="h-px bg-border-subtle my-1" />
-                                  <button
-                                    onClick={() => {
-                                      handleDeleteItem(combo.id);
-                                      setActiveMenuDocId(null);
-                                    }}
-                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                    <span>删除</span>
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* 子应用 2×2 无框柔底空间矩阵（零框套框、整齐对齐分屏拓扑） */}
-                      <div className="mb-3 min-h-[38px]">
-                        {subItems.length > 0 ? (
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {subItems.map((sItem) => {
-                              const sStatus = processStatusMap[sItem.id];
-                              const isSubTerminating = terminatingItemIds[sItem.id];
-                              const sBadge = renderTypeBadge(sItem.type);
-                              return (
-                                <div
-                                  key={sItem.id}
-                                  title={sItem.target || sItem.name}
-                                  className="group/sub flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[7px] bg-white/[0.035] hover:bg-white/[0.07] transition-colors min-w-0"
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    {sItem.icon && sItem.icon.startsWith('data:image/') ? (
-                                      <img
-                                        src={sItem.icon}
-                                        alt=""
-                                        className="w-3.5 h-3.5 object-contain rounded-[3px] shrink-0"
-                                      />
-                                    ) : (
-                                      <sBadge.Icon className="w-3 h-3 text-fg-muted shrink-0" />
-                                    )}
-                                    <span className="text-[11.5px] text-fg-secondary group-hover/sub:text-fg-primary truncate">
-                                      {sItem.name}
-                                    </span>
-                                  </div>
-                                  {sStatus?.is_running ? (
+                                {isComboAnyRunning &&
+                                  (isComboCollapsed ? (
                                     <button
                                       type="button"
-                                      title={`关闭【${sItem.name}】`}
-                                      onClick={(e) => handleTerminateProcess(sItem, e)}
-                                      className="w-4 h-4 rounded-full hover:bg-[#e95454]/22 text-[#4cc38a] hover:text-[#f8a0a0] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                      onClick={(e) => handleTerminateComboSuite(combo, e)}
+                                      title={`运行中 (${runningSubCount}/${subItems.length}) · 点击关闭`}
+                                      className="group/stop w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/22"
                                     >
-                                      {isSubTerminating ? (
-                                        <Loader2 className="w-2.5 h-2.5 animate-spin text-[#f8a0a0]" />
+                                      {isComboTerminating ? (
+                                        <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
                                       ) : (
                                         <>
-                                          <span className="group-hover/sub:hidden w-1.5 h-1.5 rounded-full bg-[#4cc38a]" />
-                                          <X className="hidden group-hover/sub:inline w-2.5 h-2.5 stroke-[2.5]" />
+                                          <span
+                                            className={`flex group-hover/stop:hidden w-[7px] h-[7px] rounded-full ${
+                                              isComboAllRunning
+                                                ? 'bg-[#4cc38a] ring-[3px] ring-[#4cc38a]/20'
+                                                : 'bg-[#f4913a] ring-[3px] ring-[#f4913a]/20'
+                                            }`}
+                                          />
+                                          <Square className="hidden group-hover/stop:inline w-2.5 h-2.5 fill-current text-[#f8a0a0]" />
                                         </>
                                       )}
                                     </button>
                                   ) : (
-                                    <span className="w-1.5 h-1.5 rounded-full bg-white/[0.10] shrink-0 mr-1" />
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleTerminateComboSuite(combo, e)}
+                                      title={`点击关闭组合进程 (${runningSubCount})`}
+                                      className={`group/stop h-6 px-2.5 rounded-full text-[11px] font-medium tabular-nums flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                        isComboAllRunning
+                                          ? 'bg-[#3fb97d]/14 hover:bg-[#e95454]/18 text-[#7be0ae] hover:text-[#f8a0a0]'
+                                          : 'bg-[#e59234]/14 hover:bg-[#e95454]/18 text-[#f6ba6f] hover:text-[#f8a0a0]'
+                                      }`}
+                                    >
+                                      {isComboTerminating ? (
+                                        <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
+                                      ) : (
+                                        <>
+                                          <span className="inline-flex group-hover/stop:hidden items-center gap-1.5">
+                                            <span
+                                              className={`w-1.5 h-1.5 rounded-full ${
+                                                isComboAllRunning ? 'bg-[#4cc38a]' : 'bg-[#f4913a]'
+                                              }`}
+                                            />
+                                            <span>
+                                              {isComboAllRunning
+                                                ? '运行中'
+                                                : `${runningSubCount}/${subItems.length}`}
+                                            </span>
+                                          </span>
+                                          <span className="hidden group-hover/stop:inline-flex items-center gap-1">
+                                            <Square className="w-2.5 h-2.5 fill-current" />
+                                            <span>关闭</span>
+                                          </span>
+                                        </>
+                                      )}
+                                    </button>
+                                  ))}
+
+                                <button
+                                  type="button"
+                                  onClick={() => collapsible.toggle(comboCollapseKey)}
+                                  aria-expanded={!isComboCollapsed}
+                                  title={isComboCollapsed ? '展开子项' : '折叠子项'}
+                                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+                                >
+                                  <ChevronDown
+                                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                      isComboCollapsed ? '-rotate-90' : 'rotate-0'
+                                    }`}
+                                  />
+                                </button>
+
+                                <div className="relative shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveMenuDocId(isMenuOpen ? null : combo.id)
+                                    }
+                                    title="更多操作"
+                                    className="w-6 h-6 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+                                  >
+                                    <MoreVertical className="w-3.5 h-3.5" />
+                                  </button>
+                                  {isMenuOpen && (
+                                    <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          collapsible.toggle(comboCollapseKey);
+                                          setActiveMenuDocId(null);
+                                        }}
+                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
+                                      >
+                                        <ChevronDown
+                                          className={`w-3 h-3 ${
+                                            isComboCollapsed ? '-rotate-90' : ''
+                                          }`}
+                                        />
+                                        <span>{isComboCollapsed ? '展开子项' : '折叠子项'}</span>
+                                      </button>
+                                      <div className="h-px bg-border-subtle my-1" />
+                                      {isComboAnyRunning && (
+                                        <>
+                                          <button
+                                            onClick={() => {
+                                              handleTerminateComboSuite(combo);
+                                              setActiveMenuDocId(null);
+                                            }}
+                                            className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                          >
+                                            <Square className="w-3 h-3 fill-current" />
+                                            <span>关闭进程 ({runningSubCount})</span>
+                                          </button>
+                                          <div className="h-px bg-border-subtle my-1" />
+                                        </>
+                                      )}
+                                      <button
+                                        onClick={() => {
+                                          handleOpenEditComboModal(combo);
+                                          setActiveMenuDocId(null);
+                                        }}
+                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
+                                      >
+                                        <Edit2 className="w-3 h-3" />
+                                        <span>编辑组合</span>
+                                      </button>
+                                      <div className="h-px bg-border-subtle my-1" />
+                                      <button
+                                        onClick={() => {
+                                          handleDeleteItem(combo.id);
+                                          setActiveMenuDocId(null);
+                                        }}
+                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>删除</span>
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="py-2 text-center text-[11px] text-fg-muted">暂无关联子应用</div>
-                        )}
-                      </div>
 
-                      {/* 底栏：无硬边一体式柔和动作条 */}
-                      {!isSelectMode ? (
-                        <button
-                          type="button"
-                          disabled={isRunning}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleLaunchItem(combo);
-                          }}
-                          className={`w-full h-8 rounded-[8px] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
-                            isRunning
-                              ? 'bg-brand-subtle text-[#99c7f2] cursor-wait'
-                              : 'bg-white/[0.055] hover:bg-[#3b95eb]/22 text-fg-secondary hover:text-fg-primary'
-                          }`}
-                        >
-                          <Play className="w-3 h-3 fill-current text-[#59aef9]" />
-                          <span>
-                            {isRunning
-                              ? '正在启动...'
-                              : isComboAllRunning
-                              ? `重新对齐 (${subItems.length} 项)`
-                              : `启动套件 (${subItems.length} 项)`}
-                          </span>
-                        </button>
-                      ) : (
-                        <div className="h-7 flex items-center justify-center text-xs text-fg-muted">
-                          {isSelected ? '已选中' : '点击勾选'}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* ================= 常规单品快速启动项网格 ================= */}
-          <div className="space-y-2.5">
-            {comboSuites.length > 0 && (
-              <div className="flex items-center gap-2 pt-1 text-xs font-semibold text-fg-secondary tabular-nums">
-                <span>单项应用 ({standardItems.length})</span>
-              </div>
-            )}
-
-            <div
-              className="grid gap-3"
-              style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(134px, 1fr))' }}
-            >
-              {/* 首卡：+ 添加启动项（无框柔和微凹槽，告别粗糙虚线框） */}
-              {!isSelectMode && (
-                <button
-                  type="button"
-                  onClick={handleOpenAddModal}
-                  className="group relative flex flex-col items-center justify-center h-[126px] rounded-[12px] vk-tile-add cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-[9px] bg-white/[0.045] group-hover:bg-brand-subtle text-fg-muted group-hover:text-[#7cc4ff] flex items-center justify-center transition-colors">
-                    <Plus className="w-4 h-4" />
-                  </div>
-                  <span className="mt-2.5 text-xs font-medium text-fg-muted group-hover:text-fg-primary transition-colors">
-                    添加启动项
-                  </span>
-                </button>
-              )}
-
-              {/* 常规单品启动项卡片 */}
-              {standardItems.map((item) => {
-                const badge = renderTypeBadge(item.type);
-                const isRunning = runningItemIds[item.id];
-                const procStatus = processStatusMap[item.id];
-                const isTerminating = terminatingItemIds[item.id];
-                const isMenuOpen = activeMenuDocId === item.id;
-                const isSelected = selectedItemIds.includes(item.id);
-
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      if (isSelectMode) {
-                        handleToggleSelectItem(item.id);
-                      } else {
-                        handleLaunchItem(item);
-                      }
-                    }}
-                    title={item.target ? `${item.name}\n${item.target}` : item.name}
-                    className={`group relative flex flex-col justify-between h-[126px] rounded-[12px] cursor-pointer transition-all p-3 select-none ${
-                      isSelectMode && isSelected
-                        ? 'border border-brand-primary bg-brand-subtle'
-                        : `vk-tile ${procStatus?.is_running ? '!border-t-[#4cc38a]/35' : ''}`
-                    }`}
-                  >
-                    {/* 顶栏：类型文字 / 右上角柔和运行态微环灯（悬停变×）+ 菜单 */}
-                    <div className="flex items-center justify-between gap-1.5 h-5">
-                      {isSelectMode ? (
-                        <div
-                          className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${
-                            isSelected
-                              ? 'bg-brand-primary border-brand-primary text-white'
-                              : 'border-border-strong bg-canvas-inset'
-                          }`}
-                        >
-                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                        </div>
-                      ) : (
-                        <span className="text-[10px] text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity">
-                          {badge.label}
-                        </span>
-                      )}
-
-                      {!isSelectMode && (
-                        <div
-                          className="flex items-center gap-1 flex-shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {procStatus?.is_running && (
-                            <button
-                              type="button"
-                              onClick={(e) => handleTerminateProcess(item, e)}
-                              title="运行中 · 点击关闭"
-                              className="group/proc w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/22"
-                            >
-                              {isTerminating ? (
-                                <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
-                              ) : (
-                                <>
-                                  <span className="flex group-hover/proc:hidden w-[6px] h-[6px] rounded-full bg-[#4cc38a] ring-[3px] ring-[#4cc38a]/20" />
-                                  <X className="hidden group-hover/proc:inline w-3 h-3 text-[#f8a0a0] stroke-[2.5]" />
-                                </>
-                              )}
-                            </button>
-                          )}
-
-                          <div className="relative flex-shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setActiveMenuDocId(isMenuOpen ? null : item.id)
-                              }
-                              title="更多操作"
-                              className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover opacity-0 group-hover:opacity-100 transition-opacity"
-                            >
-                              <MoreVertical className="w-3.5 h-3.5" />
-                            </button>
-
-                            {isMenuOpen && (
-                              <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
-                                {procStatus?.is_running && (
-                                  <>
-                                    <button
-                                      onClick={() => {
-                                        handleTerminateProcess(item);
-                                        setActiveMenuDocId(null);
-                                      }}
-                                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
-                                    >
-                                      <Square className="w-3 h-3 fill-current" />
-                                      <span>结束 ({procStatus.instance_count})</span>
-                                    </button>
-                                    <div className="h-px bg-border-subtle my-1" />
-                                  </>
+                                {/* 折叠态最右侧纯图标启动按钮控件（无文字） */}
+                                {isComboCollapsed && (
+                                  <button
+                                    type="button"
+                                    disabled={isRunning}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleLaunchItem(combo);
+                                    }}
+                                    title={launchTooltip}
+                                    aria-label={launchTooltip}
+                                    className={`w-7 h-7 rounded-[7px] flex items-center justify-center shrink-0 transition-colors ml-0.5 ${
+                                      isRunning
+                                        ? 'bg-brand-subtle text-[#99c7f2] cursor-wait'
+                                        : 'bg-[#3b95eb]/16 hover:bg-[#3b95eb]/28 text-[#6cbaff] hover:text-white border border-[#52a6f5]/25'
+                                    }`}
+                                  >
+                                    {isRunning ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                                    )}
+                                  </button>
                                 )}
-                                <button
-                                  onClick={() => {
-                                    handleOpenEditModal(item);
-                                    setActiveMenuDocId(null);
-                                  }}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
-                                >
-                                  <Edit2 className="w-3 h-3" />
-                                  <span>编辑</span>
-                                </button>
-                                <div className="h-px bg-border-subtle my-1" />
-                                <button
-                                  onClick={() => {
-                                    handleDeleteItem(item.id);
-                                    setActiveMenuDocId(null);
-                                  }}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>删除</span>
-                                </button>
                               </div>
                             )}
                           </div>
+
+                          {/* 展开态：子应用 2×2 无框柔底空间矩阵 + 底部一体式动作条 */}
+                          {!isComboCollapsed && (
+                            <>
+                              <div className="mb-3 min-h-[38px]">
+                                {subItems.length > 0 ? (
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {subItems.map((sItem) => {
+                                      const sStatus = processStatusMap[sItem.id];
+                                      const isSubTerminating = terminatingItemIds[sItem.id];
+                                      const sBadge = renderTypeBadge(sItem.type);
+                                      return (
+                                        <div
+                                          key={sItem.id}
+                                          title={sItem.target || sItem.name}
+                                          className="group/sub flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[7px] bg-white/[0.035] hover:bg-white/[0.07] transition-colors min-w-0"
+                                        >
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            {sItem.icon &&
+                                            sItem.icon.startsWith('data:image/') ? (
+                                              <img
+                                                src={sItem.icon}
+                                                alt=""
+                                                className="w-3.5 h-3.5 object-contain rounded-[3px] shrink-0"
+                                              />
+                                            ) : (
+                                              <sBadge.Icon className="w-3 h-3 text-fg-muted shrink-0" />
+                                            )}
+                                            <span className="text-[11.5px] text-fg-secondary group-hover/sub:text-fg-primary truncate">
+                                              {sItem.name}
+                                            </span>
+                                          </div>
+                                          {sStatus?.is_running ? (
+                                            <button
+                                              type="button"
+                                              title={`关闭【${sItem.name}】`}
+                                              onClick={(e) => handleTerminateProcess(sItem, e)}
+                                              className="w-4 h-4 rounded-full hover:bg-[#e95454]/22 text-[#4cc38a] hover:text-[#f8a0a0] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                            >
+                                              {isSubTerminating ? (
+                                                <Loader2 className="w-2.5 h-2.5 animate-spin text-[#f8a0a0]" />
+                                              ) : (
+                                                <>
+                                                  <span className="group-hover/sub:hidden w-1.5 h-1.5 rounded-full bg-[#4cc38a]" />
+                                                  <X className="hidden group-hover/sub:inline w-2.5 h-2.5 stroke-[2.5]" />
+                                                </>
+                                              )}
+                                            </button>
+                                          ) : (
+                                            <span className="w-1.5 h-1.5 rounded-full bg-white/[0.10] shrink-0 mr-1" />
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <div className="py-2 text-center text-[11px] text-fg-muted">
+                                    暂无关联子应用
+                                  </div>
+                                )}
+                              </div>
+
+                              {!isSelectMode ? (
+                                <button
+                                  type="button"
+                                  disabled={isRunning}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleLaunchItem(combo);
+                                  }}
+                                  className={`w-full h-8 rounded-[8px] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
+                                    isRunning
+                                      ? 'bg-brand-subtle text-[#99c7f2] cursor-wait'
+                                      : 'bg-white/[0.055] hover:bg-[#3b95eb]/22 text-fg-secondary hover:text-fg-primary'
+                                  }`}
+                                >
+                                  <Play className="w-3 h-3 fill-current text-[#59aef9]" />
+                                  <span>{launchTooltip}</span>
+                                </button>
+                              ) : (
+                                <div className="h-7 flex items-center justify-center text-xs text-fg-muted">
+                                  {isSelected ? '已选中' : '点击勾选'}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
-                      )}
-                    </div>
-
-                    {/* 核心视觉焦点：纯净居中 40x40 宝石色图标 + 名称 */}
-                    <div className="my-auto flex flex-col items-center justify-center min-w-0">
-                      <div className="w-10 h-10 flex items-center justify-center shrink-0 relative">
-                        {item.icon && item.icon.startsWith('data:image/') ? (
-                          <div className="w-10 h-10 rounded-[10px] bg-gradient-to-b from-white/[0.06] to-black/20 border border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center">
-                            <img
-                              src={item.icon}
-                              alt={item.name}
-                              className="w-8 h-8 object-contain rounded-[6px]"
-                            />
-                          </div>
-                        ) : (
-                          <div
-                            className={`w-10 h-10 rounded-[10px] border flex items-center justify-center transition-all ${badge.medallion}`}
-                          >
-                            <badge.Icon className="w-[18px] h-[18px]" />
-                          </div>
-                        )}
-                      </div>
-
-                      <h3 className="mt-2.5 text-[12.5px] font-medium truncate max-w-full text-center px-1 text-fg-primary">
-                        {item.name}
-                      </h3>
-                    </div>
-
-                    {/* 底部极简状态位（无废话悬停提示） */}
-                    <div className="h-3.5 flex items-center justify-center text-[10px]">
-                      {isRunning && (
-                        <span className="flex items-center gap-1 text-brand-primary font-medium">
-                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                          <span>启动中</span>
-                        </span>
-                      )}
-                    </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* ================= 自定义二级子分组区块（任意分类按需通用） ================= */}
+          {partitionedStandard.groupedSections.map(({ group, items: groupItems }) => {
+            const groupSectionKey = makeSectionCollapseKey(activeCategoryId, 'group', group.id);
+            const isGroupCollapsed = resolveEffectiveCollapsed(
+              collapsible.isCollapsed(groupSectionKey),
+              hasSearchQuery,
+              groupItems.length
+            );
+            const groupRunningCount = groupItems.filter(
+              (it) => processStatusMap[it.id]?.is_running
+            ).length;
+
+            return (
+              <div key={group.id} className="space-y-2.5">
+                <CollapsibleSectionHeader
+                  title={group.name}
+                  count={groupItems.length}
+                  icon={Folder}
+                  runningCount={groupRunningCount}
+                  isCollapsed={isGroupCollapsed}
+                  onToggle={() => collapsible.toggle(groupSectionKey)}
+                  isCustomGroup
+                  isSelectMode={isSelectMode}
+                  isRenaming={renamingSubGroupId === group.id}
+                  renameValue={editingSubGroupName}
+                  onRenameValueChange={setEditingSubGroupName}
+                  onStartRename={() => {
+                    setRenamingSubGroupId(group.id);
+                    setEditingSubGroupName(group.name);
+                  }}
+                  onConfirmRename={() => handleConfirmRenameSubGroup(group.id)}
+                  onCancelRename={() => {
+                    setRenamingSubGroupId(null);
+                    setEditingSubGroupName('');
+                  }}
+                  onAddItemToGroup={() => handleOpenAddModal(group.id)}
+                  onDeleteGroup={() => handleDeleteSubGroup(group.id, group.name)}
+                />
+
+                {!isGroupCollapsed && (
+                  <div
+                    className="grid gap-3"
+                    style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(134px, 1fr))' }}
+                  >
+                    {groupItems.map((item) => renderStandardItemTile(item))}
+                    {groupItems.length === 0 && !isSelectMode && !hasSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAddModal(group.id)}
+                        className="group relative flex flex-col items-center justify-center h-[126px] rounded-[12px] vk-tile-add cursor-pointer"
+                      >
+                        <div className="w-9 h-9 rounded-[9px] bg-white/[0.045] group-hover:bg-brand-subtle text-fg-muted group-hover:text-[#7cc4ff] flex items-center justify-center transition-colors">
+                          <Plus className="w-4 h-4" />
+                        </div>
+                        <span className="mt-2.5 text-xs font-medium text-fg-muted group-hover:text-fg-primary transition-colors">
+                          添加启动项
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* ================= 常规单品 / 未分组快速启动项网格 ================= */}
+          {(categorySubGroups.length === 0 ||
+            partitionedStandard.ungroupedItems.length > 0 ||
+            (!hasSearchQuery && partitionedStandard.groupedSections.length === 0)) && (() => {
+            const ungroupedSectionKey = makeSectionCollapseKey(activeCategoryId, 'ungrouped');
+            const isUngroupedCollapsed = resolveEffectiveCollapsed(
+              collapsible.isCollapsed(ungroupedSectionKey),
+              hasSearchQuery,
+              partitionedStandard.ungroupedItems.length
+            );
+            const ungroupedRunningCount = partitionedStandard.ungroupedItems.filter(
+              (it) => processStatusMap[it.id]?.is_running
+            ).length;
+            const showUngroupedHeader =
+              categorySubGroups.length > 0 ||
+              comboSuites.length > 0 ||
+              partitionedStandard.ungroupedItems.length > 0;
+
+            return (
+              <div className="space-y-2.5">
+                {showUngroupedHeader && (
+                  <CollapsibleSectionHeader
+                    title={categorySubGroups.length > 0 ? '未分组' : '单项应用'}
+                    count={partitionedStandard.ungroupedItems.length}
+                    runningCount={ungroupedRunningCount}
+                    isCollapsed={isUngroupedCollapsed}
+                    onToggle={() => collapsible.toggle(ungroupedSectionKey)}
+                  />
+                )}
+
+                {!isUngroupedCollapsed && (
+                  <div
+                    className="grid gap-3"
+                    style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(134px, 1fr))' }}
+                  >
+                    {/* 首卡：+ 添加启动项（无框柔和微凹槽） */}
+                    {!isSelectMode && !hasSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAddModal()}
+                        className="group relative flex flex-col items-center justify-center h-[126px] rounded-[12px] vk-tile-add cursor-pointer"
+                      >
+                        <div className="w-9 h-9 rounded-[9px] bg-white/[0.045] group-hover:bg-brand-subtle text-fg-muted group-hover:text-[#7cc4ff] flex items-center justify-center transition-colors">
+                          <Plus className="w-4 h-4" />
+                        </div>
+                        <span className="mt-2.5 text-xs font-medium text-fg-muted group-hover:text-fg-primary transition-colors">
+                          添加启动项
+                        </span>
+                      </button>
+                    )}
+
+                    {/* 常规单品启动项卡片 */}
+                    {partitionedStandard.ungroupedItems.map((item) =>
+                      renderStandardItemTile(item)
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -2851,7 +3451,10 @@ interface LauncherProcessStatus {
                 <label className="block text-fg-secondary mb-1 font-medium">所属分类</label>
                 <select
                   value={formCategoryId}
-                  onChange={(e) => setFormCategoryId(e.target.value)}
+                  onChange={(e) => {
+                    setFormCategoryId(e.target.value);
+                    setFormGroupId('');
+                  }}
                   className="w-full h-8 px-2.5 rounded-[6px] vk-input"
                 >
                   {storage.categories.map((c) => (
@@ -2861,6 +3464,26 @@ interface LauncherProcessStatus {
                   ))}
                 </select>
               </div>
+
+              {formType !== 'bundle' && formCategorySubGroups.length > 0 && (
+                <div>
+                  <label className="block text-fg-secondary mb-1 font-medium">所属子分组</label>
+                  <select
+                    value={formGroupId}
+                    onChange={(e) => setFormGroupId(e.target.value)}
+                    className="w-full h-8 px-2.5 rounded-[6px] vk-input"
+                  >
+                    <option value="" className="bg-[#23272b] text-fg-primary">
+                      未分组（默认）
+                    </option>
+                    {formCategorySubGroups.map((g) => (
+                      <option key={g.id} value={g.id} className="bg-[#23272b] text-fg-primary">
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {(formType === 'app' || formType === 'script') && (
                 <details className="group pt-1 border-t border-border-subtle">
