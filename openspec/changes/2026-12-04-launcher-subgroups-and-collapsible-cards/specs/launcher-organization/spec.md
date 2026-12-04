@@ -40,3 +40,7 @@ Every workflow combo card (`type === 'bundle'`) SHALL support independent expand
 #### Scenario: Expanding a collapsed workflow combo card restores full detail view
 - **WHEN** a user clicks the expand toggle or header area of a collapsed workflow combo card
 - **THEN** the card restores its 2×2 sub-item matrix and bottom full-width launch/realign bar, and persists the expanded state locally.
+
+#### Scenario: Left-anchored toggle maintains zero coordinate drift and isolates destructive stop control
+- **WHEN** a user repeatedly clicks the collapse/expand chevron on any workflow combo card (including a running combo) without moving the pointer
+- **THEN** the collapse/expand chevron remains anchored at the left side of the card header with `0px` horizontal and `0px` vertical coordinate shift across collapsed and expanded states, the collapsed-state running dot renders as a non-destructive read-only status indicator, and stop/close actions stay safely isolated on the expanded-state status pill and the overflow menu.

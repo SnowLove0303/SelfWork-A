@@ -2399,47 +2399,74 @@ interface LauncherProcessStatus {
                           className={`group relative rounded-[12px] transition-all select-none flex flex-col ${
                             isMenuOpen ? 'z-30' : ''
                           } ${
-                            isComboCollapsed ? 'px-3.5 py-2.5' : 'p-3.5 justify-between'
+                            isComboCollapsed ? 'px-3.5 py-3' : 'px-3.5 pt-3 pb-3.5 justify-between'
                           } ${
                             isSelectMode && isSelected
                               ? 'border border-brand-primary bg-brand-subtle'
                               : `vk-tile ${isComboAllRunning ? '!border-t-[#4cc38a]/35' : ''}`
                           }`}
                         >
-                          {/* 顶栏：宝石徽章 + 摘要 + 折叠/展开控件（折叠态将无文字纯图标启动按钮置于最右） */}
+                          {/* 顶栏：左锚点固定折叠开关(0px位移) + 宝石徽章 + 摘要 + 右侧隔离状态/菜单/纯图标启动控件 */}
                           <div
                             className={`flex items-center justify-between gap-2 ${
                               isComboCollapsed ? '' : 'mb-3'
                             }`}
                           >
-                            <div
-                              onClick={(e) => {
-                                if (!isSelectMode) {
-                                  e.stopPropagation();
-                                  collapsible.toggle(comboCollapseKey);
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              {!isSelectMode && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    collapsible.toggle(comboCollapseKey);
+                                  }}
+                                  aria-expanded={!isComboCollapsed}
+                                  title={isComboCollapsed ? '展开子项' : '折叠子项'}
+                                  className="w-6 h-6 -ml-1 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 cursor-pointer"
+                                >
+                                  <ChevronDown
+                                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                      isComboCollapsed ? '-rotate-90' : 'rotate-0'
+                                    }`}
+                                  />
+                                </button>
+                              )}
+
+                              <div
+                                onClick={(e) => {
+                                  if (!isSelectMode) {
+                                    e.stopPropagation();
+                                    collapsible.toggle(comboCollapseKey);
+                                  }
+                                }}
+                                title={
+                                  isSelectMode
+                                    ? undefined
+                                    : isComboCollapsed
+                                    ? '点击展开子项'
+                                    : '点击折叠子项'
                                 }
-                              }}
-                              title={isSelectMode ? undefined : isComboCollapsed ? '点击展开子项' : '点击折叠子项'}
-                              className={`flex items-center gap-2.5 min-w-0 flex-1 ${
-                                isSelectMode ? '' : 'cursor-pointer'
-                              }`}
-                            >
-                              <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
-                                <Layers className="w-4 h-4" />
-                              </div>
-                              <div className="min-w-0">
-                                <h3 className="text-[13px] font-semibold text-fg-primary truncate leading-snug">
-                                  {combo.name}
-                                </h3>
-                                <div className="flex items-center gap-1 mt-0.5 text-[11px] text-fg-muted">
-                                  {combo.windowLayout?.enabled && (
-                                    <Monitor className="w-3 h-3 text-[#6cbaff]/80 shrink-0" />
-                                  )}
-                                  <span className="truncate tabular-nums">
-                                    {isComboCollapsed && combo.windowLayout?.enabled
-                                      ? `${layoutSummaryText} · ${subItems.length} 项`
-                                      : layoutSummaryText}
-                                  </span>
+                                className={`flex items-center gap-2.5 min-w-0 flex-1 ${
+                                  isSelectMode ? '' : 'cursor-pointer'
+                                }`}
+                              >
+                                <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
+                                  <Layers className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                  <h3 className="text-[13px] font-semibold text-fg-primary truncate leading-snug">
+                                    {combo.name}
+                                  </h3>
+                                  <div className="flex items-center gap-1 mt-0.5 text-[11px] text-fg-muted">
+                                    {combo.windowLayout?.enabled && (
+                                      <Monitor className="w-3 h-3 text-[#6cbaff]/80 shrink-0" />
+                                    )}
+                                    <span className="truncate tabular-nums">
+                                      {isComboCollapsed && combo.windowLayout?.enabled
+                                        ? `${layoutSummaryText} · ${subItems.length} 项`
+                                        : layoutSummaryText}
+                                    </span>
+                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -2461,27 +2488,23 @@ interface LauncherProcessStatus {
                               >
                                 {isComboAnyRunning &&
                                   (isComboCollapsed ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => handleTerminateComboSuite(combo, e)}
-                                      title={`运行中 (${runningSubCount}/${subItems.length}) · 点击关闭`}
-                                      className="group/stop w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/22"
+                                    <span
+                                      title={`运行中 (${runningSubCount}/${subItems.length}) · 展开或在菜单中关闭`}
+                                      aria-label={`运行中 ${runningSubCount}/${subItems.length}`}
+                                      className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
                                     >
                                       {isComboTerminating ? (
                                         <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
                                       ) : (
-                                        <>
-                                          <span
-                                            className={`flex group-hover/stop:hidden w-[7px] h-[7px] rounded-full ${
-                                              isComboAllRunning
-                                                ? 'bg-[#4cc38a] ring-[3px] ring-[#4cc38a]/20'
-                                                : 'bg-[#f4913a] ring-[3px] ring-[#f4913a]/20'
-                                            }`}
-                                          />
-                                          <Square className="hidden group-hover/stop:inline w-2.5 h-2.5 fill-current text-[#f8a0a0]" />
-                                        </>
+                                        <span
+                                          className={`w-[7px] h-[7px] rounded-full ${
+                                            isComboAllRunning
+                                              ? 'bg-[#4cc38a] ring-[3px] ring-[#4cc38a]/20'
+                                              : 'bg-[#f4913a] ring-[3px] ring-[#f4913a]/20'
+                                          }`}
+                                        />
                                       )}
-                                    </button>
+                                    </span>
                                   ) : (
                                     <button
                                       type="button"
@@ -2517,20 +2540,6 @@ interface LauncherProcessStatus {
                                       )}
                                     </button>
                                   ))}
-
-                                <button
-                                  type="button"
-                                  onClick={() => collapsible.toggle(comboCollapseKey)}
-                                  aria-expanded={!isComboCollapsed}
-                                  title={isComboCollapsed ? '展开子项' : '折叠子项'}
-                                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
-                                >
-                                  <ChevronDown
-                                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                                      isComboCollapsed ? '-rotate-90' : 'rotate-0'
-                                    }`}
-                                  />
-                                </button>
 
                                 <div className="relative shrink-0">
                                   <button
