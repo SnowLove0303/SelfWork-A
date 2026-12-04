@@ -4,51 +4,53 @@
 
 :root {
   /* ========================================================================
-     L1 Design Tokens — Derived from Xmind Desktop VanaKit Dark Graphite System
-     Surface Ladder: Chrome (#121416) < Sidebar (#191c1f) < Base (#1f2326)
-                     < Elevated (#262a2e) < Card (#2b2f33) < Active (#34393e)
+     L1 Design Tokens — Xmind VanaKit x Impeccable Tactile Cool-Slate System
+     Surface Ladder: Chrome (#111418) < Sidebar (#161a20) < Base (#1c2127)
+                     < Elevated (#242a32) < Card (#2c333d) < Active (#343d49)
      ======================================================================== */
-  --color-canvas-chrome: #121416;
-  --color-canvas-sidebar: #191c1f;
-  --color-canvas-subtle: #15181b;
-  --color-canvas-default: #1f2326;
-  --color-canvas-elevated: #262a2e;
-  --color-canvas-card: #2b2f33;
-  --color-canvas-active: #34393e;
-  --color-canvas-inset: #16191c;
-  --color-canvas-popover: rgba(36, 40, 44, 0.94);
+  --color-canvas-chrome: #111418;
+  --color-canvas-sidebar: #161a20;
+  --color-canvas-subtle: #14181d;
+  --color-canvas-default: #1c2127;
+  --color-canvas-elevated: #242a32;
+  --color-canvas-card: #2c333d;
+  --color-canvas-active: #343d49;
+  --color-canvas-inset: #13171c;
+  --color-canvas-popover: rgba(34, 40, 48, 0.92);
 
-  /* Four-tier Eye-Comfortable Dark Contrast (Xmind VanaKit Gray-200 / White Alpha) */
-  --color-fg-primary: #e4e7eb;
-  --color-fg-secondary: #a8aeb5;
-  --color-fg-muted: #7c838b;
-  --color-fg-subtle: #596068;
+  /* Four-tier Eye-Comfortable Dark Contrast (WCAG AA+ >= 7:1 / 12:1) */
+  --color-fg-primary: #eaeff5;
+  --color-fg-secondary: #adb7c4;
+  --color-fg-muted: #7e8a98;
+  --color-fg-subtle: #586370;
 
-  /* Restrained Desktop Accent (Xmind VanaKit Blue-500 / Blue-400) */
-  --color-brand-primary: #328fe5;
-  --color-brand-hover: #479eed;
-  --color-brand-subtle: rgba(50, 143, 229, 0.14);
-  --color-brand-border: rgba(50, 143, 229, 0.38);
+  /* Restrained Jewel-Blue Primary Accent */
+  --color-brand-primary: #3b95eb;
+  --color-brand-hover: #52a6f5;
+  --color-brand-subtle: rgba(59, 149, 235, 0.15);
+  --color-brand-border: rgba(82, 166, 245, 0.40);
 
-  /* Quiet Precision Hairlines (1px Neutral Dividers) */
-  --color-border-subtle: rgba(228, 231, 235, 0.06);
-  --color-border-default: rgba(228, 231, 235, 0.10);
-  --color-border-emphasis: rgba(228, 231, 235, 0.16);
-  --color-border-strong: rgba(228, 231, 235, 0.24);
-  --color-border-dark: rgba(0, 0, 0, 0.42);
+  /* Specular Machined Hairlines & Top Rim Highlights */
+  --color-border-subtle: rgba(226, 235, 246, 0.065);
+  --color-border-default: rgba(226, 235, 246, 0.11);
+  --color-border-emphasis: rgba(226, 235, 246, 0.18);
+  --color-border-strong: rgba(226, 235, 246, 0.26);
+  --color-border-top-rim: rgba(240, 247, 255, 0.19);
+  --color-border-dark: rgba(0, 0, 0, 0.48);
 
-  /* Neutral Mist Overlays (Xmind Dark Mask Overlay S/M/L) */
-  --color-hover: rgba(235, 244, 252, 0.06);
-  --color-active: rgba(235, 244, 252, 0.11);
-  --color-pressed: rgba(235, 244, 252, 0.15);
+  /* Cool-Tinted Mist Overlays */
+  --color-hover: rgba(226, 238, 252, 0.065);
+  --color-active: rgba(226, 238, 252, 0.12);
+  --color-pressed: rgba(226, 238, 252, 0.16);
 
-  /* Realistic Multi-Layer Elevation Shadows (Xmind Effect Dark L1–L4) */
-  --shadow-l1: 0 1px 3px rgba(0, 0, 0, 0.26), 0 0 1px rgba(0, 0, 0, 0.22);
-  --shadow-l2: 0 4px 16px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.24);
-  --shadow-l3: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.20);
-  --shadow-l4: inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 16px 48px rgba(0, 0, 0, 0.54), 0 4px 16px rgba(0, 0, 0, 0.32);
+  /* Directional Multi-Layer Elevation & Debossed Inset Shadows */
+  --shadow-l1: inset 0 1px 0 rgba(255, 255, 255, 0.075), 0 1px 2px rgba(0, 0, 0, 0.44), 0 4px 12px -4px rgba(0, 0, 0, 0.36);
+  --shadow-l2: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 2px 5px rgba(0, 0, 0, 0.48), 0 12px 24px -8px rgba(0, 0, 0, 0.50);
+  --shadow-l3: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 10px 28px -4px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-l4: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 24px 64px -8px rgba(0, 0, 0, 0.68), 0 6px 18px rgba(0, 0, 0, 0.42);
+  --shadow-inset: inset 0 1.5px 3px rgba(0, 0, 0, 0.48), inset 0 -0.5px 0 rgba(255, 255, 255, 0.06);
 
-  /* Platform-Calibrated Radii & Motion (Xmind VanaKit) */
+  /* Platform-Calibrated Radii & Motion */
   --radius-control: 6px;
   --radius-panel: 10px;
   --radius-modal: 12px;
@@ -77,45 +79,96 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 a:focus-visible {
-  outline: 2px solid rgba(50, 143, 229, 0.65);
+  outline: 2px solid rgba(82, 166, 245, 0.72);
   outline-offset: 1px;
 }
 
 /* ==========================================================================
-   Reusable Xmind VanaKit Semantic Surfaces & Controls
+   Reusable Tactile Top-Lit Surfaces, Beveled Controls & Recessed Wells
    ========================================================================== */
+.vk-stage-ambient {
+  background-color: var(--color-canvas-default);
+  background-image: radial-gradient(
+    ellipse 85% 44% at 50% -12%,
+    rgba(116, 174, 236, 0.075) 0%,
+    rgba(116, 174, 236, 0.02) 45%,
+    transparent 75%
+  );
+}
+
+.vk-header-bar {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+.vk-well-dots {
+  background-color: var(--color-canvas-inset);
+  background-image: radial-gradient(rgba(226, 235, 246, 0.09) 1px, transparent 1px);
+  background-size: 14px 14px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.42);
+}
+
 .vk-surface-popover {
-  background-color: var(--color-canvas-popover);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--color-border-emphasis);
+  background: linear-gradient(180deg, rgba(42, 49, 59, 0.92) 0%, rgba(30, 36, 44, 0.96) 100%);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid rgba(226, 235, 246, 0.14);
+  border-top-color: rgba(240, 247, 255, 0.24);
   box-shadow: var(--shadow-l3);
 }
 
 .vk-surface-modal {
-  background-color: #23272b;
-  border: 1px solid var(--color-border-emphasis);
+  background: linear-gradient(180deg, #272e38 0%, #1e242c 100%);
+  border: 1px solid rgba(226, 235, 246, 0.14);
+  border-top-color: rgba(240, 247, 255, 0.24);
   box-shadow: var(--shadow-l4);
 }
 
 .vk-tile {
-  background-color: var(--color-canvas-elevated);
+  background: linear-gradient(180deg, rgba(45, 52, 62, 0.96) 0%, rgba(35, 41, 49, 0.98) 100%);
   border: 1px solid var(--color-border-default);
+  border-top-color: var(--color-border-top-rim);
   box-shadow: var(--shadow-l1);
-  transition: background-color var(--motion-fast), border-color var(--motion-fast), box-shadow var(--motion-standard);
+  transition:
+    background var(--motion-fast),
+    border-color var(--motion-fast),
+    box-shadow var(--motion-standard),
+    transform var(--motion-fast);
 }
 
 .vk-tile:hover {
-  background-color: var(--color-canvas-card);
-  border-color: var(--color-border-emphasis);
+  background: linear-gradient(180deg, rgba(54, 62, 74, 0.98) 0%, rgba(42, 49, 58, 0.99) 100%);
+  border-color: rgba(122, 180, 240, 0.28);
+  border-top-color: rgba(176, 216, 255, 0.36);
   box-shadow: var(--shadow-l2);
+  transform: translateY(-1px);
+}
+
+.vk-tile:active {
+  transform: translateY(0);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.40);
+}
+
+.vk-track {
+  background: linear-gradient(180deg, #12161b 0%, #161b22 100%);
+  border: 1px solid rgba(226, 235, 246, 0.08);
+  border-top-color: rgba(0, 0, 0, 0.50);
+  box-shadow: var(--shadow-inset);
+}
+
+.vk-seg-active {
+  background: linear-gradient(180deg, #333c48 0%, #272f3a 100%);
+  border: 1px solid rgba(226, 235, 246, 0.14);
+  border-top-color: rgba(240, 247, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 3px rgba(0, 0, 0, 0.42);
 }
 
 .vk-input {
-  background-color: var(--color-canvas-inset);
+  background: linear-gradient(180deg, #12161b 0%, #161b22 100%);
   border: 1px solid var(--color-border-default);
+  border-top-color: rgba(0, 0, 0, 0.52);
   color: var(--color-fg-primary);
-  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+  box-shadow: var(--shadow-inset);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 
 .vk-input::placeholder {
@@ -124,44 +177,74 @@ a:focus-visible {
 
 .vk-input:hover {
   border-color: var(--color-border-emphasis);
+  border-top-color: rgba(0, 0, 0, 0.44);
 }
 
 .vk-input:focus {
   border-color: var(--color-brand-primary);
+  box-shadow: 0 0 0 2.5px rgba(59, 149, 235, 0.22), var(--shadow-inset);
   outline: none;
 }
 
 .vk-btn {
-  background-color: var(--color-canvas-elevated);
+  background: linear-gradient(180deg, #2e3641 0%, #242b34 100%);
   border: 1px solid var(--color-border-default);
+  border-top-color: rgba(240, 247, 255, 0.18);
   color: var(--color-fg-secondary);
-  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.075), 0 1px 2px rgba(0, 0, 0, 0.36);
+  transition: background var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast);
 }
 
 .vk-btn:hover {
-  background-color: var(--color-canvas-card);
+  background: linear-gradient(180deg, #37404d 0%, #2b333e 100%);
   border-color: var(--color-border-emphasis);
+  border-top-color: rgba(240, 247, 255, 0.26);
   color: var(--color-fg-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 5px rgba(0, 0, 0, 0.40);
 }
 
-.vk-btn:active {
-  background-color: var(--color-canvas-active);
+.vk-btn:active:not(:disabled) {
+  background: linear-gradient(180deg, #222830 0%, #272f39 100%);
+  border-top-color: rgba(0, 0, 0, 0.38);
+  box-shadow: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.42);
+  transform: translateY(0.5px);
 }
 
 .vk-btn-primary {
-  background-color: var(--color-brand-primary);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, #47a1f5 0%, #2c83d8 100%);
+  border: 1px solid rgba(20, 74, 130, 0.72);
+  border-top-color: rgba(190, 226, 255, 0.50);
   color: #ffffff;
-  box-shadow: var(--shadow-l1);
-  transition: background-color var(--motion-fast), opacity var(--motion-fast);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.44),
+    0 5px 14px -4px rgba(44, 131, 216, 0.48);
+  transition: background var(--motion-fast), box-shadow var(--motion-fast), transform var(--motion-fast), opacity var(--motion-fast);
 }
 
 .vk-btn-primary:hover {
-  background-color: var(--color-brand-hover);
+  background: linear-gradient(180deg, #59aef9 0%, #378fe4 100%);
+  border-top-color: rgba(214, 238, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 2px 4px rgba(0, 0, 0, 0.46),
+    0 8px 18px -4px rgba(59, 149, 235, 0.54);
 }
 
-.vk-btn-primary:active {
-  background-color: #2a77bf;
+.vk-btn-primary:active:not(:disabled) {
+  background: linear-gradient(180deg, #2878c8 0%, #2e84da 100%);
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.35);
+  transform: translateY(0.5px);
+}
+
+.vk-seam-r {
+  border-right: 1px solid rgba(0, 0, 0, 0.46);
+  box-shadow: inset -1px 0 0 rgba(235, 244, 255, 0.06);
+}
+
+.vk-seam-b {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.46);
+  box-shadow: inset 0 -1px 0 rgba(235, 244, 255, 0.055);
 }
 
 /* ==========================================================================

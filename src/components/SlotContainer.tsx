@@ -21,8 +21,8 @@ export const SlotContainer: React.FC<SlotContainerProps> = ({
     settings.scope === 'window' && settings.type !== 'fluid' && Boolean(settings.imageUrl);
 
   return (
-    <main className="flex-1 h-full w-full overflow-hidden box-border min-w-0 relative bg-canvas-default">
-      {/* 无缝贴边主舞台：默认采用 Xmind 沉稳石墨表面 (#1f2326)，仅当用户显式配置图片壁纸时启用防眩磨砂层 */}
+    <main className="flex-1 h-full w-full overflow-hidden box-border min-w-0 relative vk-stage-ambient">
+      {/* 无缝贴边主舞台：默认采用微冷钢蓝石墨与静态天光层次，仅当用户显式配置图片壁纸时启用防眩磨砂层 */}
       <div
         style={
           hasWindowWallpaper

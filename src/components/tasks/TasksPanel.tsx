@@ -118,9 +118,9 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-default border-r border-border-default select-none min-w-0">
       {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 水平基线 */}
-      <div className="h-[49px] px-4 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
+      <div className="h-[49px] px-4 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
         <div className="flex items-center gap-2 shrink-0">
-          <ListTodo className="w-4 h-4 text-fg-secondary shrink-0" />
+          <ListTodo className="w-4 h-4 text-[#66d49e] shrink-0" />
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
             待办清单
           </h2>
@@ -129,8 +129,8 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           </span>
         </div>
 
-        {/* Xmind 风格中性胶囊过滤条 */}
-        <div className="flex items-center gap-0.5 bg-canvas-inset p-0.5 rounded-[7px] border border-border-subtle shrink-0 overflow-x-auto no-scrollbar">
+        {/* 精工内凹轨道分段过滤条 */}
+        <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-[8px] shrink-0 overflow-x-auto no-scrollbar">
           {FILTER_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const count = counts[tab.id];
@@ -139,9 +139,9 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] text-[11.5px] font-medium transition-colors shrink-0 whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[11.5px] font-medium transition-all shrink-0 whitespace-nowrap ${
                   isActive
-                    ? 'bg-canvas-card text-fg-primary shadow-vk-1 border border-border-default'
+                    ? 'vk-seg-active text-fg-primary'
                     : 'text-fg-muted hover:text-fg-primary border border-transparent'
                 }`}
               >
@@ -240,14 +240,14 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                   e.preventDefault();
                   handleDropTask(task.id);
                 }}
-                className={`group h-10 px-2.5 rounded-[8px] border transition-colors flex items-center gap-2.5 min-w-0 cursor-grab active:cursor-grabbing ${
+                className={`group h-10 px-2.5 rounded-[8px] border transition-all flex items-center gap-2.5 min-w-0 cursor-grab active:cursor-grabbing ${
                   isDragging
                     ? 'opacity-35 border-dashed border-brand-primary bg-brand-subtle'
                     : isDropTarget
                     ? 'border-brand-primary bg-brand-subtle'
                     : isDone
-                    ? 'bg-canvas-sidebar/50 border-border-subtle opacity-60'
-                    : 'bg-canvas-elevated hover:bg-canvas-card border-border-subtle hover:border-border-default'
+                    ? 'bg-canvas-sidebar/55 border-border-subtle opacity-60'
+                    : 'vk-tile'
                 }`}
               >
                 {/* 拖拽抓手图标 */}

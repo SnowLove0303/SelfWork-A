@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ModuleId } from '../types/workbench.ts';
-import { MODULES, BrandLogo } from './Sidebar.tsx';
+import { MODULES, BrandLogo, MODULE_ACCENTS } from './Sidebar.tsx';
 
 interface TitlebarProps {
   activeModule: ModuleId;
@@ -81,16 +81,17 @@ export const Titlebar: React.FC<TitlebarProps> = ({ activeModule }) => {
     <div
       data-tauri-drag-region
       onDoubleClick={handleToggleMaximize}
-      className="flex h-9 w-full items-center justify-between bg-canvas-chrome border-b border-border-default pl-3 pr-0 select-none box-border cursor-default z-50 shrink-0"
+      className="flex h-9 w-full items-center justify-between bg-canvas-chrome vk-header-bar vk-seam-b pl-3 pr-0 select-none box-border cursor-default z-50 shrink-0"
     >
-      {/* 左侧：品牌标识与当前模块路径（清爽无衬线，无冗余副标） */}
+      {/* 左侧：品牌标识与当前模块路径（清爽无衬线，带模块语义色指示点） */}
       <div className="flex items-center gap-2 min-w-0 shrink-0 pointer-events-none">
         <BrandLogo size={18} />
         <span className="text-[12px] font-semibold text-fg-primary tracking-tight whitespace-nowrap">
           SW工作台
         </span>
         <span className="text-[11px] text-fg-subtle select-none">/</span>
-        <span className="text-[12px] font-normal text-fg-secondary whitespace-nowrap">
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${MODULE_ACCENTS[currentMod.id].dot}`} />
+        <span className="text-[12px] font-medium text-fg-secondary whitespace-nowrap">
           {currentMod.name}
         </span>
       </div>

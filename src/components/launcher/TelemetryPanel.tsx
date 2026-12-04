@@ -87,11 +87,11 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar border-l border-border-default select-text min-w-0">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar border-l border-border-default shadow-[inset_1px_0_0_rgba(235,244,255,0.05)] select-text min-w-0">
       {/* 终端顶部操作栏：严格对齐主工作区 h-[49px] 水平基线，筛选条分置次行防窄抽屉溢出 */}
-      <div className="shrink-0 h-[49px] px-3 border-b border-border-subtle flex items-center justify-between gap-2 bg-canvas-sidebar min-w-0">
+      <div className="shrink-0 h-[49px] px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-2 bg-canvas-sidebar min-w-0">
         <div className="flex items-center gap-1.5 min-w-0 shrink">
-          <Terminal className="w-3.5 h-3.5 text-fg-secondary shrink-0" />
+          <Terminal className="w-3.5 h-3.5 text-[#7cc4ff] shrink-0" />
           <span className="text-[12.5px] font-semibold text-fg-primary tracking-tight whitespace-nowrap truncate">
             报文
           </span>
@@ -152,18 +152,18 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
         </div>
       </div>
 
-      {/* 日志级别分段筛选条 */}
+      {/* 日志级别内凹分段筛选条 */}
       <div className="shrink-0 px-3 py-2 border-b border-border-subtle bg-canvas-sidebar select-none">
-        <div className="grid grid-cols-4 gap-0.5 bg-canvas-inset p-0.5 rounded-[6px] border border-border-subtle">
+        <div className="grid grid-cols-4 gap-0.5 vk-track p-0.5 rounded-[7px]">
           {(['all', 'info', 'warn', 'error'] as const).map((lvl) => (
             <button
               key={lvl}
               type="button"
               onClick={() => setFilterLevel(lvl === filterLevel ? 'all' : lvl)}
-              className={`py-1 rounded-[4px] text-[10.5px] text-center transition-colors whitespace-nowrap ${
+              className={`py-1 rounded-[5px] text-[10.5px] text-center transition-all whitespace-nowrap ${
                 filterLevel === lvl
-                  ? 'bg-canvas-card text-fg-primary font-medium shadow-vk-1'
-                  : 'text-fg-muted hover:text-fg-primary'
+                  ? 'vk-seg-active text-fg-primary font-medium'
+                  : 'border border-transparent text-fg-muted hover:text-fg-primary'
               }`}
             >
               {lvl === 'all' ? '全部' : lvl.toUpperCase()}

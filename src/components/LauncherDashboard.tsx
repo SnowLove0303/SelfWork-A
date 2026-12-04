@@ -61,38 +61,48 @@ function formatTimestamp(): string {
   return `${hh}:${mm}:${ss}.${ms}`;
 }
 
-// 渲染启动项类型语义小徽章 (Xmind 低饱和克制色阶)
+// 渲染启动项类型语义小徽章与精工宝石色图标底托 (Impeccable Colorize Operate 策略)
 function renderTypeBadge(type: LauncherItemType) {
   switch (type) {
     case 'bundle':
       return {
         label: '组合',
-        className: 'bg-[#e95454]/12 text-[#f29999] border-[#e95454]/25',
+        className: 'bg-[#8c78f5]/15 text-[#c0b3ff] border-[#9d8bfa]/35',
+        medallion:
+          'bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border-[#a998ff]/35 text-[#c4b8ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
         Icon: Layers,
       };
     case 'app':
       return {
         label: '应用',
-        className: 'bg-brand-subtle text-[#69aeee] border-brand-border/60',
+        className: 'bg-brand-subtle text-[#77bdfc] border-brand-border/60',
+        medallion:
+          'bg-gradient-to-b from-[#459ff4]/24 to-[#2878c8]/15 border-[#63b3fc]/35 text-[#7cc4ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
         Icon: Cpu,
       };
     case 'script':
       return {
         label: '脚本',
-        className: 'bg-[#9263e3]/12 text-[#bda2ed] border-[#9263e3]/25',
+        className: 'bg-[#8c78f5]/14 text-[#bdaeff] border-[#9d8bfa]/30',
+        medallion:
+          'bg-gradient-to-b from-[#9c89fa]/24 to-[#6e5ad4]/15 border-[#a897ff]/35 text-[#c5b9ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
         Icon: Terminal,
       };
     case 'url':
       return {
         label: '网页',
-        className: 'bg-[#2f9952]/12 text-[#74bb8c] border-[#2f9952]/25',
+        className: 'bg-[#3fb97d]/14 text-[#74dbab] border-[#4cc38a]/30',
+        medallion:
+          'bg-gradient-to-b from-[#47c488]/24 to-[#2a9360]/15 border-[#60d39b]/35 text-[#78e0ae] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
         Icon: Globe,
       };
     case 'folder':
     default:
       return {
         label: '目录',
-        className: 'bg-[#f27b13]/12 text-[#f6a762] border-[#f27b13]/25',
+        className: 'bg-[#e59234]/14 text-[#f6ba6f] border-[#eb9e42]/30',
+        medallion:
+          'bg-gradient-to-b from-[#ef9e3f]/24 to-[#c5771e]/15 border-[#f4b362]/35 text-[#f9c582] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
         Icon: FolderOpen,
       };
   }
@@ -1336,13 +1346,13 @@ interface LauncherProcessStatus {
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden bg-canvas-default select-none relative">
+    <div className="flex-1 flex overflow-hidden vk-stage-ambient select-none relative">
       {/* ================= 左侧分类管理侧栏 ================= */}
-      <div className="w-44 lg:w-52 border-r border-border-default bg-canvas-sidebar flex flex-col shrink-0">
+      <div className="w-44 lg:w-52 vk-seam-r bg-canvas-sidebar flex flex-col shrink-0">
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
-        <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
+        <div className="h-[49px] px-3.5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <Rocket className="w-4 h-4 text-fg-secondary shrink-0" />
+            <Rocket className="w-4 h-4 text-[#6cbaff] shrink-0" />
             <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
               快速启动
             </h2>
@@ -1407,10 +1417,10 @@ interface LauncherProcessStatus {
                   setActiveCategoryId(cat.id);
                   if (isSelectMode) setSelectedItemIds([]);
                 }}
-                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[6px] cursor-pointer text-[12.5px] transition-colors ${
+                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[7px] cursor-pointer text-[12.5px] transition-all ${
                   isActive
-                    ? 'bg-mist-active text-fg-primary font-medium'
-                    : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                    ? 'vk-seg-active text-fg-primary font-medium'
+                    : 'border border-transparent text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1474,9 +1484,9 @@ interface LauncherProcessStatus {
       </div>
 
       {/* ================= 右侧启动项卡片大盘 ================= */}
-      <div className="flex-1 flex flex-col min-w-0 bg-canvas-default overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden">
         {/* 顶部工具栏：严格对齐 h-[49px]，统一 Xmind 6px 控件高度与单主视觉焦点，报文抽屉展开时自动紧凑不溢出 */}
-        <div className="h-[49px] px-4 md:px-5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
+        <div className="h-[49px] px-4 md:px-5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
           {isSelectMode ? (
             <div className="flex items-center gap-2 min-w-0 shrink">
               <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium bg-brand-subtle text-[#69aeee] border border-brand-border tabular-nums shrink-0">
@@ -1780,7 +1790,7 @@ interface LauncherProcessStatus {
                       {/* 顶栏 */}
                       <div className="flex items-start justify-between gap-2 mb-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-[7px] bg-canvas-inset border border-border-default flex items-center justify-center text-brand-primary shrink-0">
+                          <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
                             <Layers className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
@@ -2128,14 +2138,18 @@ interface LauncherProcessStatus {
                     <div className="my-auto flex flex-col items-center justify-center min-w-0">
                       <div className="w-10 h-10 flex items-center justify-center shrink-0 relative">
                         {item.icon && item.icon.startsWith('data:image/') ? (
-                          <img
-                            src={item.icon}
-                            alt={item.name}
-                            className="w-9 h-9 object-contain rounded-[8px]"
-                          />
+                          <div className="w-10 h-10 rounded-[9px] bg-gradient-to-b from-white/[0.06] to-black/20 border border-border-default shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_6px_rgba(0,0,0,0.3)] flex items-center justify-center">
+                            <img
+                              src={item.icon}
+                              alt={item.name}
+                              className="w-8 h-8 object-contain rounded-[6px]"
+                            />
+                          </div>
                         ) : (
-                          <div className="w-10 h-10 rounded-[8px] bg-canvas-inset border border-border-default flex items-center justify-center text-fg-secondary group-hover:text-brand-primary transition-colors">
-                            <badge.Icon className="w-5 h-5" />
+                          <div
+                            className={`w-10 h-10 rounded-[9px] border flex items-center justify-center transition-all ${badge.medallion}`}
+                          >
+                            <badge.Icon className="w-[18px] h-[18px]" />
                           </div>
                         )}
 

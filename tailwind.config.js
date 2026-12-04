@@ -53,6 +53,7 @@ export default {
         'vk-2': 'var(--shadow-l2)',
         'vk-3': 'var(--shadow-l3)',
         'vk-4': 'var(--shadow-l4)',
+        'vk-inset': 'var(--shadow-inset)',
       },
       fontFamily: {
         sans: [

@@ -302,10 +302,10 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
         </div>
 
         {/* 表格容器 */}
-        <div className="flex-1 overflow-auto bg-canvas-default">
+        <div className="flex-1 overflow-auto vk-stage-ambient">
           <table className="w-full border-collapse text-left border-b border-border-subtle">
             <thead>
-              <tr className="bg-canvas-sidebar border-b border-border-default sticky top-0 z-20">
+              <tr className="bg-gradient-to-b from-[#232932] to-[#1b2027] border-b border-border-default shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sticky top-0 z-20">
                 <th className="w-10 px-2 py-2 text-center text-[11px] text-fg-muted border-r border-border-subtle tabular-nums select-none">
                   #
                 </th>
@@ -343,20 +343,20 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                 return (
                   <tr
                     key={row.id}
-                    className={`group border-b border-white/[0.04] transition-colors h-9 ${
+                    className={`group border-b border-border-subtle transition-colors h-9 ${
                       isRowActive
-                        ? 'bg-sky-500/[0.08]'
-                        : 'hover:bg-white/[0.02]'
+                        ? 'bg-brand-subtle'
+                        : 'hover:bg-mist-hover'
                     }`}
                   >
                     {/* 序号与删除按钮 */}
-                    <td className="w-10 px-2 text-center border-r border-white/5 relative">
-                      <span className="text-[11px] text-slate-600 font-mono group-hover:hidden select-none">
+                    <td className="w-10 px-2 text-center border-r border-border-subtle relative">
+                      <span className="text-[11px] text-fg-muted font-mono tabular-nums group-hover:hidden select-none">
                         {rowIdx + 1}
                       </span>
                       <button
                         onClick={() => handleDeleteRow(row.id)}
-                        className="hidden group-hover:flex items-center justify-center w-full text-slate-500 hover:text-rose-400 transition-colors"
+                        className="hidden group-hover:flex items-center justify-center w-full text-fg-muted hover:text-[#f29999] transition-colors"
                         title="删除此行"
                       >
                         <Trash2 size={12} />
@@ -367,13 +367,13 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                     {columns.map((col, colIdx) => (
                       <td
                         key={col.id}
-                        className="p-0 border-r border-white/5 h-9 overflow-hidden relative"
+                        className="p-0 border-r border-border-subtle h-9 overflow-hidden relative"
                       >
                         <div className="flex items-center h-full w-full group/cell">
                           {colIdx === 0 && (
                             <button
                               onClick={() => setActiveRowId(row.id)}
-                              className="opacity-0 group-hover/cell:opacity-100 flex items-center gap-0.5 px-1.5 py-0.5 bg-white/10 hover:bg-white/20 text-slate-200 rounded text-[10px] ml-1.5 transition-all shrink-0"
+                              className="opacity-0 group-hover/cell:opacity-100 flex items-center gap-0.5 px-1.5 py-0.5 vk-btn text-fg-primary rounded-[5px] text-[10px] ml-1.5 transition-all shrink-0"
                               title="在侧边预览抽屉打开 (Side Peek)"
                             >
                               <span>打开</span>
@@ -392,7 +392,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                       </td>
                     ))}
 
-                    <td className="border-r border-white/5" />
+                    <td className="border-r border-border-subtle" />
                     <td />
                   </tr>
                 );
@@ -401,9 +401,9 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
               {/* 底部快速新增行 */}
               <tr
                 onClick={handleAddRow}
-                className="border-b border-white/[0.04] hover:bg-white/[0.03] cursor-pointer transition-colors h-8 text-slate-500 hover:text-slate-300"
+                className="border-b border-border-subtle hover:bg-mist-hover cursor-pointer transition-colors h-8 text-fg-muted hover:text-fg-primary"
               >
-                <td className="w-10 px-2 text-center border-r border-white/5">
+                <td className="w-10 px-2 text-center border-r border-border-subtle">
                   <Plus size={12} className="mx-auto" />
                 </td>
                 <td colSpan={columns.length + 2} className="px-3 text-xs">

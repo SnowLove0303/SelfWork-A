@@ -371,10 +371,10 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
               <div
                 key={partition.id}
                 onClick={() => onSelectPartition(partition.id)}
-                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[6px] cursor-pointer text-[12.5px] transition-colors ${
+                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[7px] cursor-pointer text-[12.5px] transition-all ${
                   isActive
-                    ? 'bg-mist-active text-fg-primary font-medium'
-                    : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                    ? 'vk-seg-active text-fg-primary font-medium'
+                    : 'border border-transparent text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -469,9 +469,9 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
       </div>
 
       {/* ================= 右侧导图卡片大盘 ================= */}
-      <div className="flex-1 flex flex-col min-w-0 bg-canvas-default overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden">
         {/* 顶部工具栏：严格对齐 h-[49px] 水平基线 */}
-        <div className="h-[49px] px-5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
+        <div className="h-[49px] px-5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <h2
               className={`text-[13px] font-semibold tracking-tight shrink-0 whitespace-nowrap ${
@@ -577,11 +577,11 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                       key={doc.id}
                       className="group relative flex flex-col h-48 rounded-[10px] vk-tile overflow-hidden"
                     >
-                      <div className="flex-1 flex items-center justify-center bg-canvas-inset/80 border-b border-border-subtle px-2">
+                      <div className="flex-1 flex items-center justify-center vk-well-dots border-b border-border-subtle px-2">
                         <MiniMindMapPreview root={doc.root} muted />
                       </div>
 
-                      <div className="p-3 flex flex-col justify-between bg-canvas-elevated">
+                      <div className="p-3 flex flex-col justify-between bg-transparent">
                         <div className="flex items-center justify-between gap-2">
                           <h3 className="text-[12.5px] font-medium text-fg-secondary truncate" title={doc.title}>
                             {doc.title}
@@ -639,13 +639,13 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                       onClick={() => onOpenDocument(doc.id)}
                       className="group relative flex flex-col h-44 rounded-[10px] vk-tile cursor-pointer overflow-hidden"
                     >
-                      {/* 真实动态 SVG 导图缩略图预览区 */}
-                      <div className="flex-1 flex items-center justify-center bg-canvas-inset/75 relative border-b border-border-subtle px-2 group-hover:bg-canvas-inset/50 transition-colors">
+                      {/* 真实动态 SVG 导图缩略图预览区（带工程微点阵内凹画布质感） */}
+                      <div className="flex-1 flex items-center justify-center vk-well-dots relative border-b border-border-subtle px-2 transition-colors">
                         <MiniMindMapPreview root={doc.root} />
                       </div>
 
                       {/* 卡片信息底栏 */}
-                      <div className="p-3 flex flex-col justify-between bg-canvas-elevated">
+                      <div className="p-3 flex flex-col justify-between bg-transparent">
                         <div className="flex items-center justify-between gap-2">
                           {isRenaming ? (
                             <input

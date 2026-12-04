@@ -2117,8 +2117,8 @@ export const MindMapView: React.FC = () => {
       <div className="flex-1 flex flex-row overflow-hidden min-w-0 relative bg-canvas-default">
         {/* 左侧停靠 Xmind 树形大纲导航栏（停靠式不遮挡画布中心主题，带虚线层级导引） */}
         {!isZenMode && isOutlineOpen && (
-          <div className="w-[228px] shrink-0 h-full border-r border-border-subtle bg-canvas-sidebar flex flex-col overflow-hidden select-none">
-            <div className="h-[49px] px-3.5 border-b border-border-subtle flex items-center justify-between shrink-0">
+          <div className="w-[228px] shrink-0 h-full vk-seam-r bg-canvas-sidebar flex flex-col overflow-hidden select-none">
+            <div className="h-[49px] px-3.5 vk-header-bar border-b border-border-subtle flex items-center justify-between shrink-0">
               <span className="text-[12.5px] font-semibold text-fg-primary">大纲导航</span>
               <button
                 type="button"

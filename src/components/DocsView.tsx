@@ -1128,9 +1128,9 @@ export const DocsView: React.FC = () => {
       </div>
 
       {/* 右侧主工作区 */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0 bg-canvas-default">
+      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient">
         {/* 面包屑与顶部导航栏 */}
-        <div className="h-[49px] border-b border-border-subtle px-5 flex items-center justify-between bg-canvas-default shrink-0 select-none">
+        <div className="h-[49px] border-b border-border-subtle px-5 vk-header-bar flex items-center justify-between shrink-0 select-none">
           <div className="flex items-center gap-2 text-xs text-fg-secondary">
             {breadcrumbPath && (
               <button

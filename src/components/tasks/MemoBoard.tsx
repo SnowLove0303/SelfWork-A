@@ -21,42 +21,42 @@ interface MemoBoardProps {
 
 const THEME_CYCLE: MemoTheme[] = ['neutral', 'blue', 'emerald', 'purple', 'amber'];
 
-// 沉稳低饱和纸面色调映射（Xmind 暗石墨实体卡片层次）
+// 精工顶光微渐变暗纸面色调映射（含顶部受光高光沿与实体厚感）
 function getThemeStyles(theme: MemoTheme) {
   switch (theme) {
     case 'blue':
       return {
-        bg: 'bg-[#202933] hover:bg-[#242f3b]',
-        border: 'border-[#328fe5]/25 hover:border-[#328fe5]/40',
-        accent: 'text-[#69aeee]',
+        bg: 'bg-gradient-to-b from-[#23303e] to-[#1c2530] hover:from-[#283747] hover:to-[#202b38]',
+        border: 'border-[#459ff4]/26 border-t-[#7cc4ff]/42 hover:border-[#53a8f8]/45',
+        accent: 'text-[#77bdfc]',
         dot: 'bg-[#479eed]',
       };
     case 'emerald':
       return {
-        bg: 'bg-[#1f2b25] hover:bg-[#23312a]',
-        border: 'border-[#52aa6f]/25 hover:border-[#52aa6f]/40',
-        accent: 'text-[#74bb8c]',
+        bg: 'bg-gradient-to-b from-[#20322a] to-[#192721] hover:from-[#253a31] hover:to-[#1e2e27]',
+        border: 'border-[#4cc38a]/26 border-t-[#7ce2b0]/40 hover:border-[#5ad098]/45',
+        accent: 'text-[#74d9a6]',
         dot: 'bg-[#52aa6f]',
       };
     case 'purple':
       return {
-        bg: 'bg-[#282432] hover:bg-[#2e293a]',
-        border: 'border-[#9263e3]/25 hover:border-[#9263e3]/40',
-        accent: 'text-[#a883e7]',
+        bg: 'bg-gradient-to-b from-[#2c273b] to-[#231f30] hover:from-[#322c44] hover:to-[#292438]',
+        border: 'border-[#9d8bfa]/26 border-t-[#c4b8ff]/40 hover:border-[#b0a2ff]/45',
+        accent: 'text-[#b9acff]',
         dot: 'bg-[#9263e3]',
       };
     case 'amber':
       return {
-        bg: 'bg-[#2d271f] hover:bg-[#332c23]',
-        border: 'border-[#f4913a]/25 hover:border-[#f4913a]/40',
-        accent: 'text-[#f6a762]',
+        bg: 'bg-gradient-to-b from-[#342c21] to-[#292219] hover:from-[#3c3326] hover:to-[#30281e]',
+        border: 'border-[#eb9e42]/28 border-t-[#f7c17a]/42 hover:border-[#f4b362]/48',
+        accent: 'text-[#f6b868]',
         dot: 'bg-[#f4913a]',
       };
     case 'neutral':
     default:
       return {
-        bg: 'bg-canvas-elevated hover:bg-canvas-card',
-        border: 'border-border-default hover:border-border-emphasis',
+        bg: 'bg-gradient-to-b from-[#2c333d] to-[#232931] hover:from-[#333b47] hover:to-[#282f39]',
+        border: 'border-border-default border-t-white/[0.19] hover:border-border-emphasis',
         accent: 'text-fg-secondary',
         dot: 'bg-fg-muted',
       };
@@ -139,7 +139,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar/60 select-none min-w-0">
       {/* 顶部标题与操作栏 */}
-      <div className="h-[49px] px-4 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
+      <div className="h-[49px] px-4 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <StickyNote className="w-4 h-4 text-[#f4913a] shrink-0" />
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
