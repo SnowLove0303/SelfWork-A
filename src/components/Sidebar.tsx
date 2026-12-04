@@ -27,14 +27,14 @@ export const MODULES: ModuleItem[] = [
 ];
 
 /**
- * 品牌图标 (克制桌面徽标，移除多余重投影)
+ * 品牌图标（「玄枢」天枢星仪透明超椭圆原生图标）
  */
 export const BrandLogo: React.FC<{ size?: number; className?: string }> = ({ size = 20, className = '' }) => (
   <div
     style={{ width: size, height: size }}
-    className={`relative shrink-0 overflow-hidden rounded-[4px] border border-border-default flex items-center justify-center ${className}`}
+    className={`relative shrink-0 flex items-center justify-center ${className}`}
   >
-    <img src={appIcon} alt="SW工作台" className="h-full w-full object-cover select-none pointer-events-none" />
+    <img src={appIcon} alt="玄枢" className="h-full w-full object-contain select-none pointer-events-none" />
   </div>
 );
 

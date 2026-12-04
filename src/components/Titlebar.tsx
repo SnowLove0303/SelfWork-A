@@ -85,9 +85,9 @@ export const Titlebar: React.FC<TitlebarProps> = ({ activeModule }) => {
     >
       {/* 左侧：品牌标识与当前模块路径（清爽无衬线，带模块语义色指示点） */}
       <div className="flex items-center gap-2 min-w-0 shrink-0 pointer-events-none">
-        <BrandLogo size={18} />
-        <span className="text-[12px] font-semibold text-fg-primary tracking-tight whitespace-nowrap">
-          SW工作台
+        <BrandLogo size={20} />
+        <span className="text-[12.5px] font-semibold text-fg-primary tracking-wide whitespace-nowrap">
+          玄枢
         </span>
         <span className="text-[11px] text-fg-subtle select-none">/</span>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${MODULE_ACCENTS[currentMod.id].dot}`} />
