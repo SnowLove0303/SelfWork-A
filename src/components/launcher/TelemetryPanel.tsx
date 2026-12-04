@@ -95,21 +95,21 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
           <span className="text-[12.5px] font-semibold text-fg-primary tracking-tight whitespace-nowrap truncate">
             报文
           </span>
-          <span className="text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-[4px] bg-canvas-elevated border border-border-subtle text-fg-muted shrink-0">
+          <span className="text-[11px] tabular-nums text-fg-muted shrink-0">
             {logs.length}
           </span>
         </div>
 
-        {/* 动作按钮组（280px 抽屉下始终完整可见） */}
-        <div className="flex items-center gap-1 shrink-0 select-none">
+        {/* 动作按钮组（无框幽灵图标，280px 抽屉下始终完整可见） */}
+        <div className="flex items-center gap-0.5 shrink-0 select-none">
           <button
             type="button"
             onClick={() => setAutoScroll((prev) => !prev)}
             title={autoScroll ? '已开启自动滚屏 (点击暂停)' : '已锁定滚屏 (点击开启)'}
-            className={`h-6 w-6 rounded-[6px] border flex items-center justify-center transition-colors shrink-0 ${
+            className={`h-6 w-6 rounded-[6px] flex items-center justify-center transition-colors shrink-0 ${
               autoScroll
-                ? 'bg-brand-subtle border-brand-border text-[#69aeee]'
-                : 'vk-btn text-fg-muted'
+                ? 'bg-brand-subtle text-[#77bdfc]'
+                : 'vk-btn-ghost text-fg-muted'
             }`}
           >
             <ArrowDown className="w-3 h-3 shrink-0" />
@@ -120,7 +120,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
             onClick={handleCopy}
             disabled={logs.length === 0}
             title="复制全部报文"
-            className="h-6 w-6 rounded-[6px] vk-btn flex items-center justify-center shrink-0 disabled:opacity-40"
+            className="h-6 w-6 rounded-[6px] vk-btn-ghost flex items-center justify-center shrink-0 disabled:opacity-35"
           >
             {copied ? (
               <Check className="w-3 h-3 text-[#52aa6f] shrink-0" />
@@ -134,7 +134,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
             onClick={onClearLogs}
             disabled={logs.length === 0}
             title="清空报文"
-            className="h-6 w-6 rounded-[6px] vk-btn hover:border-[#e95454]/35 hover:text-[#f29999] flex items-center justify-center shrink-0 disabled:opacity-40"
+            className="h-6 w-6 rounded-[6px] vk-btn-ghost hover:text-[#f29999] hover:bg-[#e95454]/14 flex items-center justify-center shrink-0 disabled:opacity-35"
           >
             <Trash2 className="w-3 h-3 shrink-0" />
           </button>
@@ -144,7 +144,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
               type="button"
               onClick={onClose}
               title="收起报文面板"
-              className="h-6 w-6 rounded-[6px] vk-btn flex items-center justify-center shrink-0 ml-0.5"
+              className="h-6 w-6 rounded-[6px] vk-btn-ghost flex items-center justify-center shrink-0 ml-0.5"
             >
               <X className="w-3.5 h-3.5 shrink-0" />
             </button>

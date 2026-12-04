@@ -321,7 +321,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
               setNewPartitionName('');
             }}
             title="新建分区"
-            className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap"
+            className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap"
           >
             <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
             <span>分区</span>
@@ -403,7 +403,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1 flex-shrink-0">
-                  <span className="px-1.5 py-0.2 rounded-[4px] text-[10.5px] tabular-nums bg-canvas-inset/80 text-fg-muted border border-border-subtle">
+                  <span className="px-1 text-[11px] tabular-nums text-fg-muted/75">
                     {count}
                   </span>
 
@@ -456,10 +456,8 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
               <span className="truncate">回收站</span>
             </div>
             <span
-              className={`px-1.5 py-0.2 rounded-[4px] text-[10.5px] tabular-nums border ${
-                isViewingRecycleBin
-                  ? 'bg-[#e95454]/20 text-[#f6bbbb] border-[#e95454]/30'
-                  : 'bg-canvas-inset/80 text-fg-muted border-border-subtle'
+              className={`px-1 text-[11px] tabular-nums ${
+                isViewingRecycleBin ? 'text-[#f6bbbb]' : 'text-fg-muted/75'
               }`}
             >
               {deletedDocs.length}
@@ -481,10 +479,8 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
               {isViewingRecycleBin ? '回收站' : activePartition?.name || '思维导图'}
             </h2>
             <span
-              className={`text-[11px] tabular-nums px-1.5 py-0.5 rounded-[5px] border shrink-0 whitespace-nowrap ${
-                isViewingRecycleBin
-                  ? 'bg-[#e95454]/12 text-[#f29999] border-[#e95454]/25'
-                  : 'bg-canvas-elevated text-fg-muted border-border-subtle'
+              className={`text-[11.5px] tabular-nums shrink-0 whitespace-nowrap ${
+                isViewingRecycleBin ? 'text-[#f29999]' : 'text-fg-muted'
               }`}
             >
               {currentDocs.length} 篇
@@ -550,17 +546,17 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
         ) : (
           <div className="flex-1 overflow-y-auto p-5 min-w-0">
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-4">
-              {/* 常规模式首卡：+ 新建导图 */}
+              {/* 常规模式首卡：+ 新建导图（无框微凹槽，告别粗糙虚线框） */}
               {!isViewingRecycleBin && (
                 <button
                   type="button"
                   onClick={() => onCreateDocument(activePartitionId)}
-                  className="group relative flex flex-col items-center justify-center h-44 rounded-[10px] border border-dashed border-border-emphasis hover:border-brand-primary/60 bg-canvas-sidebar/40 hover:bg-canvas-elevated cursor-pointer transition-colors"
+                  className="group relative flex flex-col items-center justify-center h-44 rounded-[12px] vk-tile-add cursor-pointer"
                 >
-                  <div className="w-10 h-10 rounded-[8px] bg-canvas-elevated group-hover:bg-brand-subtle text-fg-secondary group-hover:text-brand-primary border border-border-default group-hover:border-brand-border flex items-center justify-center transition-colors">
+                  <div className="w-10 h-10 rounded-[10px] bg-white/[0.045] group-hover:bg-brand-subtle text-fg-muted group-hover:text-[#7cc4ff] flex items-center justify-center transition-colors">
                     <Plus className="w-5 h-5" />
                   </div>
-                  <span className="mt-2.5 text-xs font-medium text-fg-secondary group-hover:text-fg-primary transition-colors">
+                  <span className="mt-2.5 text-xs font-medium text-fg-muted group-hover:text-fg-primary transition-colors">
                     新建思维导图
                   </span>
                 </button>

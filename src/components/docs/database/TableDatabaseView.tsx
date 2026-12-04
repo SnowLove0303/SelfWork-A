@@ -284,7 +284,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
 
             <button
               onClick={() => setIsAddColModalOpen(true)}
-              className="h-7 w-7 flex items-center justify-center vk-btn rounded-[6px]"
+              className="h-7 w-7 flex items-center justify-center vk-btn-ghost rounded-[6px]"
               title="添加属性字段"
             >
               <SlidersHorizontal size={13} />

@@ -124,7 +124,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
             待办清单
           </h2>
-          <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded-[5px] bg-canvas-elevated text-fg-muted border border-border-subtle shrink-0 whitespace-nowrap">
+          <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
             {counts.pending} / {counts.all}
           </span>
         </div>

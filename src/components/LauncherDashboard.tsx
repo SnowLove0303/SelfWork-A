@@ -24,7 +24,6 @@ import {
   LayoutGrid,
   Columns,
   Rows,
-  AppWindow,
   Square,
   Loader2,
   Activity,
@@ -1364,7 +1363,7 @@ interface LauncherProcessStatus {
               setNewCategoryName('');
             }}
             title="新建启动分类"
-            className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap"
+            className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap"
           >
             <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
             <span>分类</span>
@@ -1449,7 +1448,7 @@ interface LauncherProcessStatus {
                 </div>
 
                 <div className="flex items-center gap-1 flex-shrink-0">
-                  <span className="text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-[4px] bg-canvas-inset/80 text-fg-muted border border-border-subtle">
+                  <span className="text-[11px] tabular-nums px-1 text-fg-muted/75">
                     {count}
                   </span>
                   {!cat.isDefault && (
@@ -1507,7 +1506,7 @@ interface LauncherProcessStatus {
                 {activeCategory?.name || '默认工具'}
               </h2>
               {!isTelemetryOpen && (
-                <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded-[5px] bg-canvas-elevated text-fg-muted border border-border-subtle shrink-0 whitespace-nowrap">
+                <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
                   {currentItems.length} 项
                 </span>
               )}
@@ -1634,11 +1633,11 @@ interface LauncherProcessStatus {
                       setSelectedItemIds([]);
                     }}
                     title="多选启动或分屏"
-                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap ${
-                      isTelemetryOpen ? 'w-7 px-0' : 'px-2.5'
+                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
+                      isTelemetryOpen ? 'w-7 px-0' : 'px-2'
                     }`}
                   >
-                    <CheckSquare className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                    <CheckSquare className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
                     {!isTelemetryOpen && <span>多选</span>}
                   </button>
                 )}
@@ -1648,8 +1647,8 @@ interface LauncherProcessStatus {
                     type="button"
                     onClick={handleBatchLaunchAll}
                     title="启动当前分类全部项目"
-                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap ${
-                      isTelemetryOpen ? 'w-7 px-0' : 'px-2.5'
+                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
+                      isTelemetryOpen ? 'w-7 px-0' : 'px-2'
                     }`}
                   >
                     <Zap className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
@@ -1661,13 +1660,15 @@ interface LauncherProcessStatus {
                   type="button"
                   onClick={() => handleOpenCreateComboModal()}
                   title="创建组合并编排分屏"
-                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap ${
-                    isTelemetryOpen ? 'w-7 px-0' : 'px-2.5'
+                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
+                    isTelemetryOpen ? 'w-7 px-0' : 'px-2'
                   }`}
                 >
-                  <Monitor className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                  <Monitor className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
                   {!isTelemetryOpen && <span>分屏组合</span>}
                 </button>
+
+                <div className="w-px h-3.5 bg-white/[0.08] mx-0.5 shrink-0" />
 
                 <button
                   type="button"
@@ -1676,23 +1677,21 @@ interface LauncherProcessStatus {
                     setIsManifestOpen(true);
                   }}
                   title="查看运行中的进程"
-                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap border ${
+                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
                     isTelemetryOpen ? 'px-2' : 'px-2.5'
                   } ${
                     totalRunningAppsCount > 0
-                      ? 'bg-[#2f9952]/12 hover:bg-[#2f9952]/20 text-[#97cca9] border-[#2f9952]/30'
-                      : 'vk-btn'
+                      ? 'bg-[#3fb97d]/14 hover:bg-[#3fb97d]/22 text-[#80e0b2]'
+                      : 'vk-btn-ghost'
                   }`}
                 >
-                  <span className="relative flex items-center justify-center">
-                    <Activity className={`w-3.5 h-3.5 shrink-0 ${totalRunningAppsCount > 0 ? 'text-[#52aa6f]' : 'text-fg-secondary'}`} />
-                  </span>
+                  <Activity
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      totalRunningAppsCount > 0 ? 'text-[#54ca8e]' : 'text-fg-muted'
+                    }`}
+                  />
                   {!isTelemetryOpen && <span>运行</span>}
-                  <span className={`text-[10.5px] tabular-nums px-1 rounded-[4px] ${
-                    totalRunningAppsCount > 0
-                      ? 'bg-[#2f9952]/25 text-[#baddc5]'
-                      : 'bg-canvas-inset text-fg-muted'
-                  }`}>
+                  <span className="text-[11px] tabular-nums opacity-85">
                     {totalRunningAppsCount}
                   </span>
                 </button>
@@ -1701,17 +1700,17 @@ interface LauncherProcessStatus {
                   type="button"
                   onClick={() => setIsTelemetryOpen((prev) => !prev)}
                   title={isTelemetryOpen ? '收起报文面板' : '展开报文面板'}
-                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap border ${
+                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
                     isTelemetryOpen ? 'px-2' : 'px-2.5'
                   } ${
                     isTelemetryOpen
-                      ? 'bg-mist-active text-fg-primary border-border-emphasis'
-                      : 'vk-btn'
+                      ? 'bg-mist-active text-fg-primary'
+                      : 'vk-btn-ghost'
                   }`}
                 >
-                  <Terminal className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                  <Terminal className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
                   {!isTelemetryOpen && <span>报文</span>}
-                  <span className="text-[10.5px] tabular-nums px-1 rounded-[4px] bg-canvas-inset text-fg-muted">
+                  <span className="text-[11px] tabular-nums opacity-75">
                     {logs.length}
                   </span>
                 </button>
@@ -1781,27 +1780,27 @@ interface LauncherProcessStatus {
                           handleToggleSelectItem(combo.id);
                         }
                       }}
-                      className={`group relative rounded-[10px] border transition-all p-3.5 select-none flex flex-col justify-between ${
+                      className={`group relative rounded-[12px] transition-all p-3.5 select-none flex flex-col justify-between ${
                         isSelectMode && isSelected
-                          ? 'border-brand-primary bg-brand-subtle'
-                          : 'vk-tile'
+                          ? 'border border-brand-primary bg-brand-subtle'
+                          : `vk-tile ${isComboAllRunning ? '!border-t-[#4cc38a]/35' : ''}`
                       }`}
                     >
-                      {/* 顶栏 */}
+                      {/* 顶栏：宝石徽章 + 无框副标元数据 + 合一悬停关闭状态胶囊 */}
                       <div className="flex items-start justify-between gap-2 mb-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
+                          <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
                             <Layers className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <h3 className="text-[13px] font-semibold text-fg-primary truncate">
+                            <h3 className="text-[13px] font-semibold text-fg-primary truncate leading-snug">
                               {combo.name}
                             </h3>
-                            <div className="flex items-center gap-1.5 mt-0.5">
+                            <div className="flex items-center gap-1 mt-0.5 text-[11px] text-fg-muted">
                               {combo.windowLayout?.enabled ? (
-                                <span className="flex items-center gap-1 text-[10.5px] px-1.5 py-0.2 rounded-[4px] border border-brand-border/50 bg-brand-subtle text-[#99c7f2]">
-                                  <Monitor className="w-2.5 h-2.5 shrink-0" />
-                                  <span>
+                                <>
+                                  <Monitor className="w-3 h-3 text-[#6cbaff]/80 shrink-0" />
+                                  <span className="truncate">
                                     {typeof combo.windowLayout.targetMonitorIndex === 'number'
                                       ? `屏幕 ${combo.windowLayout.targetMonitorIndex + 1} · `
                                       : ''}
@@ -1813,11 +1812,9 @@ interface LauncherProcessStatus {
                                       ? '上下双分屏'
                                       : '三分屏'}
                                   </span>
-                                </span>
+                                </>
                               ) : (
-                                <span className="text-[10.5px] px-1.5 py-0.2 rounded-[4px] border border-border-subtle bg-canvas-inset text-fg-muted">
-                                  顺序唤起
-                                </span>
+                                <span>顺序唤起 · {subItems.length} 项</span>
                               )}
                             </div>
                           </div>
@@ -1834,39 +1831,39 @@ interface LauncherProcessStatus {
                             {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                           </div>
                         ) : (
-                          <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                             {isComboAnyRunning && (
-                              <div className="flex items-center gap-1">
-                                <span
-                                  className={`text-[10.5px] px-1.5 py-0.5 rounded-[5px] border flex items-center gap-1 font-medium tabular-nums ${
-                                    isComboAllRunning
-                                      ? 'bg-[#2f9952]/15 border-[#2f9952]/30 text-[#74bb8c]'
-                                      : 'bg-[#f27b13]/15 border-[#f27b13]/30 text-[#f6a762]'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full ${
-                                      isComboAllRunning ? 'bg-[#52aa6f]' : 'bg-[#f4913a]'
-                                    }`}
-                                  />
-                                  <span>
-                                    {isComboAllRunning ? '运行中' : `${runningSubCount}/${subItems.length}`}
-                                  </span>
-                                </span>
-
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleTerminateComboSuite(combo, e)}
-                                  title={`关闭组合进程 (${runningSubCount})`}
-                                  className="w-5 h-5 rounded-[5px] hover:bg-[#e95454]/15 text-fg-muted hover:text-[#f29999] flex items-center justify-center transition-colors cursor-pointer"
-                                >
-                                  {isComboTerminating ? (
-                                    <Loader2 className="w-3 h-3 animate-spin text-[#e95454]" />
-                                  ) : (
-                                    <Square className="w-2.5 h-2.5 fill-current" />
-                                  )}
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => handleTerminateComboSuite(combo, e)}
+                                title={`点击关闭组合进程 (${runningSubCount})`}
+                                className={`group/stop h-6 px-2.5 rounded-full text-[11px] font-medium tabular-nums flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                  isComboAllRunning
+                                    ? 'bg-[#3fb97d]/14 hover:bg-[#e95454]/18 text-[#7be0ae] hover:text-[#f8a0a0]'
+                                    : 'bg-[#e59234]/14 hover:bg-[#e95454]/18 text-[#f6ba6f] hover:text-[#f8a0a0]'
+                                }`}
+                              >
+                                {isComboTerminating ? (
+                                  <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
+                                ) : (
+                                  <>
+                                    <span className="inline-flex group-hover/stop:hidden items-center gap-1.5">
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full ${
+                                          isComboAllRunning ? 'bg-[#4cc38a]' : 'bg-[#f4913a]'
+                                        }`}
+                                      />
+                                      <span>
+                                        {isComboAllRunning ? '运行中' : `${runningSubCount}/${subItems.length}`}
+                                      </span>
+                                    </span>
+                                    <span className="hidden group-hover/stop:inline-flex items-center gap-1">
+                                      <Square className="w-2.5 h-2.5 fill-current" />
+                                      <span>关闭</span>
+                                    </span>
+                                  </>
+                                )}
+                              </button>
                             )}
 
                             <div className="relative shrink-0">
@@ -1874,7 +1871,7 @@ interface LauncherProcessStatus {
                                 type="button"
                                 onClick={() => setActiveMenuDocId(isMenuOpen ? null : combo.id)}
                                 title="更多操作"
-                                className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+                                className="p-1 rounded-[6px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
                               >
                                 <MoreVertical className="w-3.5 h-3.5" />
                               </button>
@@ -1923,54 +1920,63 @@ interface LauncherProcessStatus {
                         )}
                       </div>
 
-                      {/* 子应用列表 */}
-                      <div className="bg-canvas-inset/80 rounded-[7px] p-2 mb-3 border border-border-subtle min-h-[38px] flex flex-wrap items-center gap-1.5">
+                      {/* 子应用 2×2 无框柔底空间矩阵（零框套框、整齐对齐分屏拓扑） */}
+                      <div className="mb-3 min-h-[38px]">
                         {subItems.length > 0 ? (
-                          subItems.map((sItem) => {
-                            const sStatus = processStatusMap[sItem.id];
-                            const isSubTerminating = terminatingItemIds[sItem.id];
-                            return (
-                              <div
-                                key={sItem.id}
-                                title={sItem.target || sItem.name}
-                                className={`group/sub flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] border text-[11px] transition-colors ${
-                                  sStatus?.is_running
-                                    ? 'bg-[#2f9952]/12 border-[#2f9952]/30 text-[#baddc5]'
-                                    : 'bg-canvas-elevated border-border-subtle text-fg-secondary'
-                                }`}
-                              >
-                                {sItem.icon && sItem.icon.startsWith('data:image/') ? (
-                                  <img src={sItem.icon} alt="" className="w-3 h-3 object-contain rounded-[2px]" />
-                                ) : (
-                                  <AppWindow className="w-2.5 h-2.5 text-fg-muted" />
-                                )}
-                                <span className="truncate max-w-[96px]">{sItem.name}</span>
-                                {sStatus?.is_running && (
-                                  <button
-                                    type="button"
-                                    title={`关闭【${sItem.name}】`}
-                                    onClick={(e) => handleTerminateProcess(sItem, e)}
-                                    className="w-3.5 h-3.5 rounded hover:bg-[#e95454]/25 text-[#52aa6f] hover:text-[#f29999] flex items-center justify-center transition-colors cursor-pointer ml-0.5"
-                                  >
-                                    {isSubTerminating ? (
-                                      <Loader2 className="w-2 h-2 animate-spin text-[#e95454]" />
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {subItems.map((sItem) => {
+                              const sStatus = processStatusMap[sItem.id];
+                              const isSubTerminating = terminatingItemIds[sItem.id];
+                              const sBadge = renderTypeBadge(sItem.type);
+                              return (
+                                <div
+                                  key={sItem.id}
+                                  title={sItem.target || sItem.name}
+                                  className="group/sub flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[7px] bg-white/[0.035] hover:bg-white/[0.07] transition-colors min-w-0"
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {sItem.icon && sItem.icon.startsWith('data:image/') ? (
+                                      <img
+                                        src={sItem.icon}
+                                        alt=""
+                                        className="w-3.5 h-3.5 object-contain rounded-[3px] shrink-0"
+                                      />
                                     ) : (
-                                      <>
-                                        <span className="group-hover/sub:hidden w-1.5 h-1.5 rounded-full bg-[#52aa6f]" />
-                                        <X className="hidden group-hover/sub:inline w-2.5 h-2.5 stroke-[2.5]" />
-                                      </>
+                                      <sBadge.Icon className="w-3 h-3 text-fg-muted shrink-0" />
                                     )}
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })
+                                    <span className="text-[11.5px] text-fg-secondary group-hover/sub:text-fg-primary truncate">
+                                      {sItem.name}
+                                    </span>
+                                  </div>
+                                  {sStatus?.is_running ? (
+                                    <button
+                                      type="button"
+                                      title={`关闭【${sItem.name}】`}
+                                      onClick={(e) => handleTerminateProcess(sItem, e)}
+                                      className="w-4 h-4 rounded-full hover:bg-[#e95454]/22 text-[#4cc38a] hover:text-[#f8a0a0] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                    >
+                                      {isSubTerminating ? (
+                                        <Loader2 className="w-2.5 h-2.5 animate-spin text-[#f8a0a0]" />
+                                      ) : (
+                                        <>
+                                          <span className="group-hover/sub:hidden w-1.5 h-1.5 rounded-full bg-[#4cc38a]" />
+                                          <X className="hidden group-hover/sub:inline w-2.5 h-2.5 stroke-[2.5]" />
+                                        </>
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-white/[0.10] shrink-0 mr-1" />
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
                         ) : (
-                          <span className="text-[11px] text-fg-muted">暂无关联子应用</span>
+                          <div className="py-2 text-center text-[11px] text-fg-muted">暂无关联子应用</div>
                         )}
                       </div>
 
-                      {/* 底栏：一键启动按钮 */}
+                      {/* 底栏：无硬边一体式柔和动作条 */}
                       {!isSelectMode ? (
                         <button
                           type="button"
@@ -1979,15 +1985,19 @@ interface LauncherProcessStatus {
                             e.stopPropagation();
                             handleLaunchItem(combo);
                           }}
-                          className={`w-full h-8 rounded-[7px] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
+                          className={`w-full h-8 rounded-[8px] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
                             isRunning
-                              ? 'bg-brand-subtle text-[#99c7f2] border border-brand-border cursor-wait'
-                              : 'vk-btn text-fg-primary hover:border-brand-border hover:bg-brand-subtle/60'
+                              ? 'bg-brand-subtle text-[#99c7f2] cursor-wait'
+                              : 'bg-white/[0.055] hover:bg-[#3b95eb]/22 text-fg-secondary hover:text-fg-primary'
                           }`}
                         >
-                          <Play className="w-3 h-3 fill-current text-brand-primary" />
+                          <Play className="w-3 h-3 fill-current text-[#59aef9]" />
                           <span>
-                            {isRunning ? '正在启动...' : `启动套件 (${subItems.length} 项)`}
+                            {isRunning
+                              ? '正在启动...'
+                              : isComboAllRunning
+                              ? `重新对齐 (${subItems.length} 项)`
+                              : `启动套件 (${subItems.length} 项)`}
                           </span>
                         </button>
                       ) : (
@@ -2014,17 +2024,17 @@ interface LauncherProcessStatus {
               className="grid gap-3"
               style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(134px, 1fr))' }}
             >
-              {/* 首卡：+ 添加启动项 */}
+              {/* 首卡：+ 添加启动项（无框柔和微凹槽，告别粗糙虚线框） */}
               {!isSelectMode && (
                 <button
                   type="button"
                   onClick={handleOpenAddModal}
-                  className="group relative flex flex-col items-center justify-center h-[126px] rounded-[10px] border border-dashed border-border-emphasis hover:border-brand-primary/60 bg-canvas-sidebar/40 hover:bg-canvas-elevated cursor-pointer transition-colors"
+                  className="group relative flex flex-col items-center justify-center h-[126px] rounded-[12px] vk-tile-add cursor-pointer"
                 >
-                  <div className="w-9 h-9 rounded-[8px] bg-canvas-elevated group-hover:bg-brand-subtle text-fg-secondary group-hover:text-brand-primary border border-border-default group-hover:border-brand-border flex items-center justify-center transition-colors">
+                  <div className="w-9 h-9 rounded-[9px] bg-white/[0.045] group-hover:bg-brand-subtle text-fg-muted group-hover:text-[#7cc4ff] flex items-center justify-center transition-colors">
                     <Plus className="w-4 h-4" />
                   </div>
-                  <span className="mt-2.5 text-xs font-medium text-fg-secondary group-hover:text-fg-primary transition-colors">
+                  <span className="mt-2.5 text-xs font-medium text-fg-muted group-hover:text-fg-primary transition-colors">
                     添加启动项
                   </span>
                 </button>
@@ -2050,14 +2060,14 @@ interface LauncherProcessStatus {
                       }
                     }}
                     title={item.target ? `${item.name}\n${item.target}` : item.name}
-                    className={`group relative flex flex-col justify-between h-[126px] rounded-[10px] border cursor-pointer transition-all p-3 select-none ${
+                    className={`group relative flex flex-col justify-between h-[126px] rounded-[12px] cursor-pointer transition-all p-3 select-none ${
                       isSelectMode && isSelected
-                        ? 'border-brand-primary bg-brand-subtle'
-                        : 'vk-tile'
+                        ? 'border border-brand-primary bg-brand-subtle'
+                        : `vk-tile ${procStatus?.is_running ? '!border-t-[#4cc38a]/35' : ''}`
                     }`}
                   >
-                    {/* 顶栏：多选框 / 菜单 */}
-                    <div className="flex items-center justify-between gap-1.5 h-4">
+                    {/* 顶栏：类型文字 / 右上角柔和运行态微环灯（悬停变×）+ 菜单 */}
+                    <div className="flex items-center justify-between gap-1.5 h-5">
                       {isSelectMode ? (
                         <div
                           className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${
@@ -2076,69 +2086,89 @@ interface LauncherProcessStatus {
 
                       {!isSelectMode && (
                         <div
-                          className="relative flex-shrink-0"
+                          className="flex items-center gap-1 flex-shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setActiveMenuDocId(isMenuOpen ? null : item.id)
-                            }
-                            title="更多操作"
-                            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover opacity-0 group-hover:opacity-100 transition-opacity"
-                          >
-                            <MoreVertical className="w-3.5 h-3.5" />
-                          </button>
-
-                          {isMenuOpen && (
-                            <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
-                              {procStatus?.is_running && (
+                          {procStatus?.is_running && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleTerminateProcess(item, e)}
+                              title="运行中 · 点击关闭"
+                              className="group/proc w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/22"
+                            >
+                              {isTerminating ? (
+                                <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
+                              ) : (
                                 <>
-                                  <button
-                                    onClick={() => {
-                                      handleTerminateProcess(item);
-                                      setActiveMenuDocId(null);
-                                    }}
-                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
-                                  >
-                                    <Square className="w-3 h-3 fill-current" />
-                                    <span>结束 ({procStatus.instance_count})</span>
-                                  </button>
-                                  <div className="h-px bg-border-subtle my-1" />
+                                  <span className="flex group-hover/proc:hidden w-[6px] h-[6px] rounded-full bg-[#4cc38a] ring-[3px] ring-[#4cc38a]/20" />
+                                  <X className="hidden group-hover/proc:inline w-3 h-3 text-[#f8a0a0] stroke-[2.5]" />
                                 </>
                               )}
-                              <button
-                                onClick={() => {
-                                  handleOpenEditModal(item);
-                                  setActiveMenuDocId(null);
-                                }}
-                                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
-                              >
-                                <Edit2 className="w-3 h-3" />
-                                <span>编辑</span>
-                              </button>
-                              <div className="h-px bg-border-subtle my-1" />
-                              <button
-                                onClick={() => {
-                                  handleDeleteItem(item.id);
-                                  setActiveMenuDocId(null);
-                                }}
-                                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>删除</span>
-                              </button>
-                            </div>
+                            </button>
                           )}
+
+                          <div className="relative flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveMenuDocId(isMenuOpen ? null : item.id)
+                              }
+                              title="更多操作"
+                              className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover opacity-0 group-hover:opacity-100 transition-opacity"
+                            >
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+
+                            {isMenuOpen && (
+                              <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
+                                {procStatus?.is_running && (
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        handleTerminateProcess(item);
+                                        setActiveMenuDocId(null);
+                                      }}
+                                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                    >
+                                      <Square className="w-3 h-3 fill-current" />
+                                      <span>结束 ({procStatus.instance_count})</span>
+                                    </button>
+                                    <div className="h-px bg-border-subtle my-1" />
+                                  </>
+                                )}
+                                <button
+                                  onClick={() => {
+                                    handleOpenEditModal(item);
+                                    setActiveMenuDocId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                  <span>编辑</span>
+                                </button>
+                                <div className="h-px bg-border-subtle my-1" />
+                                <button
+                                  onClick={() => {
+                                    handleDeleteItem(item.id);
+                                    setActiveMenuDocId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>删除</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
 
-                    {/* 核心视觉焦点：40x40 图标 + 名称 */}
+                    {/* 核心视觉焦点：纯净居中 40x40 宝石色图标 + 名称 */}
                     <div className="my-auto flex flex-col items-center justify-center min-w-0">
                       <div className="w-10 h-10 flex items-center justify-center shrink-0 relative">
                         {item.icon && item.icon.startsWith('data:image/') ? (
-                          <div className="w-10 h-10 rounded-[9px] bg-gradient-to-b from-white/[0.06] to-black/20 border border-border-default shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_6px_rgba(0,0,0,0.3)] flex items-center justify-center">
+                          <div className="w-10 h-10 rounded-[10px] bg-gradient-to-b from-white/[0.06] to-black/20 border border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center">
                             <img
                               src={item.icon}
                               alt={item.name}
@@ -2147,27 +2177,9 @@ interface LauncherProcessStatus {
                           </div>
                         ) : (
                           <div
-                            className={`w-10 h-10 rounded-[9px] border flex items-center justify-center transition-all ${badge.medallion}`}
+                            className={`w-10 h-10 rounded-[10px] border flex items-center justify-center transition-all ${badge.medallion}`}
                           >
                             <badge.Icon className="w-[18px] h-[18px]" />
-                          </div>
-                        )}
-
-                        {/* 进程运行指示点与悬停一键关闭 */}
-                        {procStatus?.is_running && !isSelectMode && (
-                          <div
-                            onClick={(e) => handleTerminateProcess(item, e)}
-                            title="运行中 · 点击关闭"
-                            className="group/proc absolute -top-1 -right-1 z-20 cursor-pointer"
-                          >
-                            <div className="flex group-hover/proc:hidden items-center justify-center w-[11px] h-[11px] rounded-full bg-[#52aa6f] ring-2 ring-canvas-elevated" />
-                            <div className="hidden group-hover/proc:flex items-center justify-center w-[16px] h-[16px] rounded-full bg-[#e53232] text-white">
-                              {isTerminating ? (
-                                <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                              ) : (
-                                <X className="w-2.5 h-2.5 stroke-[3]" />
-                              )}
-                            </div>
                           </div>
                         )}
                       </div>

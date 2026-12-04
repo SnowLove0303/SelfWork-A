@@ -21,42 +21,42 @@ interface MemoBoardProps {
 
 const THEME_CYCLE: MemoTheme[] = ['neutral', 'blue', 'emerald', 'purple', 'amber'];
 
-// 精工顶光微渐变暗纸面色调映射（含顶部受光高光沿与实体厚感）
+// 精工无框景深暗纸面色调映射（极柔和四边 + 轻色顶光沿）
 function getThemeStyles(theme: MemoTheme) {
   switch (theme) {
     case 'blue':
       return {
         bg: 'bg-gradient-to-b from-[#23303e] to-[#1c2530] hover:from-[#283747] hover:to-[#202b38]',
-        border: 'border-[#459ff4]/26 border-t-[#7cc4ff]/42 hover:border-[#53a8f8]/45',
+        border: 'border-white/[0.045] border-t-[#7cc4ff]/34 hover:border-t-[#7cc4ff]/52',
         accent: 'text-[#77bdfc]',
         dot: 'bg-[#479eed]',
       };
     case 'emerald':
       return {
         bg: 'bg-gradient-to-b from-[#20322a] to-[#192721] hover:from-[#253a31] hover:to-[#1e2e27]',
-        border: 'border-[#4cc38a]/26 border-t-[#7ce2b0]/40 hover:border-[#5ad098]/45',
+        border: 'border-white/[0.045] border-t-[#7ce2b0]/32 hover:border-t-[#7ce2b0]/50',
         accent: 'text-[#74d9a6]',
         dot: 'bg-[#52aa6f]',
       };
     case 'purple':
       return {
         bg: 'bg-gradient-to-b from-[#2c273b] to-[#231f30] hover:from-[#322c44] hover:to-[#292438]',
-        border: 'border-[#9d8bfa]/26 border-t-[#c4b8ff]/40 hover:border-[#b0a2ff]/45',
+        border: 'border-white/[0.045] border-t-[#c4b8ff]/32 hover:border-t-[#c4b8ff]/50',
         accent: 'text-[#b9acff]',
         dot: 'bg-[#9263e3]',
       };
     case 'amber':
       return {
         bg: 'bg-gradient-to-b from-[#342c21] to-[#292219] hover:from-[#3c3326] hover:to-[#30281e]',
-        border: 'border-[#eb9e42]/28 border-t-[#f7c17a]/42 hover:border-[#f4b362]/48',
+        border: 'border-white/[0.045] border-t-[#f7c17a]/34 hover:border-t-[#f7c17a]/52',
         accent: 'text-[#f6b868]',
         dot: 'bg-[#f4913a]',
       };
     case 'neutral':
     default:
       return {
-        bg: 'bg-gradient-to-b from-[#2c333d] to-[#232931] hover:from-[#333b47] hover:to-[#282f39]',
-        border: 'border-border-default border-t-white/[0.19] hover:border-border-emphasis',
+        bg: 'bg-gradient-to-b from-[#2a313b] to-[#21272f] hover:from-[#313945] hover:to-[#262d37]',
+        border: 'border-white/[0.045] border-t-white/[0.11] hover:border-t-white/[0.18]',
         accent: 'text-fg-secondary',
         dot: 'bg-fg-muted',
       };
@@ -145,7 +145,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
             灵感便签
           </h2>
-          <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded-[5px] bg-canvas-elevated text-fg-muted border border-border-subtle shrink-0 whitespace-nowrap">
+          <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
             {memos.length}
           </span>
         </div>

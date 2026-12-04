@@ -1164,10 +1164,10 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] border text-xs transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs transition-colors cursor-pointer ${
                   copiedTopPath
-                    ? 'bg-[#2f9952]/15 text-[#74bb8c] border-[#2f9952]/30'
-                    : 'vk-btn'
+                    ? 'bg-[#3fb97d]/15 text-[#7be0ae]'
+                    : 'vk-btn-ghost'
                 }`}
                 title="复制文档路径到剪贴板"
               >
