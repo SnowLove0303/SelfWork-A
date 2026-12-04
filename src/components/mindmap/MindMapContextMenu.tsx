@@ -266,7 +266,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         ref={menuRef}
         style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
       >
         <MenuItem
           icon={<Sparkles className="w-3.5 h-3.5 text-violet-400" />}
@@ -311,7 +311,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         ref={menuRef}
         style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
       >
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
@@ -348,7 +348,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         ref={menuRef}
         style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
       >
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
@@ -374,7 +374,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         ref={menuRef}
         style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
       >
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
@@ -400,7 +400,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         ref={menuRef}
         style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-lg border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] select-none"
+        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
       >
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-amber-300" />}
@@ -437,7 +437,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
       ref={menuRef}
       style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 w-56 p-1.5 rounded-xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.68)] select-none"
+      className="fixed z-50 w-56 p-1.5 rounded-[10px] vk-surface-popover select-none"
     >
       <MenuItem
         icon={<CornerDownRight className="w-3.5 h-3.5 text-sky-400" />}

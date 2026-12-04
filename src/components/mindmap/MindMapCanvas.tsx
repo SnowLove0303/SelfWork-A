@@ -2765,6 +2765,15 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       : 'rounded-lg';
 
   const hasChildren = node.children && node.children.length > 0;
+  const hiddenDescendantCount = hasChildren && node.collapsed
+    ? (function countDesc(n: MindMapNode): number {
+        let total = 0;
+        for (const ch of n.children ?? []) {
+          total += 1 + countDesc(ch);
+        }
+        return total;
+      })(node)
+    : 0;
   const markers = (node.markers ?? [])
     .map((id) => MINDMAP_MARKER_PRESETS.find((m) => m.id === id))
     .filter((m): m is NonNullable<typeof m> => Boolean(m));
@@ -2777,13 +2786,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
 
   const highlightClass =
     dropZone === 'inside'
-      ? 'ring-2 ring-emerald-400 border-emerald-400 bg-emerald-500/15 z-20'
+      ? 'ring-2 ring-[#52aa6f] border-[#52aa6f] bg-[#2f9952]/15 z-20'
       : isSelected
-      ? 'ring-2 ring-brand-primary shadow-[0_0_16px_rgba(56,189,248,0.4)] border-brand-primary z-20 scale-[1.02]'
+      ? 'ring-2 ring-brand-primary border-brand-primary z-20'
       : isActiveSearch
-      ? 'ring-2 ring-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.45)] border-amber-400 z-20'
+      ? 'ring-2 ring-[#f4913a] border-[#f4913a] z-20'
       : isSearchMatch
-      ? 'ring-1 ring-amber-400/60 border-amber-400/60 z-10'
+      ? 'ring-1 ring-[#f4913a]/65 border-[#f4913a]/65 z-10'
       : 'z-10';
 
   const effBg =
@@ -2792,7 +2801,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         ? node.style.background
         : 'transparent'
       : resolved.background;
-  const effBorderColor = isSelected ? '#38BDF8' : resolved.borderColor;
+  const effBorderColor = isSelected ? '#328fe5' : resolved.borderColor;
   const polyDash =
     resolved.lineStyle === 'solid'
       ? undefined
@@ -2882,10 +2891,10 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         </svg>
       )}
       {dropZone === 'before' && (
-        <div className="absolute -top-1.5 left-0 right-0 h-0.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)] pointer-events-none" />
+        <div className="absolute -top-1.5 left-0 right-0 h-0.5 rounded-full bg-brand-primary pointer-events-none" />
       )}
       {dropZone === 'after' && (
-        <div className="absolute -bottom-1.5 left-0 right-0 h-0.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)] pointer-events-none" />
+        <div className="absolute -bottom-1.5 left-0 right-0 h-0.5 rounded-full bg-brand-primary pointer-events-none" />
       )}
 
       {/* 图像槽（选中支持右下角等比缩放大小） */}
@@ -3152,7 +3161,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </div>
         )}
 
-      {/* 折叠/展开圆点指示器 */}
+      {/* Xmind 风格折叠/展开数字胶囊指示器 */}
       {hasChildren && !isEditing && onToggleCollapse && (
         <button
           type="button"
@@ -3160,15 +3169,17 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
             e.stopPropagation();
             onToggleCollapse();
           }}
-          title={node.collapsed ? '展开子树' : '折叠子树'}
+          title={node.collapsed ? `展开 ${hiddenDescendantCount} 个子主题` : '折叠子树'}
           className={`absolute ${
-            isLeftBranch ? '-left-2.5' : '-right-2.5'
-          } top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border border-white/40 transition-colors z-30 ${
+            isLeftBranch ? '-left-3' : '-right-3'
+          } top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full border transition-all z-30 cursor-pointer tabular-nums ${
             node.collapsed
-              ? 'bg-sky-400 border-sky-300'
-              : 'bg-transparent hover:bg-white/30'
+              ? 'min-w-[18px] h-[18px] px-1 bg-canvas-card border-brand-primary text-[9.5px] font-semibold text-fg-primary shadow-vk-1'
+              : 'w-3 h-3 bg-canvas-elevated border-border-strong opacity-45 hover:opacity-100 hover:border-brand-primary'
           }`}
-        />
+        >
+          {node.collapsed ? hiddenDescendantCount : null}
+        </button>
       )}
     </div>
   );

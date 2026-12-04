@@ -1015,19 +1015,19 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   }, [findQuery, caseSensitive, replaceQuery, blocks, pushUndo, page.id]);
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0a0d14] text-slate-100 overflow-hidden select-text">
-      {/* 顶部状态与面包屑栏 (49px 高度对齐基准线，清理冗余右上角按钮) */}
-      <div className="h-[49px] border-b border-white/5 px-6 flex items-center justify-between bg-black/20 backdrop-blur-md shrink-0">
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <FileText size={14} className="text-sky-400" />
-          <span className="truncate font-medium text-slate-200">{page.title || '无标题文档'}</span>
-          <span className="text-slate-600">·</span>
-          <span className="text-[11px] text-slate-500">{blocks.length} 个块</span>
+    <div className="flex-1 flex flex-col h-full bg-canvas-default text-fg-primary overflow-hidden select-text">
+      {/* 顶部状态与动作栏 (49px 高度对齐基准线) */}
+      <div className="h-[49px] border-b border-border-subtle px-5 flex items-center justify-between bg-canvas-default shrink-0">
+        <div className="flex items-center gap-2 text-xs text-fg-muted">
+          <FileText size={14} className="text-fg-secondary" />
+          <span className="truncate font-medium text-fg-primary">{page.title || '无标题文档'}</span>
+          <span className="text-fg-subtle">·</span>
+          <span className="text-[11px] text-fg-muted tabular-nums">{blocks.length} 个块</span>
         </div>
 
-        {/* 右侧动作栏：撤销/重做快捷入口与大纲控制入口 */}
+        {/* 右侧动作栏 */}
         <div className="flex items-center gap-2">
-          <div className="flex items-center bg-white/[0.03] border border-white/5 rounded-lg p-0.5 select-none">
+          <div className="flex items-center bg-canvas-elevated border border-border-default rounded-[6px] p-0.5 select-none">
             <button
               onClick={() => handleUndo()}
               className="p-1 hover:bg-white/10 text-slate-400 hover:text-slate-200 rounded transition-colors"
@@ -1124,7 +1124,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
               {showExportMenu && (
                 <div
-                  className="absolute right-0 top-full mt-1.5 w-48 bg-[#12161f]/95 border border-white/10 rounded-xl shadow-2xl p-1 z-50 backdrop-blur-md animate-in fade-in select-none text-xs text-slate-200"
+                  className="absolute right-0 top-full mt-1.5 w-48 vk-surface-popover rounded-[8px] p-1 z-50 select-none text-xs text-fg-primary"
                   onClick={() => setShowExportMenu(false)}
                 >
                   <button
@@ -1156,21 +1156,21 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
           <button
             onClick={() => setShowOutline(!showOutline)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg transition-all select-none border ${
+            className={`flex items-center gap-1.5 h-7 px-2.5 text-xs rounded-[6px] transition-colors select-none border ${
               showOutline
-                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30 font-medium'
-                : 'text-slate-400 hover:text-sky-300 bg-white/[0.03] hover:bg-white/[0.08] border-white/5'
+                ? 'bg-mist-active text-fg-primary border-border-emphasis font-medium'
+                : 'vk-btn'
             }`}
-            title={showOutline ? "收起目录大纲" : "展开目录大纲"}
+            title={showOutline ? '收起目录大纲' : '展开目录大纲'}
           >
             {showOutline ? (
-              <PanelRightClose size={13} className="text-sky-400" />
+              <PanelRightClose size={13} className="text-brand-primary" />
             ) : (
-              <PanelRightOpen size={13} className="text-sky-400" />
+              <PanelRightOpen size={13} className="text-fg-secondary" />
             )}
-            <span>目录大纲</span>
+            <span>大纲</span>
             {outlineHeadings.length > 0 && (
-              <span className={`text-[10px] font-mono ${showOutline ? 'text-sky-400/80' : 'text-slate-500'}`}>
+              <span className="text-[10.5px] tabular-nums text-fg-muted">
                 ({outlineHeadings.length})
               </span>
             )}
@@ -1266,7 +1266,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                     </button>
 
                     {showEmojiPicker && (
-                      <div className="absolute left-0 top-full mt-1 bg-slate-900 border border-white/10 rounded-xl shadow-2xl p-2 z-50 flex gap-1.5 animate-in fade-in duration-100">
+                      <div className="absolute left-0 top-full mt-1 vk-surface-popover rounded-[10px] p-2 z-50 flex gap-1.5">
                         {EMOJI_OPTIONS.map((emo) => (
                           <button
                             key={emo}
@@ -1467,18 +1467,18 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
 
 
-        {/* 右侧轻量目录大纲与局部图谱栏 (Notion 风格微光胶囊，字号与间距精心收敛) */}
+        {/* 右侧目录大纲与局部图谱栏 */}
         {showOutline && (
-          <div className="w-52 border-l border-white/5 bg-black/15 backdrop-blur-sm p-3.5 flex flex-col shrink-0 select-none">
-            <div className="flex items-center justify-between pb-3 mb-2 border-b border-white/5">
-              <div className="flex items-center gap-1 bg-white/[0.04] p-0.5 rounded-lg border border-white/5 w-full">
+          <div className="w-52 border-l border-border-default bg-canvas-sidebar p-3 flex flex-col shrink-0 select-none">
+            <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-border-subtle">
+              <div className="flex items-center gap-0.5 bg-canvas-inset p-0.5 rounded-[7px] border border-border-subtle w-full">
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('toc')}
-                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-0.5 rounded text-[11px] transition-all ${
+                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-[5px] text-[11px] transition-colors ${
                     rightPanelTab === 'toc'
-                      ? 'bg-sky-500/20 text-sky-300 font-medium border border-sky-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-canvas-card text-fg-primary font-medium border border-border-default shadow-vk-1'
+                      : 'text-fg-muted hover:text-fg-primary border border-transparent'
                   }`}
                 >
                   <ListTree size={12} />
@@ -1487,10 +1487,10 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('graph')}
-                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-0.5 rounded text-[11px] transition-all ${
+                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-[5px] text-[11px] transition-colors ${
                     rightPanelTab === 'graph'
-                      ? 'bg-sky-500/20 text-sky-300 font-medium border border-sky-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-canvas-card text-fg-primary font-medium border border-border-default shadow-vk-1'
+                      : 'text-fg-muted hover:text-fg-primary border border-transparent'
                   }`}
                 >
                   <Share2 size={12} />
@@ -1545,7 +1545,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                           title={heading.text}
                         >
                           {isActive && (
-                            <span className="absolute left-0 top-1 bottom-1 w-0.5 bg-sky-400 rounded-full shadow-[0_0_6px_rgba(56,189,248,0.8)]" />
+                            <span className="absolute left-0 top-1 bottom-1 w-0.5 bg-brand-primary rounded-full" />
                           )}
 
                           {/* 父子折叠微指示箭头 */}
@@ -1623,7 +1623,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           onClick={() => setShowCoverPicker(false)}
         >
           <div
-            className="bg-[#12161f] border border-white/10 rounded-2xl shadow-2xl p-5 w-full max-w-md space-y-4 select-none animate-in zoom-in-95 duration-150 text-slate-200"
+            className="vk-surface-modal rounded-[12px] p-5 w-full max-w-md space-y-4 select-none text-fg-primary"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-white/5">

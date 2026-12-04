@@ -58,10 +58,10 @@ export const Header: React.FC<HeaderProps> = ({
           <span
             className={`h-1.5 w-1.5 rounded-full transition-colors ${
               kernelStatus.status === 'ready'
-                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                ? 'bg-[#52aa6f]'
                 : kernelStatus.status === 'fallback_web'
-                ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]'
-                : 'bg-rose-400 shadow-[0_0_8px_rgba(248,113,113,0.8)]'
+                ? 'bg-[#f4913a]'
+                : 'bg-[#e95454]'
             }`}
           />
           <span>{kernelStatus.status === 'ready' ? 'Desktop' : 'Web Preview'}</span>

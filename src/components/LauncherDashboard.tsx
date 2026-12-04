@@ -61,38 +61,38 @@ function formatTimestamp(): string {
   return `${hh}:${mm}:${ss}.${ms}`;
 }
 
-// 渲染启动项类型专属小徽章
+// 渲染启动项类型语义小徽章 (Xmind 低饱和克制色阶)
 function renderTypeBadge(type: LauncherItemType) {
   switch (type) {
     case 'bundle':
       return {
         label: '组合',
-        className: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        className: 'bg-[#e95454]/12 text-[#f29999] border-[#e95454]/25',
         Icon: Layers,
       };
     case 'app':
       return {
         label: '应用',
-        className: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+        className: 'bg-brand-subtle text-[#69aeee] border-brand-border/60',
         Icon: Cpu,
       };
     case 'script':
       return {
         label: '脚本',
-        className: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+        className: 'bg-[#9263e3]/12 text-[#bda2ed] border-[#9263e3]/25',
         Icon: Terminal,
       };
     case 'url':
       return {
         label: '网页',
-        className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        className: 'bg-[#2f9952]/12 text-[#74bb8c] border-[#2f9952]/25',
         Icon: Globe,
       };
     case 'folder':
     default:
       return {
         label: '目录',
-        className: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        className: 'bg-[#f27b13]/12 text-[#f6a762] border-[#f27b13]/25',
         Icon: FolderOpen,
       };
   }
@@ -1336,14 +1336,14 @@ interface LauncherProcessStatus {
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden bg-transparent select-none relative">
+    <div className="flex-1 flex overflow-hidden bg-canvas-default select-none relative">
       {/* ================= 左侧分类管理侧栏 ================= */}
-      <div className="w-44 lg:w-52 border-r border-white/[0.08] bg-black/20 backdrop-blur-md flex flex-col shrink-0">
-        {/* 侧栏顶标：高度严格对齐 h-[49px]，基准线与思维导图/待办清单 100% 贯穿对齐 */}
-        <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-white/[0.08] bg-white/[0.01] shrink-0 min-w-0">
+      <div className="w-44 lg:w-52 border-r border-border-default bg-canvas-sidebar flex flex-col shrink-0">
+        {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
+        <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <Rocket className="w-4 h-4 text-brand-primary shrink-0" />
-            <h2 className="text-xs font-semibold text-fg-primary tracking-tight font-mono shrink-0 whitespace-nowrap">
+            <Rocket className="w-4 h-4 text-fg-secondary shrink-0" />
+            <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
               快速启动
             </h2>
           </div>
@@ -1354,17 +1354,17 @@ interface LauncherProcessStatus {
               setNewCategoryName('');
             }}
             title="新建启动分类"
-            className="flex items-center gap-1 h-7 px-2 rounded-lg text-xs font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border border-white/10 hover:border-cyan-500/30 transition-all tactile-btn shrink-0 whitespace-nowrap"
+            className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap"
           >
-            <FolderPlus className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+            <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
             <span>分类</span>
           </button>
         </div>
 
         {/* 分类创建输入框 */}
         {isCreatingCategory && (
-          <div className="px-3 pt-2.5">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-brand-primary/40">
+          <div className="px-2.5 pt-2.5">
+            <div className="flex items-center gap-1 p-1 rounded-[6px] bg-canvas-inset border border-brand-primary">
               <input
                 type="text"
                 autoFocus
@@ -1375,17 +1375,17 @@ interface LauncherProcessStatus {
                   if (e.key === 'Enter') handleConfirmCreateCategory();
                   if (e.key === 'Escape') setIsCreatingCategory(false);
                 }}
-                className="w-full bg-transparent px-2 py-0.5 text-xs text-slate-100 placeholder-slate-500 outline-none"
+                className="w-full bg-transparent px-1.5 py-0.5 text-xs text-fg-primary placeholder-fg-muted outline-none"
               />
               <button
                 onClick={handleConfirmCreateCategory}
-                className="p-1 text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/20 rounded"
+                className="p-1 text-brand-primary hover:bg-mist-hover rounded-[4px]"
               >
                 <Check className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setIsCreatingCategory(false)}
-                className="p-1 text-slate-400 hover:text-slate-300 hover:bg-white/10 rounded"
+                className="p-1 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[4px]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1393,8 +1393,8 @@ interface LauncherProcessStatus {
           </div>
         )}
 
-        {/* 分类列表：L3 分类层级规范 */}
-        <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-1">
+        {/* 分类列表 */}
+        <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-0.5">
           {storage.categories.map((cat) => {
             const isActive = cat.id === activeCategoryId;
             const count = categoryCounts[cat.id] || 0;
@@ -1407,16 +1407,16 @@ interface LauncherProcessStatus {
                   setActiveCategoryId(cat.id);
                   if (isSelectMode) setSelectedItemIds([]);
                 }}
-                className={`group relative flex items-center justify-between px-3 py-2 rounded-xl cursor-pointer text-xs font-medium transition-all ${
+                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[6px] cursor-pointer text-[12.5px] transition-colors ${
                   isActive
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent'
+                    ? 'bg-mist-active text-fg-primary font-medium'
+                    : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
                   <Folder
                     className={`w-3.5 h-3.5 flex-shrink-0 ${
-                      isActive ? 'text-cyan-400' : 'text-slate-500 group-hover:text-slate-400'
+                      isActive ? 'text-brand-primary' : 'text-fg-muted group-hover:text-fg-secondary'
                     }`}
                   />
                   {isRenaming ? (
@@ -1431,21 +1431,20 @@ interface LauncherProcessStatus {
                         if (e.key === 'Escape') setRenamingCategoryId(null);
                       }}
                       onBlur={() => handleConfirmRenameCategory(cat.id)}
-                      className="bg-black/50 border border-cyan-500/50 rounded px-1.5 py-0.5 text-xs text-slate-100 outline-none w-28"
+                      className="vk-input rounded-[4px] px-1.5 py-0.5 text-xs w-28"
                     />
                   ) : (
                     <span className="truncate">{cat.name}</span>
                   )}
                 </div>
 
-                {/* 数量标记：L2 统计徽标规范 */}
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-white/[0.06] text-slate-400 border border-white/[0.06]">
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <span className="text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-[4px] bg-canvas-inset/80 text-fg-muted border border-border-subtle">
                     {count}
                   </span>
                   {!cat.isDefault && (
                     <div
-                      className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity"
+                      className="hidden group-hover:flex items-center gap-0.5"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -1454,16 +1453,16 @@ interface LauncherProcessStatus {
                           setEditingCategoryName(cat.name);
                         }}
                         title="重命名分类"
-                        className="p-1 hover:text-cyan-300 hover:bg-white/10 rounded"
+                        className="p-1 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[4px]"
                       >
-                        <Edit2 className="w-3 h-3 text-slate-400" />
+                        <Edit2 className="w-3 h-3" />
                       </button>
                       <button
                         onClick={() => handleDeleteCategory(cat.id)}
                         title="删除分类"
-                        className="p-1 hover:text-rose-400 hover:bg-white/10 rounded"
+                        className="p-1 text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 rounded-[4px]"
                       >
-                        <Trash2 className="w-3 h-3 text-slate-400" />
+                        <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
                   )}
@@ -1475,89 +1474,88 @@ interface LauncherProcessStatus {
       </div>
 
       {/* ================= 右侧启动项卡片大盘 ================= */}
-      <div className="flex-1 flex flex-col min-w-0 bg-transparent overflow-hidden">
-        {/* 顶部工具栏：高度严格对齐 h-[49px]，具备舒展呼吸感与充裕外内衬 */}
-        <div className="h-[49px] px-4 md:px-5 flex items-center justify-between border-b border-white/[0.08] bg-white/[0.01] shrink-0 min-w-0 gap-3">
-          {/* 左侧：常规分类信息 vs 多选控制状态 */}
+      <div className="flex-1 flex flex-col min-w-0 bg-canvas-default overflow-hidden">
+        {/* 顶部工具栏：严格对齐 h-[49px]，统一 Xmind 6px 控件高度与单主视觉焦点，报文抽屉展开时自动紧凑不溢出 */}
+        <div className="h-[49px] px-4 md:px-5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
           {isSelectMode ? (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono shadow-[0_0_12px_rgba(6,182,212,0.2)]">
+            <div className="flex items-center gap-2 min-w-0 shrink">
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium bg-brand-subtle text-[#69aeee] border border-brand-border tabular-nums shrink-0">
                 <CheckSquare className="w-3.5 h-3.5" />
                 <span>已选 {selectedItemIds.length} 项</span>
               </span>
               <button
                 type="button"
                 onClick={handleSelectAll}
-                className="px-2 py-1 rounded text-xs text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
+                className="px-2 py-1 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors whitespace-nowrap shrink-0"
               >
                 {selectedItemIds.length === currentItems.length ? '取消全选' : '全选本类'}
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 min-w-0 shrink">
-              <h2 className="text-xs font-semibold text-fg-primary tracking-tight font-mono truncate whitespace-nowrap">
+            <div className="flex items-center gap-2 min-w-[72px] shrink">
+              <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap">
                 {activeCategory?.name || '默认工具'}
               </h2>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-white/[0.06] text-fg-muted border border-white/[0.06] shrink-0 whitespace-nowrap">
-                {currentItems.length} 项
-              </span>
+              {!isTelemetryOpen && (
+                <span className="text-[11px] tabular-nums px-1.5 py-0.5 rounded-[5px] bg-canvas-elevated text-fg-muted border border-border-subtle shrink-0 whitespace-nowrap">
+                  {currentItems.length} 项
+                </span>
+              )}
             </div>
           )}
 
-          {/* 右侧动作区：动态切换常规与多选操作，各按键与边界保留充分呼吸空间 */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 overflow-x-auto no-scrollbar py-0.5">
+          {/* 右侧动作区 */}
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0 py-0.5">
             {isSelectMode ? (
               <>
-                {/* 多选模式下：一键保存为新组合通道 */}
                 <button
                   type="button"
                   disabled={selectedItemIds.length === 0}
                   onClick={() => handleOpenCreateComboModal(selectedItemIds)}
-                  title="将当前已勾选的项目保存为一个新组合并配置分屏"
-                  className={`flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all tactile-btn shrink-0 ${
+                  title="将已勾选项目保存为新组合"
+                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
                     selectedItemIds.length > 0
-                      ? 'bg-white/[0.04] hover:bg-white/[0.08] text-cyan-300 border border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
-                      : 'bg-white/5 text-slate-500 border border-white/5 cursor-not-allowed'
+                      ? 'vk-btn text-fg-primary'
+                      : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
                   }`}
                 >
-                  <Layers className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
                   <span>保存为组合</span>
                 </button>
 
-                {/* 当勾选 2~4 项时，直接显示「即时分屏平铺启动」按钮与多屏投递选择 */}
                 {selectedItemIds.length >= 2 && selectedItemIds.length <= 4 && (
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={handleLaunchSelectedWithTiling}
-                      title="立即以分屏平铺方式启动所选项并自动无缝吸附指定屏幕"
-                      className="flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 border border-cyan-400 shadow-[0_0_14px_rgba(6,182,212,0.3)] transition-all tactile-btn shrink-0"
+                      title="以分屏平铺方式启动所选项"
+                      className="flex items-center gap-1.5 h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0"
                     >
                       <Monitor className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {selectedItemIds.length === 4
-                          ? '田字四分屏启动 (4)'
+                          ? '四分屏启动 (4)'
                           : selectedItemIds.length === 2
-                          ? '左右双分屏启动 (2)'
-                          : '主辅三分屏启动 (3)'}
+                          ? '双分屏启动 (2)'
+                          : '三分屏启动 (3)'}
                       </span>
                     </button>
 
                     {systemMonitors.length > 1 && (
-                      <div className="flex items-center gap-1 bg-black/40 px-2 h-8 rounded-xl border border-white/10 shrink-0">
-                        <span className="text-[10px] text-slate-400">投放在:</span>
+                      <div className="flex items-center gap-1 bg-canvas-inset px-1.5 h-7 rounded-[6px] border border-border-subtle shrink-0">
+                        <span className="text-[10.5px] text-fg-muted px-1">屏幕</span>
                         {systemMonitors.map((mon) => (
                           <button
                             key={mon.index}
                             type="button"
                             onClick={() => setMultiSelectMonitorIndex(mon.index)}
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono transition-all ${
+                            className={`px-1.5 py-0.5 rounded-[4px] text-[10.5px] transition-colors ${
                               multiSelectMonitorIndex === mon.index
-                                ? 'bg-cyan-500/30 text-cyan-200 border border-cyan-500/50 font-semibold shadow-sm'
-                                : 'text-slate-400 hover:text-slate-200'
+                                ? 'bg-canvas-card text-fg-primary font-medium border border-border-default'
+                                : 'text-fg-muted hover:text-fg-primary'
                             }`}
                           >
-                            {mon.isPrimary ? `屏幕${mon.index + 1}(主)` : `屏幕${mon.index + 1}(副)`}
+                            {mon.isPrimary ? `${mon.index + 1}(主)` : `${mon.index + 1}(副)`}
                           </button>
                         ))}
                       </div>
@@ -1569,15 +1567,15 @@ interface LauncherProcessStatus {
                   type="button"
                   disabled={selectedItemIds.length === 0}
                   onClick={handleLaunchSelected}
-                  title="立即同时唤醒选中的应用或脚本"
-                  className={`flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all tactile-btn shrink-0 ${
+                  title="同时启动所选项目"
+                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
                     selectedItemIds.length > 0
-                      ? 'bg-white/[0.04] hover:bg-white/[0.08] text-emerald-300 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.15)]'
-                      : 'bg-white/5 text-slate-500 border border-white/5 cursor-not-allowed'
+                      ? 'bg-[#2f9952]/18 hover:bg-[#2f9952]/28 text-[#97cca9] border border-[#2f9952]/35'
+                      : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
                   }`}
                 >
-                  <Zap className="w-3.5 h-3.5 fill-current shrink-0 text-emerald-400" />
-                  <span>常规启动 ({selectedItemIds.length})</span>
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                  <span className="tabular-nums">启动 ({selectedItemIds.length})</span>
                 </button>
 
                 <button
@@ -1586,7 +1584,7 @@ interface LauncherProcessStatus {
                     setIsSelectMode(false);
                     setSelectedItemIds([]);
                   }}
-                  className="flex items-center gap-1 h-8 px-2.5 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-white/10 transition-colors"
+                  className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs vk-btn"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>退出</span>
@@ -1594,27 +1592,30 @@ interface LauncherProcessStatus {
               </>
             ) : (
               <>
-                {/* 搜索框：内嵌紧凑形态 */}
-                <div className="relative w-28 sm:w-36 md:w-44 min-w-[70px] shrink">
+                {/* 搜索框 */}
+                <div
+                  className={`relative shrink ${
+                    isTelemetryOpen ? 'w-24' : 'w-28 sm:w-36 md:w-44 min-w-[88px]'
+                  }`}
+                >
                   <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="搜索名称或指令..."
+                    placeholder={isTelemetryOpen ? '搜索...' : '搜索启动项...'}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full h-8 bg-black/40 border border-white/10 rounded-xl pl-8 pr-7 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 transition-all font-sans shadow-inner"
+                    className="w-full h-7 vk-input rounded-[6px] pl-8 pr-6 text-xs"
                   />
                   {searchQuery && (
                     <button
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-500 hover:text-slate-300 rounded"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-fg-muted hover:text-fg-primary rounded"
                     >
                       <X className="w-3 h-3" />
                     </button>
                   )}
                 </div>
 
-                {/* 自由多选启动按钮 (Secondary Ghost 暗晶体) */}
                 {currentItems.length > 0 && (
                   <button
                     type="button"
@@ -1622,135 +1623,134 @@ interface LauncherProcessStatus {
                       setIsSelectMode(true);
                       setSelectedItemIds([]);
                     }}
-                    title="自由勾选任意多个应用或脚本同时启动或四分屏"
-                    className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border border-white/10 hover:border-cyan-500/30 transition-all tactile-btn shrink-0 whitespace-nowrap"
+                    title="多选启动或分屏"
+                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap ${
+                      isTelemetryOpen ? 'w-7 px-0' : 'px-2.5'
+                    }`}
                   >
-                    <CheckSquare className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-                    <span>多选启动</span>
+                    <CheckSquare className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                    {!isTelemetryOpen && <span>多选</span>}
                   </button>
                 )}
 
-                {/* 一键全启动按钮 (Secondary Ghost 暗晶体) */}
                 {currentItems.length > 0 && (
                   <button
                     type="button"
                     onClick={handleBatchLaunchAll}
-                    title="一键启动当前分类下全部项目"
-                    className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border border-white/10 hover:border-emerald-500/30 transition-all tactile-btn shrink-0 whitespace-nowrap"
+                    title="启动当前分类全部项目"
+                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap ${
+                      isTelemetryOpen ? 'w-7 px-0' : 'px-2.5'
+                    }`}
                   >
-                    <Zap className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>全启动</span>
+                    <Zap className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
+                    {!isTelemetryOpen && <span>全启动</span>}
                   </button>
                 )}
 
-                {/* 显式独立的新建组合/分屏按钮 (Secondary Ghost 暗晶体) */}
                 <button
                   type="button"
                   onClick={() => handleOpenCreateComboModal()}
-                  title="创建多项目组合套餐并编排屏幕分屏位置"
-                  className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border border-white/10 hover:border-cyan-500/30 transition-all tactile-btn shrink-0 whitespace-nowrap"
+                  title="创建组合并编排分屏"
+                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap ${
+                    isTelemetryOpen ? 'w-7 px-0' : 'px-2.5'
+                  }`}
                 >
-                  <Monitor className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-                  <span>分屏组合</span>
+                  <Monitor className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                  {!isTelemetryOpen && <span>分屏组合</span>}
                 </button>
 
-                {/* 添加单项启动项按钮 (Secondary Ghost 统一暗晶体规范) */}
-                <button
-                  type="button"
-                  onClick={handleOpenAddModal}
-                  className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border border-white/10 hover:border-cyan-500/30 transition-all tactile-btn shrink-0 whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-                  <span>新建项</span>
-                </button>
-
-                {/* 全进程状态清单入口按钮 (Secondary Ghost 暗晶体) */}
                 <button
                   type="button"
                   onClick={() => {
                     refreshProcessStatus();
                     setIsManifestOpen(true);
                   }}
-                  title="运行清单"
-                  className={`flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all tactile-btn shrink-0 whitespace-nowrap border ${
+                  title="查看运行中的进程"
+                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap border ${
+                    isTelemetryOpen ? 'px-2' : 'px-2.5'
+                  } ${
                     totalRunningAppsCount > 0
-                      ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 border-emerald-500/35 shadow-[0_0_12px_rgba(16,185,129,0.15)]'
-                      : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border-white/10 hover:border-white/20'
+                      ? 'bg-[#2f9952]/12 hover:bg-[#2f9952]/20 text-[#97cca9] border-[#2f9952]/30'
+                      : 'vk-btn'
                   }`}
                 >
                   <span className="relative flex items-center justify-center">
-                    <Activity className={`w-3.5 h-3.5 shrink-0 ${totalRunningAppsCount > 0 ? 'text-emerald-400' : 'text-slate-400'}`} />
-                    {totalRunningAppsCount > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping opacity-75" />
-                    )}
+                    <Activity className={`w-3.5 h-3.5 shrink-0 ${totalRunningAppsCount > 0 ? 'text-[#52aa6f]' : 'text-fg-secondary'}`} />
                   </span>
-                  <span>运行清单</span>
-                  <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
+                  {!isTelemetryOpen && <span>运行</span>}
+                  <span className={`text-[10.5px] tabular-nums px-1 rounded-[4px] ${
                     totalRunningAppsCount > 0
-                      ? 'bg-emerald-500/25 text-emerald-300'
-                      : 'bg-white/[0.08] text-slate-400'
+                      ? 'bg-[#2f9952]/25 text-[#baddc5]'
+                      : 'bg-canvas-inset text-fg-muted'
                   }`}>
                     {totalRunningAppsCount}
                   </span>
                 </button>
 
-                {/* 专职执行报文控制台切换按钮 (Secondary Ghost 暗晶体) */}
                 <button
                   type="button"
                   onClick={() => setIsTelemetryOpen((prev) => !prev)}
-                  title={isTelemetryOpen ? '收起执行报文面板' : '展开执行报文面板'}
-                  className={`flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-medium transition-all tactile-btn shrink-0 whitespace-nowrap border ${
+                  title={isTelemetryOpen ? '收起报文面板' : '展开报文面板'}
+                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap border ${
+                    isTelemetryOpen ? 'px-2' : 'px-2.5'
+                  } ${
                     isTelemetryOpen
-                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.2)]'
-                      : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border-white/10 hover:border-white/20'
+                      ? 'bg-mist-active text-fg-primary border-border-emphasis'
+                      : 'vk-btn'
                   }`}
                 >
-                  <Terminal className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                  <span>执行报文</span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-md bg-white/[0.08] text-slate-400">
+                  <Terminal className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                  {!isTelemetryOpen && <span>报文</span>}
+                  <span className="text-[10.5px] tabular-nums px-1 rounded-[4px] bg-canvas-inset text-fg-muted">
                     {logs.length}
                   </span>
+                </button>
+
+                {/* 唯一主视觉 CTA */}
+                <button
+                  type="button"
+                  onClick={handleOpenAddModal}
+                  className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>新建项</span>
                 </button>
               </>
             )}
           </div>
         </div>
 
-        {/* 动态执行提示 Toast */}
+        {/* 执行提示 Toast */}
         {feedback && (
           <div
-            className={`px-4 py-2 text-xs flex items-center gap-2 shrink-0 transition-all ${
+            className={`px-4 py-2 text-xs flex items-center gap-2 shrink-0 border-b transition-colors ${
               feedback.type === 'success'
-                ? 'bg-emerald-500/15 border-b border-emerald-500/30 text-emerald-300'
-                : 'bg-rose-500/15 border-b border-rose-500/30 text-rose-300'
+                ? 'bg-[#2f9952]/12 border-[#2f9952]/25 text-[#97cca9]'
+                : 'bg-[#e53232]/12 border-[#e53232]/25 text-[#f29999]'
             }`}
           >
             {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#52aa6f]" />
             ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#e95454]" />
             )}
             <span className="truncate">{feedback.message}</span>
           </div>
         )}
 
-        {/* 启动项主容器：分屏组合套件置顶专区 + 常规快速启动项晶体网格 */}
-        <div className="flex-1 overflow-y-auto p-4 min-w-0 space-y-6">
-          {/* ================= 置顶专区：屏幕分屏与工作流套件 (单拎专区展示) ================= */}
+        {/* 启动项主容器 */}
+        <div className="flex-1 overflow-y-auto p-5 min-w-0 space-y-6">
+          {/* ================= 置顶专区：屏幕分屏与工作流套件 ================= */}
           {comboSuites.length > 0 && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-5 h-5 rounded-md bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300">
-                    <Layers className="w-3.5 h-3.5" />
-                  </div>
-                  <span className="text-xs font-semibold text-slate-200">
-                    屏幕分屏与工作流套件 ({comboSuites.length})
-                  </span>
-                </div>
+              <div className="flex items-center gap-2">
+                <Layers className="w-3.5 h-3.5 text-fg-muted" />
+                <span className="text-xs font-semibold text-fg-secondary tabular-nums">
+                  工作流组合 ({comboSuites.length})
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {comboSuites.map((combo) => {
                   const isRunning = runningItemIds[combo.id];
                   const isMenuOpen = activeMenuDocId === combo.id;
@@ -1771,26 +1771,26 @@ interface LauncherProcessStatus {
                           handleToggleSelectItem(combo.id);
                         }
                       }}
-                      className={`group relative rounded-2xl border transition-all duration-200 p-4 select-none flex flex-col justify-between ${
+                      className={`group relative rounded-[10px] border transition-all p-3.5 select-none flex flex-col justify-between ${
                         isSelectMode && isSelected
-                          ? 'border-cyan-500/60 bg-cyan-500/10 shadow-[0_0_18px_rgba(6,182,212,0.25)]'
-                          : 'border-white/[0.08] bg-white/[0.025] hover:bg-white/[0.05] hover:border-cyan-500/40 shadow-sm hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+                          ? 'border-brand-primary bg-brand-subtle'
+                          : 'vk-tile'
                       }`}
                     >
-                      {/* 顶栏：套件标题 + 目标屏幕与布局徽标 + 操作菜单 */}
+                      {/* 顶栏 */}
                       <div className="flex items-start justify-between gap-2 mb-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500/15 to-indigo-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300 shrink-0 shadow-sm">
+                          <div className="w-8 h-8 rounded-[7px] bg-canvas-inset border border-border-default flex items-center justify-center text-brand-primary shrink-0">
                             <Layers className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <h3 className="text-xs font-semibold text-slate-100 truncate group-hover:text-cyan-200 transition-colors">
+                            <h3 className="text-[13px] font-semibold text-fg-primary truncate">
                               {combo.name}
                             </h3>
                             <div className="flex items-center gap-1.5 mt-0.5">
                               {combo.windowLayout?.enabled ? (
-                                <span className="flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-cyan-300">
-                                  <Monitor className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
+                                <span className="flex items-center gap-1 text-[10.5px] px-1.5 py-0.2 rounded-[4px] border border-brand-border/50 bg-brand-subtle text-[#99c7f2]">
+                                  <Monitor className="w-2.5 h-2.5 shrink-0" />
                                   <span>
                                     {typeof combo.windowLayout.targetMonitorIndex === 'number'
                                       ? `屏幕 ${combo.windowLayout.targetMonitorIndex + 1} · `
@@ -1805,45 +1805,38 @@ interface LauncherProcessStatus {
                                   </span>
                                 </span>
                               ) : (
-                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-white/10 bg-white/5 text-slate-400">
-                                  常规顺序唤起
+                                <span className="text-[10.5px] px-1.5 py-0.2 rounded-[4px] border border-border-subtle bg-canvas-inset text-fg-muted">
+                                  顺序唤起
                                 </span>
                               )}
                             </div>
                           </div>
                         </div>
 
-                        {/* 多选模式复选框 / 操作菜单 */}
                         {isSelectMode ? (
                           <div
-                            className={`w-4 h-4 rounded-md border flex items-center justify-center transition-all shrink-0 mt-1 ${
+                            className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors shrink-0 mt-1 ${
                               isSelected
-                                ? 'bg-cyan-500 border-cyan-400 text-black shadow-sm'
-                                : 'border-white/20 bg-black/40 group-hover:border-cyan-400/60'
+                                ? 'bg-brand-primary border-brand-primary text-white'
+                                : 'border-border-strong bg-canvas-inset'
                             }`}
                           >
                             {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                            {/* 组合套件聚合进程运行状态与一键关闭 */}
                             {isComboAnyRunning && (
                               <div className="flex items-center gap-1">
                                 <span
-                                  className={`text-[10px] px-1.5 py-0.5 rounded-full border flex items-center gap-1 font-medium ${
+                                  className={`text-[10.5px] px-1.5 py-0.5 rounded-[5px] border flex items-center gap-1 font-medium tabular-nums ${
                                     isComboAllRunning
-                                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                                      : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                      ? 'bg-[#2f9952]/15 border-[#2f9952]/30 text-[#74bb8c]'
+                                      : 'bg-[#f27b13]/15 border-[#f27b13]/30 text-[#f6a762]'
                                   }`}
-                                  title={
-                                    isComboAllRunning
-                                      ? `组合子项全部正在运行 (${runningSubCount}/${subItems.length})`
-                                      : `组合子项部分正在运行 (${runningSubCount}/${subItems.length})`
-                                  }
                                 >
                                   <span
                                     className={`w-1.5 h-1.5 rounded-full ${
-                                      isComboAllRunning ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                                      isComboAllRunning ? 'bg-[#52aa6f]' : 'bg-[#f4913a]'
                                     }`}
                                   />
                                   <span>
@@ -1854,11 +1847,11 @@ interface LauncherProcessStatus {
                                 <button
                                   type="button"
                                   onClick={(e) => handleTerminateComboSuite(combo, e)}
-                                  title={`关闭组合涉及的所有进程 (${runningSubCount} 项)`}
-                                  className="w-5 h-5 rounded-md hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
+                                  title={`关闭组合进程 (${runningSubCount})`}
+                                  className="w-5 h-5 rounded-[5px] hover:bg-[#e95454]/15 text-fg-muted hover:text-[#f29999] flex items-center justify-center transition-colors cursor-pointer"
                                 >
                                   {isComboTerminating ? (
-                                    <Loader2 className="w-3 h-3 animate-spin text-rose-400" />
+                                    <Loader2 className="w-3 h-3 animate-spin text-[#e95454]" />
                                   ) : (
                                     <Square className="w-2.5 h-2.5 fill-current" />
                                   )}
@@ -1870,13 +1863,13 @@ interface LauncherProcessStatus {
                               <button
                                 type="button"
                                 onClick={() => setActiveMenuDocId(isMenuOpen ? null : combo.id)}
-                                title="设置与更多"
-                                className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/10 transition-colors"
+                                title="更多操作"
+                                className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
                               >
                                 <MoreVertical className="w-3.5 h-3.5" />
                               </button>
                               {isMenuOpen && (
-                                <div className="absolute right-0 top-full mt-1 w-32 rounded-xl bg-slate-950/95 border border-white/10 shadow-2xl py-1 z-30 backdrop-blur-xl">
+                                <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
                                   {isComboAnyRunning && (
                                     <>
                                       <button
@@ -1884,12 +1877,12 @@ interface LauncherProcessStatus {
                                           handleTerminateComboSuite(combo);
                                           setActiveMenuDocId(null);
                                         }}
-                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
+                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
                                       >
                                         <Square className="w-3 h-3 fill-current" />
-                                        <span>关闭全部进程 ({runningSubCount})</span>
+                                        <span>关闭进程 ({runningSubCount})</span>
                                       </button>
-                                      <div className="h-px bg-white/5 my-1" />
+                                      <div className="h-px bg-border-subtle my-1" />
                                     </>
                                   )}
                                   <button
@@ -1897,18 +1890,18 @@ interface LauncherProcessStatus {
                                       handleOpenEditComboModal(combo);
                                       setActiveMenuDocId(null);
                                     }}
-                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-300 hover:text-cyan-300 hover:bg-white/5"
+                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
                                   >
                                     <Edit2 className="w-3 h-3" />
                                     <span>编辑组合</span>
                                   </button>
-                                  <div className="h-px bg-white/5 my-1" />
+                                  <div className="h-px bg-border-subtle my-1" />
                                   <button
                                     onClick={() => {
                                       handleDeleteItem(combo.id);
                                       setActiveMenuDocId(null);
                                     }}
-                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
+                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
                                   >
                                     <Trash2 className="w-3 h-3" />
                                     <span>删除</span>
@@ -1920,8 +1913,8 @@ interface LauncherProcessStatus {
                         )}
                       </div>
 
-                      {/* 中栏：包含应用预览胶囊微缩标签流 */}
-                      <div className="bg-black/25 rounded-xl p-2 mb-3 border border-white/5 min-h-[38px] flex flex-wrap items-center gap-1.5">
+                      {/* 子应用列表 */}
+                      <div className="bg-canvas-inset/80 rounded-[7px] p-2 mb-3 border border-border-subtle min-h-[38px] flex flex-wrap items-center gap-1.5">
                         {subItems.length > 0 ? (
                           subItems.map((sItem) => {
                             const sStatus = processStatusMap[sItem.id];
@@ -1930,30 +1923,30 @@ interface LauncherProcessStatus {
                               <div
                                 key={sItem.id}
                                 title={sItem.target || sItem.name}
-                                className={`group/sub flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] transition-colors ${
+                                className={`group/sub flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] border text-[11px] transition-colors ${
                                   sStatus?.is_running
-                                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
-                                    : 'bg-white/[0.04] border-white/10 text-slate-300'
+                                    ? 'bg-[#2f9952]/12 border-[#2f9952]/30 text-[#baddc5]'
+                                    : 'bg-canvas-elevated border-border-subtle text-fg-secondary'
                                 }`}
                               >
                                 {sItem.icon && sItem.icon.startsWith('data:image/') ? (
-                                  <img src={sItem.icon} alt="" className="w-3 h-3 object-contain rounded" />
+                                  <img src={sItem.icon} alt="" className="w-3 h-3 object-contain rounded-[2px]" />
                                 ) : (
-                                  <AppWindow className="w-2.5 h-2.5 text-slate-400" />
+                                  <AppWindow className="w-2.5 h-2.5 text-fg-muted" />
                                 )}
-                                <span className="truncate max-w-[90px]">{sItem.name}</span>
+                                <span className="truncate max-w-[96px]">{sItem.name}</span>
                                 {sStatus?.is_running && (
                                   <button
                                     type="button"
-                                    title={`关闭【${sItem.name}】进程`}
+                                    title={`关闭【${sItem.name}】`}
                                     onClick={(e) => handleTerminateProcess(sItem, e)}
-                                    className="w-3.5 h-3.5 rounded hover:bg-rose-500/30 text-emerald-400 hover:text-rose-300 flex items-center justify-center transition-all cursor-pointer ml-0.5"
+                                    className="w-3.5 h-3.5 rounded hover:bg-[#e95454]/25 text-[#52aa6f] hover:text-[#f29999] flex items-center justify-center transition-colors cursor-pointer ml-0.5"
                                   >
                                     {isSubTerminating ? (
-                                      <Loader2 className="w-2 h-2 animate-spin text-rose-400" />
+                                      <Loader2 className="w-2 h-2 animate-spin text-[#e95454]" />
                                     ) : (
                                       <>
-                                        <span className="group-hover/sub:hidden w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                        <span className="group-hover/sub:hidden w-1.5 h-1.5 rounded-full bg-[#52aa6f]" />
                                         <X className="hidden group-hover/sub:inline w-2.5 h-2.5 stroke-[2.5]" />
                                       </>
                                     )}
@@ -1963,11 +1956,11 @@ interface LauncherProcessStatus {
                             );
                           })
                         ) : (
-                          <span className="text-[10px] text-slate-500">尚未配置任何子应用</span>
+                          <span className="text-[11px] text-fg-muted">暂无关联子应用</span>
                         )}
                       </div>
 
-                      {/* 底栏：宽幅一键启动与平铺操作按钮 (微光实体) */}
+                      {/* 底栏：一键启动按钮 */}
                       {!isSelectMode ? (
                         <button
                           type="button"
@@ -1976,20 +1969,20 @@ interface LauncherProcessStatus {
                             e.stopPropagation();
                             handleLaunchItem(combo);
                           }}
-                          className={`w-full h-8 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold transition-all ${
+                          className={`w-full h-8 rounded-[7px] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
                             isRunning
-                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-wait animate-pulse'
-                              : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 hover:border-cyan-500/55 shadow-sm hover:shadow-[0_0_14px_rgba(6,182,212,0.25)]'
+                              ? 'bg-brand-subtle text-[#99c7f2] border border-brand-border cursor-wait'
+                              : 'vk-btn text-fg-primary hover:border-brand-border hover:bg-brand-subtle/60'
                           }`}
                         >
-                          <Play className="w-3 h-3 fill-current" />
+                          <Play className="w-3 h-3 fill-current text-brand-primary" />
                           <span>
-                            {isRunning ? '正在唤起并布局...' : `启动套件并平铺 (${subItems.length}项)`}
+                            {isRunning ? '正在启动...' : `启动套件 (${subItems.length} 项)`}
                           </span>
                         </button>
                       ) : (
-                        <div className="h-8 flex items-center justify-center text-xs text-slate-400">
-                          {isSelected ? '已选中套件' : '点击勾选'}
+                        <div className="h-7 flex items-center justify-center text-xs text-fg-muted">
+                          {isSelected ? '已选中' : '点击勾选'}
                         </div>
                       )}
                     </div>
@@ -1999,34 +1992,35 @@ interface LauncherProcessStatus {
             </div>
           )}
 
-          {/* ================= 常规单品快速启动项大盘网格 ================= */}
-          <div className="space-y-2">
+          {/* ================= 常规单品快速启动项网格 ================= */}
+          <div className="space-y-2.5">
             {comboSuites.length > 0 && (
-              <div className="flex items-center gap-2 pt-1 text-xs font-semibold text-slate-400">
-                <span>快速启动项 ({standardItems.length})</span>
+              <div className="flex items-center gap-2 pt-1 text-xs font-semibold text-fg-secondary tabular-nums">
+                <span>单项应用 ({standardItems.length})</span>
               </div>
             )}
 
             <div
-              className="grid gap-3.5"
-              style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(136px, 1fr))' }}
+              className="grid gap-3"
+              style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(134px, 1fr))' }}
             >
-              {/* 首卡：+ 添加快速启动项 (多选模式下隐藏) */}
+              {/* 首卡：+ 添加启动项 */}
               {!isSelectMode && (
-                <div
+                <button
+                  type="button"
                   onClick={handleOpenAddModal}
-                  className="group relative flex flex-col items-center justify-center h-36 rounded-2xl border-2 border-dashed border-white/15 hover:border-cyan-500/50 bg-white/[0.02] hover:bg-cyan-500/[0.06] cursor-pointer transition-all duration-200 shadow-sm hover:shadow-[0_0_18px_rgba(6,182,212,0.15)]"
+                  className="group relative flex flex-col items-center justify-center h-[126px] rounded-[10px] border border-dashed border-border-emphasis hover:border-brand-primary/60 bg-canvas-sidebar/40 hover:bg-canvas-elevated cursor-pointer transition-colors"
                 >
-                  <div className="p-2.5 rounded-full bg-cyan-500/15 text-cyan-400 group-hover:scale-110 group-hover:bg-cyan-500/25 transition-all duration-200 shadow-[0_0_14px_rgba(6,182,212,0.2)]">
+                  <div className="w-9 h-9 rounded-[8px] bg-canvas-elevated group-hover:bg-brand-subtle text-fg-secondary group-hover:text-brand-primary border border-border-default group-hover:border-brand-border flex items-center justify-center transition-colors">
                     <Plus className="w-4 h-4" />
                   </div>
-                  <span className="mt-2 text-xs font-medium text-slate-300 group-hover:text-cyan-300 transition-colors">
+                  <span className="mt-2.5 text-xs font-medium text-fg-secondary group-hover:text-fg-primary transition-colors">
                     添加启动项
                   </span>
-                </div>
+                </button>
               )}
 
-              {/* 常规单品启动项卡片列表 (无 bundle 挤压，恢复纯粹单品卡片排版) */}
+              {/* 常规单品启动项卡片 */}
               {standardItems.map((item) => {
                 const badge = renderTypeBadge(item.type);
                 const isRunning = runningItemIds[item.id];
@@ -2045,27 +2039,29 @@ interface LauncherProcessStatus {
                         handleLaunchItem(item);
                       }
                     }}
-                    title={item.name}
-                    className={`group relative flex flex-col justify-between h-36 rounded-2xl border cursor-pointer transition-all duration-200 p-3 overflow-hidden select-none ${
+                    title={item.target ? `${item.name}\n${item.target}` : item.name}
+                    className={`group relative flex flex-col justify-between h-[126px] rounded-[10px] border cursor-pointer transition-all p-3 select-none ${
                       isSelectMode && isSelected
-                        ? 'border-cyan-500/60 bg-cyan-500/10 shadow-[0_0_18px_rgba(6,182,212,0.25)]'
-                        : 'border-white/[0.08] bg-white/[0.025] hover:bg-white/[0.06] hover:border-cyan-500/40 shadow-sm hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+                        ? 'border-brand-primary bg-brand-subtle'
+                        : 'vk-tile'
                     }`}
                   >
-                    {/* 顶栏：多选复选框与下拉设置菜单 (彻底取消类型文字标签，纯粹极简留白) */}
+                    {/* 顶栏：多选框 / 菜单 */}
                     <div className="flex items-center justify-between gap-1.5 h-4">
                       {isSelectMode ? (
                         <div
-                          className={`w-4 h-4 rounded-md border flex items-center justify-center transition-all ${
+                          className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${
                             isSelected
-                              ? 'bg-cyan-500 border-cyan-400 text-black shadow-sm'
-                              : 'border-white/20 bg-black/40 group-hover:border-cyan-400/60'
+                              ? 'bg-brand-primary border-brand-primary text-white'
+                              : 'border-border-strong bg-canvas-inset'
                           }`}
                         >
                           {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                         </div>
                       ) : (
-                        <div />
+                        <span className="text-[10px] text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity">
+                          {badge.label}
+                        </span>
                       )}
 
                       {!isSelectMode && (
@@ -2078,15 +2074,14 @@ interface LauncherProcessStatus {
                             onClick={() =>
                               setActiveMenuDocId(isMenuOpen ? null : item.id)
                             }
-                            title="设置与更多"
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all"
+                            title="更多操作"
+                            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover opacity-0 group-hover:opacity-100 transition-opacity"
                           >
                             <MoreVertical className="w-3.5 h-3.5" />
                           </button>
 
-                          {/* 下拉菜单浮层 */}
                           {isMenuOpen && (
-                            <div className="absolute right-0 top-full mt-1 w-32 rounded-xl bg-slate-950/95 border border-white/10 shadow-2xl py-1 z-30 backdrop-blur-xl">
+                            <div className="absolute right-0 top-full mt-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
                               {procStatus?.is_running && (
                                 <>
                                   <button
@@ -2094,12 +2089,12 @@ interface LauncherProcessStatus {
                                       handleTerminateProcess(item);
                                       setActiveMenuDocId(null);
                                     }}
-                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
+                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
                                   >
                                     <Square className="w-3 h-3 fill-current" />
-                                    <span>结束运行 ({procStatus.instance_count})</span>
+                                    <span>结束 ({procStatus.instance_count})</span>
                                   </button>
-                                  <div className="h-px bg-white/5 my-1" />
+                                  <div className="h-px bg-border-subtle my-1" />
                                 </>
                               )}
                               <button
@@ -2107,18 +2102,18 @@ interface LauncherProcessStatus {
                                   handleOpenEditModal(item);
                                   setActiveMenuDocId(null);
                                 }}
-                                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-300 hover:text-cyan-300 hover:bg-white/5"
+                                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
                               >
                                 <Edit2 className="w-3 h-3" />
-                                <span>编辑设置</span>
+                                <span>编辑</span>
                               </button>
-                              <div className="h-px bg-white/5 my-1" />
+                              <div className="h-px bg-border-subtle my-1" />
                               <button
                                 onClick={() => {
                                   handleDeleteItem(item.id);
                                   setActiveMenuDocId(null);
                                 }}
-                                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
+                                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
                               >
                                 <Trash2 className="w-3 h-3" />
                                 <span>删除</span>
@@ -2129,34 +2124,30 @@ interface LauncherProcessStatus {
                       )}
                     </div>
 
-                    {/* 核心视觉焦点：40x40 高清原生图标 + 应用名称 */}
+                    {/* 核心视觉焦点：40x40 图标 + 名称 */}
                     <div className="my-auto flex flex-col items-center justify-center min-w-0">
                       <div className="w-10 h-10 flex items-center justify-center shrink-0 relative">
                         {item.icon && item.icon.startsWith('data:image/') ? (
                           <img
                             src={item.icon}
                             alt={item.name}
-                            className="w-10 h-10 object-contain rounded-xl drop-shadow-[0_4px_8px_rgba(0,0,0,0.5)] group-hover:scale-110 transition-transform duration-200"
+                            className="w-9 h-9 object-contain rounded-[8px]"
                           />
                         ) : (
-                          <div className="w-10 h-10 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-cyan-400 group-hover:scale-110 group-hover:bg-cyan-500/15 group-hover:border-cyan-500/30 transition-all duration-200 shadow-inner">
+                          <div className="w-10 h-10 rounded-[8px] bg-canvas-inset border border-border-default flex items-center justify-center text-fg-secondary group-hover:text-brand-primary transition-colors">
                             <badge.Icon className="w-5 h-5" />
                           </div>
                         )}
 
-                        {/* 进程运行指示灯与悬停一键关闭微角标 */}
+                        {/* 进程运行指示点与悬停一键关闭 */}
                         {procStatus?.is_running && !isSelectMode && (
                           <div
                             onClick={(e) => handleTerminateProcess(item, e)}
-                            title="点击关闭"
-                            className="group/proc absolute -top-1.5 -right-1.5 z-20 cursor-pointer"
+                            title="运行中 · 点击关闭"
+                            className="group/proc absolute -top-1 -right-1 z-20 cursor-pointer"
                           >
-                            {/* 默认常驻态：纯净祖母绿微光指示点 */}
-                            <div className="flex group-hover/proc:hidden items-center justify-center w-[12px] h-[12px] rounded-full bg-emerald-500 border border-[#0d1117] shadow-[0_0_8px_rgba(16,185,129,0.9)] animate-in fade-in zoom-in-75 duration-150">
-                              <span className="w-1 h-1 rounded-full bg-white/90" />
-                            </div>
-                            {/* 悬停态：高对比红色小叉号关闭按钮 */}
-                            <div className="hidden group-hover/proc:flex items-center justify-center w-[16px] h-[16px] rounded-full bg-rose-500 text-white shadow-[0_0_10px_rgba(244,63,94,0.9)] hover:scale-110 active:scale-95 transition-all">
+                            <div className="flex group-hover/proc:hidden items-center justify-center w-[11px] h-[11px] rounded-full bg-[#52aa6f] ring-2 ring-canvas-elevated" />
+                            <div className="hidden group-hover/proc:flex items-center justify-center w-[16px] h-[16px] rounded-full bg-[#e53232] text-white">
                               {isTerminating ? (
                                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
                               ) : (
@@ -2167,25 +2158,17 @@ interface LauncherProcessStatus {
                         )}
                       </div>
 
-                      <h3 className="mt-2 text-xs font-semibold truncate max-w-full text-center tracking-tight px-1 transition-colors text-slate-200 group-hover:text-cyan-300">
+                      <h3 className="mt-2.5 text-[12.5px] font-medium truncate max-w-full text-center px-1 text-fg-primary">
                         {item.name}
                       </h3>
                     </div>
 
-                    {/* 极简底栏交互：悬浮微光与运行响应 */}
-                    <div className="h-5 flex items-center justify-center text-[10px] text-slate-500 font-mono">
-                      {isRunning ? (
-                        <span className="flex items-center gap-1 text-cyan-400 font-medium animate-pulse">
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                          <span>唤起中...</span>
-                        </span>
-                      ) : isSelectMode ? (
-                        <span className="text-slate-400 font-sans">
-                          {isSelected ? '已选中' : '点击选择'}
-                        </span>
-                      ) : (
-                        <span className="opacity-0 group-hover:opacity-100 text-slate-400 transition-opacity">
-                          点击快速启动
+                    {/* 底部极简状态位（无废话悬停提示） */}
+                    <div className="h-3.5 flex items-center justify-center text-[10px]">
+                      {isRunning && (
+                        <span className="flex items-center gap-1 text-brand-primary font-medium">
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          <span>启动中</span>
                         </span>
                       )}
                     </div>
@@ -2197,7 +2180,6 @@ interface LauncherProcessStatus {
         </div>
       </div>
 
-      {/* ================= 右侧专职执行报文并列协同面板 (REQ-TELEMETRY-NON-OVERLAY-01) ================= */}
       {/* ==================== 全进程状态清单面板 ==================== */}
       <ProcessManifestModal
         isOpen={isManifestOpen}
@@ -2214,7 +2196,7 @@ interface LauncherProcessStatus {
       />
 
       {isTelemetryOpen && (
-        <div className="w-[310px] xl:w-[370px] shrink-0 h-full flex flex-col overflow-hidden animate-in slide-in-from-right-4 duration-150">
+        <div className="w-[280px] 2xl:w-[330px] shrink-0 h-full flex flex-col overflow-hidden">
           <TelemetryPanel
             logs={logs}
             onClearLogs={handleClearLogs}
@@ -2223,16 +2205,16 @@ interface LauncherProcessStatus {
         </div>
       )}
 
-      {/* ================= 专属启动组合创建与编辑模态框 (REQ-COMBO-01 & REK-COMBO-02) ================= */}
+      {/* ================= 启动组合创建与编辑模态框 ================= */}
       {isComboModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-slate-950/95 p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[12px] vk-surface-modal p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-border-default pb-3">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300">
+                <div className="w-7 h-7 rounded-[7px] bg-canvas-elevated border border-border-default flex items-center justify-center text-brand-primary">
                   <Layers className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm font-semibold text-slate-100">
+                <h3 className="text-[13.5px] font-semibold text-fg-primary">
                   {editingComboItem ? '编辑启动组合' : '创建启动组合'}
                 </h3>
               </div>
@@ -2241,7 +2223,7 @@ interface LauncherProcessStatus {
                   setIsComboModalOpen(false);
                   setEditingComboItem(null);
                 }}
-                className="text-slate-400 hover:text-slate-200 p-1 rounded-lg hover:bg-white/10"
+                className="text-fg-muted hover:text-fg-primary p-1 rounded-[6px] hover:bg-mist-hover"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2249,26 +2231,26 @@ interface LauncherProcessStatus {
 
             <form onSubmit={handleSaveCombo} className="space-y-4 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">组合名称 *</label>
+                <label className="block text-fg-secondary mb-1.5 font-medium">组合名称 *</label>
                 <input
                   type="text"
                   required
-                  placeholder="例如：每日办公全套、开发调试环境、会议演示套件..."
+                  placeholder="例如：每日办公全套、开发调试环境..."
                   value={comboFormName}
                   onChange={(e) => setComboFormName(e.target.value)}
-                  className="w-full h-8 bg-black/40 border border-white/10 rounded-lg px-2.5 text-slate-100 outline-none focus:border-rose-500/50 transition-colors"
+                  className="w-full h-8 vk-input rounded-[6px] px-2.5"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">归属分类</label>
+                <label className="block text-fg-secondary mb-1.5 font-medium">归属分类</label>
                 <select
                   value={comboFormCategoryId}
                   onChange={(e) => setComboFormCategoryId(e.target.value)}
-                  className="w-full h-8 bg-black/40 border border-white/10 rounded-lg px-2 text-slate-200 outline-none focus:border-rose-500/50"
+                  className="w-full h-8 vk-input rounded-[6px] px-2"
                 >
                   {storage.categories.map((c) => (
-                    <option key={c.id} value={c.id} className="bg-slate-900 text-slate-100">
+                    <option key={c.id} value={c.id} className="bg-[#23272b] text-fg-primary">
                       {c.name}
                     </option>
                   ))}
@@ -2276,9 +2258,9 @@ interface LauncherProcessStatus {
               </div>
 
               <div>
-                <div className="flex items-center justify-between text-slate-400 mb-1.5 font-medium">
-                  <span>
-                    选择包含的应用与脚本 ({comboFormItemIds.length} / {candidateComboItems.length} 项) *
+                <div className="flex items-center justify-between text-fg-secondary mb-1.5 font-medium">
+                  <span className="tabular-nums">
+                    包含应用与脚本 ({comboFormItemIds.length} / {candidateComboItems.length}) *
                   </span>
                   <button
                     type="button"
@@ -2289,35 +2271,33 @@ interface LauncherProcessStatus {
                         setComboFormItemIds(candidateComboItems.map((i) => i.id));
                       }
                     }}
-                    className="text-[11px] text-rose-400 hover:text-rose-300 hover:underline"
+                    className="text-[11px] text-brand-primary hover:underline"
                   >
                     {comboFormItemIds.length === candidateComboItems.length ? '清空' : '全选'}
                   </button>
                 </div>
 
-                {/* 候选项目快捷搜索过滤 */}
                 {candidateComboItems.length > 5 && (
                   <div className="relative mb-2">
-                    <Search className="w-3 h-3 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3 h-3 text-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder="过滤候选应用或脚本..."
+                      placeholder="过滤候选项目..."
                       value={comboItemSearch}
                       onChange={(e) => setComboItemSearch(e.target.value)}
-                      className="w-full h-7 bg-black/40 border border-white/10 rounded-lg pl-7 pr-2 text-[11px] text-slate-200 placeholder-slate-500 outline-none focus:border-rose-500/40"
+                      className="w-full h-7 vk-input rounded-[6px] pl-7 pr-2 text-[11.5px]"
                     />
                   </div>
                 )}
 
-                {/* 成员穿梭多选列表 */}
-                <div className="max-h-56 overflow-y-auto rounded-xl border border-white/10 bg-black/30 p-2 space-y-1">
+                <div className="max-h-56 overflow-y-auto rounded-[8px] border border-border-default bg-canvas-inset p-1.5 space-y-1">
                   {candidateComboItems.length === 0 ? (
-                    <div className="py-6 text-center text-slate-500 text-xs">
+                    <div className="py-6 text-center text-fg-muted text-xs">
                       暂无基础启动项，请先添加应用或脚本
                     </div>
                   ) : filteredCandidateComboItems.length === 0 ? (
-                    <div className="py-4 text-center text-slate-500 text-xs">
-                      未匹配到包含 “{comboItemSearch}” 的项目
+                    <div className="py-4 text-center text-fg-muted text-xs">
+                      未匹配到 “{comboItemSearch}”
                     </div>
                   ) : (
                     filteredCandidateComboItems.map((cItem) => {
@@ -2333,18 +2313,18 @@ interface LauncherProcessStatus {
                                 : [...prev, cItem.id]
                             );
                           }}
-                          className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-colors ${
+                          className={`flex items-center justify-between p-2 rounded-[6px] cursor-pointer transition-colors ${
                             isChecked
-                              ? 'bg-rose-500/15 border border-rose-500/35 text-slate-100'
-                              : 'hover:bg-white/5 border border-transparent text-slate-400'
+                              ? 'bg-brand-subtle border border-brand-border/60 text-fg-primary'
+                              : 'hover:bg-mist-hover border border-transparent text-fg-secondary'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div
-                              className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${
+                              className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${
                                 isChecked
-                                  ? 'bg-rose-500 border-rose-400 text-white'
-                                  : 'border-white/20 bg-black/40'
+                                  ? 'bg-brand-primary border-brand-primary text-white'
+                                  : 'border-border-strong bg-canvas-default'
                               }`}
                             >
                               {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
@@ -2354,16 +2334,16 @@ interface LauncherProcessStatus {
                                 <img
                                   src={cItem.icon}
                                   alt={cItem.name}
-                                  className="w-5 h-5 object-contain rounded"
+                                  className="w-5 h-5 object-contain rounded-[4px]"
                                 />
                               ) : (
-                                <cBadge.Icon className="w-3.5 h-3.5 text-slate-400" />
+                                <cBadge.Icon className="w-3.5 h-3.5 text-fg-muted" />
                               )}
                             </div>
                             <span className="text-xs font-medium truncate">{cItem.name}</span>
                           </div>
                           <span
-                            className={`text-[9px] font-mono px-1.5 py-0.2 rounded border ${cBadge.className}`}
+                            className={`text-[10px] px-1.5 py-0.2 rounded-[4px] border ${cBadge.className}`}
                           >
                             {cBadge.label}
                           </span>
@@ -2374,16 +2354,14 @@ interface LauncherProcessStatus {
                 </div>
               </div>
 
-              {/* 屏幕窗口分屏编排配置 (Window Snap Tiling) */}
-              <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3 space-y-3">
+              {/* 屏幕窗口分屏编排配置 */}
+              <div className="rounded-[8px] border border-border-default bg-canvas-sidebar p-3 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Monitor className="w-4 h-4 text-cyan-400" />
-                    <div>
-                      <span className="text-xs font-semibold text-slate-200">
-                        屏幕窗口分屏编排
-                      </span>
-                    </div>
+                    <Monitor className="w-4 h-4 text-fg-secondary" />
+                    <span className="text-xs font-semibold text-fg-primary">
+                      屏幕窗口分屏编排
+                    </span>
                   </div>
                   <label className="flex items-center gap-1.5 cursor-pointer select-none">
                     <input
@@ -2400,7 +2378,7 @@ interface LauncherProcessStatus {
                     />
                     <div
                       className={`w-8 h-4 rounded-full transition-colors relative ${
-                        comboLayoutEnabled ? 'bg-cyan-500 shadow-[0_0_8px_rgba(6,182,212,0.4)]' : 'bg-slate-700'
+                        comboLayoutEnabled ? 'bg-brand-primary' : 'bg-canvas-active'
                       }`}
                     >
                       <div
@@ -2409,22 +2387,21 @@ interface LauncherProcessStatus {
                         }`}
                       />
                     </div>
-                    <span className="text-[11px] text-slate-300">
+                    <span className="text-[11px] text-fg-secondary">
                       {comboLayoutEnabled ? '已启用' : '未启用'}
                     </span>
                   </label>
                 </div>
 
                 {comboLayoutEnabled && (
-                  <div className="space-y-3 pt-2 border-t border-white/5">
-                    {/* 多显示器目标定向选择器 (检测到系统有多个屏幕时自动呈现) */}
+                  <div className="space-y-3 pt-2 border-t border-border-subtle">
                     {systemMonitors.length > 1 && (
-                      <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-black/40 border border-white/5">
-                        <div className="flex items-center gap-1.5 text-slate-300">
-                          <Monitor className="w-3.5 h-3.5 text-cyan-400" />
-                          <span className="text-[11px] font-medium">目标投放屏幕:</span>
+                      <div className="flex items-center justify-between gap-2 p-2 rounded-[6px] bg-canvas-inset border border-border-subtle">
+                        <div className="flex items-center gap-1.5 text-fg-secondary">
+                          <Monitor className="w-3.5 h-3.5 text-fg-muted" />
+                          <span className="text-[11px] font-medium">目标屏幕</span>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           {systemMonitors.map((mon) => {
                             const isChosen = comboTargetMonitorIndex === mon.index;
                             return (
@@ -2432,13 +2409,13 @@ interface LauncherProcessStatus {
                                 key={mon.index}
                                 type="button"
                                 onClick={() => setComboTargetMonitorIndex(mon.index)}
-                                className={`px-2.5 py-1 rounded-md text-[11px] font-mono border transition-all ${
+                                className={`px-2 py-1 rounded-[5px] text-[11px] border transition-colors ${
                                   isChosen
-                                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50 shadow-[0_0_10px_rgba(6,182,212,0.25)] font-semibold'
-                                    : 'bg-white/5 text-slate-400 border-white/10 hover:text-slate-200 hover:bg-white/10'
+                                    ? 'bg-brand-subtle text-[#99c7f2] border-brand-border font-medium'
+                                    : 'bg-canvas-elevated text-fg-muted border-border-subtle hover:text-fg-primary'
                                 }`}
                               >
-                                {mon.isPrimary ? `屏幕 ${mon.index + 1} (主屏)` : `屏幕 ${mon.index + 1} (副屏)`}
+                                {mon.isPrimary ? `屏幕 ${mon.index + 1} (主)` : `屏幕 ${mon.index + 1} (副)`}
                               </button>
                             );
                           })}
@@ -2446,7 +2423,6 @@ interface LauncherProcessStatus {
                       </div>
                     )}
 
-                    {/* 预设分屏样式选择卡片 */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {LAYOUT_PRESETS.map((preset) => {
                         const isPresetActive = comboLayoutType === preset.id;
@@ -2459,31 +2435,31 @@ interface LauncherProcessStatus {
                               setComboLayoutType(preset.id);
                               setComboSlotAssignments(autoAssignSlots(preset.id, comboFormItemIds));
                             }}
-                            className={`p-2 rounded-lg border text-left transition-all flex flex-col justify-between ${
+                            className={`p-2 rounded-[7px] border text-left transition-colors flex flex-col justify-between ${
                               isPresetActive
-                                ? 'border-cyan-500/60 bg-cyan-500/15 shadow-[0_0_12px_rgba(6,182,212,0.2)]'
-                                : 'border-white/10 bg-black/30 hover:border-white/20 hover:bg-white/5'
+                                ? 'border-brand-primary bg-brand-subtle'
+                                : 'border-border-default bg-canvas-elevated hover:border-border-emphasis'
                             }`}
                           >
                             <div className="flex items-center justify-between mb-1">
                               <PresetIcon
                                 className={`w-4 h-4 ${
-                                  isPresetActive ? 'text-cyan-400' : 'text-slate-400'
+                                  isPresetActive ? 'text-brand-primary' : 'text-fg-muted'
                                 }`}
                               />
                               {isPresetActive && (
-                                <Check className="w-3 h-3 text-cyan-400 stroke-[3]" />
+                                <Check className="w-3 h-3 text-brand-primary stroke-[3]" />
                               )}
                             </div>
                             <div>
                               <div
                                 className={`text-[11px] font-medium ${
-                                  isPresetActive ? 'text-cyan-200' : 'text-slate-300'
+                                  isPresetActive ? 'text-fg-primary' : 'text-fg-secondary'
                                 }`}
                               >
                                 {preset.name}
                               </div>
-                              <div className="text-[9px] text-slate-500 truncate">
+                              <div className="text-[9.5px] text-fg-muted truncate">
                                 {preset.desc}
                               </div>
                             </div>
@@ -2492,16 +2468,15 @@ interface LauncherProcessStatus {
                       })}
                     </div>
 
-                    {/* 象限槽位与子启动项绑定列表 */}
-                    <div className="space-y-1.5 bg-black/40 rounded-lg p-2.5 border border-white/5">
-                      <div className="text-[11px] font-medium text-slate-400 mb-1 flex items-center justify-between">
+                    <div className="space-y-1.5 bg-canvas-inset rounded-[7px] p-2.5 border border-border-subtle">
+                      <div className="text-[11px] font-medium text-fg-secondary mb-1 flex items-center justify-between">
                         <span>象限绑定</span>
                         <button
                           type="button"
                           onClick={() => {
                             setComboSlotAssignments(autoAssignSlots(comboLayoutType, comboFormItemIds));
                           }}
-                          className="text-[10px] text-cyan-400 hover:text-cyan-300 hover:underline"
+                          className="text-[10.5px] text-brand-primary hover:underline"
                         >
                           自动依序填入
                         </button>
@@ -2521,9 +2496,9 @@ interface LauncherProcessStatus {
                               key={slot.slotId}
                               className="flex items-center justify-between gap-2 py-1 text-xs"
                             >
-                              <div className="flex items-center gap-1.5 w-40 shrink-0 text-slate-300">
-                                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" />
-                                <span className="font-mono text-[11px] truncate">{slot.name}</span>
+                              <div className="flex items-center gap-1.5 w-40 shrink-0 text-fg-secondary">
+                                <span className="w-1.5 h-1.5 rounded-full bg-brand-primary shrink-0" />
+                                <span className="text-[11px] truncate">{slot.name}</span>
                               </div>
                               <select
                                 value={currentBoundId}
@@ -2534,11 +2509,11 @@ interface LauncherProcessStatus {
                                     [slot.slotId]: val,
                                   }));
                                 }}
-                                className="flex-1 h-7 bg-slate-900 border border-white/10 rounded px-2 text-[11px] text-slate-200 outline-none focus:border-cyan-500/50"
+                                className="flex-1 h-7 vk-input rounded-[5px] px-2 text-[11px]"
                               >
-                                <option value="">-- 未分配 (保持默认位置) --</option>
+                                <option value="">-- 未分配 --</option>
                                 {selectedSubItems.map((s) => (
-                                  <option key={s.id} value={s.id}>
+                                  <option key={s.id} value={s.id} className="bg-[#23272b]">
                                     {s.name} ({s.type})
                                   </option>
                                 ))}
@@ -2552,22 +2527,22 @@ interface LauncherProcessStatus {
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-default">
                 <button
                   type="button"
                   onClick={() => {
                     setIsComboModalOpen(false);
                     setEditingComboItem(null);
                   }}
-                  className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
+                  className="px-3 h-8 rounded-[6px] vk-btn text-xs font-medium"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg font-semibold bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all tactile-btn"
+                  className="px-4 h-8 rounded-[6px] vk-btn-primary text-xs font-medium"
                 >
-                  {editingComboItem ? '保存组合修改' : '确认创建组合'}
+                  {editingComboItem ? '保存修改' : '确认创建'}
                 </button>
               </div>
             </form>
@@ -2577,25 +2552,24 @@ interface LauncherProcessStatus {
 
       {/* ================= 常规单项启动项新增/编辑模态框 ================= */}
       {isItemModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-slate-950/95 p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-sm font-semibold text-slate-100">
-                {editingItem ? '编辑启动项设置' : '添加新的启动项'}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4">
+          <div className="w-full max-w-lg rounded-[12px] vk-surface-modal p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-border-default pb-3">
+              <h3 className="text-[13.5px] font-semibold text-fg-primary">
+                {editingItem ? '编辑启动项' : '添加启动项'}
               </h3>
               <button
                 onClick={() => setIsItemModalOpen(false)}
-                className="text-slate-400 hover:text-slate-200 p-1 rounded-lg hover:bg-white/10"
+                className="text-fg-muted hover:text-fg-primary p-1 rounded-[6px] hover:bg-mist-hover"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-3.5 text-xs">
-              {/* 启动类型选择器 */}
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">类型 *</label>
-                <div className="grid grid-cols-5 gap-1 bg-black/30 p-1 rounded-lg border border-white/[0.06]">
+                <label className="block text-fg-secondary mb-1.5 font-medium">类型 *</label>
+                <div className="grid grid-cols-5 gap-1 bg-canvas-inset p-1 rounded-[7px] border border-border-subtle">
                   {(['app', 'url', 'folder', 'script', 'bundle'] as LauncherItemType[]).map((t) => {
                     const b = renderTypeBadge(t);
                     return (
@@ -2610,10 +2584,10 @@ interface LauncherProcessStatus {
                             setFormType(t);
                           }
                         }}
-                        className={`py-1 rounded text-xs flex items-center justify-center gap-1 transition-all ${
+                        className={`py-1 rounded-[5px] text-xs flex items-center justify-center gap-1 transition-colors ${
                           formType === t
-                            ? 'bg-white/15 text-slate-100 font-semibold shadow-sm'
-                            : 'text-slate-500 hover:text-slate-300'
+                            ? 'bg-canvas-card text-fg-primary font-medium border border-border-default shadow-vk-1'
+                            : 'text-fg-muted hover:text-fg-primary border border-transparent'
                         }`}
                       >
                         <b.Icon className="w-3 h-3" />
@@ -2624,15 +2598,13 @@ interface LauncherProcessStatus {
                 </div>
               </div>
 
-              {/* 动态录入区：针对网页仅需 URL 与名称；针对本地程序/文件夹提供一键拉起资源管理器 */}
               {formType === 'url' ? (
                 <>
-                  {/* 目标网址 */}
                   <div>
-                    <label className="block text-slate-400 mb-1 font-medium">目标网址 (URL) *</label>
+                    <label className="block text-fg-secondary mb-1 font-medium">目标网址 (URL) *</label>
                     <input
                       type="text"
-                      placeholder="例如: https://github.com 或 https://www.bilibili.com"
+                      placeholder="例如: https://github.com"
                       value={formTarget}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -2650,26 +2622,25 @@ interface LauncherProcessStatus {
                           }
                         }
                       }}
-                      className="w-full h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 font-mono"
+                      className="w-full h-8 px-3 rounded-[6px] vk-input font-mono text-[11.5px]"
                     />
                   </div>
 
-                  {/* 网页名称 */}
                   <div>
-                    <label className="block text-slate-400 mb-1 font-medium">网页名称 *</label>
+                    <label className="block text-fg-secondary mb-1 font-medium">网页名称 *</label>
                     <input
                       type="text"
-                      placeholder="例如: GitHub / 百度 / 内网系统"
+                      placeholder="例如: GitHub / 飞书文档"
                       value={formName}
                       onChange={(e) => setFormName(e.target.value)}
-                      className="w-full h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50"
+                      className="w-full h-8 px-3 rounded-[6px] vk-input"
                     />
                   </div>
                 </>
               ) : formType === 'bundle' ? (
                 <div>
-                  <label className="block text-slate-400 mb-1 font-medium flex items-center justify-between">
-                    <span>组合包含的应用与脚本 ({formBundleItemIds.length} 项) *</span>
+                  <label className="block text-fg-secondary mb-1 font-medium flex items-center justify-between">
+                    <span className="tabular-nums">包含应用与脚本 ({formBundleItemIds.length}) *</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -2679,15 +2650,15 @@ interface LauncherProcessStatus {
                           setFormBundleItemIds(candidateBundleItems.map((i) => i.id));
                         }
                       }}
-                      className="text-[10px] text-cyan-400 hover:underline"
+                      className="text-[10.5px] text-brand-primary hover:underline"
                     >
                       {formBundleItemIds.length === candidateBundleItems.length ? '清空' : '全选'}
                     </button>
                   </label>
-                  <div className="max-h-48 overflow-y-auto rounded-lg border border-white/10 bg-black/30 p-2 space-y-1">
+                  <div className="max-h-48 overflow-y-auto rounded-[7px] border border-border-default bg-canvas-inset p-1.5 space-y-1">
                     {candidateBundleItems.length === 0 ? (
-                      <div className="py-4 text-center text-slate-500 text-[11px]">
-                        暂无可用应用或脚本，请先添加基础应用
+                      <div className="py-4 text-center text-fg-muted text-[11px]">
+                        暂无可用应用或脚本
                       </div>
                     ) : (
                       candidateBundleItems.map((cItem) => {
@@ -2703,18 +2674,18 @@ interface LauncherProcessStatus {
                                   : [...prev, cItem.id]
                               );
                             }}
-                            className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-all ${
+                            className={`flex items-center justify-between p-2 rounded-[6px] cursor-pointer transition-colors ${
                               isChecked
-                                ? 'bg-cyan-500/15 border border-cyan-500/30 text-cyan-200'
-                                : 'hover:bg-white/5 border border-transparent text-slate-300'
+                                ? 'bg-brand-subtle border border-brand-border/60 text-fg-primary'
+                                : 'hover:bg-mist-hover border border-transparent text-fg-secondary'
                             }`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <div
-                                className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                                className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 ${
                                   isChecked
-                                    ? 'bg-cyan-500 border-cyan-400 text-black'
-                                    : 'border-white/20 bg-black/40'
+                                    ? 'bg-brand-primary border-brand-primary text-white'
+                                    : 'border-border-strong bg-canvas-default'
                                 }`}
                               >
                                 {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -2723,15 +2694,15 @@ interface LauncherProcessStatus {
                                 <img
                                   src={cItem.icon}
                                   alt={cItem.name}
-                                  className="w-4 h-4 object-contain rounded shrink-0"
+                                  className="w-4 h-4 object-contain rounded-[3px] shrink-0"
                                 />
                               ) : (
-                                <cBadge.Icon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                                <cBadge.Icon className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
                               )}
                               <span className="truncate text-xs font-medium">{cItem.name}</span>
                             </div>
                             <span
-                              className={`text-[9px] font-mono px-1 py-0.2 rounded border shrink-0 ${cBadge.className}`}
+                              className={`text-[9.5px] px-1.5 py-0.2 rounded-[4px] border shrink-0 ${cBadge.className}`}
                             >
                               {cBadge.label}
                             </span>
@@ -2743,15 +2714,14 @@ interface LauncherProcessStatus {
                 </div>
               ) : (
                 <>
-                  {/* 目标物理路径 + 一键唤起资源管理器按钮 (REQ-LAUNCHER-NATIVE-PICKER-01) */}
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-slate-400 font-medium">
+                      <label className="text-fg-secondary font-medium">
                         {formType === 'script'
                           ? '脚本文件或指令 *'
                           : formType === 'folder'
                           ? '文件夹路径 *'
-                          : '应用程序路径 / .lnk 快捷方式 *'}
+                          : '应用程序路径 / 快捷方式 *'}
                       </label>
                     </div>
 
@@ -2760,84 +2730,81 @@ interface LauncherProcessStatus {
                         type="text"
                         placeholder={
                           formType === 'folder'
-                            ? '点击右侧按钮选择文件夹，或输入绝对路径...'
+                            ? '选择文件夹或输入绝对路径...'
                             : formType === 'script'
-                            ? '点击右侧选择脚本文件，或输入指令...'
-                            : '点击右侧选择程序或快捷方式 (.exe / .lnk)...'
+                            ? '选择脚本文件或输入指令...'
+                            : '选择程序或快捷方式 (.exe / .lnk)...'
                         }
                         value={formTarget}
                         onChange={(e) => setFormTarget(e.target.value)}
-                        className="flex-1 h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 min-w-0 font-mono text-[11.5px]"
+                        className="flex-1 h-8 px-3 rounded-[6px] vk-input min-w-0 font-mono text-[11.5px]"
                       />
                       <button
                         type="button"
                         onClick={handlePickFile}
-                        className="px-3 h-8 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 flex items-center gap-1.5 text-xs font-medium transition-all tactile-btn shrink-0 whitespace-nowrap shadow-[0_0_10px_rgba(6,182,212,0.1)]"
-                        title={formType === 'folder' ? '打开 Windows 资源管理器选择文件夹' : '打开 Windows 资源管理器选择文件'}
+                        className="px-3 h-8 rounded-[6px] vk-btn flex items-center gap-1.5 text-xs font-medium shrink-0 whitespace-nowrap"
+                        title={formType === 'folder' ? '选择文件夹' : '选择文件'}
                       >
-                        <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                        <span>浏览选择</span>
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
+                        <span>浏览</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* 启动项名称 */}
                   <div>
-                    <label className="block text-slate-400 mb-1 font-medium">名称 *</label>
+                    <label className="block text-fg-secondary mb-1 font-medium">名称 *</label>
                     <input
                       type="text"
                       placeholder="例如: 微信 / 飞书 / 命令行工具"
                       value={formName}
                       onChange={(e) => setFormName(e.target.value)}
-                      className="w-full h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50"
+                      className="w-full h-8 px-3 rounded-[6px] vk-input"
                     />
                   </div>
                 </>
               )}
 
-              {/* 所属分类 */}
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">所属分类</label>
+                <label className="block text-fg-secondary mb-1 font-medium">所属分类</label>
                 <select
                   value={formCategoryId}
                   onChange={(e) => setFormCategoryId(e.target.value)}
-                  className="w-full h-8 px-2.5 rounded-lg bg-black/40 border border-white/10 text-slate-100 focus:outline-none focus:border-cyan-500/50"
+                  className="w-full h-8 px-2.5 rounded-[6px] vk-input"
                 >
                   {storage.categories.map((c) => (
-                    <option key={c.id} value={c.id} className="bg-slate-900 text-slate-200">
+                    <option key={c.id} value={c.id} className="bg-[#23272b] text-fg-primary">
                       {c.name}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* 高级选项 (启动参数 / 工作目录 / 辅助描述) - 默认折叠收拢，不打扰新手 */}
               {(formType === 'app' || formType === 'script') && (
-                <details className="group pt-1 border-t border-white/[0.06]">
-                  <summary className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200 select-none flex items-center justify-between py-1 transition-colors">
+                <details className="group pt-1 border-t border-border-subtle">
+                  <summary className="cursor-pointer text-[11.5px] text-fg-secondary hover:text-fg-primary select-none flex items-center justify-between py-1 transition-colors">
                     <span className="flex items-center gap-1.5">
                       <span>高级选项 (启动参数 / 工作目录)</span>
                       {(formArgs || formWorkingDir || formDescription) && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-brand-primary" />
                       )}
                     </span>
-                    <span className="text-[10px] text-slate-500 group-open:rotate-180 transition-transform">▼</span>
+                    <span className="text-[10px] text-fg-muted group-open:rotate-180 transition-transform">▼</span>
                   </summary>
 
                   <div className="space-y-3 pt-2 text-xs">
                     <div>
-                      <label className="block text-slate-400 mb-1 font-medium">启动参数 (可选)</label>
+                      <label className="block text-fg-secondary mb-1 font-medium">启动参数 (可选)</label>
                       <input
                         type="text"
                         placeholder="例如: --profile default 或 -v"
                         value={formArgs}
                         onChange={(e) => setFormArgs(e.target.value)}
-                        className="w-full h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 font-mono"
+                        className="w-full h-8 px-3 rounded-[6px] vk-input font-mono text-[11.5px]"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-slate-400 mb-1 font-medium">
+                      <label className="block text-fg-secondary mb-1 font-medium">
                         工作目录 (可选)
                       </label>
                       <input
@@ -2845,18 +2812,18 @@ interface LauncherProcessStatus {
                         placeholder="例如: D:\\APP\\weixin"
                         value={formWorkingDir}
                         onChange={(e) => setFormWorkingDir(e.target.value)}
-                        className="w-full h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 font-mono"
+                        className="w-full h-8 px-3 rounded-[6px] vk-input font-mono text-[11.5px]"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-slate-400 mb-1 font-medium">辅助描述 (可选)</label>
+                      <label className="block text-fg-secondary mb-1 font-medium">辅助描述 (可选)</label>
                       <input
                         type="text"
                         placeholder="简短说明用途"
                         value={formDescription}
                         onChange={(e) => setFormDescription(e.target.value)}
-                        className="w-full h-8 px-3 rounded-lg bg-black/40 border border-white/10 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50"
+                        className="w-full h-8 px-3 rounded-[6px] vk-input"
                       />
                     </div>
                   </div>
@@ -2864,18 +2831,18 @@ interface LauncherProcessStatus {
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-default">
               <button
                 type="button"
                 onClick={() => setIsItemModalOpen(false)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
+                className="px-3 h-8 rounded-[6px] text-xs font-medium vk-btn"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={handleSaveItem}
-                className="px-4 py-1.5 rounded-lg text-xs font-medium bg-brand-primary text-black hover:bg-brand-primary/90 transition-colors shadow-sm"
+                className="px-4 h-8 rounded-[6px] text-xs font-medium vk-btn-primary"
               >
                 {editingItem ? '保存设置' : '确认添加'}
               </button>

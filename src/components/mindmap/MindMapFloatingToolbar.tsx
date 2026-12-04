@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 
 interface MindMapFloatingToolbarProps {
+  inline?: boolean;
   selectedCount: number;
   hasSingleNode: boolean;
   canSummary: boolean;
@@ -65,12 +66,12 @@ const PillIconBtn: React.FC<PillIconBtnProps> = ({
     title={title}
     disabled={disabled}
     onClick={onClick}
-    className={`h-7 w-7 rounded-lg flex items-center justify-center transition-colors ${
+    className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors ${
       disabled
-        ? 'opacity-25 cursor-not-allowed text-slate-500'
+        ? 'opacity-30 cursor-not-allowed text-fg-subtle'
         : active
-        ? 'bg-sky-500/25 text-sky-300 border border-sky-400/50'
-        : 'text-slate-300 hover:text-white hover:bg-white/10'
+        ? 'bg-brand-subtle text-[#69aeee] border border-brand-border'
+        : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
     }`}
   >
     {icon}
@@ -96,21 +97,22 @@ const InsertMenuRow: React.FC<InsertMenuRowProps> = ({
     type="button"
     disabled={disabled}
     onClick={onClick}
-    className={`w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-[11px] transition-colors ${
+    className={`w-full px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-[12px] transition-colors ${
       disabled
-        ? 'opacity-30 cursor-not-allowed text-slate-500'
-        : 'text-slate-200 hover:bg-white/10'
+        ? 'opacity-35 cursor-not-allowed text-fg-subtle'
+        : 'text-fg-primary hover:bg-mist-hover'
     }`}
   >
     <span className="flex items-center gap-2">
       {icon}
       <span>{label}</span>
     </span>
-    {shortcut && <span className="text-[9px] font-mono text-slate-500">{shortcut}</span>}
+    {shortcut && <span className="text-[10px] font-mono text-fg-muted">{shortcut}</span>}
   </button>
 );
 
 export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
+  inline = false,
   selectedCount,
   hasSingleNode,
   canSummary,
@@ -164,10 +166,14 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
   return (
     <div
       ref={wrapRef}
-      className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 select-none"
+      className={
+        inline
+          ? 'relative z-40 select-none shrink-0'
+          : 'absolute top-3.5 left-1/2 -translate-x-1/2 z-40 select-none'
+      }
     >
-      {/* Xmind 同款悬浮居中玻璃胶囊：联系 / 概要 / 外框 / 分区 / 标签 / 任务 / + ▾ */}
-      <div className="h-9 px-1.5 rounded-xl bg-slate-900/80 backdrop-blur-xl border border-white/[0.12] shadow-[0_8px_28px_rgba(0,0,0,0.55)] flex items-center gap-0.5">
+      {/* Xmind VanaKit 悬浮居中石墨工具胶囊 */}
+      <div className="h-9 px-1.5 rounded-[10px] vk-surface-popover flex items-center gap-0.5">
         <PillIconBtn
           icon={<GitCommitHorizontal className="w-4 h-4" />}
           title="联系 (Ctrl+L)"
@@ -193,7 +199,7 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
           onClick={onZone}
         />
 
-        <div className="w-px h-4 bg-white/10 mx-0.5" />
+        <div className="w-px h-4 bg-border-default mx-1" />
 
         <PillIconBtn
           icon={<Tag className="w-4 h-4" />}
@@ -210,16 +216,16 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
           onClick={onTask}
         />
 
-        <div className="w-px h-4 bg-white/10 mx-0.5" />
+        <div className="w-px h-4 bg-border-default mx-1" />
 
         <button
           type="button"
           title="插入"
           onClick={() => setInsertOpen((v) => !v)}
-          className={`h-7 px-1.5 rounded-lg flex items-center gap-0.5 transition-colors ${
+          className={`h-7 px-1.5 rounded-[6px] flex items-center gap-0.5 transition-colors ${
             insertOpen
-              ? 'bg-white/15 text-white'
-              : 'text-slate-300 hover:text-white hover:bg-white/10'
+              ? 'bg-mist-active text-fg-primary'
+              : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
           }`}
         >
           <Plus className="w-4 h-4" />
@@ -229,7 +235,7 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
 
       {/* + 插入下拉菜单 */}
       {insertOpen && (
-        <div className="mt-1.5 w-48 p-1.5 rounded-xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_14px_40px_rgba(0,0,0,0.7)] flex flex-col gap-0.5">
+        <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-48 p-1.5 rounded-[10px] vk-surface-popover flex flex-col gap-0.5 z-50">
           <InsertMenuRow
             icon={<Sparkles className="w-3.5 h-3.5 text-violet-400" />}
             label="自由主题"

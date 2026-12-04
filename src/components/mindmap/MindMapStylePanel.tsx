@@ -197,7 +197,7 @@ const REL_STYLE_OPTIONS: Array<ShapeOptionItem<'curve' | 'straight'>> = [
 ];
 
 const PANEL_WRAP_CLS =
-  'flex flex-col h-full bg-slate-900/95 backdrop-blur-xl border-l border-white/10 select-none overflow-y-auto';
+  'flex flex-col h-full bg-canvas-sidebar border-l border-border-default select-none overflow-y-auto';
 
 export interface SelectedNodeInspectorMeta {
   role: MindMapNodeRole;

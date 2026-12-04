@@ -4,8 +4,8 @@ import {
   CheckSquare,
   GitFork,
   FileText,
-  ChevronLeft,
-  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { ModuleId, ModuleItem } from '../types/workbench.ts';
 import appIcon from '../assets/app-icon.png';
@@ -25,12 +25,12 @@ export const MODULES: ModuleItem[] = [
 ];
 
 /**
- * 用户专属流体发光 S-W 品牌 Logo (保留导出供独立插槽调用)
+ * 品牌图标 (克制桌面徽标，移除多余重投影)
  */
-export const BrandLogo: React.FC<{ size?: number; className?: string }> = ({ size = 22, className = '' }) => (
+export const BrandLogo: React.FC<{ size?: number; className?: string }> = ({ size = 20, className = '' }) => (
   <div
     style={{ width: size, height: size }}
-    className={`relative shrink-0 overflow-hidden rounded-[5px] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),_0_2px_4px_rgba(0,0,0,0.5)] border border-white/[0.08] flex items-center justify-center transition-all ${className}`}
+    className={`relative shrink-0 overflow-hidden rounded-[4px] border border-border-default flex items-center justify-center ${className}`}
   >
     <img src={appIcon} alt="SW工作台" className="h-full w-full object-cover select-none pointer-events-none" />
   </div>
@@ -54,42 +54,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   return (
     <aside
-      className={`relative z-10 flex flex-col bg-canvas-default/35 backdrop-blur-xl border-r border-border-default transition-all duration-200 ease-in-out select-none overflow-x-hidden ${
-        collapsed ? 'w-12' : 'w-40'
+      className={`relative z-10 flex flex-col bg-canvas-sidebar border-r border-border-default transition-[width] duration-200 ease-out select-none overflow-x-hidden shrink-0 ${
+        collapsed ? 'w-[50px]' : 'w-[156px]'
       }`}
     >
-      {/* 侧栏顶端区域：无占位小图标，纯粹导航状态标识与折叠切换交互 */}
-      <div className="flex h-9 items-center border-b border-border-default px-2.5 overflow-hidden box-border bg-transparent select-none">
+      {/* 顶部控制行：严格对齐各模块 h-[49px] 水平基线 */}
+      <div className="flex h-[49px] items-center border-b border-border-subtle px-2.5 overflow-hidden box-border shrink-0">
         {collapsed ? (
           <div className="w-full flex items-center justify-center">
             <button
               type="button"
               onClick={onToggleCollapse}
               title="展开侧边栏"
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-muted hover:text-fg-primary hover:bg-white/[0.08] tactile-btn transition-colors duration-150"
+              aria-label="展开侧边栏"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <PanelLeftOpen className="h-4 w-4" />
             </button>
           </div>
         ) : (
-          <div className="w-full flex items-center justify-between min-w-0">
-            <span className="text-[10px] font-mono tracking-wider text-[#8FA3BF]/70 font-semibold uppercase truncate">
-              导航
+          <div className="w-full flex items-center justify-between min-w-0 pl-1">
+            <span className="text-[11px] font-medium text-fg-muted tracking-wide truncate">
+              工作区
             </span>
             <button
               type="button"
               onClick={onToggleCollapse}
               title="收起侧边栏"
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-muted hover:text-fg-primary hover:bg-white/[0.08] tactile-btn transition-colors duration-150"
+              aria-label="收起侧边栏"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <PanelLeftClose className="h-4 w-4" />
             </button>
           </div>
         )}
       </div>
 
-      {/* 模块导航清单：图标绝对定宽，文字通过 max-width 与 opacity 柔性渐隐，彻底杜绝闪烁跳字与按压抖动 */}
-      <nav className="flex-1 space-y-1 p-1.5 overflow-y-auto overflow-x-hidden">
+      {/* 主模块导航列表 (Xmind VanaKit 静谧中性激活块) */}
+      <nav className="flex-1 space-y-1 p-2 overflow-y-auto overflow-x-hidden">
         {MODULES.map((mod) => {
           const isActive = activeModule === mod.id;
           return (
@@ -98,23 +100,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => onSelectModule(mod.id)}
               title={collapsed ? mod.name : undefined}
-              className={`group relative flex w-full items-center rounded-md px-2 py-1.5 text-xs tactile-btn overflow-hidden ${
-                collapsed ? 'justify-center gap-0' : 'gap-2'
+              aria-current={isActive ? 'page' : undefined}
+              className={`group relative flex w-full h-8 items-center rounded-[6px] px-2 text-[12.5px] transition-colors overflow-hidden ${
+                collapsed ? 'justify-center gap-0' : 'gap-2.5'
               } ${
                 isActive
-                  ? 'tactile-btn-active text-fg-primary font-medium'
-                  : 'text-fg-secondary hover:text-fg-primary hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08]'
+                  ? 'bg-mist-active text-fg-primary font-medium'
+                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
               }`}
             >
-              {/* 激活指示流光柱：微呼吸流光特效 */}
               {isActive && (
-                <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-full bg-gradient-to-b from-sky-400 via-cyan-300 to-indigo-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]" />
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-brand-primary" />
               )}
-              <span className={`shrink-0 transition-transform duration-150 ${isActive ? 'scale-105 text-sky-400' : ''}`}>
+              <span
+                className={`shrink-0 transition-colors ${
+                  isActive ? 'text-brand-primary' : 'text-fg-muted group-hover:text-fg-secondary'
+                }`}
+              >
                 {renderIcon(mod.iconName, 'h-4 w-4')}
               </span>
               <span
-                className={`truncate font-mono transition-all duration-200 ease-in-out ${
+                className={`truncate transition-all duration-150 ${
                   collapsed
                     ? 'opacity-0 max-w-0 pointer-events-none'
                     : 'opacity-100 max-w-[100px]'
@@ -126,8 +132,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
-
-
     </aside>
   );
 };

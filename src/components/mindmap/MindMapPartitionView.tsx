@@ -51,6 +51,120 @@ function countNodes(node: MindMapNode): number {
   return count;
 }
 
+const MINI_BRANCH_COLORS = ['#328fe5', '#52aa6f', '#f4913a', '#9263e3', '#2ab3c4'];
+
+/**
+ * 动态 SVG 导图微缩预览（基于真实 root 分支结构绘制，替代静态假占位条）
+ */
+const MiniMindMapPreview: React.FC<{ root: MindMapNode; muted?: boolean }> = ({
+  root,
+  muted = false,
+}) => {
+  const branches = (root.children ?? []).slice(0, 5);
+  const count = branches.length;
+  const rootX = 54;
+  const rootY = 48;
+  const titleText = (root.title || '中心主题').slice(0, 8);
+
+  return (
+    <svg
+      viewBox="0 0 220 96"
+      className={`w-full h-full ${muted ? 'opacity-40' : 'opacity-90 group-hover:opacity-100'} transition-opacity`}
+      aria-hidden="true"
+    >
+      {/* 分支贝塞尔曲线与子节点胶囊 */}
+      {count > 0 ? (
+        branches.map((branch, idx) => {
+          const step = count === 1 ? 0 : 64 / (count - 1);
+          const by = count === 1 ? rootY : 16 + idx * step;
+          const bx = 128;
+          const color = muted ? '#7c838b' : MINI_BRANCH_COLORS[idx % MINI_BRANCH_COLORS.length];
+          const subCount = Math.min(2, branch.children?.length ?? 0);
+          const barW = Math.min(44, Math.max(22, (branch.title?.length ?? 4) * 4.5));
+
+          return (
+            <g key={branch.id}>
+              <path
+                d={`M ${rootX + 28} ${rootY} C ${rootX + 52} ${rootY}, ${bx - 24} ${by}, ${bx} ${by}`}
+                fill="none"
+                stroke={color}
+                strokeWidth="1.5"
+                strokeOpacity="0.65"
+              />
+              <rect
+                x={bx}
+                y={by - 5}
+                width={barW}
+                height="10"
+                rx="3"
+                fill={color}
+                fillOpacity="0.22"
+                stroke={color}
+                strokeOpacity="0.55"
+                strokeWidth="0.9"
+              />
+              {subCount > 0 &&
+                Array.from({ length: subCount }).map((_, sIdx) => {
+                  const sy = by + (subCount === 1 ? 0 : sIdx === 0 ? -5 : 5);
+                  const sx = bx + barW + 12;
+                  return (
+                    <g key={sIdx}>
+                      <path
+                        d={`M ${bx + barW} ${by} C ${bx + barW + 6} ${by}, ${sx - 6} ${sy}, ${sx} ${sy}`}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="1"
+                        strokeOpacity="0.45"
+                      />
+                      <rect
+                        x={sx}
+                        y={sy - 2.5}
+                        width={16 - sIdx * 3}
+                        height="5"
+                        rx="2"
+                        fill="#a8aeb5"
+                        fillOpacity="0.28"
+                      />
+                    </g>
+                  );
+                })}
+            </g>
+          );
+        })
+      ) : (
+        <g opacity="0.45">
+          <path d="M 82 48 C 102 48, 108 32, 128 32" fill="none" stroke="#7c838b" strokeWidth="1.2" />
+          <path d="M 82 48 C 102 48, 108 64, 128 64" fill="none" stroke="#7c838b" strokeWidth="1.2" />
+          <rect x="128" y="28" width="32" height="8" rx="3" fill="#383c40" />
+          <rect x="128" y="60" width="26" height="8" rx="3" fill="#383c40" />
+        </g>
+      )}
+
+      {/* 中心主题胶囊 */}
+      <rect
+        x={rootX - 34}
+        y={rootY - 12}
+        width="64"
+        height="24"
+        rx="6"
+        fill={muted ? '#2b2f33' : '#263342'}
+        stroke={muted ? '#4e5459' : '#328fe5'}
+        strokeWidth="1.2"
+      />
+      <text
+        x={rootX - 2}
+        y={rootY + 3.5}
+        textAnchor="middle"
+        fill={muted ? '#a8aeb5' : '#e4e7eb'}
+        fontSize="8.5"
+        fontWeight="600"
+      >
+        {titleText}
+      </text>
+    </svg>
+  );
+};
+
 // 格式化友好时间提示
 function formatTime(timestamp: number): string {
   const diff = Date.now() - timestamp;
@@ -189,14 +303,14 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
   };
 
   return (
-    <div className="flex h-full w-full bg-transparent text-slate-200 select-none overflow-hidden min-w-0">
-      {/* ================= 左侧分区管理侧栏 (固定 w-64 黄金宽度) ================= */}
-      <div className="w-64 flex-shrink-0 flex flex-col border-r border-white/[0.08] bg-black/20 backdrop-blur-md min-w-0">
-        {/* 侧栏顶标：高度严格对齐 h-[49px]，基准线零落差贯穿 */}
-        <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-white/[0.08] bg-white/[0.01] shrink-0 min-w-0">
+    <div className="flex h-full w-full bg-canvas-default text-fg-primary select-none overflow-hidden min-w-0">
+      {/* ================= 左侧分区管理侧栏 ================= */}
+      <div className="w-56 flex-shrink-0 flex flex-col border-r border-border-default bg-canvas-sidebar min-w-0">
+        {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
+        <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <Layers className="w-4 h-4 text-cyan-400 shrink-0" />
-            <h2 className="text-xs font-semibold text-fg-primary tracking-tight font-mono shrink-0 whitespace-nowrap">
+            <Layers className="w-4 h-4 text-fg-secondary shrink-0" />
+            <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
               分区管理
             </h2>
           </div>
@@ -207,17 +321,17 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
               setNewPartitionName('');
             }}
             title="新建分区"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-brand-primary/10 hover:bg-brand-primary/20 text-brand-primary border border-brand-primary/30 transition-colors tactile-btn shrink-0 whitespace-nowrap"
+            className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn shrink-0 whitespace-nowrap"
           >
-            <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+            <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-secondary" />
             <span>分区</span>
           </button>
         </div>
 
         {/* 分区创建输入框 */}
         {isCreatingPartition && (
-          <div className="px-3 pt-2.5">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-cyan-500/40">
+          <div className="px-2.5 pt-2.5">
+            <div className="flex items-center gap-1 p-1 rounded-[6px] bg-canvas-inset border border-brand-primary">
               <input
                 ref={partitionInputRef}
                 type="text"
@@ -228,17 +342,17 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                   if (e.key === 'Enter') handleConfirmCreatePartition();
                   if (e.key === 'Escape') setIsCreatingPartition(false);
                 }}
-                className="w-full bg-transparent px-2 py-0.5 text-xs text-slate-100 placeholder-slate-500 outline-none"
+                className="w-full bg-transparent px-1.5 py-0.5 text-xs text-fg-primary placeholder-fg-muted outline-none"
               />
               <button
                 onClick={handleConfirmCreatePartition}
-                className="p-1 text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/20 rounded"
+                className="p-1 text-brand-primary hover:bg-mist-hover rounded-[4px]"
               >
                 <Check className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setIsCreatingPartition(false)}
-                className="p-1 text-slate-400 hover:text-slate-300 hover:bg-white/10 rounded"
+                className="p-1 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[4px]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -246,8 +360,8 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
           </div>
         )}
 
-        {/* 分区列表：L3 分类层级规范 */}
-        <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-1">
+        {/* 分区列表 */}
+        <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-0.5">
           {partitions.map((partition) => {
             const isActive = !isViewingRecycleBin && partition.id === activePartitionId;
             const count = partitionCounts[partition.id] || 0;
@@ -257,16 +371,16 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
               <div
                 key={partition.id}
                 onClick={() => onSelectPartition(partition.id)}
-                className={`group relative flex items-center justify-between px-3 py-2 rounded-xl cursor-pointer text-xs font-medium transition-all ${
+                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[6px] cursor-pointer text-[12.5px] transition-colors ${
                   isActive
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent'
+                    ? 'bg-mist-active text-fg-primary font-medium'
+                    : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
                   <Folder
                     className={`w-3.5 h-3.5 flex-shrink-0 ${
-                      isActive ? 'text-cyan-400' : 'text-slate-500 group-hover:text-slate-400'
+                      isActive ? 'text-brand-primary' : 'text-fg-muted group-hover:text-fg-secondary'
                     }`}
                   />
                   {isRenaming ? (
@@ -281,22 +395,15 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                         if (e.key === 'Escape') setRenamingPartitionId(null);
                       }}
                       onBlur={() => handleConfirmRenamePartition(partition.id)}
-                      className="bg-black/50 border border-cyan-500/50 rounded px-1.5 py-0.5 text-xs text-slate-100 outline-none w-28"
+                      className="vk-input rounded-[4px] px-1.5 py-0.5 text-xs w-28"
                     />
                   ) : (
                     <span className="truncate">{partition.name}</span>
                   )}
                 </div>
 
-                {/* 数量标记：L2 统计徽标规范 */}
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono border ${
-                      isActive
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30 font-semibold'
-                        : 'bg-white/[0.06] text-fg-muted border-white/[0.06] group-hover:text-slate-300'
-                    }`}
-                  >
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <span className="px-1.5 py-0.2 rounded-[4px] text-[10.5px] tabular-nums bg-canvas-inset/80 text-fg-muted border border-border-subtle">
                     {count}
                   </span>
 
@@ -311,16 +418,16 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                           setEditingPartitionName(partition.name);
                         }}
                         title="重命名分区"
-                        className="p-1 hover:text-cyan-300 hover:bg-white/10 rounded"
+                        className="p-1 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[4px]"
                       >
-                        <Edit2 className="w-3 h-3 text-slate-400" />
+                        <Edit2 className="w-3 h-3" />
                       </button>
                       <button
                         onClick={() => onDeletePartition(partition.id)}
                         title="删除分区"
-                        className="p-1 hover:text-rose-400 hover:bg-white/10 rounded"
+                        className="p-1 text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 rounded-[4px]"
                       >
-                        <Trash2 className="w-3 h-3 text-slate-400" />
+                        <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
                   )}
@@ -331,28 +438,28 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
         </div>
 
         {/* 底部独立回收站入口 */}
-        <div className="p-2 border-t border-white/[0.08] bg-black/10 shrink-0">
+        <div className="p-2 border-t border-border-subtle shrink-0">
           <div
             onClick={() => onSelectPartition(RECYCLE_BIN_PARTITION_ID)}
-            className={`group relative flex items-center justify-between px-3 py-2 rounded-xl cursor-pointer text-xs font-medium transition-all ${
+            className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[6px] cursor-pointer text-[12.5px] transition-colors ${
               isViewingRecycleBin
-                ? 'bg-rose-500/15 text-rose-300 border border-rose-500/35 shadow-[0_0_12px_rgba(244,63,94,0.15)]'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent'
+                ? 'bg-[#e95454]/14 text-[#f29999] font-medium'
+                : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <Trash2
                 className={`w-3.5 h-3.5 flex-shrink-0 ${
-                  isViewingRecycleBin ? 'text-rose-400' : 'text-slate-500 group-hover:text-slate-400'
+                  isViewingRecycleBin ? 'text-[#e95454]' : 'text-fg-muted group-hover:text-fg-secondary'
                 }`}
               />
               <span className="truncate">回收站</span>
             </div>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono border transition-all ${
+              className={`px-1.5 py-0.2 rounded-[4px] text-[10.5px] tabular-nums border ${
                 isViewingRecycleBin
-                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/30 font-semibold'
-                  : 'bg-white/[0.06] text-fg-muted border-white/[0.06] group-hover:text-slate-300'
+                  ? 'bg-[#e95454]/20 text-[#f6bbbb] border-[#e95454]/30'
+                  : 'bg-canvas-inset/80 text-fg-muted border-border-subtle'
               }`}
             >
               {deletedDocs.length}
@@ -362,50 +469,59 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
       </div>
 
       {/* ================= 右侧导图卡片大盘 ================= */}
-      <div className="flex-1 flex flex-col min-w-0 bg-transparent overflow-hidden">
-        {/* 顶部工具栏：高度严格对齐 h-[49px]，基准底线与左栏 100% 贯穿对齐 */}
-        <div className="h-[49px] px-4 flex items-center justify-between border-b border-white/[0.08] bg-white/[0.01] shrink-0 min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 bg-canvas-default overflow-hidden">
+        {/* 顶部工具栏：严格对齐 h-[49px] 水平基线 */}
+        <div className="h-[49px] px-5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <h2
-              className={`text-xs font-semibold tracking-tight font-mono shrink-0 whitespace-nowrap ${
-                isViewingRecycleBin ? 'text-rose-300' : 'text-fg-primary'
+              className={`text-[13px] font-semibold tracking-tight shrink-0 whitespace-nowrap ${
+                isViewingRecycleBin ? 'text-[#f29999]' : 'text-fg-primary'
               }`}
             >
               {isViewingRecycleBin ? '回收站' : activePartition?.name || '思维导图'}
             </h2>
             <span
-              className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full border shrink-0 whitespace-nowrap ${
+              className={`text-[11px] tabular-nums px-1.5 py-0.5 rounded-[5px] border shrink-0 whitespace-nowrap ${
                 isViewingRecycleBin
-                  ? 'bg-rose-500/10 text-rose-300/80 border-rose-500/20'
-                  : 'bg-white/[0.06] text-fg-muted border-white/[0.06]'
+                  ? 'bg-[#e95454]/12 text-[#f29999] border-[#e95454]/25'
+                  : 'bg-canvas-elevated text-fg-muted border-border-subtle'
               }`}
             >
-              {currentDocs.length} 篇{isViewingRecycleBin ? '已废弃导图' : '导图'}
+              {currentDocs.length} 篇
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {/* 搜索框：内嵌紧凑形态 */}
+          <div className="flex items-center gap-2 shrink-0">
             <div className="relative w-52 shrink-0">
               <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder={isViewingRecycleBin ? '搜索已废弃导图...' : '搜索当前分区导图...'}
+                placeholder={isViewingRecycleBin ? '搜索回收站导图...' : '搜索导图...'}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-7 bg-black/30 border border-white/10 rounded-lg pl-8 pr-7 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 transition-all font-sans"
+                className="w-full h-7 vk-input rounded-[6px] pl-8 pr-7 text-xs"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-500 hover:text-slate-300 rounded"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-fg-muted hover:text-fg-primary rounded"
                 >
                   <X className="w-3 h-3" />
                 </button>
               )}
             </div>
 
-            {/* 回收站专属操作：清空回收站 */}
+            {!isViewingRecycleBin && (
+              <button
+                type="button"
+                onClick={() => onCreateDocument(activePartitionId)}
+                className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>新建导图</span>
+              </button>
+            )}
+
             {isViewingRecycleBin && deletedDocs.length > 0 && onEmptyRecycleBin && (
               <button
                 type="button"
@@ -414,7 +530,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                     onEmptyRecycleBin();
                   }
                 }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 transition-colors tactile-btn shrink-0 whitespace-nowrap"
+                className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 <span>清空回收站</span>
@@ -423,30 +539,31 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
           </div>
         </div>
 
-        {/* 导图卡片网格容器：收敛至与 Tasks 一致的精细呼吸间距 (p-4 gap-4) */}
+        {/* 导图卡片网格容器 */}
         {isViewingRecycleBin && currentDocs.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-8 min-w-0">
-            <div className="p-4 rounded-full bg-white/[0.02] border border-white/[0.06] mb-3">
-              <Trash2 className="w-8 h-8 text-slate-600 opacity-60" />
+            <div className="p-3.5 rounded-[10px] bg-canvas-elevated border border-border-default mb-3">
+              <Trash2 className="w-7 h-7 text-fg-muted" />
             </div>
-            <span className="text-xs text-slate-400 font-medium font-mono">回收站为空</span>
+            <span className="text-xs text-fg-muted">回收站为空</span>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-4 min-w-0">
+          <div className="flex-1 overflow-y-auto p-5 min-w-0">
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-4">
               {/* 常规模式首卡：+ 新建导图 */}
               {!isViewingRecycleBin && (
-                <div
+                <button
+                  type="button"
                   onClick={() => onCreateDocument(activePartitionId)}
-                  className="group relative flex flex-col items-center justify-center h-44 rounded-xl border-2 border-dashed border-white/15 hover:border-cyan-500/50 bg-white/[0.02] hover:bg-cyan-500/[0.06] cursor-pointer transition-all duration-200 shadow-sm hover:shadow-[0_0_18px_rgba(6,182,212,0.15)]"
+                  className="group relative flex flex-col items-center justify-center h-44 rounded-[10px] border border-dashed border-border-emphasis hover:border-brand-primary/60 bg-canvas-sidebar/40 hover:bg-canvas-elevated cursor-pointer transition-colors"
                 >
-                  <div className="p-3 rounded-full bg-cyan-500/15 text-cyan-400 group-hover:scale-110 group-hover:bg-cyan-500/25 transition-all duration-200 shadow-[0_0_14px_rgba(6,182,212,0.2)]">
+                  <div className="w-10 h-10 rounded-[8px] bg-canvas-elevated group-hover:bg-brand-subtle text-fg-secondary group-hover:text-brand-primary border border-border-default group-hover:border-brand-border flex items-center justify-center transition-colors">
                     <Plus className="w-5 h-5" />
                   </div>
-                  <span className="mt-2.5 text-xs font-medium text-slate-300 group-hover:text-cyan-300 transition-colors">
-                    新建导图
+                  <span className="mt-2.5 text-xs font-medium text-fg-secondary group-hover:text-fg-primary transition-colors">
+                    新建思维导图
                   </span>
-                </div>
+                </button>
               )}
 
               {/* 回收站专属卡片网格 */}
@@ -458,44 +575,32 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                   return (
                     <div
                       key={doc.id}
-                      className="group relative flex flex-col h-48 rounded-xl border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.04] hover:border-rose-500/30 transition-all duration-200 shadow-sm overflow-hidden"
+                      className="group relative flex flex-col h-48 rounded-[10px] vk-tile overflow-hidden"
                     >
-                      {/* 微缩结构示意预览区 */}
-                      <div className="flex-1 flex items-center justify-center bg-black/35 relative border-b border-white/[0.06]">
-                        <div className="flex items-center gap-2 opacity-40">
-                          <div className="px-2 py-0.5 rounded-md bg-white/10 border border-white/20 text-[10px] text-slate-300 font-semibold">
-                            {doc.root.title || '中心主题'}
-                          </div>
-                          <div className="w-2.5 h-px bg-white/20" />
-                          <div className="flex flex-col gap-1">
-                            <div className="w-8 h-1.5 rounded bg-white/10" />
-                            <div className="w-6 h-1.5 rounded bg-white/10" />
-                          </div>
-                        </div>
+                      <div className="flex-1 flex items-center justify-center bg-canvas-inset/80 border-b border-border-subtle px-2">
+                        <MiniMindMapPreview root={doc.root} muted />
                       </div>
 
-                      {/* 卡片信息底栏 */}
-                      <div className="p-3 flex flex-col justify-between bg-black/30">
+                      <div className="p-3 flex flex-col justify-between bg-canvas-elevated">
                         <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-xs font-medium text-slate-300 truncate" title={doc.title}>
+                          <h3 className="text-[12.5px] font-medium text-fg-secondary truncate" title={doc.title}>
                             {doc.title}
                           </h3>
-                          <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-white/[0.05] text-slate-400 border border-white/[0.06] shrink-0 truncate max-w-[80px]">
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-[4px] bg-canvas-inset text-fg-muted border border-border-subtle shrink-0 truncate max-w-[80px]">
                             {origPartitionName}
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between mt-1 text-[10px] text-slate-500 font-mono">
+                        <div className="flex items-center justify-between mt-1 text-[10.5px] text-fg-muted tabular-nums">
                           <span>删除于 {formatTime(doc.deletedAt || doc.updatedAt)}</span>
                           <span>{nodeTotal} 节点</span>
                         </div>
 
-                        {/* 操作按键栏 */}
-                        <div className="flex items-center gap-1.5 mt-2.5 pt-2 border-t border-white/[0.06]">
+                        <div className="flex items-center gap-1.5 mt-2.5 pt-2 border-t border-border-subtle">
                           <button
                             type="button"
                             onClick={() => onRestoreDocument?.(doc.id)}
-                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/25 transition-colors tactile-btn"
+                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-[5px] text-[11px] font-medium vk-btn"
                             title="还原至原分区"
                           >
                             <RotateCcw className="w-3 h-3" />
@@ -508,7 +613,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                                 onPermanentDeleteDocument?.(doc.id);
                               }
                             }}
-                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 transition-colors tactile-btn"
+                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-[5px] text-[11px] font-medium bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border border-[#e95454]/25 transition-colors"
                             title="彻底物理删除"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -532,26 +637,15 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                     <div
                       key={doc.id}
                       onClick={() => onOpenDocument(doc.id)}
-                      className="group relative flex flex-col h-44 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] hover:border-cyan-500/40 cursor-pointer transition-all duration-200 shadow-sm hover:shadow-[0_6px_20px_rgba(0,0,0,0.4)] overflow-hidden"
+                      className="group relative flex flex-col h-44 rounded-[10px] vk-tile cursor-pointer overflow-hidden"
                     >
-                      {/* 导图微缩结构示意预览区 */}
-                      <div className="flex-1 flex items-center justify-center bg-black/20 relative border-b border-white/[0.06] group-hover:bg-black/10 transition-colors">
-                        <div className="flex items-center gap-2 opacity-65 group-hover:opacity-100 transition-opacity">
-                          {/* 中心主题微缩块 */}
-                          <div className="px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-500/40 text-[10px] text-cyan-300 font-semibold shadow-[0_0_8px_rgba(6,182,212,0.2)]">
-                            {doc.root.title || '中心主题'}
-                          </div>
-                          {/* 分支连线微缩 */}
-                          <div className="w-2.5 h-px bg-cyan-500/40" />
-                          <div className="flex flex-col gap-1">
-                            <div className="w-8 h-1.5 rounded bg-white/10 border border-white/10" />
-                            <div className="w-6 h-1.5 rounded bg-white/10 border border-white/10" />
-                          </div>
-                        </div>
+                      {/* 真实动态 SVG 导图缩略图预览区 */}
+                      <div className="flex-1 flex items-center justify-center bg-canvas-inset/75 relative border-b border-border-subtle px-2 group-hover:bg-canvas-inset/50 transition-colors">
+                        <MiniMindMapPreview root={doc.root} />
                       </div>
 
-                      {/* 卡片信息底栏：L4/L5 字阶标准 */}
-                      <div className="p-3 flex flex-col justify-between bg-black/25">
+                      {/* 卡片信息底栏 */}
+                      <div className="p-3 flex flex-col justify-between bg-canvas-elevated">
                         <div className="flex items-center justify-between gap-2">
                           {isRenaming ? (
                             <input
@@ -565,15 +659,14 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                                 if (e.key === 'Escape') setRenamingDocId(null);
                               }}
                               onBlur={() => handleConfirmRenameDoc(doc.id)}
-                              className="bg-black/50 border border-cyan-500/50 rounded px-1.5 py-0.5 text-xs text-slate-100 outline-none w-full"
+                              className="vk-input rounded-[4px] px-1.5 py-0.5 text-xs w-full"
                             />
                           ) : (
-                            <h3 className="text-xs font-medium text-slate-200 group-hover:text-cyan-300 truncate transition-colors">
+                            <h3 className="text-[12.5px] font-medium text-fg-primary truncate">
                               {doc.title}
                             </h3>
                           )}
 
-                          {/* 卡片菜单操作 */}
                           <div
                             className="relative flex-shrink-0"
                             onClick={(e) => e.stopPropagation()}
@@ -582,21 +675,20 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                               onClick={() =>
                                 setActiveMenuDocId(isMenuOpen ? null : doc.id)
                               }
-                              className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all"
+                              className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover opacity-0 group-hover:opacity-100 transition-opacity"
                             >
                               <MoreVertical className="w-3.5 h-3.5" />
                             </button>
 
-                            {/* 下拉菜单浮层 */}
                             {isMenuOpen && (
-                              <div className="absolute right-0 bottom-full mb-1 w-32 rounded-xl bg-slate-950/95 border border-white/10 shadow-2xl py-1 z-30 backdrop-blur-xl">
+                              <div className="absolute right-0 bottom-full mb-1 w-32 rounded-[8px] vk-surface-popover py-1 z-30">
                                 <button
                                   onClick={() => {
                                     setRenamingDocId(doc.id);
                                     setEditingDocTitle(doc.title);
                                     setActiveMenuDocId(null);
                                   }}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-300 hover:text-cyan-300 hover:bg-white/5"
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
                                 >
                                   <Edit2 className="w-3 h-3" />
                                   <span>重命名</span>
@@ -606,18 +698,18 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                                     setMovingDocId(doc.id);
                                     setActiveMenuDocId(null);
                                   }}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-300 hover:text-cyan-300 hover:bg-white/5"
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
                                 >
                                   <FolderInput className="w-3 h-3" />
                                   <span>移动分区</span>
                                 </button>
-                                <div className="h-px bg-white/5 my-1" />
+                                <div className="h-px bg-border-subtle my-1" />
                                 <button
                                   onClick={() => {
                                     onDeleteDocument(doc.id);
                                     setActiveMenuDocId(null);
                                   }}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   <span>移入回收站</span>
@@ -625,10 +717,9 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                               </div>
                             )}
 
-                            {/* 移动分区弹层 */}
                             {isMoving && (
-                              <div className="absolute right-0 bottom-full mb-1 w-40 rounded-xl bg-slate-950/95 border border-white/10 shadow-2xl py-1 z-30 backdrop-blur-xl">
-                                <div className="px-3 py-1 text-[10px] text-slate-500 border-b border-white/5">
+                              <div className="absolute right-0 bottom-full mb-1 w-40 rounded-[8px] vk-surface-popover py-1 z-30">
+                                <div className="px-3 py-1 text-[10.5px] text-fg-muted border-b border-border-subtle">
                                   移动至目标分区
                                 </div>
                                 {partitions.map((targetP) => (
@@ -641,13 +732,13 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                                     }}
                                     className={`w-full flex items-center justify-between px-3 py-1.5 text-xs ${
                                       targetP.id === doc.partitionId
-                                        ? 'text-slate-600 cursor-not-allowed'
-                                        : 'text-slate-300 hover:text-cyan-300 hover:bg-white/5'
+                                        ? 'text-fg-subtle cursor-not-allowed'
+                                        : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                                     }`}
                                   >
                                     <span className="truncate">{targetP.name}</span>
                                     {targetP.id === doc.partitionId && (
-                                      <span className="text-[10px] text-slate-600">当前</span>
+                                      <span className="text-[10px] text-fg-subtle">当前</span>
                                     )}
                                   </button>
                                 ))}
@@ -656,8 +747,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                           </div>
                         </div>
 
-                        {/* 卡片状态：L5 辅助微文案标准 */}
-                        <div className="flex items-center justify-between mt-1.5 text-[10px] text-slate-500 font-mono">
+                        <div className="flex items-center justify-between mt-1.5 text-[10.5px] text-fg-muted tabular-nums">
                           <div className="flex items-center gap-1">
                             <Clock className="w-3 h-3" />
                             <span>{formatTime(doc.updatedAt)}</span>

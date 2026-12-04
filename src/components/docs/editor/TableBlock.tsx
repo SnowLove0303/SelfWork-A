@@ -118,7 +118,7 @@ export const TableNineGridAlignment: React.FC<{
               <div className="w-5 h-5 relative border border-dashed border-white/20 rounded-[3px]">
                 <span
                   className={`absolute w-1.5 h-1.5 rounded-full ${
-                    isActive ? 'bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.8)]' : 'bg-slate-400'
+                    isActive ? 'bg-brand-primary' : 'bg-fg-muted'
                   } ${item.dotPos}`}
                 />
               </div>

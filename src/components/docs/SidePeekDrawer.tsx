@@ -69,23 +69,23 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
 
   return (
     <div
-      className={`h-full border-l border-white/10 bg-[#0c101a]/95 backdrop-blur-2xl flex flex-col transition-all duration-200 z-30 select-text overflow-hidden shadow-2xl ${
+      className={`h-full border-l border-border-default bg-canvas-sidebar flex flex-col transition-all duration-200 z-30 select-text overflow-hidden shadow-vk-4 ${
         isMaximized ? 'w-full' : 'w-[780px] max-w-[85vw] shrink-0'
       }`}
     >
       {/* 顶部操作条 (49px 高度对齐基准线) */}
-      <div className="h-[49px] border-b border-white/5 px-4 flex items-center justify-between bg-black/20 shrink-0 select-none">
-        <div className="flex items-center gap-2">
+      <div className="h-[49px] border-b border-border-subtle px-4 flex items-center justify-between bg-canvas-sidebar shrink-0 select-none">
+        <div className="flex items-center gap-1.5">
           <button
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors"
+            className="p-1.5 text-fg-muted hover:text-fg-primary rounded-[6px] hover:bg-mist-hover transition-colors"
             title="关闭侧边预览 (Esc)"
           >
             <X size={15} />
           </button>
           <button
             onClick={onToggleMaximize}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors"
+            className="p-1.5 text-fg-muted hover:text-fg-primary rounded-[6px] hover:bg-mist-hover transition-colors"
             title={isMaximized ? '还原分栏' : '放大为全屏'}
           >
             {isMaximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -93,12 +93,12 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-slate-500 font-mono">
+          <span className="text-[11.5px] text-fg-muted">
             {collection.name} · 行详情
           </span>
           <button
             onClick={() => onDeleteRow(row.id)}
-            className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg hover:bg-white/10 transition-colors"
+            className="p-1.5 text-fg-muted hover:text-[#f29999] rounded-[6px] hover:bg-[#e95454]/12 transition-colors"
             title="删除此行页面"
           >
             <Trash2 size={14} />

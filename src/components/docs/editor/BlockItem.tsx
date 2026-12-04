@@ -240,10 +240,10 @@ export const BlockItem: React.FC<BlockItemProps> = ({
   const renderDropIndicator = () => (
     <>
       {dropIndicator === 'top' && (
-        <div className="absolute -top-1 left-0 right-0 h-0.5 bg-sky-400 rounded-full shadow-[0_0_8px_rgba(56,189,248,0.9)] z-30 pointer-events-none animate-pulse" />
+        <div className="absolute -top-1 left-0 right-0 h-0.5 bg-brand-primary rounded-full z-30 pointer-events-none" />
       )}
       {dropIndicator === 'bottom' && (
-        <div className="absolute -bottom-1 left-0 right-0 h-0.5 bg-sky-400 rounded-full shadow-[0_0_8px_rgba(56,189,248,0.9)] z-30 pointer-events-none animate-pulse" />
+        <div className="absolute -bottom-1 left-0 right-0 h-0.5 bg-brand-primary rounded-full z-30 pointer-events-none" />
       )}
     </>
   );

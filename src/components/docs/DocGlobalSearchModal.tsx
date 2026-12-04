@@ -232,24 +232,24 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/60 backdrop-blur-sm select-none"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/60 backdrop-blur-[3px] select-none"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl bg-slate-900/95 border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[75vh] animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-2xl vk-surface-modal rounded-[12px] overflow-hidden flex flex-col max-h-[75vh]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
         {/* 顶部搜索框 */}
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-white/10 bg-white/[0.02]">
-          <Search size={16} className="text-sky-400 shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-border-default bg-canvas-sidebar">
+          <Search size={16} className="text-brand-primary shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="全库模糊检索（支持代码、表格、标题、待办...）"
-            className="flex-1 bg-transparent border-none text-sm text-white placeholder-slate-500 focus:outline-none"
+            placeholder="全库模糊检索（代码、表格、标题、待办）"
+            className="flex-1 bg-transparent border-none text-sm text-fg-primary placeholder-fg-muted focus:outline-none"
           />
           {query && (
             <button
@@ -257,18 +257,18 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
                 setQuery('');
                 inputRef.current?.focus();
               }}
-              className="p-1 text-slate-500 hover:text-slate-300 rounded"
+              className="p-1 text-fg-muted hover:text-fg-primary rounded"
             >
               <X size={14} />
             </button>
           )}
-          <kbd className="px-1.5 py-0.5 text-[10px] text-slate-400 bg-white/5 border border-white/10 rounded font-mono">
+          <kbd className="px-1.5 py-0.5 text-[10px] text-fg-muted bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
             ESC
           </kbd>
         </div>
 
         {/* 块类型分类胶囊栏 */}
-        <div className="flex items-center gap-1.5 px-3 py-2 border-b border-white/5 bg-black/20 text-xs overflow-x-auto">
+        <div className="flex items-center gap-1 px-3 py-2 border-b border-border-subtle bg-canvas-default text-xs overflow-x-auto">
           {[
             { id: 'all', label: '全部', icon: <Layers size={11} /> },
             { id: 'p', label: '正文', icon: <FileText size={11} /> },
@@ -280,17 +280,17 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
             <button
               key={cat.id}
               onClick={() => setActiveCategory(cat.id as FilterCategory)}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] transition-colors ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-[5px] text-[11px] transition-colors ${
                 activeCategory === cat.id
-                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                  ? 'bg-mist-active text-fg-primary border border-border-default font-medium'
+                  : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover border border-transparent'
               }`}
             >
               {cat.icon}
               <span>{cat.label}</span>
             </button>
           ))}
-          <span className="ml-auto text-[10px] text-slate-500">
+          <span className="ml-auto text-[10.5px] text-fg-muted tabular-nums">
             {searchResults.length} 条匹配
           </span>
         </div>
@@ -354,25 +354,25 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
         </div>
 
         {/* 底部按键提示栏 */}
-        <div className="flex items-center justify-between px-4 py-2 border-t border-white/5 bg-black/40 text-[10px] text-slate-500">
+        <div className="flex items-center justify-between px-4 py-2 border-t border-border-subtle bg-canvas-sidebar text-[10.5px] text-fg-muted">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
-              <kbd className="px-1 py-0.5 bg-white/5 border border-white/10 rounded font-mono">
+              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
                 <ArrowUp size={9} className="inline" />
               </kbd>
-              <kbd className="px-1 py-0.5 bg-white/5 border border-white/10 rounded font-mono">
+              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
                 <ArrowDown size={9} className="inline" />
               </kbd>
               <span>移动</span>
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="px-1 py-0.5 bg-white/5 border border-white/10 rounded font-mono">
+              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
                 Enter
               </kbd>
               <span>跳转</span>
             </span>
           </div>
-          <span>SelfWork 全库实时索引</span>
+          <span>全库检索</span>
         </div>
       </div>
     </div>

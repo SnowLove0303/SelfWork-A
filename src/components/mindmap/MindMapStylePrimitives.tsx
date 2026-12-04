@@ -135,7 +135,7 @@ export const StylePopoverPortal: React.FC<{
       ref={portalRef}
       data-style-popover-portal="true"
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-[120] rounded-xl bg-slate-900/98 backdrop-blur-xl border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.65)] text-slate-200 select-none overflow-y-auto"
+      className="fixed z-[120] rounded-[10px] vk-surface-popover text-fg-primary select-none overflow-y-auto"
       style={{
         left,
         top,
@@ -151,7 +151,7 @@ export const StylePopoverPortal: React.FC<{
 
 /** 对应 Xmind vana.css: hr.vk-divider-on-surface (margin: 8px 20px) */
 export const DividerLine: React.FC = () => (
-  <div className="mx-5 my-2 h-px bg-white/[0.08] shrink-0" />
+  <div className="mx-5 my-2 h-px bg-border-subtle shrink-0" />
 );
 
 /** 对应 Xmind section-collapse: padding 12px 20px，折叠箭头 + 标题 + 右侧同行 72px 插槽 */
@@ -272,12 +272,12 @@ export function SelectDropdown<T extends string | number | undefined>({
         disabled={disabled}
         title={mixed ? `${title || ''}（多选混合）` : title || current?.label}
         onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 280)}
-        className={`h-6 px-2 rounded-md border flex items-center justify-between gap-1 text-[11px] transition-colors shrink-0 ${widthClass} ${
+        className={`h-6 px-2 rounded-[6px] border flex items-center justify-between gap-1 text-[11px] transition-colors shrink-0 ${widthClass} ${
           disabled
-            ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02] text-slate-500'
+            ? 'opacity-40 cursor-not-allowed border-border-subtle bg-canvas-inset text-fg-subtle'
             : isOpen
-              ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 cursor-pointer'
-              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
+              ? 'border-brand-primary bg-brand-subtle text-[#99c7f2] cursor-pointer'
+              : 'border-border-default bg-canvas-elevated hover:bg-canvas-card hover:border-border-emphasis text-fg-primary cursor-pointer'
         }`}
       >
         <span className="flex items-center gap-1.5 min-w-0 truncate">

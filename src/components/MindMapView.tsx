@@ -1,5 +1,18 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, ChevronUp, ChevronDown, X, Search, SmilePlus, PanelRight } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronUp,
+  ChevronDown,
+  X,
+  Search,
+  SmilePlus,
+  PanelRight,
+  ListTree,
+  Minus,
+  Plus,
+  Maximize2,
+  Focus,
+} from 'lucide-react';
 import {
   MindMapAttachment,
   MindMapBoundary,
@@ -179,6 +192,8 @@ export const MindMapView: React.FC = () => {
     seq: number;
   } | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isOutlineOpen, setIsOutlineOpen] = useState(false);
+  const [isZenMode, setIsZenMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIdx, setSearchMatchIdx] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -1640,6 +1655,29 @@ export const MindMapView: React.FC = () => {
     });
   }, [viewportSize]);
 
+  // Xmind 式「适应画布 Fit Map」：按内容边界自适应缩放并居中
+  const handleFitToCanvas = useCallback(() => {
+    const b = layoutResultRef.current?.bounds;
+    if (!b || b.width <= 0 || b.height <= 0 || viewportSize.width <= 0 || viewportSize.height <= 0) {
+      handleResetViewAndRecenter();
+      return;
+    }
+    const padX = 110;
+    const padY = 120;
+    const fitScale = Math.min(
+      (viewportSize.width - padX) / b.width,
+      (viewportSize.height - padY) / b.height
+    );
+    const nextZoom = Math.max(0.35, Math.min(1.25, Math.round(fitScale * 100) / 100));
+    const cx = b.minX + b.width / 2;
+    const cy = b.minY + b.height / 2;
+    setZoom(nextZoom);
+    setPan({
+      x: Math.round(viewportSize.width / 2 - cx * nextZoom),
+      y: Math.round(viewportSize.height / 2 - cy * nextZoom),
+    });
+  }, [viewportSize, handleResetViewAndRecenter]);
+
   // ==================== 键盘方向导航 & 搜索聚焦 ====================
 
   const navigateToNeighbor = useCallback(
@@ -2075,122 +2113,200 @@ export const MindMapView: React.FC = () => {
         }}
       />
 
-      {/* 主内容区域：全幅画布 + 右侧属性面板（零顶栏 UI） */}
-      <div className="flex-1 flex flex-row overflow-hidden min-w-0 relative">
-        <div className="flex-1 relative overflow-hidden min-w-0 h-full">
-          {/* 左上角极简悬浮返回导航栏 */}
-          <div className="absolute top-3.5 left-3.5 z-40 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/45 backdrop-blur-md border border-white/[0.08] shadow-lg text-xs">
-            <button
-              type="button"
-              onClick={handleBackToPartitions}
-              className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-cyan-300 hover:bg-white/10 transition-colors"
-              title="返回分区管理大盘"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>返回分区</span>
-            </button>
-            <span className="text-white/20">|</span>
-            <div className="flex items-center gap-1.5 text-[11px] font-mono text-fg-muted">
-              <span className="truncate max-w-[120px]">{activePartition?.name || '默认分区'}</span>
-              <span className="text-white/20">/</span>
-              <span className="text-fg-primary font-semibold truncate max-w-[160px]">
-                {activeDocument.title}
-              </span>
+      {/* 主内容区域：可选左侧停靠大纲 + 全幅画布 + 右侧属性面板 */}
+      <div className="flex-1 flex flex-row overflow-hidden min-w-0 relative bg-canvas-default">
+        {/* 左侧停靠 Xmind 树形大纲导航栏（停靠式不遮挡画布中心主题，带虚线层级导引） */}
+        {!isZenMode && isOutlineOpen && (
+          <div className="w-[228px] shrink-0 h-full border-r border-border-subtle bg-canvas-sidebar flex flex-col overflow-hidden select-none">
+            <div className="h-[49px] px-3.5 border-b border-border-subtle flex items-center justify-between shrink-0">
+              <span className="text-[12.5px] font-semibold text-fg-primary">大纲导航</span>
+              <button
+                type="button"
+                onClick={() => setIsOutlineOpen(false)}
+                title="收起大纲导航"
+                className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+              {(() => {
+                const renderOutlineTree = (node: MindMapNode, depth: number): React.ReactNode => {
+                  const isCur = selectedIds.includes(node.id);
+                  return (
+                    <div key={node.id}>
+                      <button
+                        type="button"
+                        onClick={() => focusNodeInViewport(node.id)}
+                        style={{ paddingLeft: `${8 + depth * 14}px` }}
+                        className={`w-full text-left pr-2 py-1 rounded-[5px] text-[12px] truncate transition-colors flex items-center gap-1.5 ${
+                          isCur
+                            ? 'bg-brand-subtle text-[#99c7f2] font-medium'
+                            : depth === 0
+                            ? 'text-fg-primary font-semibold hover:bg-mist-hover'
+                            : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                        }`}
+                        title={node.title}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            isCur ? 'bg-brand-primary' : depth === 0 ? 'bg-fg-secondary' : 'bg-fg-subtle'
+                          }`}
+                        />
+                        <span className="truncate">{node.title || '未命名主题'}</span>
+                      </button>
+                      {node.children && node.children.length > 0 && (
+                        <div className="ml-2.5 border-l border-dashed border-border-default">
+                          {node.children.map((child) => renderOutlineTree(child, depth + 1))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+                return renderOutlineTree(activeSnapshot.root, 0);
+              })()}
             </div>
           </div>
+        )}
 
-          {/* 顶部居中悬浮插入胶囊 */}
-          <MindMapFloatingToolbar
-            selectedCount={selectedIds.length}
-            hasSingleNode={selectedIds.length === 1 && Boolean(selectedNode)}
-            canSummary={summaryEligibleIds.length >= 1}
-            canBoundary={selectedIds.length >= 1 && Boolean(selectedNode)}
-            canTask={selectedIds.length === 1 && Boolean(selectedNode)}
-            hasLabels={Boolean(selectedNode?.labels && selectedNode.labels.length > 0)}
-            hasTaskOrTodo={Boolean(selectedNode?.task || selectedNode?.todo)}
-            isRelationshipMode={Boolean(relationshipCreation)}
-            onRelationship={() =>
-              relationshipCreation
-                ? setRelationshipCreation(null)
-                : handleStartOrCreateRelationship()
-            }
-            onSummary={handleInsertSummary}
-            onBoundary={handleInsertBoundary}
-            onZone={() => {
-              const cx =
-                viewportSize.width > 0
-                  ? Math.round((viewportSize.width / 2 - pan.x) / zoom) - 140
-                  : 320;
-              const cy =
-                viewportSize.height > 0
-                  ? Math.round((viewportSize.height / 2 - pan.y) / zoom) - 90
-                  : 200;
-              handleCreateZone(cx, cy);
-            }}
-            onLabel={() => selectedId && setPopover({ type: 'label', nodeId: selectedId })}
-            onTask={() => selectedId && setPopover({ type: 'task', nodeId: selectedId })}
-            onFloatingTopic={() => handleCreateFloatingTopic()}
-            onCallout={handleAddCallout}
-            onNote={() => selectedId && setPopover({ type: 'note', nodeId: selectedId })}
-            onTodo={() => selectedId && handleToggleTodoPresence(selectedId)}
-            onTopicLink={() =>
-              selectedId && setPopover({ type: 'topicLink', nodeId: selectedId })
-            }
-            onFocusWebLink={() =>
-              selectedId && setPopover({ type: 'webLink', nodeId: selectedId })
-            }
-            onImage={() => selectedId && handleTriggerImagePicker(selectedId)}
-            onEquation={() =>
-              selectedId && setPopover({ type: 'equation', nodeId: selectedId })
-            }
-            onAttachment={() =>
-              selectedId && setPopover({ type: 'attachment', nodeId: selectedId })
-            }
-          />
+        <div className="flex-1 relative overflow-hidden min-w-0 h-full">
+          {/* 顶部单行非重叠悬浮 HUD（弹性防碰撞：左导航胶囊 | 居中插入胶囊 | 右侧面板开关） */}
+          {!isZenMode && (
+            <div className="pointer-events-none absolute top-3.5 inset-x-3.5 z-40 flex items-center justify-between gap-2.5">
+              {/* 左上角 Xmind 风格悬浮导航与大纲切换胶囊 */}
+              <div className="pointer-events-auto h-9 flex items-center gap-1.5 px-2 rounded-[10px] vk-surface-popover text-xs min-w-0 shrink overflow-hidden">
+                <button
+                  type="button"
+                  onClick={handleBackToPartitions}
+                  className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 whitespace-nowrap"
+                  title="返回分区管理"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden lg:inline">分区</span>
+                </button>
+                <div className="w-px h-4 bg-border-default shrink-0" />
+                <button
+                  type="button"
+                  aria-pressed={isOutlineOpen}
+                  onClick={() => setIsOutlineOpen((v) => !v)}
+                  title={isOutlineOpen ? '收起大纲导航' : '展开大纲导航'}
+                  className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors shrink-0 ${
+                    isOutlineOpen
+                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60'
+                      : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                  }`}
+                >
+                  <ListTree className="w-3.5 h-3.5" />
+                </button>
+                <div className="w-px h-4 bg-border-default hidden xl:block shrink-0" />
+                <div className="hidden xl:flex items-center gap-1.5 text-[12px] text-fg-muted pr-1 min-w-0">
+                  <span className="truncate max-w-[84px] shrink-0">
+                    {activePartition?.name || '默认分区'}
+                  </span>
+                  <span className="text-fg-subtle shrink-0">/</span>
+                  <span className="text-fg-primary font-medium truncate min-w-0">
+                    {activeDocument.title}
+                  </span>
+                </div>
+              </div>
 
-          {/* 右上角互斥面板切换胶囊（标记 Marker | 格式 Format，对齐 Xmind 面板机制） */}
-          <div className="absolute top-3.5 right-3.5 z-40 flex items-center gap-0.5 p-1 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/10 shadow-lg">
-            <button
-              type="button"
-              aria-pressed={rightPanelMode === 'marker'}
-              onClick={() =>
-                setRightPanelMode((m) => (m === 'marker' ? 'closed' : 'marker'))
-              }
-              title={rightPanelMode === 'marker' ? '收起标记面板' : '展开标记面板'}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                rightPanelMode === 'marker'
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <SmilePlus className="w-4 h-4" />
-            </button>
-            <div className="w-px h-4 bg-white/10 mx-0.5" />
-            <button
-              type="button"
-              aria-pressed={rightPanelMode === 'format'}
-              onClick={() =>
-                setRightPanelMode((m) => (m === 'format' ? 'closed' : 'format'))
-              }
-              title={rightPanelMode === 'format' ? '收起格式面板' : '展开格式面板'}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                rightPanelMode === 'format'
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <PanelRight className="w-4 h-4" />
-            </button>
-          </div>
+              {/* 顶部居中悬浮插入胶囊 */}
+              <div className="pointer-events-auto shrink-0">
+                <MindMapFloatingToolbar
+                  inline
+                  selectedCount={selectedIds.length}
+                  hasSingleNode={selectedIds.length === 1 && Boolean(selectedNode)}
+                  canSummary={summaryEligibleIds.length >= 1}
+                  canBoundary={selectedIds.length >= 1 && Boolean(selectedNode)}
+                  canTask={selectedIds.length === 1 && Boolean(selectedNode)}
+                  hasLabels={Boolean(selectedNode?.labels && selectedNode.labels.length > 0)}
+                  hasTaskOrTodo={Boolean(selectedNode?.task || selectedNode?.todo)}
+                  isRelationshipMode={Boolean(relationshipCreation)}
+                  onRelationship={() =>
+                    relationshipCreation
+                      ? setRelationshipCreation(null)
+                      : handleStartOrCreateRelationship()
+                  }
+                  onSummary={handleInsertSummary}
+                  onBoundary={handleInsertBoundary}
+                  onZone={() => {
+                    const cx =
+                      viewportSize.width > 0
+                        ? Math.round((viewportSize.width / 2 - pan.x) / zoom) - 140
+                        : 320;
+                    const cy =
+                      viewportSize.height > 0
+                        ? Math.round((viewportSize.height / 2 - pan.y) / zoom) - 90
+                        : 200;
+                    handleCreateZone(cx, cy);
+                  }}
+                  onLabel={() => selectedId && setPopover({ type: 'label', nodeId: selectedId })}
+                  onTask={() => selectedId && setPopover({ type: 'task', nodeId: selectedId })}
+                  onFloatingTopic={() => handleCreateFloatingTopic()}
+                  onCallout={handleAddCallout}
+                  onNote={() => selectedId && setPopover({ type: 'note', nodeId: selectedId })}
+                  onTodo={() => selectedId && handleToggleTodoPresence(selectedId)}
+                  onTopicLink={() =>
+                    selectedId && setPopover({ type: 'topicLink', nodeId: selectedId })
+                  }
+                  onFocusWebLink={() =>
+                    selectedId && setPopover({ type: 'webLink', nodeId: selectedId })
+                  }
+                  onImage={() => selectedId && handleTriggerImagePicker(selectedId)}
+                  onEquation={() =>
+                    selectedId && setPopover({ type: 'equation', nodeId: selectedId })
+                  }
+                  onAttachment={() =>
+                    selectedId && setPopover({ type: 'attachment', nodeId: selectedId })
+                  }
+                />
+              </div>
+
+              {/* 右上角互斥面板切换胶囊（标记 Marker | 格式 Format，对齐 Xmind 面板机制） */}
+              <div className="pointer-events-auto h-9 flex items-center gap-0.5 px-1 rounded-[10px] vk-surface-popover shrink-0">
+                <button
+                  type="button"
+                  aria-pressed={rightPanelMode === 'marker'}
+                  onClick={() =>
+                    setRightPanelMode((m) => (m === 'marker' ? 'closed' : 'marker'))
+                  }
+                  title={rightPanelMode === 'marker' ? '收起标记面板' : '展开标记面板'}
+                  className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer ${
+                    rightPanelMode === 'marker'
+                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60'
+                      : 'text-fg-secondary hover:bg-mist-hover hover:text-fg-primary'
+                  }`}
+                >
+                  <SmilePlus className="w-4 h-4" />
+                </button>
+                <div className="w-px h-4 bg-border-default mx-0.5" />
+                <button
+                  type="button"
+                  aria-pressed={rightPanelMode === 'format'}
+                  onClick={() =>
+                    setRightPanelMode((m) => (m === 'format' ? 'closed' : 'format'))
+                  }
+                  title={rightPanelMode === 'format' ? '收起格式面板' : '展开格式面板'}
+                  className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer ${
+                    rightPanelMode === 'format'
+                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60'
+                      : 'text-fg-secondary hover:bg-mist-hover hover:text-fg-primary'
+                  }`}
+                >
+                  <PanelRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* 关联线交互态极简取消胶囊 */}
           {relationshipCreation && (
-            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/20 backdrop-blur-md border border-sky-400/50 text-[11px] text-sky-200 shadow-lg">
+            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full vk-surface-popover border-brand-border text-[11.5px] text-[#99c7f2]">
               <span>{relationshipCreation.sourceId ? '点击目标节点连接' : '点击起点节点'}</span>
               <button
                 type="button"
                 onClick={() => setRelationshipCreation(null)}
-                className="text-sky-300 hover:text-white"
+                className="text-fg-secondary hover:text-fg-primary"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2376,8 +2492,8 @@ export const MindMapView: React.FC = () => {
 
           {/* 节点搜索定位浮层 (Ctrl+F) */}
           {isSearchOpen && (
-            <div className="absolute top-14 right-3.5 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-xl">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div className="absolute top-14 right-3.5 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] vk-surface-popover">
+              <Search className="w-3.5 h-3.5 text-fg-muted shrink-0" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -2393,9 +2509,9 @@ export const MindMapView: React.FC = () => {
                   }
                 }}
                 placeholder="搜索节点或标签"
-                className="w-40 bg-transparent border-none text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none select-text"
+                className="w-40 bg-transparent border-none text-xs text-fg-primary placeholder:text-fg-muted focus:outline-none select-text"
               />
-              <span className="text-[10px] font-mono text-slate-400 min-w-[34px] text-center">
+              <span className="text-[10.5px] tabular-nums text-fg-muted min-w-[34px] text-center">
                 {searchMatchIds.length > 0
                   ? `${(searchMatchIdx % searchMatchIds.length) + 1}/${searchMatchIds.length}`
                   : '0/0'}
@@ -2405,7 +2521,7 @@ export const MindMapView: React.FC = () => {
                 disabled={searchMatchIds.length === 0}
                 onClick={() => handleStepSearch(-1)}
                 title="上一个"
-                className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10 disabled:opacity-30"
+                className="p-0.5 rounded-[4px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover disabled:opacity-30"
               >
                 <ChevronUp className="w-3.5 h-3.5" />
               </button>
@@ -2414,7 +2530,7 @@ export const MindMapView: React.FC = () => {
                 disabled={searchMatchIds.length === 0}
                 onClick={() => handleStepSearch(1)}
                 title="下一个"
-                className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10 disabled:opacity-30"
+                className="p-0.5 rounded-[4px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover disabled:opacity-30"
               >
                 <ChevronDown className="w-3.5 h-3.5" />
               </button>
@@ -2422,30 +2538,68 @@ export const MindMapView: React.FC = () => {
                 type="button"
                 onClick={() => setIsSearchOpen(false)}
                 title="关闭 (Esc)"
-                className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10"
+                className="p-0.5 rounded-[4px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
 
-          {/* 右下角极简计数与缩放 HUD */}
-          <div className="absolute bottom-3.5 right-3.5 z-30 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-900/85 backdrop-blur-md border border-white/10 shadow-lg text-[11px] font-mono text-slate-300 tabular-nums select-none">
-            <span>主题: {allNodeOptions.length}</span>
-            <span className="text-white/15">|</span>
+          {/* 右下角 Xmind 风格计数、缩放步进、适应画布与专注模式 HUD */}
+          <div className="absolute bottom-3.5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
+            <span className="px-1 text-fg-muted">主题 {allNodeOptions.length}</span>
+            <div className="w-px h-3.5 bg-border-default mx-0.5" />
+            <button
+              type="button"
+              onClick={() => handleZoomChange(Math.max(0.35, Math.round((zoom - 0.1) * 100) / 100))}
+              title="缩小"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
             <button
               type="button"
               onClick={handleResetViewAndRecenter}
-              title="点击重置 100% 并居中"
-              className="hover:text-sky-300 transition-colors cursor-pointer"
+              title="重置 100% 并居中"
+              className="min-w-[42px] h-6 px-1 rounded-[5px] text-center hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
             >
               {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => handleZoomChange(Math.min(2.2, Math.round((zoom + 0.1) * 100) / 100))}
+              title="放大"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <div className="w-px h-3.5 bg-border-default mx-0.5" />
+            <button
+              type="button"
+              onClick={handleFitToCanvas}
+              title="适应画布 (Fit Map)"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-pressed={isZenMode}
+              onClick={() => setIsZenMode((v) => !v)}
+              title={isZenMode ? '退出专注模式' : '专注模式 (隐藏周边工具栏)'}
+              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+                isZenMode
+                  ? 'bg-brand-subtle text-[#69aeee]'
+                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+              }`}
+            >
+              <Focus className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* 右侧正交检查器（格式 Format / 标记 Marker 互斥共享 268px 抽屉） */}
-        {rightPanelMode !== 'closed' && (
+        {/* 右侧正交检查器（格式 Format / 标记 Marker 互斥共享 268px 抽屉，专注模式下自动收起） */}
+        {!isZenMode && rightPanelMode !== 'closed' && (
           <MindMapStylePanel
             panelMode={rightPanelMode}
             selectedNode={selectedNode}

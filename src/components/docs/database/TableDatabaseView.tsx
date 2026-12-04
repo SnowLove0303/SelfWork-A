@@ -238,87 +238,82 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
   const selectedRow = rows.find((r) => r.id === activeRowId);
 
   return (
-    <div className="flex-1 flex h-full w-full bg-[#080b11] text-slate-100 overflow-hidden select-none">
-      {/* 左侧表格主体 (在 Side Peek 打开时自适应缩放) */}
+    <div className="flex-1 flex h-full w-full bg-canvas-default text-fg-primary overflow-hidden select-none">
+      {/* 左侧表格主体 */}
       <div
         className={`flex-1 flex flex-col h-full min-w-0 overflow-hidden transition-all duration-200 ${
           selectedRow && !isSidePeekMaximized ? 'opacity-95' : ''
         }`}
       >
-        {/* 顶部多视图 Tab 栏与 Notion 经典工具栏 (49px 高度对齐基准线) */}
-        <div className="h-[49px] border-b border-white/5 px-4 flex items-center justify-between bg-black/20 backdrop-blur-md shrink-0">
-          {/* 左侧：多视图 Tab 标签切换 */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {/* 顶部多视图 Tab 栏与工具栏 (49px 高度对齐基准线) */}
+        <div className="h-[49px] border-b border-border-subtle px-4 flex items-center justify-between bg-canvas-default shrink-0">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {views.map((v) => {
               const isActive = activeViewId === v.id;
               return (
                 <button
                   key={v.id}
                   onClick={() => setActiveViewId(v.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shrink-0 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
                     isActive
-                      ? 'bg-white/10 text-white border border-white/15 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                      ? 'bg-mist-active text-fg-primary border border-border-default'
+                      : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
                   }`}
                 >
-                  <Table size={13} className="text-sky-400" />
+                  <Table size={13} className={isActive ? 'text-brand-primary' : 'text-fg-muted'} />
                   <span>{v.name}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* 右侧：搜索、过滤与 Notion 纯蓝「+ 新建 ⌄」主按钮 */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* 实时搜索 */}
             <div className="relative">
               <Search
                 size={13}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-muted"
               />
               <input
                 type="text"
-                placeholder="搜索问题或属性..."
+                placeholder="搜索记录..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-36 bg-white/5 border border-white/10 rounded-lg pl-8 pr-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 transition-all focus:w-48"
+                className="w-36 h-7 vk-input rounded-[6px] pl-8 pr-2.5 text-xs transition-all focus:w-48"
               />
             </div>
 
             <button
               onClick={() => setIsAddColModalOpen(true)}
-              className="p-1.5 hover:bg-white/10 text-slate-400 hover:text-white rounded-lg border border-white/5 transition-colors"
+              className="h-7 w-7 flex items-center justify-center vk-btn rounded-[6px]"
               title="添加属性字段"
             >
               <SlidersHorizontal size={13} />
             </button>
 
-            {/* Notion 经典纯蓝「+ 新建 ⌄」主按钮 */}
             <button
               onClick={handleAddRow}
-              className="flex items-center gap-1.5 px-3 py-1 bg-[#2383e2] hover:bg-[#1d74c9] text-white rounded-md text-xs font-medium shadow-sm shadow-blue-500/25 transition-all active:scale-95"
+              className="flex items-center gap-1.5 h-7 px-3 vk-btn-primary rounded-[6px] text-xs font-medium"
             >
               <Plus size={13} strokeWidth={2.5} />
               <span>新建</span>
-              <ChevronDown size={12} className="opacity-70 ml-0.5" />
+              <ChevronDown size={12} className="opacity-70" />
             </button>
           </div>
         </div>
 
         {/* 表格容器 */}
-        <div className="flex-1 overflow-auto bg-slate-950/40">
-          <table className="w-full border-collapse text-left border-b border-white/5">
-            {/* 表头 */}
+        <div className="flex-1 overflow-auto bg-canvas-default">
+          <table className="w-full border-collapse text-left border-b border-border-subtle">
             <thead>
-              <tr className="bg-white/[0.02] border-b border-white/5 sticky top-0 z-20 backdrop-blur-md">
-                <th className="w-10 px-2 py-2 text-center text-[11px] text-slate-500 border-r border-white/5 font-mono select-none">
+              <tr className="bg-canvas-sidebar border-b border-border-default sticky top-0 z-20">
+                <th className="w-10 px-2 py-2 text-center text-[11px] text-fg-muted border-r border-border-subtle tabular-nums select-none">
                   #
                 </th>
                 {columns.map((col, idx) => (
                   <th
                     key={col.id}
                     style={{ minWidth: col.width || 140, width: col.width || 140 }}
-                    className="p-0 border-r border-white/5"
+                    className="p-0 border-r border-border-subtle"
                   >
                     <TableHeaderCell
                       column={col}
@@ -328,10 +323,10 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                     />
                   </th>
                 ))}
-                <th className="w-10 px-2 py-1 text-center border-r border-white/5">
+                <th className="w-10 px-2 py-1 text-center border-r border-border-subtle">
                   <button
                     onClick={() => setIsAddColModalOpen(true)}
-                    className="p-1 hover:bg-white/10 text-slate-500 hover:text-slate-300 rounded transition-colors"
+                    className="p-1 hover:bg-mist-hover text-fg-muted hover:text-fg-primary rounded transition-colors"
                     title="添加新列"
                   >
                     <Plus size={14} />
@@ -427,12 +422,9 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
           )}
         </div>
 
-        {/* 底部汇总统计 (Footer) */}
-        <div className="h-7 border-t border-white/5 px-4 flex items-center justify-between text-[11px] text-slate-500 bg-black/20 shrink-0">
+        {/* 底部汇总统计 (移除开发引擎水印) */}
+        <div className="h-8 border-t border-border-subtle px-4 flex items-center justify-between text-[11px] text-fg-muted bg-canvas-sidebar shrink-0 tabular-nums">
           <div>共计 {filteredRows.length} 项记录</div>
-          <div className="flex items-center gap-3">
-            <span>Notion Table & Side Peek Engine</span>
-          </div>
         </div>
       </div>
 

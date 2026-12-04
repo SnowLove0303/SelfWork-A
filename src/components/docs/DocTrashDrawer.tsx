@@ -57,19 +57,19 @@ export const DocTrashDrawer: React.FC<DocTrashDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm select-none"
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[3px] select-none"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md h-full bg-[#0d1117] border-l border-white/10 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200"
+        className="w-full max-w-md h-full bg-canvas-sidebar border-l border-border-default shadow-vk-4 flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 顶部标题栏 */}
-        <div className="h-12 border-b border-white/10 px-4 flex items-center justify-between shrink-0 bg-white/[0.02]">
+        <div className="h-[49px] border-b border-border-default px-4 flex items-center justify-between shrink-0 bg-canvas-sidebar">
           <div className="flex items-center gap-2">
-            <Trash2 size={15} className="text-rose-400" />
-            <span className="text-xs font-semibold text-slate-200">废纸篓</span>
-            <span className="px-1.5 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded font-mono">
+            <Trash2 size={15} className="text-[#e95454]" />
+            <span className="text-[13px] font-semibold text-fg-primary">废纸篓</span>
+            <span className="px-1.5 py-0.2 text-[10.5px] bg-[#e95454]/15 text-[#f29999] rounded-[4px] tabular-nums">
               {trashPages.length}
             </span>
           </div>

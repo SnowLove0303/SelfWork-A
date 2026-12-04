@@ -57,116 +57,94 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
     switch (level) {
       case 'info':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] bg-sky-500/15 text-sky-400 border border-sky-500/20 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-brand-subtle text-[#69aeee] border border-brand-border/50 shrink-0 whitespace-nowrap">
             <Info className="w-2.5 h-2.5 shrink-0" />
             INFO
           </span>
         );
       case 'success':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-[#2f9952]/15 text-[#74bb8c] border border-[#2f9952]/30 shrink-0 whitespace-nowrap">
             <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-            SUCCESS
+            OK
           </span>
         );
       case 'warn':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 text-amber-400 border border-amber-500/20 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-[#f27b13]/15 text-[#f6a762] border border-[#f27b13]/30 shrink-0 whitespace-nowrap">
             <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
             WARN
           </span>
         );
       case 'error':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 text-rose-400 border border-rose-500/20 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-[#e53232]/15 text-[#f29999] border border-[#e53232]/30 shrink-0 whitespace-nowrap">
             <AlertCircle className="w-2.5 h-2.5 shrink-0" />
-            ERROR
+            ERR
           </span>
         );
     }
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#070a0f]/90 backdrop-blur-xl border-l border-white/[0.08] select-text min-w-0">
-      {/* 终端顶部操作栏：紧凑防溢出布局，关闭按钮预留呼吸间距，0像素超出容器 */}
-      <div className="shrink-0 h-11 px-3 border-b border-white/[0.08] flex items-center justify-between gap-1.5 bg-black/40 min-w-0 overflow-hidden">
-        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-          <Terminal className="w-3.5 h-3.5 text-brand-primary shrink-0" />
-          <span className="text-xs font-semibold text-fg-primary tracking-tight font-mono whitespace-nowrap">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar border-l border-border-default select-text min-w-0">
+      {/* 终端顶部操作栏：严格对齐主工作区 h-[49px] 水平基线，筛选条分置次行防窄抽屉溢出 */}
+      <div className="shrink-0 h-[49px] px-3 border-b border-border-subtle flex items-center justify-between gap-2 bg-canvas-sidebar min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
+          <Terminal className="w-3.5 h-3.5 text-fg-secondary shrink-0" />
+          <span className="text-[12.5px] font-semibold text-fg-primary tracking-tight whitespace-nowrap truncate">
             报文
           </span>
-          <span className="text-[10px] font-mono px-1 py-0.2 rounded bg-white/[0.06] text-fg-muted shrink-0">
+          <span className="text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-[4px] bg-canvas-elevated border border-border-subtle text-fg-muted shrink-0">
             {logs.length}
           </span>
         </div>
 
-        {/* 控制按钮组 */}
-        <div className="flex items-center gap-1 min-w-0 shrink-0 select-none pr-0.5">
-          {/* 紧凑日志等级过滤 */}
-          <div className="flex items-center bg-white/[0.04] p-0.5 rounded border border-white/[0.06] text-[8.5px] shrink-0">
-            {(['all', 'info', 'warn', 'error'] as const).map((lvl) => (
-              <button
-                key={lvl}
-                type="button"
-                onClick={() => setFilterLevel(lvl === filterLevel ? 'all' : lvl)}
-                className={`px-1 py-0.5 rounded uppercase font-mono text-[8.5px] transition-colors shrink-0 whitespace-nowrap ${
-                  filterLevel === lvl
-                    ? 'bg-white/[0.15] text-fg-primary font-bold shadow-sm'
-                    : 'text-fg-muted hover:text-fg-secondary'
-                }`}
-              >
-                {lvl === 'all' ? '全部' : lvl}
-              </button>
-            ))}
-          </div>
-
-          {/* 自动滚屏开关 */}
+        {/* 动作按钮组（280px 抽屉下始终完整可见） */}
+        <div className="flex items-center gap-1 shrink-0 select-none">
           <button
             type="button"
             onClick={() => setAutoScroll((prev) => !prev)}
-            title={autoScroll ? '已开启实时自动滚屏 (点击暂停)' : '已锁定滚屏 (点击开启)'}
-            className={`h-6 w-6 rounded border text-[11px] font-mono flex items-center justify-center transition-colors tactile-btn shrink-0 ${
+            title={autoScroll ? '已开启自动滚屏 (点击暂停)' : '已锁定滚屏 (点击开启)'}
+            className={`h-6 w-6 rounded-[6px] border flex items-center justify-center transition-colors shrink-0 ${
               autoScroll
-                ? 'bg-brand-primary/10 border-brand-primary/30 text-brand-primary'
-                : 'bg-white/[0.04] border-white/[0.08] text-fg-muted hover:text-fg-primary'
+                ? 'bg-brand-subtle border-brand-border text-[#69aeee]'
+                : 'vk-btn text-fg-muted'
             }`}
           >
-            <ArrowDown className={`w-3 h-3 shrink-0 ${autoScroll ? 'animate-bounce' : ''}`} />
+            <ArrowDown className="w-3 h-3 shrink-0" />
           </button>
 
-          {/* 复制全部 */}
           <button
             type="button"
             onClick={handleCopy}
             disabled={logs.length === 0}
-            title="复制全部报文至剪贴板"
-            className="h-6 w-6 rounded border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-fg-secondary hover:text-fg-primary text-[11px] font-mono flex items-center justify-center tactile-btn shrink-0 disabled:opacity-40"
+            title="复制全部报文"
+            className="h-6 w-6 rounded-[6px] vk-btn flex items-center justify-center shrink-0 disabled:opacity-40"
           >
             {copied ? (
-              <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+              <Check className="w-3 h-3 text-[#52aa6f] shrink-0" />
             ) : (
               <Copy className="w-3 h-3 shrink-0" />
             )}
           </button>
 
-          {/* 清屏 */}
           <button
             type="button"
             onClick={onClearLogs}
             disabled={logs.length === 0}
-            title="清空控制台报文"
-            className="h-6 w-6 rounded border border-white/[0.08] bg-white/[0.04] hover:bg-rose-500/10 hover:border-rose-500/30 text-fg-muted hover:text-rose-400 text-[11px] font-mono flex items-center justify-center tactile-btn shrink-0 disabled:opacity-40"
+            title="清空报文"
+            className="h-6 w-6 rounded-[6px] vk-btn hover:border-[#e95454]/35 hover:text-[#f29999] flex items-center justify-center shrink-0 disabled:opacity-40"
           >
             <Trash2 className="w-3 h-3 shrink-0" />
           </button>
 
-          {/* 收起面板 (锁定在最右侧，距右边线留出安全呼吸空间，严禁切出边界) */}
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               title="收起报文面板"
-              className="h-6 w-6 rounded border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-fg-muted hover:text-fg-primary flex items-center justify-center tactile-btn shrink-0 ml-1 mr-0.5"
+              className="h-6 w-6 rounded-[6px] vk-btn flex items-center justify-center shrink-0 ml-0.5"
             >
               <X className="w-3.5 h-3.5 shrink-0" />
             </button>
@@ -174,42 +152,55 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
         </div>
       </div>
 
+      {/* 日志级别分段筛选条 */}
+      <div className="shrink-0 px-3 py-2 border-b border-border-subtle bg-canvas-sidebar select-none">
+        <div className="grid grid-cols-4 gap-0.5 bg-canvas-inset p-0.5 rounded-[6px] border border-border-subtle">
+          {(['all', 'info', 'warn', 'error'] as const).map((lvl) => (
+            <button
+              key={lvl}
+              type="button"
+              onClick={() => setFilterLevel(lvl === filterLevel ? 'all' : lvl)}
+              className={`py-1 rounded-[4px] text-[10.5px] text-center transition-colors whitespace-nowrap ${
+                filterLevel === lvl
+                  ? 'bg-canvas-card text-fg-primary font-medium shadow-vk-1'
+                  : 'text-fg-muted hover:text-fg-primary'
+              }`}
+            >
+              {lvl === 'all' ? '全部' : lvl.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* 终端报文输出区域 */}
       <div
         ref={logContainerRef}
-        className="flex-1 p-3.5 overflow-y-auto font-mono text-[11.5px] leading-relaxed space-y-2 select-text min-w-0"
+        className="flex-1 p-3 overflow-y-auto font-mono text-[11.5px] leading-relaxed space-y-2 select-text min-w-0 bg-canvas-inset/60"
       >
         {filteredLogs.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-fg-muted/40 gap-3 select-none">
-            <div className="w-12 h-12 rounded-xl border border-white/[0.06] bg-white/[0.02] flex items-center justify-center shrink-0">
-              <Sparkles className="w-6 h-6 opacity-30 text-brand-primary shrink-0" />
+          <div className="h-full flex flex-col items-center justify-center text-fg-muted gap-2.5 select-none font-sans">
+            <div className="w-10 h-10 rounded-[10px] border border-border-default bg-canvas-elevated flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-fg-muted" />
             </div>
-            <div className="text-center space-y-1">
-              <p className="font-semibold text-xs tracking-wide text-fg-muted/70">
-                &gt;_ TELEMETRY READY
-              </p>
-              <p className="text-[11px]">
-                点击卡片或执行指令，系统实时执行回显与输出将在此呈现
-              </p>
-            </div>
+            <p className="text-xs text-fg-muted">暂无执行报文</p>
           </div>
         ) : (
           filteredLogs.map((log) => (
             <div
               key={log.id}
-              className="group p-1.5 rounded-md hover:bg-white/[0.02] transition-colors border border-transparent hover:border-white/[0.04] min-w-0"
+              className="group p-2 rounded-[6px] bg-canvas-elevated/40 hover:bg-canvas-elevated/80 transition-colors border border-border-subtle min-w-0"
             >
               <div className="flex items-center gap-2 mb-1 flex-wrap text-[10px]">
-                <span className="text-fg-muted/70 flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                <span className="text-fg-muted flex items-center gap-1 shrink-0 whitespace-nowrap tabular-nums">
                   <Clock className="w-2.5 h-2.5 shrink-0" />
                   {log.timestamp}
                 </span>
                 {getLevelBadge(log.level)}
-                <span className="px-1.5 py-0.2 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 font-mono shrink-0 whitespace-nowrap">
-                  [{log.target}]
+                <span className="px-1.5 py-0.2 rounded-[4px] bg-canvas-card border border-border-subtle text-fg-secondary font-sans shrink-0 whitespace-nowrap">
+                  {log.target}
                 </span>
               </div>
-              <pre className="text-fg-primary/90 whitespace-pre-wrap break-all font-mono leading-snug pl-1 border-l-2 border-white/[0.10] min-w-0">
+              <pre className="text-fg-primary/90 whitespace-pre-wrap break-all font-mono leading-snug pl-2 border-l-2 border-border-emphasis min-w-0">
                 {log.message}
               </pre>
             </div>

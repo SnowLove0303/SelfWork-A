@@ -497,34 +497,34 @@ export const DocsView: React.FC = () => {
 
   return (
     <div className="flex-1 flex h-full w-full bg-[#080b11] text-slate-100 overflow-hidden select-none">
-      {/* 左侧 Notion 风格纯净三分区侧栏 */}
+      {/* 左侧静谧三分区侧栏 */}
       <div
-        className={`border-r border-white/5 bg-[#0a0d14]/90 backdrop-blur-xl flex flex-col shrink-0 transition-all duration-200 relative ${
-          sidebarCollapsed ? 'w-10' : 'w-60'
+        className={`border-r border-border-default bg-canvas-sidebar flex flex-col shrink-0 transition-[width] duration-200 relative ${
+          sidebarCollapsed ? 'w-11' : 'w-60'
         }`}
       >
         {/* 侧栏顶端检索栏 */}
-        <div className="h-[49px] border-b border-white/5 px-3 flex items-center justify-between shrink-0">
+        <div className="h-[49px] border-b border-border-subtle px-2.5 flex items-center justify-between shrink-0">
           {!sidebarCollapsed && (
-            <div className="flex items-center gap-2 flex-1 mr-2">
+            <div className="flex items-center gap-1.5 flex-1 mr-1.5">
               <div className="relative flex-1">
                 <Search
                   size={12}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500"
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-muted"
                 />
                 <input
                   type="text"
-                  placeholder="搜索或全库 Ctrl+Shift+F"
+                  placeholder="搜索文档..."
                   value={searchFilter}
                   onChange={(e) => setSearchFilter(e.target.value)}
-                  className="w-full bg-white/5 border border-white/5 rounded-md pl-7 pr-16 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500/50"
+                  className="w-full h-7 vk-input rounded-[6px] pl-7 pr-12 text-xs"
                 />
                 <button
                   onClick={() => setIsGlobalSearchOpen(true)}
                   title="全库模糊搜索 (Ctrl+Shift+F)"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 px-1 py-0.5 text-[9px] text-slate-400 hover:text-sky-300 bg-white/5 hover:bg-white/10 rounded border border-white/5 transition-colors font-mono"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[9.5px] text-fg-muted hover:text-fg-primary bg-canvas-elevated hover:bg-canvas-card rounded-[4px] border border-border-subtle transition-colors font-mono"
                 >
-                  Ctrl+Shift+F
+                  ⌘F
                 </button>
               </div>
             </div>
@@ -534,7 +534,7 @@ export const DocsView: React.FC = () => {
             <>
               <button
                 onClick={() => setIsImporterOpen(true)}
-                className="p-1 mr-1 text-slate-500 hover:text-sky-300 hover:bg-white/5 rounded transition-colors shrink-0"
+                className="p-1.5 mr-0.5 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[5px] transition-colors shrink-0"
                 title="批量导入 Markdown"
               >
                 <Upload size={13} />
@@ -544,10 +544,10 @@ export const DocsView: React.FC = () => {
                   setIsBatchMode(!isBatchMode);
                   if (isBatchMode) setSelectedPageIds([]);
                 }}
-                className={`p-1 mr-1 rounded transition-colors shrink-0 ${
+                className={`p-1.5 mr-0.5 rounded-[5px] transition-colors shrink-0 ${
                   isBatchMode
-                    ? 'text-sky-400 bg-sky-500/20'
-                    : 'text-slate-500 hover:text-slate-300 hover:bg-white/5'
+                    ? 'text-brand-primary bg-brand-subtle'
+                    : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
                 }`}
                 title={isBatchMode ? '退出多选' : '批量多选'}
               >
@@ -558,7 +558,7 @@ export const DocsView: React.FC = () => {
 
           <button
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="p-1 text-slate-500 hover:text-slate-300 rounded hover:bg-white/5 transition-colors shrink-0"
+            className="p-1.5 text-fg-muted hover:text-fg-primary rounded-[5px] hover:bg-mist-hover transition-colors shrink-0"
             title={sidebarCollapsed ? '展开侧栏' : '折叠侧栏'}
           >
             {sidebarCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
@@ -744,10 +744,10 @@ export const DocsView: React.FC = () => {
                                     setActiveType('collection');
                                     setActiveId(c.id);
                                   }}
-                                  className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition-colors ${
+                                  className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
                                     isActive
-                                      ? 'bg-sky-500/15 text-white font-medium border border-sky-500/30'
-                                      : 'hover:bg-white/5 text-slate-300'
+                                      ? 'bg-mist-active text-fg-primary font-medium'
+                                      : 'hover:bg-mist-hover text-fg-secondary'
                                   }`}
                                 >
                                   <div className="flex items-center gap-1.5 truncate">
@@ -791,10 +791,10 @@ export const DocsView: React.FC = () => {
                                     setActiveType('page');
                                     setActiveId(p.id);
                                   }}
-                                  className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition-colors ${
+                                  className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
                                     isActive
-                                      ? 'bg-sky-500/15 text-white font-medium border border-sky-500/30'
-                                      : 'hover:bg-white/5 text-slate-300'
+                                      ? 'bg-mist-active text-fg-primary font-medium'
+                                      : 'hover:bg-mist-hover text-fg-secondary'
                                   }`}
                                 >
                                   <div className="flex items-center gap-1.5 truncate">
@@ -862,10 +862,10 @@ export const DocsView: React.FC = () => {
                             setActiveType('collection');
                             setActiveId(c.id);
                           }}
-                          className={`group flex items-center justify-between px-2 py-1.5 rounded-md cursor-pointer transition-colors ${
+                          className={`group flex items-center justify-between px-2 py-1.5 rounded-[5px] cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-sky-500/15 text-white font-medium border border-sky-500/30'
-                              : 'hover:bg-white/5 text-slate-300'
+                              ? 'bg-mist-active text-fg-primary font-medium'
+                              : 'hover:bg-mist-hover text-fg-secondary'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 truncate">
@@ -915,10 +915,10 @@ export const DocsView: React.FC = () => {
                             setActiveType('page');
                             setActiveId(p.id);
                           }}
-                          className={`group flex items-center justify-between px-2 py-1.5 rounded-md cursor-pointer transition-colors ${
+                          className={`group flex items-center justify-between px-2 py-1.5 rounded-[5px] cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-sky-500/15 text-white font-medium border border-sky-500/30'
-                              : 'hover:bg-white/5 text-slate-300'
+                              ? 'bg-mist-active text-fg-primary font-medium'
+                              : 'hover:bg-mist-hover text-fg-secondary'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 truncate">
@@ -1002,10 +1002,10 @@ export const DocsView: React.FC = () => {
                           setActiveType(item.type);
                           setActiveId(item.id);
                         }}
-                        className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition-colors ${
+                        className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-sky-500/15 text-white font-medium border border-sky-500/30'
-                            : 'hover:bg-white/5 text-slate-300'
+                            ? 'bg-mist-active text-fg-primary font-medium'
+                            : 'hover:bg-mist-hover text-fg-secondary'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 truncate min-w-0">
@@ -1053,10 +1053,10 @@ export const DocsView: React.FC = () => {
                           setActiveType(item.type);
                           setActiveId(item.id);
                         }}
-                        className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition-colors ${
+                        className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
                           isActive
-                            ? 'bg-sky-500/15 text-white font-medium border border-sky-500/30'
-                            : 'hover:bg-white/5 text-slate-300'
+                            ? 'bg-mist-active text-fg-primary font-medium'
+                            : 'hover:bg-mist-hover text-fg-secondary'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 truncate min-w-0">
@@ -1083,10 +1083,10 @@ export const DocsView: React.FC = () => {
         )}
 
         {/* 侧栏底部：常驻废纸篓入口 */}
-        <div className="p-2 border-t border-white/5 shrink-0">
+        <div className="p-2 border-t border-border-subtle shrink-0">
           <button
             onClick={() => setIsTrashOpen(true)}
-            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors group ${
+            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors group ${
               sidebarCollapsed ? 'justify-center px-0' : ''
             }`}
             title="废纸篓"
@@ -1094,12 +1094,12 @@ export const DocsView: React.FC = () => {
             <div className="flex items-center gap-2">
               <Trash2
                 size={13}
-                className="text-slate-500 group-hover:text-rose-400 transition-colors shrink-0"
+                className="text-fg-muted group-hover:text-[#f29999] transition-colors shrink-0"
               />
               {!sidebarCollapsed && <span>废纸篓</span>}
             </div>
             {!sidebarCollapsed && pages.filter((p) => p.isDeleted).length > 0 && (
-              <span className="px-1.5 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded font-mono">
+              <span className="px-1.5 py-0.2 text-[10.5px] bg-[#e95454]/15 text-[#f29999] rounded-[4px] tabular-nums">
                 {pages.filter((p) => p.isDeleted).length}
               </span>
             )}
@@ -1127,11 +1127,11 @@ export const DocsView: React.FC = () => {
         )}
       </div>
 
-      {/* 右侧主工作区 (极简留白，绝无任何 AI-Slop 说明卡片) */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
+      {/* 右侧主工作区 */}
+      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0 bg-canvas-default">
         {/* 面包屑与顶部导航栏 */}
-        <div className="h-[49px] border-b border-white/5 px-6 flex items-center justify-between bg-black/25 shrink-0 select-none">
-          <div className="flex items-center gap-2 text-xs text-slate-300">
+        <div className="h-[49px] border-b border-border-subtle px-5 flex items-center justify-between bg-canvas-default shrink-0 select-none">
+          <div className="flex items-center gap-2 text-xs text-fg-secondary">
             {breadcrumbPath && (
               <button
                 type="button"
@@ -1142,19 +1142,18 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className="group/breadcrumb flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-md hover:bg-white/5 transition-colors cursor-pointer text-left"
-                title="点击一键复制完整文档路径"
+                className="group/breadcrumb flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-[6px] hover:bg-mist-hover transition-colors cursor-pointer text-left"
+                title="点击复制完整文档路径"
               >
-                <span className="font-medium text-slate-200 group-hover/breadcrumb:text-sky-300 truncate max-w-md transition-colors">
+                <span className="font-medium text-fg-primary truncate max-w-md transition-colors">
                   {breadcrumbPath}
                 </span>
-                <Copy size={11} className="text-slate-500 group-hover/breadcrumb:text-sky-400 transition-colors shrink-0" />
+                <Copy size={11} className="text-fg-muted group-hover/breadcrumb:text-brand-primary transition-colors shrink-0" />
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            {/* 一键复制路径快捷胶囊按钮 */}
+          <div className="flex items-center gap-2 text-xs text-fg-secondary">
             {activeId && breadcrumbPath && (
               <button
                 type="button"
@@ -1165,21 +1164,21 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] border text-xs transition-colors cursor-pointer ${
                   copiedTopPath
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
-                    : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white border-white/[0.08]'
+                    ? 'bg-[#2f9952]/15 text-[#74bb8c] border-[#2f9952]/30'
+                    : 'vk-btn'
                 }`}
                 title="复制文档路径到剪贴板"
               >
                 {copiedTopPath ? (
                   <>
-                    <Check size={12} className="text-emerald-400" />
-                    <span className="text-emerald-400 font-medium">已复制路径</span>
+                    <Check size={12} className="text-[#52aa6f]" />
+                    <span className="font-medium">已复制路径</span>
                   </>
                 ) : (
                   <>
-                    <Copy size={12} className="text-slate-400" />
+                    <Copy size={12} className="text-fg-muted" />
                     <span>复制路径</span>
                   </>
                 )}
@@ -1189,16 +1188,16 @@ export const DocsView: React.FC = () => {
             {activeId && (
               <button
                 onClick={handleToggleCurrentFavorite}
-                className={`p-1.5 rounded transition-colors ${
+                className={`p-1.5 rounded-[6px] transition-colors ${
                   isCurrentFavorite
-                    ? 'text-amber-400'
-                    : 'hover:bg-white/5 text-slate-400 hover:text-slate-200'
+                    ? 'text-[#f4913a]'
+                    : 'hover:bg-mist-hover text-fg-muted hover:text-fg-primary'
                 }`}
                 title={isCurrentFavorite ? '取消收藏' : '收藏'}
               >
                 <Star
                   size={14}
-                  className={isCurrentFavorite ? 'fill-amber-400' : ''}
+                  className={isCurrentFavorite ? 'fill-[#f4913a]' : ''}
                 />
               </button>
             )}
@@ -1275,13 +1274,13 @@ export const DocsView: React.FC = () => {
         currentPartitionId={selectedPage?.partitionId}
         onImportSuccess={handleImportSuccess}
       />
-      {/* 复制路径轻量级浮动 Toast 提示 */}
+      {/* 复制路径浮动 Toast 提示 */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 animate-in fade-in slide-in-from-bottom-2 duration-150 pointer-events-none select-none">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/95 border border-white/10 shadow-2xl backdrop-blur-md text-xs text-slate-200">
-            <Check size={13} className="text-emerald-400 shrink-0" />
-            <span className="font-medium text-emerald-400 shrink-0">已复制路径</span>
-            <span className="text-slate-400 border-l border-white/10 pl-2 max-w-xs truncate">
+        <div className="fixed bottom-6 right-6 z-50 pointer-events-none select-none">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-[8px] vk-surface-popover text-xs text-fg-primary">
+            <Check size={13} className="text-[#52aa6f] shrink-0" />
+            <span className="font-medium text-[#74bb8c] shrink-0">已复制路径</span>
+            <span className="text-fg-muted border-l border-border-default pl-2 max-w-xs truncate">
               {toastMessage.replace(/^已复制路径:\s*/, '')}
             </span>
           </div>

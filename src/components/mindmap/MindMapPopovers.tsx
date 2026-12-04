@@ -172,19 +172,19 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl border border-white/15 bg-slate-900/95 backdrop-blur-xl shadow-[0_18px_48px_rgba(0,0,0,0.7)] overflow-hidden"
+        className="w-full max-w-md rounded-[12px] vk-surface-modal overflow-hidden"
       >
-        <div className="h-10 px-3.5 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+        <div className="h-10 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-semibold text-slate-100">{titles[popover.type]}</span>
-            <span className="text-[11px] font-mono text-slate-500 truncate">
+            <span className="text-[13px] font-semibold text-fg-primary">{titles[popover.type]}</span>
+            <span className="text-[11px] text-fg-muted truncate">
               · {node.title}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10"
+            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
           >
             <X className="w-3.5 h-3.5" />
           </button>

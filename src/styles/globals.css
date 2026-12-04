@@ -3,34 +3,67 @@
 @tailwind utilities;
 
 :root {
-  /* 基础暗色工业画布 (带层次梯度的黑灰白基底) */
-  --color-canvas-subtle: #080b11;
-  --color-canvas-default: rgba(12, 16, 26, 0.35);
-  --color-canvas-elevated: rgba(20, 26, 40, 0.45);
+  /* ========================================================================
+     L1 Design Tokens — Derived from Xmind Desktop VanaKit Dark Graphite System
+     Surface Ladder: Chrome (#121416) < Sidebar (#191c1f) < Base (#1f2326)
+                     < Elevated (#262a2e) < Card (#2b2f33) < Active (#34393e)
+     ======================================================================== */
+  --color-canvas-chrome: #121416;
+  --color-canvas-sidebar: #191c1f;
+  --color-canvas-subtle: #15181b;
+  --color-canvas-default: #1f2326;
+  --color-canvas-elevated: #262a2e;
+  --color-canvas-card: #2b2f33;
+  --color-canvas-active: #34393e;
+  --color-canvas-inset: #16191c;
+  --color-canvas-popover: rgba(36, 40, 44, 0.94);
 
-  /* 文字对比度 (WCAG 2.2 AA 严格达标) */
-  --color-fg-primary: #f8fafc;
-  --color-fg-secondary: #94a3b8;
-  --color-fg-muted: #64748b;
+  /* Four-tier Eye-Comfortable Dark Contrast (Xmind VanaKit Gray-200 / White Alpha) */
+  --color-fg-primary: #e4e7eb;
+  --color-fg-secondary: #a8aeb5;
+  --color-fg-muted: #7c838b;
+  --color-fg-subtle: #596068;
 
-  /* 专业克制品牌中性冷蓝与黑灰阶 */
-  --color-brand-primary: #38bdf8;
-  --color-brand-hover: #0ea5e9;
-  --color-brand-subtle: rgba(56, 189, 248, 0.12);
+  /* Restrained Desktop Accent (Xmind VanaKit Blue-500 / Blue-400) */
+  --color-brand-primary: #328fe5;
+  --color-brand-hover: #479eed;
+  --color-brand-subtle: rgba(50, 143, 229, 0.14);
+  --color-brand-border: rgba(50, 143, 229, 0.38);
 
-  /* 统一边框色阶 (精准 1px 细线) */
-  --color-border-subtle: rgba(255, 255, 255, 0.05);
-  --color-border-default: rgba(255, 255, 255, 0.08);
-  --color-border-emphasis: rgba(255, 255, 255, 0.16);
-  --color-border-dark: rgba(0, 0, 0, 0.45);
+  /* Quiet Precision Hairlines (1px Neutral Dividers) */
+  --color-border-subtle: rgba(228, 231, 235, 0.06);
+  --color-border-default: rgba(228, 231, 235, 0.10);
+  --color-border-emphasis: rgba(228, 231, 235, 0.16);
+  --color-border-strong: rgba(228, 231, 235, 0.24);
+  --color-border-dark: rgba(0, 0, 0, 0.42);
+
+  /* Neutral Mist Overlays (Xmind Dark Mask Overlay S/M/L) */
+  --color-hover: rgba(235, 244, 252, 0.06);
+  --color-active: rgba(235, 244, 252, 0.11);
+  --color-pressed: rgba(235, 244, 252, 0.15);
+
+  /* Realistic Multi-Layer Elevation Shadows (Xmind Effect Dark L1–L4) */
+  --shadow-l1: 0 1px 3px rgba(0, 0, 0, 0.26), 0 0 1px rgba(0, 0, 0, 0.22);
+  --shadow-l2: 0 4px 16px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --shadow-l3: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.20);
+  --shadow-l4: inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 16px 48px rgba(0, 0, 0, 0.54), 0 4px 16px rgba(0, 0, 0, 0.32);
+
+  /* Platform-Calibrated Radii & Motion (Xmind VanaKit) */
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-modal: 12px;
+  --motion-fast: 120ms cubic-bezier(0.2, 0, 0.4, 1);
+  --motion-standard: 180ms cubic-bezier(0.2, 0, 0.3, 1);
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--color-canvas-subtle);
+  background-color: var(--color-canvas-chrome);
   color: var(--color-fg-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "微软雅黑", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
   user-select: none;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -38,11 +71,104 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Global Keyboard Focus-Visible Ring (WCAG 2.2 AA) */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid rgba(50, 143, 229, 0.65);
+  outline-offset: 1px;
+}
+
+/* ==========================================================================
+   Reusable Xmind VanaKit Semantic Surfaces & Controls
+   ========================================================================== */
+.vk-surface-popover {
+  background-color: var(--color-canvas-popover);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--color-border-emphasis);
+  box-shadow: var(--shadow-l3);
+}
+
+.vk-surface-modal {
+  background-color: #23272b;
+  border: 1px solid var(--color-border-emphasis);
+  box-shadow: var(--shadow-l4);
+}
+
+.vk-tile {
+  background-color: var(--color-canvas-elevated);
+  border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-l1);
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), box-shadow var(--motion-standard);
+}
+
+.vk-tile:hover {
+  background-color: var(--color-canvas-card);
+  border-color: var(--color-border-emphasis);
+  box-shadow: var(--shadow-l2);
+}
+
+.vk-input {
+  background-color: var(--color-canvas-inset);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-fg-primary);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+
+.vk-input::placeholder {
+  color: var(--color-fg-muted);
+}
+
+.vk-input:hover {
+  border-color: var(--color-border-emphasis);
+}
+
+.vk-input:focus {
+  border-color: var(--color-brand-primary);
+  outline: none;
+}
+
+.vk-btn {
+  background-color: var(--color-canvas-elevated);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-fg-secondary);
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+}
+
+.vk-btn:hover {
+  background-color: var(--color-canvas-card);
+  border-color: var(--color-border-emphasis);
+  color: var(--color-fg-primary);
+}
+
+.vk-btn:active {
+  background-color: var(--color-canvas-active);
+}
+
+.vk-btn-primary {
+  background-color: var(--color-brand-primary);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  box-shadow: var(--shadow-l1);
+  transition: background-color var(--motion-fast), opacity var(--motion-fast);
+}
+
+.vk-btn-primary:hover {
+  background-color: var(--color-brand-hover);
+}
+
+.vk-btn-primary:active {
+  background-color: #2a77bf;
+}
+
 /* ==========================================================================
    文档中心排版美学与字体族不变量 (Document Typography Invariants)
    ========================================================================== */
 .doc-typography {
-  font-family: "Microsoft YaHei", "微软雅黑", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -60,7 +186,7 @@ body {
   white-space: nowrap !important;
 }
 
-/* 统一单边框类：纯净 1px 实线，绝不附加破坏正交交界的外部投影 */
+/* 统一单边框类：纯净 1px 实线 */
 .chiseled-border-r,
 .hairline-border-r {
   border-right: 1px solid var(--color-border-default);
@@ -71,38 +197,40 @@ body {
   border-bottom: 1px solid var(--color-border-default);
 }
 
-/* Block Editor ContentEditable Placeholder & Typography */
+/* Block Editor ContentEditable Placeholder */
 [contenteditable]:empty:before {
   content: attr(data-placeholder);
-  color: #64748b;
+  color: var(--color-fg-muted);
   pointer-events: none;
   cursor: text;
 }
 
-/* 高透明度磨砂玻璃态容器 (Crystal Glassmorphism Panels) */
+/* Legacy glass class compatibility mapped cleanly to graphite L1 tokens */
 .glass-panel {
-  background-color: var(--color-canvas-default);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  background-color: var(--color-canvas-sidebar);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .glass-card {
-  background-color: rgba(12, 16, 26, 0.30);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  background-color: var(--color-canvas-elevated);
   border: 1px solid var(--color-border-default);
-  box-shadow: 
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    0 4px 24px -2px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-l1);
 }
 
-/* 触觉按钮反馈动画 */
+/* 触觉按钮反馈（克制无抖动） */
 .tactile-btn {
-  transition: transform 70ms cubic-bezier(0, 0, 0.2, 1), background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out, box-shadow 150ms ease-out;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), opacity var(--motion-fast);
 }
 
-.tactile-btn:active {
-  transform: scale(0.985);
+.tactile-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.tactile-btn-active {
+  background-color: var(--color-active);
+  color: var(--color-fg-primary);
+  border: 1px solid var(--color-border-default);
 }
 
 /* 隐藏原生滚动条同时保持滚动 */
@@ -114,10 +242,10 @@ body {
   scrollbar-width: none;
 }
 
-/* 现代化极细玻璃质感滚动条 */
+/* Xmind 风格静谧极细滚动条 */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -125,157 +253,104 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(235, 244, 252, 0.12);
   border-radius: 9999px;
   transition: background 150ms ease-out;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-/* 呼吸流光与动态渐变帧动画 */
-@keyframes fluidDriftA {
-  0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(40px, 30px) scale(1.08); }
-  100% { transform: translate(0, 0) scale(1); }
-}
-
-@keyframes fluidDriftB {
-  0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(-30px, -40px) scale(0.95); }
-  100% { transform: translate(0, 0) scale(1); }
-}
-
-.animate-fluid-a {
-  animation: fluidDriftA 25s ease-in-out infinite;
-  will-change: transform;
-}
-
-.animate-fluid-b {
-  animation: fluidDriftB 30s ease-in-out infinite;
-  will-change: transform;
+  background: rgba(235, 244, 252, 0.24);
 }
 
 /* ==========================================================================
-   平滑切页与视口过渡硬件加速动效 (Hardware-Accelerated View Transitions)
+   平滑切页与视口过渡动效 (Hardware-Accelerated View Transitions)
    ========================================================================== */
 @keyframes viewFadeIn {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.998);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .animate-view-fade {
-  animation: viewFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: opacity, transform;
+  animation: viewFadeIn 150ms cubic-bezier(0.2, 0, 0.3, 1) forwards;
 }
 
 @keyframes canvasFadeIn {
   from {
     opacity: 0;
-    transform: scale(0.995);
   }
   to {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
 .animate-canvas-fade {
-  animation: canvasFadeIn 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: opacity, transform;
+  animation: canvasFadeIn 160ms cubic-bezier(0.2, 0, 0.3, 1) forwards;
 }
 
-/* 现代化玻璃滑块组件 (Glass Slider) */
+/* 克制精密滑块组件 (Xmind VanaKit Slider) */
 .glass-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
   height: 4px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(235, 244, 252, 0.12);
   outline: none;
-  transition: background 150ms ease-out;
+  transition: background 120ms ease-out;
 }
 
 .glass-slider:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(235, 244, 252, 0.18);
 }
 
 .glass-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 9999px;
-  background: #f8fafc;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 
-    0 1px 4px rgba(0, 0, 0, 0.6),
-    0 0 8px rgba(56, 189, 248, 0.35);
+  background: #e4e7eb;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-l1);
   cursor: pointer;
-  transition: transform 120ms ease-out, background-color 120ms ease-out, box-shadow 120ms ease-out;
+  transition: transform 120ms ease-out, background-color 120ms ease-out;
 }
 
 .glass-slider::-webkit-slider-thumb:hover {
   background: #ffffff;
-  transform: scale(1.15);
-  box-shadow: 
-    0 2px 6px rgba(0, 0, 0, 0.7),
-    0 0 12px rgba(56, 189, 248, 0.6);
+  transform: scale(1.08);
 }
 
 .glass-slider::-webkit-slider-thumb:active {
-  background: #38bdf8;
+  background: var(--color-brand-primary);
   border-color: #ffffff;
-  box-shadow: 
-    0 1px 2px rgba(0, 0, 0, 0.8),
-    0 0 14px rgba(56, 189, 248, 0.9);
 }
 
 .glass-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 9999px;
-  background: #f8fafc;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 
-    0 1px 4px rgba(0, 0, 0, 0.6),
-    0 0 8px rgba(56, 189, 248, 0.35);
+  background: #e4e7eb;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-l1);
   cursor: pointer;
-  transition: transform 120ms ease-out, background-color 120ms ease-out, box-shadow 120ms ease-out;
+  transition: transform 120ms ease-out, background-color 120ms ease-out;
 }
 
-.glass-slider::-moz-range-thumb:hover {
-  background: #ffffff;
-  box-shadow: 
-    0 2px 6px rgba(0, 0, 0, 0.7),
-    0 0 12px rgba(56, 189, 248, 0.6);
-}
-
-.glass-slider::-moz-range-thumb:active {
-  background: #38bdf8;
-  border-color: #ffffff;
-  box-shadow: 
-    0 1px 2px rgba(0, 0, 0, 0.8),
-    0 0 14px rgba(56, 189, 248, 0.9);
-}
-
-/* 分段选择器控件 (Segmented Control Pill Container) */
+/* 分段选择器控件 (Xmind vk-tab-capsule Segmented Control) */
 .glass-segmented {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  background-color: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  background-color: var(--color-canvas-inset);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 7px;
 }
 
 .glass-segmented-item {
@@ -283,27 +358,25 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 12px;
+  padding: 4px 10px;
   font-size: 12px;
   font-weight: 500;
   color: var(--color-fg-muted);
-  border-radius: 6px;
-  transition: color 120ms ease-out, background-color 120ms ease-out, box-shadow 120ms ease-out;
+  border-radius: 5px;
+  transition: color var(--motion-fast), background-color var(--motion-fast);
   cursor: pointer;
   user-select: none;
 }
 
 .glass-segmented-item:hover {
-  color: var(--color-fg-secondary);
+  color: var(--color-fg-primary);
 }
 
 .glass-segmented-item-active {
   color: var(--color-fg-primary) !important;
-  background-color: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 2px 6px rgba(0, 0, 0, 0.4);
+  background-color: var(--color-canvas-card);
+  border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-l1);
 }
 
 /* ==========================================================================
@@ -356,19 +429,19 @@ body {
    文档正文 Word 级自然沉浸选区 (Word-like Natural Selection)
    ========================================================================== */
 ::selection {
-  background-color: rgba(56, 189, 248, 0.28) !important;
-  color: #f8fafc !important;
+  background-color: rgba(50, 143, 229, 0.28) !important;
+  color: #f5f7fa !important;
 }
 
 ::-moz-selection {
-  background-color: rgba(56, 189, 248, 0.28) !important;
-  color: #f8fafc !important;
+  background-color: rgba(50, 143, 229, 0.28) !important;
+  color: #f5f7fa !important;
 }
 
 /* ==========================================================================
    W3C 标准 CSS Custom Highlight 跨段字符级高亮规则 (零延迟硬件加速)
    ========================================================================== */
 ::highlight(word-selection) {
-  background-color: rgba(56, 189, 248, 0.28) !important;
-  color: #f8fafc !important;
+  background-color: rgba(50, 143, 229, 0.28) !important;
+  color: #f5f7fa !important;
 }

@@ -121,39 +121,32 @@ export default function App(): React.JSX.Element {
   }, [refreshKernel]);
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-canvas-subtle text-fg-primary antialiased font-sans select-none min-w-0 box-border">
-      {/* 贯穿全窗体的顶级深色控制台栏 */}
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-canvas-chrome text-fg-primary antialiased font-sans select-none min-w-0 box-border">
+      {/* 贯穿全窗体的静谧石墨顶栏 (Xmind Chrome #121416) */}
       <Titlebar activeModule={activeModule} />
 
-      {/* 主体工作区容器 (侧栏 + 模块插槽) */}
-      <div className="relative flex flex-1 overflow-hidden min-w-0">
+      {/* 主体工作区容器 (导航侧栏 + 无缝贴边主舞台) */}
+      <div className="relative flex flex-1 overflow-hidden min-w-0 bg-canvas-default">
         {/* 当 scope === 'window' 且有自定义壁纸时，在视口渲染底层全景壁纸与防眩遮罩 */}
         {appearanceSettings.scope === 'window' &&
-        appearanceSettings.type !== 'fluid' &&
-        appearanceSettings.imageUrl ? (
-          <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
-            <img
-              src={appearanceSettings.imageUrl}
-              alt="全视口背景"
-              className="h-full w-full object-cover"
-            />
-            <div
-              style={{
-                backgroundColor: `rgba(0, 0, 0, ${appearanceSettings.overlayDarkness})`,
-              }}
-              className="absolute inset-0 transition-colors duration-150"
-            />
-          </div>
-        ) : (
-          /* 底层动态流光发生器：在透明玻璃后方缓缓漂移折射 */
-          <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
-            <div className="absolute -top-[15%] left-[10%] w-[500px] h-[500px] rounded-full bg-gradient-to-br from-sky-500/10 via-cyan-400/8 to-transparent blur-[100px] animate-fluid-a" />
-            <div className="absolute -bottom-[20%] right-[15%] w-[600px] h-[600px] rounded-full bg-gradient-to-tl from-indigo-500/10 via-white/5 to-transparent blur-[120px] animate-fluid-b" />
-            <div className="absolute top-0 inset-x-0 h-40 bg-gradient-to-b from-sky-400/[0.03] to-transparent pointer-events-none" />
-          </div>
-        )}
+          appearanceSettings.type !== 'fluid' &&
+          appearanceSettings.imageUrl && (
+            <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
+              <img
+                src={appearanceSettings.imageUrl}
+                alt="全视口背景"
+                className="h-full w-full object-cover"
+              />
+              <div
+                style={{
+                  backgroundColor: `rgba(18, 20, 22, ${appearanceSettings.overlayDarkness})`,
+                }}
+                className="absolute inset-0 transition-colors duration-150"
+              />
+            </div>
+          )}
 
-        {/* 侧边功能栏 */}
+        {/* 侧边功能导航栏 */}
         <Sidebar
           activeModule={activeModule}
           onSelectModule={setActiveModule}
