@@ -26,6 +26,10 @@
    - 凡修改任何工作台顶栏、侧栏最小宽度或新增顶部动作按钮，发版前必须执行 `pnpm build && pnpm run verify:geometry` 跑通全视口真实 DOM 几何回归（`scrollWidth <= clientWidth` 且右缘留白达标），任一越界即阻断交付。
 4. **Tailwind v3 非阶梯透明度静态防线 (L2 Tailwind Opacity Guard)**：
    - `pnpm check` 自动执行 `node scripts/check-tailwind-opacity.mjs`（动态读取 `tailwindcss/defaultTheme` 与 `tailwind.config.js` 合法阶梯），强制阻断任何未加方括号的非 5 倍数色值透明度（如 `/14`、`/22`、`/05`），须统一书写为显式任意透明度 `/[0.xx]` 或标准 5 的倍数阶梯，杜绝 Tailwind 静默丢弃样式。
+5. **富文本 `contentEditable` 编辑与撤回不变量 (WebView2/Chromium Rich-Editor Invariants)**：
+   - **纯 CSS 伪元素承载行内装饰**：`contentEditable` 勾选行等行内交互控件一律使用纯 CSS `::before` / `::after` 渲染并按坐标热区切换状态，严禁在可编辑行内插入 `contenteditable="false"` 子 `<span>`，杜绝 Blink 光标漂移与拆行异常；
+   - **原生 W3C `beforeinput` 拦截实时触发与续行**：空格 Markdown 快捷语法（`inputType === 'insertText'`）与回车续行（`inputType === 'insertParagraph'`）必须通过原生 `el.addEventListener('beforeinput', ...)` 拦截并 `e.preventDefault()`，杜绝 IME / 自动化输入流下 `keydown.preventDefault()` 无法阻断 `&nbsp;` 或双回车空行；
+   - **程序化格式防重入与聚焦态 DOM 保护**：调用 `document.execCommand` 等同步触发 `input` 的格式命令前须置位防重入锁（跳过 `onInput` 合并），离散撤回快照须标记 `sealed` 防止被后续输入覆写，且受控 `useEffect` 在编辑器聚焦期间严禁回写 `innerHTML`。
 
 ### Layer 3: 契约立法与剧本库 (Contracts & Playbooks)
 1. **OpenSpec 增量生命周期**：
