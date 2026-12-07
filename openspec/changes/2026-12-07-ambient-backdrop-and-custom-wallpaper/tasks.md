@@ -11,3 +11,4 @@
 - [x] 3.1 Run `node scripts/test-appearance-engine.mjs`, `pnpm check`, `pnpm build`, `pnpm run verify:geometry`, `check-ui-slop.mjs`, `check-anti-hardcoding.mjs`, and `openspec validate 2026-12-07-ambient-backdrop-and-custom-wallpaper --strict`.
 - [x] 3.2 Run live browser visual audit testing all 4 presets, `window` scope glass sidebars, custom wallpaper upload/URL preview, reset, and all 4 modules, then inspect final screenshots directly.
 - [x] 3.3 Commit verified changes, rebuild Tauri release executable (`pnpm tauri build --no-bundle`), sync `SelfWork.exe` & `玄枢.exe` (or notify if running lock exists), and deliver 1:1 verification ledger.
+- [x] 3.4 Wire `test:unit` (`test-toolbar-density.mjs`, `test-launcher-grouping.mjs`, `test-appearance-engine.mjs`) into `package.json` `pnpm check` so appearance self-healing and readability-floor assertions execute automatically on every check run.

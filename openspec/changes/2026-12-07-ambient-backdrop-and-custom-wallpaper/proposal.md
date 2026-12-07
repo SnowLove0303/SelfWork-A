@@ -23,4 +23,5 @@ After refining iconography, offline variable typography, glass primary CTAs, and
   - L2 Engine + Tests: `src/utils/appearanceEngine.ts`, `scripts/test-appearance-engine.mjs`
   - L3 Persistence Normalization: `src/services/db.ts`
   - L4 Views & Backdrop Studio: `src/components/ui/AmbientBackdrop.tsx`, `src/components/AppearanceDrawer.tsx`, `src/components/Sidebar.tsx`, `src/components/SlotContainer.tsx`, `src/App.tsx`, plus transparent stage surface adoption in `LauncherDashboard.tsx`, `TasksPanel.tsx`, `MindMapPartitionView.tsx`, `DocsView.tsx`
+  - L4 CLI Gate Wiring (follow-up `REQ-02`): `package.json` (`test:unit` uniting all L2 pure unit suites — toolbar density, launcher grouping, appearance engine — invoked automatically by `pnpm check`)
 - **Data Safety**: 100% backward-compatible with existing `appearance` JSON in SQLite / `localStorage`; zero Rust/SQLite schema changes; `tauri.conf.json` identifier untouched.

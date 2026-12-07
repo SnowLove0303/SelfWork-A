@@ -26,3 +26,11 @@ The workbench SHALL provide a compact, non-blocking Appearance Studio drawer acc
 #### Scenario: One-click reset restores default appearance cleanly
 - **WHEN** the user triggers `恢复默认` in the Appearance Studio
 - **THEN** settings reset to `DEFAULT_APPEARANCE_SETTINGS` (`celestial-mist`, `subtle`, `stage`) and persist immediately without affecting any launcher, task, mindmap, or document user data.
+
+### Requirement: Automatic L2 Appearance & Pure-Engine Regression on `pnpm check`
+The project's `pnpm check` gate SHALL automatically run all deterministic L2 pure-engine unit test suites (`test:unit`: toolbar density, launcher grouping, and appearance normalization/readability bounds) alongside TypeScript typechecking and static toolbar layout contract validation.
+
+#### Scenario: Running `pnpm check` executes appearance normalization and readability unit tests
+- **WHEN** a developer or agent runs `pnpm check`
+- **THEN** `tsc --noEmit`, `pnpm run test:unit` (including `scripts/test-appearance-engine.mjs`), and `scripts/check-responsive-toolbar-contract.mjs` all run sequentially and exit `0` only if every suite passes.
+
