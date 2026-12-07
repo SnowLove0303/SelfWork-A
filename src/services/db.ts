@@ -1,9 +1,13 @@
-import { TaskItem, MemoItem } from '../types/tasks.ts';
+import { TaskItem, MemoItem, TasksStorageData } from '../types/tasks.ts';
 import {
   AppearanceSettings,
   DEFAULT_APPEARANCE_SETTINGS,
 } from '../types/settings.ts';
 import { normalizeAppearanceSettings } from '../utils/appearanceEngine.ts';
+import {
+  createDefaultTasksStorage,
+  normalizeTasksStorage,
+} from '../utils/tasksEngine.ts';
 import { INITIAL_TASKS, INITIAL_MEMOS } from '../components/tasks/initialData.ts';
 import {
   MindMapNode,
@@ -19,6 +23,8 @@ import {
 } from '../types/launcher.ts';
 
 export const TASKS_STORAGE_KEY = 'selfwork_tasks_data';
+export const TASKS_STORAGE_KEY_V2 = 'selfwork_tasks_storage_v2';
+export const TASKS_STORAGE_SETTING_KEY_V2 = 'sw_tasks_storage_v2';
 export const MEMOS_STORAGE_KEY = 'selfwork_memos_data';
 export const SETTINGS_STORAGE_KEY = 'selfwork_appearance_settings';
 export const TASKS_INIT_KEY = 'selfwork_tasks_initialized';
@@ -129,6 +135,74 @@ export async function saveTasks(tasks: TaskItem[]): Promise<void> {
     await tauriInvoke('db_set_setting', {
       key: 'tasks_initialized',
       value: 'true',
+    });
+  } catch (_err) {
+    // ignore
+  }
+}
+
+/**
+ * 加载多清单待办存储 V2（SQLite app_settings 权威读取，首次自动无损迁移历史 tasks）
+ */
+export async function loadTasksStorage(): Promise<TasksStorageData> {
+  try {
+    const rawV2 = await tauriInvoke<string | null>('db_get_setting', {
+      key: TASKS_STORAGE_SETTING_KEY_V2,
+    });
+    if (rawV2) {
+      const normalized = normalizeTasksStorage(JSON.parse(rawV2));
+      try {
+        localStorage.setItem(TASKS_STORAGE_KEY_V2, JSON.stringify(normalized));
+      } catch (_e) {
+        // ignore
+      }
+      return normalized;
+    }
+  } catch (_err) {
+    // fallback to local cache or legacy migration
+  }
+
+  try {
+    const localV2 = localStorage.getItem(TASKS_STORAGE_KEY_V2);
+    if (localV2) {
+      const normalized = normalizeTasksStorage(JSON.parse(localV2));
+      try {
+        await tauriInvoke('db_set_setting', {
+          key: TASKS_STORAGE_SETTING_KEY_V2,
+          value: JSON.stringify(normalized),
+        });
+      } catch (_e) {
+        // ignore
+      }
+      return normalized;
+    }
+  } catch (_e) {
+    // ignore
+  }
+
+  // 首次升级无损迁移历史扁平待办至默认清单「收集箱」
+  const legacyTasks = await loadTasks();
+  const migrated = createDefaultTasksStorage(legacyTasks);
+  await saveTasksStorage(migrated);
+  return migrated;
+}
+
+/**
+ * 持久化多清单待办存储 V2（同步写入 localStorage 与 SQLite app_settings）
+ */
+export async function saveTasksStorage(data: TasksStorageData): Promise<void> {
+  const normalized = normalizeTasksStorage(data);
+  const serialized = JSON.stringify(normalized);
+  try {
+    localStorage.setItem(TASKS_STORAGE_KEY_V2, serialized);
+  } catch (_e) {
+    // ignore
+  }
+
+  try {
+    await tauriInvoke('db_set_setting', {
+      key: TASKS_STORAGE_SETTING_KEY_V2,
+      value: serialized,
     });
   } catch (_err) {
     // ignore

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Plus,
   Pin,
@@ -7,9 +7,22 @@ import {
   Trash2,
   Palette,
   GripHorizontal,
+  Search,
+  X,
+  ListChecks,
+  ArrowLeftToLine,
+  Edit3,
 } from 'lucide-react';
 import { XuanshuMemoIcon } from '../ui/XuanshuIcons.tsx';
 import { MemoItem, MemoTheme } from '../../types/tasks.ts';
+import {
+  convertChecklistToPlainText,
+  convertMemoToChecklist,
+  filterMemos,
+  hasMemoCheckboxes,
+  parseMemoLines,
+  toggleMemoLineCheckbox,
+} from '../../utils/memoChecklist.ts';
 
 interface MemoBoardProps {
   memos: MemoItem[];
@@ -17,9 +30,18 @@ interface MemoBoardProps {
   onUpdateMemo: (id: string, updates: Partial<MemoItem>) => void;
   onDeleteMemo: (id: string) => void;
   onReorderMemos: (newMemos: MemoItem[]) => void;
+  onConvertMemoToTasks: (memo: MemoItem) => number;
 }
 
 const THEME_CYCLE: MemoTheme[] = ['neutral', 'blue', 'emerald', 'purple', 'amber'];
+
+const THEME_FILTER_DOTS: readonly { id: MemoTheme; label: string; dot: string }[] = [
+  { id: 'neutral', label: '中性', dot: 'bg-fg-muted' },
+  { id: 'blue', label: '海蓝', dot: 'bg-[#479eed]' },
+  { id: 'emerald', label: '青翠', dot: 'bg-[#52aa6f]' },
+  { id: 'purple', label: '星紫', dot: 'bg-[#9263e3]' },
+  { id: 'amber', label: '琥珀', dot: 'bg-[#f4913a]' },
+];
 
 // 精工无框景深暗纸面色调映射（极柔和四边 + 轻色顶光沿）
 function getThemeStyles(theme: MemoTheme) {
@@ -63,7 +85,6 @@ function getThemeStyles(theme: MemoTheme) {
   }
 }
 
-// 格式化相对时间
 function formatMemoTime(timestamp: number): string {
   const diff = Date.now() - timestamp;
   const minutes = Math.floor(diff / (1000 * 60));
@@ -83,15 +104,24 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   onUpdateMemo,
   onDeleteMemo,
   onReorderMemos,
+  onConvertMemoToTasks,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [convertedId, setConvertedId] = useState<string | null>(null);
+  const [rawEditMemoIds, setRawEditMemoIds] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState('');
+  const [themeFilter, setThemeFilter] = useState<MemoTheme | 'all'>('all');
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [draggedMemoId, setDraggedMemoId] = useState<string | null>(null);
   const [dropTargetMemoId, setDropTargetMemoId] = useState<string | null>(null);
 
-  // 置顶项优先排在前列展示，组内保持数组物理顺序
-  const sortedMemos = [...memos].sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
+  const visibleMemos = useMemo(
+    () => filterMemos(memos, searchQuery, themeFilter),
+    [memos, searchQuery, themeFilter]
+  );
 
-  // 复制便签内容到系统剪贴板
+  const isFiltered = Boolean(searchQuery.trim()) || themeFilter !== 'all';
+
   const handleCopy = async (memo: MemoItem) => {
     const textToCopy = memo.title ? `${memo.title}\n\n${memo.content}` : memo.content;
     try {
@@ -99,7 +129,6 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
       setCopiedId(memo.id);
       setTimeout(() => setCopiedId(null), 1500);
     } catch {
-      // 容错降级
       const textarea = document.createElement('textarea');
       textarea.value = textToCopy;
       document.body.appendChild(textarea);
@@ -111,24 +140,42 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
     }
   };
 
-  // 切换便签主题
   const handleCycleTheme = (memo: MemoItem) => {
     const currentIndex = THEME_CYCLE.indexOf(memo.theme);
     const nextTheme = THEME_CYCLE[(currentIndex + 1) % THEME_CYCLE.length];
     onUpdateMemo(memo.id, { theme: nextTheme, updatedAt: Date.now() });
   };
 
-  // 拖拽换位逻辑
+  const handleToggleChecklistMode = (memo: MemoItem) => {
+    const currentlyChecklist = hasMemoCheckboxes(memo.content);
+    if (!currentlyChecklist) {
+      const converted = convertMemoToChecklist(memo.content);
+      onUpdateMemo(memo.id, { content: converted, updatedAt: Date.now() });
+      setRawEditMemoIds((prev) => ({ ...prev, [memo.id]: false }));
+    } else {
+      const restored = convertChecklistToPlainText(memo.content);
+      onUpdateMemo(memo.id, { content: restored, updatedAt: Date.now() });
+      setRawEditMemoIds((prev) => ({ ...prev, [memo.id]: false }));
+    }
+  };
+
+  const handleConvertClick = (memo: MemoItem) => {
+    const count = onConvertMemoToTasks(memo);
+    if (count > 0) {
+      setConvertedId(memo.id);
+      setTimeout(() => setConvertedId(null), 1500);
+    }
+  };
+
   const handleDropMemo = (targetMemoId: string) => {
     if (!draggedMemoId || draggedMemoId === targetMemoId) return;
-    const fromIndex = sortedMemos.findIndex((m) => m.id === draggedMemoId);
-    const toIndex = sortedMemos.findIndex((m) => m.id === targetMemoId);
+    const fromIndex = memos.findIndex((m) => m.id === draggedMemoId);
+    const toIndex = memos.findIndex((m) => m.id === targetMemoId);
     if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return;
 
-    const nextSorted = [...sortedMemos];
+    const nextSorted = [...memos];
     const [moved] = nextSorted.splice(fromIndex, 1);
-    // 跨越置顶区/非置顶区时自适应同步置顶属性
-    const targetItem = sortedMemos[toIndex];
+    const targetItem = memos[toIndex];
     const updatedMoved = { ...moved, isPinned: targetItem.isPinned, updatedAt: Date.now() };
     nextSorted.splice(toIndex, 0, updatedMoved);
     onReorderMemos(nextSorted);
@@ -146,32 +193,116 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
             灵感便签
           </h2>
           <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
-            {memos.length}
+            {isFiltered ? `${visibleMemos.length}/${memos.length}` : memos.length}
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onAddMemo}
-          className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap"
-        >
-          <Plus className="w-3.5 h-3.5 shrink-0" />
-          <span>新建便签</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setIsFilterOpen((prev) => {
+                if (prev) {
+                  setSearchQuery('');
+                  setThemeFilter('all');
+                }
+                return !prev;
+              });
+            }}
+            title={isFilterOpen ? '收起筛选' : '搜索与色系筛选'}
+            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isFilterOpen || isFiltered
+                ? 'bg-mist-active text-fg-primary'
+                : 'vk-btn-ghost'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onAddMemo}
+            className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span>新建便签</span>
+          </button>
+        </div>
       </div>
+
+      {/* 紧凑检索与主题色过滤条（按需展开） */}
+      {(isFilterOpen || isFiltered) && (
+        <div className="vk-split-gutter-x pt-2.5 pb-1 shrink-0 min-w-0 space-y-2 border-b border-border-subtle/70">
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="筛选便签..."
+              className="w-full h-7 pl-8 pr-7 rounded-[6px] vk-input text-xs min-w-0"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 p-0.5 text-fg-muted hover:text-fg-primary rounded cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 pb-1.5">
+            <button
+              type="button"
+              onClick={() => setThemeFilter('all')}
+              className={`h-5 px-2 rounded-[5px] text-[10.5px] transition-colors cursor-pointer ${
+                themeFilter === 'all'
+                  ? 'vk-seg-active text-fg-primary font-medium'
+                  : 'text-fg-muted hover:text-fg-primary'
+              }`}
+            >
+              全部
+            </button>
+            {THEME_FILTER_DOTS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() =>
+                  setThemeFilter((prev) => (prev === item.id ? 'all' : item.id))
+                }
+                className={`w-5 h-5 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                  themeFilter === item.id
+                    ? 'ring-1 ring-white/75 scale-110 bg-white/[0.08]'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                <span className={`w-2.5 h-2.5 rounded-full ${item.dot}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 便签卡片区 */}
       <div className="flex-1 overflow-y-auto vk-split-gutter-x py-4 space-y-3 min-w-0">
-        {sortedMemos.length === 0 ? (
+        {visibleMemos.length === 0 ? (
           <div className="h-44 flex flex-col items-center justify-center text-center">
             <span className="text-xs text-fg-muted shrink-0 whitespace-nowrap">
-              暂无便签，点击右上角新建记录
+              {isFiltered ? '暂无匹配便签' : '暂无便签，点击右上角新建记录'}
             </span>
           </div>
         ) : (
-          sortedMemos.map((memo) => {
+          visibleMemos.map((memo) => {
             const themeStyle = getThemeStyles(memo.theme);
             const isCopied = copiedId === memo.id;
+            const isConverted = convertedId === memo.id;
+            const isChecklist = hasMemoCheckboxes(memo.content);
+            const isRawEditing = Boolean(rawEditMemoIds[memo.id]);
+            const showInteractiveChecklist = isChecklist && !isRawEditing;
+            const parsedLines = showInteractiveChecklist ? parseMemoLines(memo.content) : [];
             const isDragging = draggedMemoId === memo.id;
             const isDropTarget = dropTargetMemoId === memo.id;
 
@@ -224,7 +355,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
               >
                 {/* 顶部卡片操作栏 */}
                 <div className="flex items-center justify-between gap-1 text-fg-muted min-w-0">
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       draggable={false}
@@ -256,6 +387,40 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       <Palette className="w-3.5 h-3.5 shrink-0" />
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${themeStyle.dot}`} />
                     </button>
+
+                    <button
+                      type="button"
+                      draggable={false}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => handleToggleChecklistMode(memo)}
+                      title={isChecklist ? '转为纯文本' : '转为勾选清单'}
+                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                        isChecklist
+                          ? 'text-[#6cbaff] bg-[#3b95eb]/12 opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
+                      }`}
+                    >
+                      <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+
+                    {isChecklist && (
+                      <button
+                        type="button"
+                        draggable={false}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={() =>
+                          setRawEditMemoIds((prev) => ({ ...prev, [memo.id]: !prev[memo.id] }))
+                        }
+                        title={isRawEditing ? '回到勾选视图' : '编辑清单文本'}
+                        className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                          isRawEditing
+                            ? 'text-fg-primary bg-mist-active opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
+                        }`}
+                      >
+                        <Edit3 className="w-3 h-3 shrink-0" />
+                      </button>
+                    )}
                   </div>
 
                   <div
@@ -265,7 +430,26 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                     <GripHorizontal className="w-3.5 h-3 shrink-0 text-fg-muted" />
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      draggable={false}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => handleConvertClick(memo)}
+                      title={isConverted ? '已转入待办' : '一键转为待办'}
+                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                        isConverted
+                          ? 'text-[#52aa6f] bg-[#52aa6f]/15 opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 hover:text-[#7cc4ff] hover:bg-[#3b95eb]/14'
+                      }`}
+                    >
+                      {isConverted ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <ArrowLeftToLine className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                    </button>
+
                     <button
                       type="button"
                       draggable={false}
@@ -310,21 +494,67 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                   className="bg-transparent border-none text-[13px] font-semibold text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 min-w-0 cursor-text"
                 />
 
-                {/* 便签正文多行文本区 (清爽无衬线阅读体验) */}
-                <textarea
-                  rows={Math.max(3, Math.min(10, (memo.content.split('\n').length || 1) + 1))}
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  value={memo.content}
-                  placeholder="随时记录灵感、命令或备忘..."
-                  onChange={(e) =>
-                    onUpdateMemo(memo.id, {
-                      content: e.target.value,
-                      updatedAt: Date.now(),
-                    })
-                  }
-                  className="bg-transparent border-none text-[12.5px] leading-relaxed text-fg-secondary focus:text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 resize-y font-sans min-w-0 break-words cursor-text"
-                />
+                {/* 便签正文：交互勾选清单视图 或 纯文本编辑区 */}
+                {showInteractiveChecklist ? (
+                  <div
+                    onMouseDown={(e) => e.stopPropagation()}
+                    className="space-y-1.5 py-0.5 cursor-default"
+                  >
+                    {parsedLines.map((line) =>
+                      line.isCheckbox ? (
+                        <button
+                          key={line.index}
+                          type="button"
+                          onClick={() =>
+                            onUpdateMemo(memo.id, {
+                              content: toggleMemoLineCheckbox(memo.content, line.index),
+                              updatedAt: Date.now(),
+                            })
+                          }
+                          className="w-full flex items-start gap-2 text-left text-[12.5px] leading-snug group/chk cursor-pointer"
+                        >
+                          <span
+                            className={`mt-0.5 w-3.5 h-3.5 rounded-[3px] shrink-0 flex items-center justify-center border transition-colors ${
+                              line.checked
+                                ? 'bg-[#3fb97d] border-[#3fb97d] text-white'
+                                : 'border-white/25 group-hover/chk:border-[#6cbaff] bg-black/20'
+                            }`}
+                          >
+                            {line.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                          </span>
+                          <span
+                            className={`flex-1 break-words ${
+                              line.checked
+                                ? 'line-through text-fg-muted'
+                                : 'text-fg-secondary group-hover/chk:text-fg-primary'
+                            }`}
+                          >
+                            {line.text || '空条目'}
+                          </span>
+                        </button>
+                      ) : line.raw.trim() ? (
+                        <div key={line.index} className="text-[12px] text-fg-secondary break-words">
+                          {line.raw}
+                        </div>
+                      ) : null
+                    )}
+                  </div>
+                ) : (
+                  <textarea
+                    rows={Math.max(3, Math.min(10, (memo.content.split('\n').length || 1) + 1))}
+                    draggable={false}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    value={memo.content}
+                    placeholder="随时记录灵感、命令或备忘..."
+                    onChange={(e) =>
+                      onUpdateMemo(memo.id, {
+                        content: e.target.value,
+                        updatedAt: Date.now(),
+                      })
+                    }
+                    className="bg-transparent border-none text-[12.5px] leading-relaxed text-fg-secondary focus:text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 resize-y font-sans min-w-0 break-words cursor-text"
+                  />
+                )}
 
                 {/* 底部更新时间 */}
                 <div className="flex items-center justify-end text-[10.5px] text-fg-muted tabular-nums select-none">

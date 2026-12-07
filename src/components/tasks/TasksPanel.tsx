@@ -1,27 +1,51 @@
 import React, { useState, useMemo, useRef, KeyboardEvent } from 'react';
 import {
-  Check,
   Plus,
-  Trash2,
-  Calendar,
   CheckCircle2,
-  GripVertical,
+  PanelLeftOpen,
+  Sun,
+  Layers,
+  Search,
+  X,
 } from 'lucide-react';
-import { XuanshuTasksIcon } from '../ui/XuanshuIcons.tsx';
-import { TaskItem, TaskPriority, TaskFilterTab } from '../../types/tasks.ts';
+import {
+  DEFAULT_TASK_LIST_ID,
+  TASK_LIST_COLOR_SPECS,
+  type TaskActiveScope,
+  type TaskFilterTab,
+  type TaskItem,
+  type TaskList,
+  type TaskPriority,
+} from '../../types/tasks.ts';
 import { useElementWidth } from '../../hooks/useResizablePanel.ts';
 import {
   resolveToolbarDensity,
   type ToolbarDensityTier,
 } from '../../utils/toolbarDensity.ts';
+import {
+  filterTasksForScope,
+  isSmartViewScope,
+  parseQuickTaskInput,
+} from '../../utils/tasksEngine.ts';
+import { TaskItemRow } from './TaskItemRow.tsx';
 
-const TASKS_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
-  { mode: 'comfortable', minWidth: 460 },
-];
+export interface NewTaskPayload {
+  title: string;
+  priority: TaskPriority;
+  isToday: boolean;
+  dueDate?: string;
+  tags?: string[];
+  listId: string;
+}
 
 interface TasksPanelProps {
   tasks: TaskItem[];
-  onAddTask: (title: string, isToday?: boolean) => void;
+  lists: TaskList[];
+  activeScope: TaskActiveScope;
+  isListsSidebarCollapsed: boolean;
+  onExpandListsSidebar: () => void;
+  onAddTask: (payload: NewTaskPayload) => void;
+  onUpdateTask: (id: string, patch: Partial<TaskItem>) => void;
   onToggleStatus: (id: string) => void;
   onCyclePriority: (id: string) => void;
   onToggleToday: (id: string) => void;
@@ -30,7 +54,11 @@ interface TasksPanelProps {
   onReorderTasks: (newTasks: TaskItem[]) => void;
 }
 
-const FILTER_TABS: Array<{ id: TaskFilterTab; label: string }> = [
+const TASKS_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
+  { mode: 'comfortable', minWidth: 460 },
+];
+
+const FILTER_TABS: readonly { id: TaskFilterTab; label: string }[] = [
   { id: 'all', label: '全部' },
   { id: 'today', label: '今日' },
   { id: 'pending', label: '待办' },
@@ -39,7 +67,12 @@ const FILTER_TABS: Array<{ id: TaskFilterTab; label: string }> = [
 
 export const TasksPanel: React.FC<TasksPanelProps> = ({
   tasks,
+  lists,
+  activeScope,
+  isListsSidebarCollapsed,
+  onExpandListsSidebar,
   onAddTask,
+  onUpdateTask,
   onToggleStatus,
   onCyclePriority,
   onToggleToday,
@@ -49,71 +82,82 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
 }) => {
   const [inputText, setInputText] = useState<string>('');
   const [activeTab, setActiveTab] = useState<TaskFilterTab>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropTargetTaskId, setDropTargetTaskId] = useState<string | null>(null);
+
   const panelRef = useRef<HTMLDivElement>(null);
   const panelWidth = useElementWidth(panelRef);
   const isCompactHeader =
     resolveToolbarDensity(panelWidth, TASKS_HEADER_DENSITY_POLICY, 'compact') === 'compact';
 
-  // 键盘回车秒建
+  const isSmart = isSmartViewScope(activeScope);
+  const currentList = useMemo(
+    () => lists.find((l) => l.id === activeScope) || lists[0],
+    [lists, activeScope]
+  );
+  const currentColorSpec =
+    TASK_LIST_COLOR_SPECS.find((s) => s.id === currentList?.color) || TASK_LIST_COLOR_SPECS[0];
+
+  const headerTitle =
+    activeScope === 'smart:today'
+      ? '今日聚焦'
+      : activeScope === 'smart:all'
+      ? '全部待办'
+      : activeScope === 'smart:done'
+      ? '已完成'
+      : currentList?.name || '收集箱';
+
+  // 当前作用域内各子状态计数
+  const scopedBaseTasks = useMemo(
+    () => filterTasksForScope(tasks, activeScope, 'all', ''),
+    [tasks, activeScope]
+  );
+
+  const counts = useMemo(() => {
+    const all = scopedBaseTasks.length;
+    const today = filterTasksForScope(tasks, activeScope, 'today', '').length;
+    const pending = scopedBaseTasks.filter((t) => t.status !== 'done').length;
+    const done = scopedBaseTasks.filter((t) => t.status === 'done').length;
+    return { all, today, pending, done };
+  }, [scopedBaseTasks, tasks, activeScope]);
+
+  const filteredTasks = useMemo(
+    () => filterTasksForScope(tasks, activeScope, activeTab, searchQuery),
+    [tasks, activeScope, activeTab, searchQuery]
+  );
+
+  const liveParsed = useMemo(() => parseQuickTaskInput(inputText), [inputText]);
+  const hasQuickSyntaxPreview =
+    Boolean(inputText.trim()) &&
+    (liveParsed.hadExplicitPriority ||
+      liveParsed.hadExplicitDate ||
+      liveParsed.tags.length > 0);
+
+  const handleSubmitQuickAdd = () => {
+    const parsed = parseQuickTaskInput(inputText);
+    if (!parsed.title) return;
+    const targetListId = isSmart ? DEFAULT_TASK_LIST_ID : activeScope;
+    const forceToday = activeScope === 'smart:today' || (!isSmart && activeTab === 'today');
+    onAddTask({
+      title: parsed.title,
+      priority: parsed.priority,
+      isToday: parsed.isToday || forceToday,
+      dueDate: parsed.dueDate,
+      tags: parsed.tags.length > 0 ? parsed.tags : undefined,
+      listId: targetListId,
+    });
+    setInputText('');
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
-      const trimmed = inputText.trim();
-      if (!trimmed) return;
-      onAddTask(trimmed, activeTab === 'today');
-      setInputText('');
+      handleSubmitQuickAdd();
     }
   };
 
-  // 状态计数统计
-  const counts = useMemo(() => {
-    const total = tasks.length;
-    const today = tasks.filter((t) => t.isToday || t.status === 'in_progress').length;
-    const pending = tasks.filter((t) => t.status === 'todo' || t.status === 'in_progress').length;
-    const done = tasks.filter((t) => t.status === 'done').length;
-    return { all: total, today, pending, done };
-  }, [tasks]);
-
-  // 过滤后的任务集
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((item) => {
-      if (activeTab === 'today') {
-        return item.isToday || item.status === 'in_progress';
-      }
-      if (activeTab === 'pending') {
-        return item.status === 'todo' || item.status === 'in_progress';
-      }
-      if (activeTab === 'done') {
-        return item.status === 'done';
-      }
-      return true;
-    });
-  }, [tasks, activeTab]);
-
-  // 获取优先级静谧语义色标（零霓虹光晕）
-  const getPriorityDot = (p: TaskPriority) => {
-    switch (p) {
-      case 'p1':
-        return {
-          title: '高优先级 (点击切换)',
-          className: 'bg-[#e95454] shrink-0',
-        };
-      case 'p2':
-        return {
-          title: '中优先级 (点击切换)',
-          className: 'bg-[#f4913a] shrink-0',
-        };
-      case 'p3':
-      default:
-        return {
-          title: '低优先级 (点击切换)',
-          className: 'bg-[#52aa6f] shrink-0',
-        };
-    }
-  };
-
-  // 拖拽换位逻辑
   const handleDropTask = (targetTaskId: string) => {
     if (!draggedTaskId || draggedTaskId === targetTaskId) return;
     const fromIndex = tasks.findIndex((t) => t.id === draggedTaskId);
@@ -128,18 +172,45 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
     setDropTargetTaskId(null);
   };
 
+  const showStatusTabs = activeScope !== 'smart:today' && activeScope !== 'smart:done';
+
   return (
     <div
       ref={panelRef}
       className="flex-1 flex flex-col h-full overflow-hidden vk-stage-ambient border-r border-border-default select-none min-w-0"
     >
-      {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 水平基线，窄分栏自动紧凑防溢出 */}
-      <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
-        <div className="flex items-center gap-2 shrink-0 min-w-0">
-          <XuanshuTasksIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
-          <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
-            待办清单
+      {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 与 L1 统一分栏呼吸留白 */}
+      <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+          {isListsSidebarCollapsed && (
+            <button
+              type="button"
+              onClick={onExpandListsSidebar}
+              title="展开多清单栏"
+              aria-label="展开多清单栏"
+              className="w-6 h-6 -ml-1 rounded-[6px] flex items-center justify-center vk-btn-ghost shrink-0 cursor-pointer"
+            >
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {activeScope === 'smart:today' ? (
+            <Sun className="w-4 h-4 text-[#f6b868] shrink-0" />
+          ) : activeScope === 'smart:all' ? (
+            <Layers className="w-4 h-4 text-[#6cbaff] shrink-0" />
+          ) : activeScope === 'smart:done' ? (
+            <CheckCircle2 className="w-4 h-4 text-[#52cc92] shrink-0" />
+          ) : (
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${currentColorSpec.dotClass}`} />
+          )}
+
+          <h2
+            title={headerTitle}
+            className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap"
+          >
+            {headerTitle}
           </h2>
+
           {!isCompactHeader && (
             <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
               {counts.pending} / {counts.all}
@@ -147,208 +218,188 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           )}
         </div>
 
-        {/* 精工内凹轨道分段过滤条 */}
-        <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-[8px] min-w-0 shrink overflow-x-auto no-scrollbar">
-          {FILTER_TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
-            const count = counts[tab.id];
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center py-1 rounded-[6px] text-[11.5px] font-medium transition-all shrink-0 whitespace-nowrap ${
-                  isCompactHeader ? 'gap-1 px-1.5' : 'gap-1.5 px-2.5'
-                } ${
-                  isActive
-                    ? 'vk-seg-active text-fg-primary'
-                    : 'text-fg-muted hover:text-fg-primary border border-transparent'
-                }`}
-              >
-                <span className="shrink-0">{tab.label}</span>
-                <span
-                  className={`text-[10px] tabular-nums px-1 rounded-[4px] shrink-0 ${
-                    isActive ? 'bg-mist-active text-fg-primary' : 'text-fg-subtle'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 快捷录入条 */}
-      <div className="vk-split-gutter-x pt-3 pb-2 shrink-0 min-w-0">
-        <div className="relative flex items-center min-w-0">
-          <input
-            type="text"
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="添加待办任务，按 Enter 保存..."
-            className="w-full h-9 pl-3 pr-9 rounded-[8px] vk-input text-[12.5px] min-w-0"
-          />
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
           <button
             type="button"
             onClick={() => {
-              const trimmed = inputText.trim();
-              if (trimmed) {
-                onAddTask(trimmed, activeTab === 'today');
-                setInputText('');
-              }
+              setIsSearchOpen((prev) => {
+                if (prev) setSearchQuery('');
+                return !prev;
+              });
             }}
-            disabled={!inputText.trim()}
-            title="添加任务 (Enter)"
-            className="absolute right-1.5 w-6 h-6 flex items-center justify-center rounded-[5px] bg-brand-primary hover:bg-brand-hover text-white disabled:bg-canvas-elevated disabled:text-fg-subtle disabled:pointer-events-none transition-colors shrink-0"
+            title={isSearchOpen ? '关闭搜索' : '筛选任务'}
+            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isSearchOpen || searchQuery
+                ? 'bg-mist-active text-fg-primary'
+                : 'vk-btn-ghost'
+            }`}
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <Search className="w-3.5 h-3.5" />
           </button>
+
+          {showStatusTabs && (
+            <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-[8px] min-w-0 shrink overflow-x-auto no-scrollbar">
+              {FILTER_TABS.map((tab) => {
+                const isActive = activeTab === tab.id;
+                const count = counts[tab.id];
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center py-1 rounded-[6px] text-[11.5px] font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer ${
+                      isCompactHeader ? 'gap-1 px-1.5' : 'gap-1.5 px-2'
+                    } ${
+                      isActive
+                        ? 'vk-seg-active text-fg-primary'
+                        : 'text-fg-muted hover:text-fg-primary border border-transparent'
+                    }`}
+                  >
+                    <span className="shrink-0">{tab.label}</span>
+                    <span
+                      className={`text-[10px] tabular-nums px-1 rounded-[4px] shrink-0 ${
+                        isActive ? 'bg-mist-active text-fg-primary' : 'text-fg-subtle'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* 展开态任务搜索条 */}
+      {isSearchOpen && (
+        <div className="vk-split-gutter-x pt-2.5 shrink-0 min-w-0">
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5" />
+            <input
+              type="text"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索任务标题、子任务、标签或备注..."
+              className="w-full h-7 pl-8 pr-7 rounded-[6px] vk-input text-xs min-w-0"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 p-0.5 text-fg-muted hover:text-fg-primary rounded cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 快捷录入条（支持 !1 @今天 #标签 键盘速录） */}
+      {activeScope !== 'smart:done' && (
+        <div className="vk-split-gutter-x pt-3 pb-2 shrink-0 min-w-0 space-y-1.5">
+          <div className="relative flex items-center min-w-0">
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="添加任务，支持 !1 @今天 #标签，按 Enter..."
+              className="w-full h-9 pl-3 pr-9 rounded-[8px] vk-input text-[12.5px] min-w-0"
+            />
+            <button
+              type="button"
+              onClick={handleSubmitQuickAdd}
+              disabled={!inputText.trim()}
+              title="添加任务 (Enter)"
+              className="absolute right-1.5 w-6 h-6 flex items-center justify-center rounded-[5px] vk-btn-primary disabled:opacity-40 disabled:pointer-events-none shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+
+          {hasQuickSyntaxPreview && (
+            <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-[10.5px]">
+              {liveParsed.hadExplicitPriority && (
+                <span className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] text-fg-secondary">
+                  {liveParsed.priority === 'p1'
+                    ? '高优先级'
+                    : liveParsed.priority === 'p3'
+                    ? '低优先级'
+                    : '中优先级'}
+                </span>
+              )}
+              {liveParsed.dueDate && (
+                <span className="px-1.5 py-0.5 rounded-[4px] bg-[#f27b13]/14 text-[#f6ad69] tabular-nums">
+                  {liveParsed.isToday ? '今日' : liveParsed.dueDate}
+                </span>
+              )}
+              {liveParsed.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/14 text-[#85c5ff]"
+                >
+                  #{tag}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 待办列表内容区 */}
       <div className="flex-1 overflow-y-auto vk-split-gutter-x py-2 space-y-1.5 min-w-0">
         {filteredTasks.length === 0 ? (
           <div className="h-44 flex flex-col items-center justify-center text-center">
             <span className="text-xs text-fg-muted shrink-0 whitespace-nowrap">
-              暂无匹配待办事项
+              {searchQuery ? '暂无匹配任务' : '当前清单暂无待办'}
             </span>
           </div>
         ) : (
-          filteredTasks.map((task) => {
-            const isDone = task.status === 'done';
-            const dot = getPriorityDot(task.priority);
-            const isDragging = draggedTaskId === task.id;
-            const isDropTarget = dropTargetTaskId === task.id;
-
-            return (
-              <div
-                key={task.id}
-                draggable
-                onDragStart={(e) => {
-                  if ((e.target as HTMLElement).closest('button')) {
-                    e.preventDefault();
-                    return;
-                  }
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', task.id);
-                  setDraggedTaskId(task.id);
-                }}
-                onDragEnd={() => {
-                  setDraggedTaskId(null);
-                  setDropTargetTaskId(null);
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                }}
-                onDragEnter={(e) => {
-                  e.preventDefault();
-                  if (draggedTaskId && draggedTaskId !== task.id) {
-                    setDropTargetTaskId(task.id);
-                  }
-                }}
-                onDragLeave={(e) => {
-                  if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-                  if (dropTargetTaskId === task.id) {
-                    setDropTargetTaskId(null);
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  handleDropTask(task.id);
-                }}
-                className={`group h-10 px-2.5 rounded-[8px] border transition-all flex items-center gap-2.5 min-w-0 cursor-grab active:cursor-grabbing ${
-                  isDragging
-                    ? 'opacity-35 border-dashed border-brand-primary bg-brand-subtle'
-                    : isDropTarget
-                    ? 'border-brand-primary bg-brand-subtle'
-                    : isDone
-                    ? 'bg-canvas-sidebar/55 border-border-subtle opacity-60'
-                    : 'vk-tile'
-                }`}
-              >
-                {/* 拖拽抓手图标 */}
-                <div
-                  title="按住拖拽调整顺序"
-                  className="opacity-25 group-hover:opacity-75 hover:!opacity-100 p-0.5 -ml-0.5 text-fg-muted hover:text-fg-primary cursor-grab active:cursor-grabbing transition-opacity shrink-0"
-                >
-                  <GripVertical className="w-3.5 h-3.5 shrink-0" />
-                </div>
-
-                {/* 复选框 */}
-                <button
-                  type="button"
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => onToggleStatus(task.id)}
-                  title={isDone ? '标记为未完成' : '标记为已完成'}
-                  className={`w-4 h-4 rounded-[4px] shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
-                    isDone
-                      ? 'bg-brand-primary border border-brand-primary text-white'
-                      : 'border border-border-strong hover:border-brand-primary bg-canvas-inset'
-                  }`}
-                >
-                  {isDone && <Check className="w-3 h-3 stroke-[2.5] shrink-0" />}
-                </button>
-
-                {/* 优先级色点 (点击切换) */}
-                <button
-                  type="button"
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => onCyclePriority(task.id)}
-                  title={dot.title}
-                  className="p-1 -m-1 rounded hover:bg-mist-hover transition-colors shrink-0 cursor-pointer"
-                >
-                  <span className={`block w-2 h-2 rounded-full ${dot.className}`} />
-                </button>
-
-                {/* 任务标题 */}
-                <span
-                  onClick={() => onToggleStatus(task.id)}
-                  className={`flex-1 text-[12.5px] truncate select-none transition-colors min-w-0 ${
-                    isDone
-                      ? 'line-through text-fg-muted font-normal'
-                      : 'text-fg-primary font-normal'
-                  }`}
-                >
-                  {task.title}
-                </span>
-
-                {/* 今日标签 */}
-                <button
-                  type="button"
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => onToggleToday(task.id)}
-                  title={task.isToday ? '移出今日安排' : '设为今日待办'}
-                  className={`text-[10.5px] px-1.5 py-0.5 rounded-[5px] flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
-                    task.isToday
-                      ? 'bg-[#f27b13]/15 text-[#f6a762] border border-[#f27b13]/30'
-                      : 'opacity-0 group-hover:opacity-100 text-fg-muted hover:text-fg-primary bg-mist-hover border border-transparent'
-                  }`}
-                >
-                  <Calendar className="w-2.5 h-2.5 shrink-0" />
-                  <span>今日</span>
-                </button>
-
-                {/* 删除按钮 */}
-                <button
-                  type="button"
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => onDeleteTask(task.id)}
-                  title="删除任务"
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded-[5px] hover:bg-[#e95454]/15 hover:text-[#f29999] text-fg-muted transition-colors shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                </button>
-              </div>
-            );
-          })
+          filteredTasks.map((task) => (
+            <TaskItemRow
+              key={task.id}
+              task={task}
+              lists={lists}
+              showSourceListBadge={isSmart}
+              isExpanded={expandedTaskId === task.id}
+              isDragging={draggedTaskId === task.id}
+              isDropTarget={dropTargetTaskId === task.id}
+              onToggleExpand={() =>
+                setExpandedTaskId((prev) => (prev === task.id ? null : task.id))
+              }
+              onToggleStatus={onToggleStatus}
+              onCyclePriority={onCyclePriority}
+              onToggleToday={onToggleToday}
+              onUpdateTask={onUpdateTask}
+              onDeleteTask={(id) => {
+                if (expandedTaskId === id) setExpandedTaskId(null);
+                onDeleteTask(id);
+              }}
+              onDragStartTask={(e, taskId) => {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('application/x-selfwork-task', taskId);
+                e.dataTransfer.setData('text/plain', taskId);
+                setDraggedTaskId(taskId);
+              }}
+              onDragEndTask={() => {
+                setDraggedTaskId(null);
+                setDropTargetTaskId(null);
+              }}
+              onDragEnterTask={(taskId) => {
+                if (draggedTaskId && draggedTaskId !== taskId) {
+                  setDropTargetTaskId(taskId);
+                }
+              }}
+              onDragLeaveTask={(e, taskId) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                if (dropTargetTaskId === taskId) setDropTargetTaskId(null);
+              }}
+              onDropOnTask={handleDropTask}
+            />
+          ))
         )}
       </div>
 
@@ -362,7 +413,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           <button
             type="button"
             onClick={onClearCompleted}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 transition-colors shrink-0 whitespace-nowrap"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
           >
             <CheckCircle2 className="w-3 h-3 shrink-0" />
             <span>清理已完成</span>
