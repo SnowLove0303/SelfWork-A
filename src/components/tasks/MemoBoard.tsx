@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   Pin,
@@ -20,9 +21,15 @@ import {
   convertMemoToChecklist,
   filterMemos,
   hasMemoCheckboxes,
-  parseMemoLines,
   toggleMemoLineCheckbox,
 } from '../../utils/memoChecklist.ts';
+import {
+  applyMemoInlineFormat,
+  continueMemoListOnEnter,
+  type MemoInlineFormat,
+} from '../../utils/memoMarkdown.ts';
+import { MemoRichView } from './MemoRichView.tsx';
+import { MemoFloatingFormatToolbar } from './MemoFloatingFormatToolbar.tsx';
 
 interface MemoBoardProps {
   memos: MemoItem[];
@@ -32,8 +39,6 @@ interface MemoBoardProps {
   onReorderMemos: (newMemos: MemoItem[]) => void;
   onConvertMemoToTasks: (memo: MemoItem) => number;
 }
-
-const THEME_CYCLE: MemoTheme[] = ['neutral', 'blue', 'emerald', 'purple', 'amber'];
 
 const THEME_FILTER_DOTS: readonly { id: MemoTheme; label: string; dot: string }[] = [
   { id: 'neutral', label: '中性', dot: 'bg-fg-muted' },
@@ -108,12 +113,62 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [convertedId, setConvertedId] = useState<string | null>(null);
-  const [rawEditMemoIds, setRawEditMemoIds] = useState<Record<string, boolean>>({});
+  const [editingMemoId, setEditingMemoId] = useState<string | null>(null);
+  const [selectionToolbar, setSelectionToolbar] = useState<{
+    memoId: string;
+    start: number;
+    end: number;
+    top: number;
+    left: number;
+    openLink?: boolean;
+  } | null>(null);
+  const [themePicker, setThemePicker] = useState<{
+    memoId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [themeFilter, setThemeFilter] = useState<MemoTheme | 'all'>('all');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [draggedMemoId, setDraggedMemoId] = useState<string | null>(null);
   const [dropTargetMemoId, setDropTargetMemoId] = useState<string | null>(null);
+
+  const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const themePickerRef = useRef<HTMLDivElement>(null);
+  const prevMemoIdsRef = useRef<Set<string>>(new Set(memos.map((m) => m.id)));
+
+  // 新建空白便签时自动进入编辑态，确保 0.1 秒开写体验
+  useEffect(() => {
+    const prevIds = prevMemoIdsRef.current;
+    const newlyAdded = memos.find((m) => !prevIds.has(m.id));
+    if (newlyAdded && !newlyAdded.content.trim() && !newlyAdded.title?.trim()) {
+      setEditingMemoId(newlyAdded.id);
+    }
+    prevMemoIdsRef.current = new Set(memos.map((m) => m.id));
+  }, [memos]);
+
+  // 关闭 5 色直选弹层（点击外部 / Esc / 窗口缩放）
+  useEffect(() => {
+    if (!themePicker) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (themePickerRef.current?.contains(target)) return;
+      if (target?.closest('[data-memo-theme-trigger]')) return;
+      setThemePicker(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThemePicker(null);
+    };
+    const handleResize = () => setThemePicker(null);
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [themePicker]);
 
   const visibleMemos = useMemo(
     () => filterMemos(memos, searchQuery, themeFilter),
@@ -121,6 +176,146 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   );
 
   const isFiltered = Boolean(searchQuery.trim()) || themeFilter !== 'all';
+
+  const openSelectionToolbar = (
+    memoId: string,
+    el: HTMLTextAreaElement,
+    anchorClientX?: number,
+    openLink = false
+  ) => {
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (!openLink && end <= start) {
+      setSelectionToolbar(null);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const rawLeft =
+      anchorClientX !== undefined
+        ? Math.max(rect.left, Math.min(anchorClientX - 110, rect.right - 220))
+        : rect.left + Math.max(0, (rect.width - 244) / 2);
+    const rawTop = rect.top >= 56 ? rect.top - 42 : rect.bottom + 8;
+    setSelectionToolbar({
+      memoId,
+      start,
+      end,
+      top: rawTop,
+      left: rawLeft,
+      openLink,
+    });
+  };
+
+  const applyFormatToMemo = (
+    memo: MemoItem,
+    format: MemoInlineFormat,
+    linkUrl?: string
+  ) => {
+    const el = activeTextareaRef.current;
+    const isTextareaFocused = Boolean(el && document.activeElement === el);
+    const start =
+      isTextareaFocused && el
+        ? el.selectionStart
+        : selectionToolbar?.memoId === memo.id
+        ? selectionToolbar.start
+        : el?.selectionStart ?? 0;
+    const end =
+      isTextareaFocused && el
+        ? el.selectionEnd
+        : selectionToolbar?.memoId === memo.id
+        ? selectionToolbar.end
+        : el?.selectionEnd ?? 0;
+
+    const updated = applyMemoInlineFormat(memo.content, start, end, format, linkUrl);
+    if (updated.nextText !== memo.content) {
+      onUpdateMemo(memo.id, { content: updated.nextText, updatedAt: Date.now() });
+    }
+
+    window.requestAnimationFrame(() => {
+      const ta = activeTextareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(updated.nextStart, updated.nextEnd);
+      if (updated.nextEnd > updated.nextStart && format !== 'link') {
+        setSelectionToolbar((prev) =>
+          prev
+            ? { ...prev, start: updated.nextStart, end: updated.nextEnd, openLink: false }
+            : null
+        );
+      } else {
+        setSelectionToolbar(null);
+      }
+    });
+  };
+
+  const handleTextareaKeyDown = (
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
+    memo: MemoItem
+  ) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setSelectionToolbar(null);
+      setEditingMemoId(null);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'b') {
+        e.preventDefault();
+        applyFormatToMemo(memo, 'bold');
+        return;
+      }
+      if (lower === 'i') {
+        e.preventDefault();
+        applyFormatToMemo(memo, 'italic');
+        return;
+      }
+      if (lower === 'e') {
+        e.preventDefault();
+        applyFormatToMemo(memo, 'code');
+        return;
+      }
+      if (lower === 'k') {
+        e.preventDefault();
+        openSelectionToolbar(memo.id, e.currentTarget, undefined, true);
+        return;
+      }
+      if (e.shiftKey && lower === 'x') {
+        e.preventDefault();
+        applyFormatToMemo(memo, 'strike');
+        return;
+      }
+      if (e.shiftKey && lower === 'h') {
+        e.preventDefault();
+        applyFormatToMemo(memo, 'highlight');
+        return;
+      }
+    }
+
+    if (
+      e.key === 'Enter' &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.nativeEvent.isComposing
+    ) {
+      const el = e.currentTarget;
+      if (el.selectionStart === el.selectionEnd) {
+        const cont = continueMemoListOnEnter(memo.content, el.selectionStart);
+        if (cont) {
+          e.preventDefault();
+          onUpdateMemo(memo.id, { content: cont.nextText, updatedAt: Date.now() });
+          window.requestAnimationFrame(() => {
+            const ta = activeTextareaRef.current;
+            if (!ta) return;
+            ta.focus();
+            ta.setSelectionRange(cont.nextStart, cont.nextEnd);
+          });
+        }
+      }
+    }
+  };
 
   const handleCopy = async (memo: MemoItem) => {
     const textToCopy = memo.title ? `${memo.title}\n\n${memo.content}` : memo.content;
@@ -140,10 +335,17 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
     }
   };
 
-  const handleCycleTheme = (memo: MemoItem) => {
-    const currentIndex = THEME_CYCLE.indexOf(memo.theme);
-    const nextTheme = THEME_CYCLE[(currentIndex + 1) % THEME_CYCLE.length];
-    onUpdateMemo(memo.id, { theme: nextTheme, updatedAt: Date.now() });
+  const handleOpenThemePicker = (e: React.MouseEvent<HTMLButtonElement>, memoId: string) => {
+    e.stopPropagation();
+    if (themePicker?.memoId === memoId) {
+      setThemePicker(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const PICKER_WIDTH = 148;
+    const x = Math.max(8, Math.min(rect.left, window.innerWidth - PICKER_WIDTH - 8));
+    const y = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 44));
+    setThemePicker({ memoId, x, y });
   };
 
   const handleToggleChecklistMode = (memo: MemoItem) => {
@@ -151,12 +353,12 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
     if (!currentlyChecklist) {
       const converted = convertMemoToChecklist(memo.content);
       onUpdateMemo(memo.id, { content: converted, updatedAt: Date.now() });
-      setRawEditMemoIds((prev) => ({ ...prev, [memo.id]: false }));
     } else {
       const restored = convertChecklistToPlainText(memo.content);
       onUpdateMemo(memo.id, { content: restored, updatedAt: Date.now() });
-      setRawEditMemoIds((prev) => ({ ...prev, [memo.id]: false }));
     }
+    setSelectionToolbar(null);
+    setEditingMemoId(null);
   };
 
   const handleConvertClick = (memo: MemoItem) => {
@@ -287,7 +489,13 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
       )}
 
       {/* 便签卡片区 */}
-      <div className="flex-1 overflow-y-auto vk-split-gutter-x py-4 space-y-3 min-w-0">
+      <div
+        onScroll={() => {
+          if (themePicker) setThemePicker(null);
+          if (selectionToolbar) setSelectionToolbar(null);
+        }}
+        className="flex-1 overflow-y-auto vk-split-gutter-x py-4 space-y-3 min-w-0"
+      >
         {visibleMemos.length === 0 ? (
           <div className="h-44 flex flex-col items-center justify-center text-center">
             <span className="text-xs text-fg-muted shrink-0 whitespace-nowrap">
@@ -300,9 +508,8 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
             const isCopied = copiedId === memo.id;
             const isConverted = convertedId === memo.id;
             const isChecklist = hasMemoCheckboxes(memo.content);
-            const isRawEditing = Boolean(rawEditMemoIds[memo.id]);
-            const showInteractiveChecklist = isChecklist && !isRawEditing;
-            const parsedLines = showInteractiveChecklist ? parseMemoLines(memo.content) : [];
+            const isEditing = editingMemoId === memo.id;
+            const isThemePickerOpen = themePicker?.memoId === memo.id;
             const isDragging = draggedMemoId === memo.id;
             const isDropTarget = dropTargetMemoId === memo.id;
 
@@ -379,10 +586,18 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                     <button
                       type="button"
                       draggable={false}
+                      data-memo-theme-trigger={memo.id}
                       onMouseDown={(e) => e.stopPropagation()}
-                      onClick={() => handleCycleTheme(memo)}
-                      title="切换卡片色调"
-                      className="p-1 rounded-[5px] opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
+                      onClick={(e) => handleOpenThemePicker(e, memo.id)}
+                      title="选择卡片色调"
+                      aria-label="选择卡片色调"
+                      aria-haspopup="menu"
+                      aria-expanded={isThemePickerOpen}
+                      className={`p-1 rounded-[5px] transition-colors flex items-center gap-1 shrink-0 cursor-pointer ${
+                        isThemePickerOpen
+                          ? 'opacity-100 bg-mist-active text-fg-primary'
+                          : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
+                      }`}
                     >
                       <Palette className="w-3.5 h-3.5 shrink-0" />
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${themeStyle.dot}`} />
@@ -403,24 +618,24 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       <ListChecks className="w-3.5 h-3.5 shrink-0" />
                     </button>
 
-                    {isChecklist && (
-                      <button
-                        type="button"
-                        draggable={false}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={() =>
-                          setRawEditMemoIds((prev) => ({ ...prev, [memo.id]: !prev[memo.id] }))
-                        }
-                        title={isRawEditing ? '回到勾选视图' : '编辑清单文本'}
-                        className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
-                          isRawEditing
-                            ? 'text-fg-primary bg-mist-active opacity-100'
-                            : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
-                        }`}
-                      >
-                        <Edit3 className="w-3 h-3 shrink-0" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      draggable={false}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => {
+                        setSelectionToolbar(null);
+                        setEditingMemoId((prev) => (prev === memo.id ? null : memo.id));
+                      }}
+                      title={isEditing ? '完成编辑并渲染排版' : '编辑 Markdown 源码'}
+                      aria-label={isEditing ? '完成编辑' : '编辑源码'}
+                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                        isEditing
+                          ? 'text-fg-primary bg-mist-active opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
+                      }`}
+                    >
+                      <Edit3 className="w-3 h-3 shrink-0" />
+                    </button>
                   </div>
 
                   <div
@@ -494,65 +709,58 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                   className="bg-transparent border-none text-[13px] font-semibold text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 min-w-0 cursor-text"
                 />
 
-                {/* 便签正文：交互勾选清单视图 或 纯文本编辑区 */}
-                {showInteractiveChecklist ? (
-                  <div
-                    onMouseDown={(e) => e.stopPropagation()}
-                    className="space-y-1.5 py-0.5 cursor-default"
-                  >
-                    {parsedLines.map((line) =>
-                      line.isCheckbox ? (
-                        <button
-                          key={line.index}
-                          type="button"
-                          onClick={() =>
-                            onUpdateMemo(memo.id, {
-                              content: toggleMemoLineCheckbox(memo.content, line.index),
-                              updatedAt: Date.now(),
-                            })
-                          }
-                          className="w-full flex items-start gap-2 text-left text-[12.5px] leading-snug group/chk cursor-pointer"
-                        >
-                          <span
-                            className={`mt-0.5 w-3.5 h-3.5 rounded-[3px] shrink-0 flex items-center justify-center border transition-colors ${
-                              line.checked
-                                ? 'bg-[#3fb97d] border-[#3fb97d] text-white'
-                                : 'border-white/25 group-hover/chk:border-[#6cbaff] bg-black/20'
-                            }`}
-                          >
-                            {line.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                          </span>
-                          <span
-                            className={`flex-1 break-words ${
-                              line.checked
-                                ? 'line-through text-fg-muted'
-                                : 'text-fg-secondary group-hover/chk:text-fg-primary'
-                            }`}
-                          >
-                            {line.text || '空条目'}
-                          </span>
-                        </button>
-                      ) : line.raw.trim() ? (
-                        <div key={line.index} className="text-[12px] text-fg-secondary break-words">
-                          {line.raw}
-                        </div>
-                      ) : null
-                    )}
-                  </div>
-                ) : (
+                {/* 便签正文：模式 1 默认轻量 Markdown 渲染阅读态，点击正文切入编辑态（支持划词浮条 + 快捷键 + 续行） */}
+                {isEditing ? (
                   <textarea
-                    rows={Math.max(3, Math.min(10, (memo.content.split('\n').length || 1) + 1))}
+                    ref={(el) => {
+                      if (isEditing) activeTextareaRef.current = el;
+                    }}
+                    data-memo-editor-textarea={memo.id}
+                    autoFocus
+                    rows={Math.max(4, Math.min(14, (memo.content.split('\n').length || 1) + 1))}
                     draggable={false}
                     onMouseDown={(e) => e.stopPropagation()}
                     value={memo.content}
-                    placeholder="随时记录灵感、命令或备忘..."
+                    placeholder="随时记录灵感、命令或备忘（支持 **加粗**、==高亮==、- [ ] 清单、```代码块）..."
                     onChange={(e) =>
                       onUpdateMemo(memo.id, {
                         content: e.target.value,
                         updatedAt: Date.now(),
                       })
                     }
-                    className="bg-transparent border-none text-[12.5px] leading-relaxed text-fg-secondary focus:text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 resize-y font-sans min-w-0 break-words cursor-text"
+                    onKeyDown={(e) => handleTextareaKeyDown(e, memo)}
+                    onSelect={(e) => {
+                      if (e.currentTarget.selectionEnd > e.currentTarget.selectionStart) {
+                        openSelectionToolbar(memo.id, e.currentTarget);
+                      }
+                    }}
+                    onMouseUp={(e) => openSelectionToolbar(memo.id, e.currentTarget, e.clientX)}
+                    onKeyUp={(e) => {
+                      if (e.shiftKey || e.key.startsWith('Arrow')) {
+                        openSelectionToolbar(memo.id, e.currentTarget);
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const nextFocused = e.relatedTarget as HTMLElement | null;
+                      if (nextFocused?.closest('[data-memo-format-toolbar]')) return;
+                      setSelectionToolbar(null);
+                      setEditingMemoId((prev) => (prev === memo.id ? null : prev));
+                    }}
+                    className="bg-black/15 border border-white/[0.08] rounded-[6px] px-2 py-1.5 text-[12.5px] leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:border-brand-border/60 resize-y font-sans min-w-0 break-words cursor-text"
+                  />
+                ) : (
+                  <MemoRichView
+                    content={memo.content}
+                    onToggleCheckbox={(lineIndex) =>
+                      onUpdateMemo(memo.id, {
+                        content: toggleMemoLineCheckbox(memo.content, lineIndex),
+                        updatedAt: Date.now(),
+                      })
+                    }
+                    onEnterEdit={() => {
+                      setSelectionToolbar(null);
+                      setEditingMemoId(memo.id);
+                    }}
                   />
                 )}
 
@@ -565,6 +773,62 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
           })
         )}
       </div>
+
+      {/* 划词悬浮微格式条（Portal 挂载至 body，彻底防裁切） */}
+      {selectionToolbar && (() => {
+        const targetMemo = memos.find((m) => m.id === selectionToolbar.memoId);
+        if (!targetMemo || editingMemoId !== targetMemo.id) return null;
+        return (
+          <MemoFloatingFormatToolbar
+            position={{ top: selectionToolbar.top, left: selectionToolbar.left }}
+            initialLinkMode={Boolean(selectionToolbar.openLink)}
+            onApplyFormat={(format, linkUrl) => applyFormatToMemo(targetMemo, format, linkUrl)}
+            onClose={() => setSelectionToolbar(null)}
+          />
+        );
+      })()}
+
+      {/* 5 色直选主题面板（Portal 挂载至 body，彻底防裁切） */}
+      {themePicker &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const targetMemo = memos.find((m) => m.id === themePicker.memoId);
+          if (!targetMemo) return null;
+          return createPortal(
+            <div
+              ref={themePickerRef}
+              role="menu"
+              aria-label="选择便签卡片色调"
+              style={{ left: themePicker.x, top: themePicker.y }}
+              className="fixed z-50 rounded-[9px] vk-surface-popover px-2 py-1.5 flex items-center gap-1.5 select-none"
+            >
+              {THEME_FILTER_DOTS.map((item) => {
+                const isSelected = targetMemo.theme === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    title={item.label}
+                    onClick={() => {
+                      onUpdateMemo(targetMemo.id, { theme: item.id, updatedAt: Date.now() });
+                      setThemePicker(null);
+                    }}
+                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                      isSelected
+                        ? 'ring-1 ring-white/80 bg-white/[0.08] scale-105'
+                        : 'opacity-75 hover:opacity-100 hover:scale-110'
+                    }`}
+                  >
+                    <span className={`w-2.5 h-2.5 rounded-full ${item.dot}`} />
+                  </button>
+                );
+              })}
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 };
