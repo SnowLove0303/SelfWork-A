@@ -90,6 +90,14 @@ export function createDefaultTaskList(now = Date.now()): TaskList {
   };
 }
 
+/**
+ * Resolves the active fallback list ID from any non-empty list collection
+ * without hardcoding a specific instance ID as undeletable.
+ */
+export function resolveFallbackListId(lists: readonly TaskList[]): string {
+  return lists.find((l) => l.isDefault)?.id ?? lists[0]?.id ?? DEFAULT_TASK_LIST_ID;
+}
+
 export function createDefaultTasksStorage(seedTasks: TaskItem[] = []): TasksStorageData {
   const now = Date.now();
   const normalizedTasks = seedTasks.map((t) => ({
@@ -135,8 +143,8 @@ function normalizeTags(raw: unknown): string[] | undefined {
 }
 
 /**
- * Self-healing L2/L3 normalizer ensuring the default list always exists,
- * orphaned task `listId`s re-home safely to `DEFAULT_TASK_LIST_ID`, and invalid fields heal.
+ * Self-healing L2/L3 normalizer enforcing the structural invariant `lists.length >= 1`
+ * with exactly one designated fallback (`isDefault`) list, without resurrecting deleted lists.
  */
 export function normalizeTasksStorage(
   raw: unknown,
@@ -164,19 +172,29 @@ export function normalizeTasksStorage(
       id,
       name,
       color: isValidListColor(obj.color) ? obj.color : 'blue',
-      isDefault: id === DEFAULT_TASK_LIST_ID || Boolean(obj.isDefault),
+      isDefault: Boolean(obj.isDefault),
       createdAt: typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : now,
     });
   }
 
-  if (!seenListIds.has(DEFAULT_TASK_LIST_ID)) {
-    lists.unshift(createDefaultTaskList(now));
+  if (lists.length === 0) {
+    lists.push(createDefaultTaskList(now));
     seenListIds.add(DEFAULT_TASK_LIST_ID);
-  } else {
-    for (const list of lists) {
-      if (list.id === DEFAULT_TASK_LIST_ID) list.isDefault = true;
+  }
+
+  let hasDefault = false;
+  for (const list of lists) {
+    if (list.isDefault && !hasDefault) {
+      hasDefault = true;
+    } else {
+      list.isDefault = false;
     }
   }
+  if (!hasDefault) {
+    lists[0].isDefault = true;
+  }
+
+  const fallbackListId = resolveFallbackListId(lists);
 
   const rawTasks = Array.isArray(input.tasks) ? input.tasks : fallbackTasks;
   const tasks: TaskItem[] = [];
@@ -188,7 +206,7 @@ export function normalizeTasksStorage(
     if (!id || !title) continue;
 
     const rawListId = typeof obj.listId === 'string' ? obj.listId.trim() : '';
-    const listId = rawListId && seenListIds.has(rawListId) ? rawListId : DEFAULT_TASK_LIST_ID;
+    const listId = rawListId && seenListIds.has(rawListId) ? rawListId : fallbackListId;
     const status: TaskStatus = VALID_STATUSES.has(obj.status as TaskStatus)
       ? (obj.status as TaskStatus)
       : 'todo';
@@ -220,11 +238,11 @@ export function normalizeTasksStorage(
     });
   }
 
-  const rawScope = typeof input.activeScope === 'string' ? input.activeScope : DEFAULT_TASK_LIST_ID;
+  const rawScope = typeof input.activeScope === 'string' ? input.activeScope : fallbackListId;
   const activeScope: TaskActiveScope =
     isSmartViewScope(rawScope) || seenListIds.has(rawScope)
       ? rawScope
-      : DEFAULT_TASK_LIST_ID;
+      : fallbackListId;
 
   return { lists, activeScope, tasks };
 }
@@ -374,6 +392,18 @@ export function renameTaskListInStorage(
   };
 }
 
+export function setTaskListColorInStorage(
+  storage: TasksStorageData,
+  listId: string,
+  color: TaskListColor
+): TasksStorageData {
+  if (!isValidListColor(color)) return storage;
+  return {
+    ...storage,
+    lists: storage.lists.map((l) => (l.id === listId ? { ...l, color } : l)),
+  };
+}
+
 export function cycleTaskListColorInStorage(
   storage: TasksStorageData,
   listId: string
@@ -389,34 +419,53 @@ export function cycleTaskListColorInStorage(
   };
 }
 
+export interface DeleteTaskListResult {
+  nextStorage: TasksStorageData;
+  movedCount: number;
+  deletedList: TaskList | null;
+  targetListName: string;
+}
+
 /**
- * Safely deletes a non-default task list, reassigning all member tasks to `DEFAULT_TASK_LIST_ID`
- * so `totalTasksAfter === totalTasksBefore` always holds.
+ * Safely deletes any task list as long as `storage.lists.length >= 2`.
+ * Reassigns all member tasks to the active fallback list (promoting `remainingLists[0]`
+ * to `isDefault: true` if the deleted list was the default), ensuring zero task loss.
  */
 export function deleteTaskListSafely(
   storage: TasksStorageData,
   listId: string
-): { nextStorage: TasksStorageData; movedCount: number } {
-  const target = storage.lists.find((l) => l.id === listId);
-  if (!target || target.isDefault || listId === DEFAULT_TASK_LIST_ID) {
-    return { nextStorage: storage, movedCount: 0 };
+): DeleteTaskListResult {
+  const target = storage.lists.find((l) => l.id === listId) ?? null;
+  if (!target || storage.lists.length <= 1) {
+    return { nextStorage: storage, movedCount: 0, deletedList: null, targetListName: '' };
   }
+
+  const remainingLists = storage.lists.filter((l) => l.id !== listId);
+  const hasDefaultRemaining = remainingLists.some((l) => l.isDefault);
+  const nextLists: TaskList[] = hasDefaultRemaining
+    ? remainingLists
+    : remainingLists.map((l, idx) => (idx === 0 ? { ...l, isDefault: true } : l));
+
+  const fallbackId = resolveFallbackListId(nextLists);
+  const targetListName = nextLists.find((l) => l.id === fallbackId)?.name || '';
+  const prevFallbackId = resolveFallbackListId(storage.lists);
 
   let movedCount = 0;
   const nextTasks = storage.tasks.map((t) => {
-    if ((t.listId || DEFAULT_TASK_LIST_ID) === listId) {
+    if ((t.listId || prevFallbackId) === listId) {
       movedCount += 1;
-      return { ...t, listId: DEFAULT_TASK_LIST_ID };
+      return { ...t, listId: fallbackId };
     }
     return t;
   });
 
-  const nextLists = storage.lists.filter((l) => l.id !== listId);
   const nextScope: TaskActiveScope =
-    storage.activeScope === listId ? DEFAULT_TASK_LIST_ID : storage.activeScope;
+    storage.activeScope === listId ? fallbackId : storage.activeScope;
 
   return {
     movedCount,
+    deletedList: target,
+    targetListName,
     nextStorage: {
       lists: nextLists,
       activeScope: nextScope,
@@ -430,9 +479,8 @@ export function moveTaskToList(
   taskId: string,
   targetListId: string
 ): TaskItem[] {
-  return tasks.map((t) =>
-    t.id === taskId ? { ...t, listId: targetListId || DEFAULT_TASK_LIST_ID } : t
-  );
+  if (!targetListId) return tasks;
+  return tasks.map((t) => (t.id === taskId ? { ...t, listId: targetListId } : t));
 }
 
 export interface DueDateBadgeState {
@@ -476,7 +524,8 @@ export function filterTasksForScope(
   activeScope: TaskActiveScope,
   filterTab: TaskFilterTab,
   searchQuery = '',
-  todayIso: string = getLocalTodayIso()
+  todayIso: string = getLocalTodayIso(),
+  fallbackListId: string = DEFAULT_TASK_LIST_ID
 ): TaskItem[] {
   const q = searchQuery.trim().toLowerCase();
 
@@ -487,7 +536,7 @@ export function filterTasksForScope(
     } else if (activeScope === 'smart:done') {
       if (task.status !== 'done') return false;
     } else if (activeScope !== 'smart:all') {
-      if ((task.listId || DEFAULT_TASK_LIST_ID) !== activeScope) return false;
+      if ((task.listId || fallbackListId) !== activeScope) return false;
     }
 
     // 2. Status sub-tab filter (skipped when smart view already enforces status)
@@ -530,6 +579,7 @@ export function computeTaskCounts(
   for (const list of lists) {
     byListPending[list.id] = 0;
   }
+  const fallbackListId = resolveFallbackListId(lists);
 
   let smartToday = 0;
   let smartAllPending = 0;
@@ -544,7 +594,7 @@ export function computeTaskCounts(
     if (isTaskInTodayFocus(t, todayIso)) {
       smartToday += 1;
     }
-    const lid = t.listId || DEFAULT_TASK_LIST_ID;
+    const lid = t.listId || fallbackListId;
     if (byListPending[lid] !== undefined) {
       byListPending[lid] += 1;
     }

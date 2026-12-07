@@ -11,7 +11,6 @@ import {
   FileText,
 } from 'lucide-react';
 import {
-  DEFAULT_TASK_LIST_ID,
   TASK_LIST_COLOR_SPECS,
   type TaskItem,
   type TaskList,
@@ -20,6 +19,7 @@ import {
 import {
   getDueDateState,
   getLocalTodayIso,
+  resolveFallbackListId,
   shiftIsoDate,
 } from '../../utils/tasksEngine.ts';
 
@@ -84,7 +84,8 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
   const dueBadge = getDueDateState(task.dueDate, task.status, todayIso);
   const subtasks = task.subtasks || [];
   const doneSubtasks = subtasks.filter((s) => s.done).length;
-  const sourceList = lists.find((l) => l.id === (task.listId || DEFAULT_TASK_LIST_ID));
+  const fallbackListId = resolveFallbackListId(lists);
+  const sourceList = lists.find((l) => l.id === (task.listId || fallbackListId));
   const sourceColor =
     TASK_LIST_COLOR_SPECS.find((s) => s.id === sourceList?.color) || TASK_LIST_COLOR_SPECS[0];
 
@@ -397,7 +398,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
             <div className="flex items-center gap-1.5">
               <span className="text-fg-muted">清单</span>
               <select
-                value={task.listId || DEFAULT_TASK_LIST_ID}
+                value={task.listId || fallbackListId}
                 onChange={(e) => onUpdateTask(task.id, { listId: e.target.value })}
                 aria-label="所属清单"
                 className="h-6 px-2 rounded-[5px] vk-input text-[11px] bg-canvas-inset text-fg-primary cursor-pointer"

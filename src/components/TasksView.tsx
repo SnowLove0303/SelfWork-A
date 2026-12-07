@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import {
-  DEFAULT_TASK_LIST_ID,
   type MemoItem,
   type TaskActiveScope,
   type TaskItem,
@@ -35,14 +35,21 @@ import {
   computeTaskCounts,
   createDefaultTasksStorage,
   createTaskListInStorage,
-  cycleTaskListColorInStorage,
   deleteTaskListSafely,
   extractTasksFromMemo,
   isSmartViewScope,
   moveTaskToList,
   normalizeTasksStorage,
   renameTaskListInStorage,
+  resolveFallbackListId,
+  setTaskListColorInStorage,
 } from '../utils/tasksEngine.ts';
+
+interface ToastState {
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => void;
+}
 
 function readInitialTasksStorage(): TasksStorageData {
   try {
@@ -94,17 +101,28 @@ export const TasksView: React.FC = () => {
   });
 
   const [isHydrated, setIsHydrated] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
-      toastTimerRef.current = null;
-    }, 2400);
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: { durationMs?: number; undoLabel?: string; onUndo?: () => void }
+    ) => {
+      setToast({
+        message,
+        undoLabel: options?.undoLabel,
+        onUndo: options?.onUndo,
+      });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      const durationMs = options?.durationMs ?? (options?.onUndo ? 5000 : 2400);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -174,21 +192,33 @@ export const TasksView: React.FC = () => {
     commitTasksStorage((prev) => renameTaskListInStorage(prev, listId, newName));
   };
 
-  const handleCycleListColor = (listId: string) => {
-    commitTasksStorage((prev) => cycleTaskListColorInStorage(prev, listId));
+  const handleSetListColor = (listId: string, color: TaskListColor) => {
+    commitTasksStorage((prev) => setTaskListColorInStorage(prev, listId, color));
   };
 
   const handleDeleteList = (listId: string) => {
-    const target = tasksStorage.lists.find((l) => l.id === listId);
-    const { movedCount } = deleteTaskListSafely(tasksStorage, listId);
-    commitTasksStorage((prev) => deleteTaskListSafely(prev, listId).nextStorage);
-    if (target && !target.isDefault) {
-      showToast(
-        movedCount > 0
-          ? `已删除「${target.name}」，${movedCount} 项任务已迁回收集箱`
-          : `已删除清单「${target.name}」`
-      );
+    const previousSnapshot = tasksStorage;
+    const result = deleteTaskListSafely(previousSnapshot, listId);
+    if (!result.deletedList) {
+      showToast('至少保留一个清单');
+      return;
     }
+
+    const deletedName = result.deletedList.name;
+    commitTasksStorage(() => result.nextStorage);
+    showToast(
+      result.movedCount > 0
+        ? `已删除「${deletedName}」，${result.movedCount} 项任务已迁至「${result.targetListName}」`
+        : `已删除清单「${deletedName}」`,
+      {
+        durationMs: 5000,
+        undoLabel: '撤销',
+        onUndo: () => {
+          commitTasksStorage(() => previousSnapshot);
+          showToast(`已恢复清单「${deletedName}」`);
+        },
+      }
+    );
   };
 
   const handleDropTaskToList = (taskId: string, targetListId: string) => {
@@ -205,12 +235,13 @@ export const TasksView: React.FC = () => {
   // ==================== 待办操作管线 ====================
 
   const handleAddTask = (payload: NewTaskPayload) => {
+    const fallbackId = resolveFallbackListId(tasksStorage.lists);
     const newTask: TaskItem = {
       id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title: payload.title,
       status: 'todo',
       priority: payload.priority,
-      listId: payload.listId || DEFAULT_TASK_LIST_ID,
+      listId: payload.listId || fallbackId,
       isToday: payload.isToday,
       dueDate: payload.dueDate,
       tags: payload.tags,
@@ -328,11 +359,14 @@ export const TasksView: React.FC = () => {
       return 0;
     }
 
+    const fallbackId = resolveFallbackListId(tasksStorage.lists);
     const targetListId = isSmartViewScope(tasksStorage.activeScope)
-      ? DEFAULT_TASK_LIST_ID
+      ? fallbackId
       : tasksStorage.activeScope;
     const targetListName =
-      tasksStorage.lists.find((l) => l.id === targetListId)?.name || '收集箱';
+      tasksStorage.lists.find((l) => l.id === targetListId)?.name ||
+      tasksStorage.lists[0]?.name ||
+      '清单';
     const markToday = tasksStorage.activeScope === 'smart:today';
     const baseNow = Date.now();
 
@@ -423,7 +457,7 @@ export const TasksView: React.FC = () => {
             onSelectScope={handleSelectScope}
             onCreateList={handleCreateList}
             onRenameList={handleRenameList}
-            onCycleListColor={handleCycleListColor}
+            onSetListColor={handleSetListColor}
             onDeleteList={handleDeleteList}
             onDropTaskToList={handleDropTaskToList}
             onCollapse={() => setListsSidebarCollapsed(true)}
@@ -484,15 +518,27 @@ export const TasksView: React.FC = () => {
         </div>
       </div>
 
-      {/* 跨栏协同操作轻提示 */}
-      {toastMessage && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none select-none">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[8px] vk-surface-popover text-xs text-fg-primary">
-            <Check className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
-            <span>{toastMessage}</span>
-          </div>
-        </div>
-      )}
+      {/* 跨栏协同操作轻提示（经 Portal 挂载至 body，支持删除清单 5 秒一键撤销） */}
+      {toast &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none select-none">
+            <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] vk-surface-popover text-xs text-fg-primary">
+              <Check className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
+              <span>{toast.message}</span>
+              {toast.onUndo && (
+                <button
+                  type="button"
+                  onClick={toast.onUndo}
+                  className="ml-0.5 px-2 py-0.5 rounded-[5px] text-[11.5px] font-medium text-[#7ec0ff] bg-[#3b95eb]/14 hover:bg-[#3b95eb]/24 border border-[#52a6f5]/30 transition-colors cursor-pointer shrink-0"
+                >
+                  {toast.undoLabel || '撤销'}
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

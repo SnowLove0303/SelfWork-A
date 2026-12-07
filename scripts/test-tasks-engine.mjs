@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TASK_LIST_ID } from '../src/types/tasks.ts';
 import {
   createDefaultTasksStorage,
+  resolveFallbackListId,
   normalizeTasksStorage,
   parseQuickTaskInput,
   createTaskListInStorage,
   renameTaskListInStorage,
+  setTaskListColorInStorage,
   cycleTaskListColorInStorage,
   deleteTaskListSafely,
   moveTaskToList,
@@ -74,7 +76,7 @@ test('parseQuickTaskInput rejects invalid calendar dates and never produces empt
   assert.equal(onlyTokens.isToday, true);
 });
 
-test('normalizeTasksStorage migrates legacy tasks and self-heals orphaned listIds', () => {
+test('normalizeTasksStorage migrates legacy tasks, heals orphans, and does NOT resurrect deleted default list', () => {
   const legacyTasks = [
     { id: 't1', title: '旧任务一', status: 'todo', priority: 'p2', createdAt: 100 },
   ];
@@ -83,6 +85,13 @@ test('normalizeTasksStorage migrates legacy tasks and self-heals orphaned listId
   assert.equal(migrated.lists[0].id, DEFAULT_TASK_LIST_ID);
   assert.equal(migrated.tasks[0].listId, DEFAULT_TASK_LIST_ID);
 
+  // Empty lists array still synthesizes seed default list cleanly
+  const fromEmptyLists = normalizeTasksStorage({ lists: [], activeScope: 'missing', tasks: legacyTasks });
+  assert.equal(fromEmptyLists.lists.length, 1);
+  assert.equal(fromEmptyLists.lists[0].id, DEFAULT_TASK_LIST_ID);
+  assert.equal(fromEmptyLists.lists[0].isDefault, true);
+
+  // Non-empty custom list without DEFAULT_TASK_LIST_ID must NOT resurrect DEFAULT_TASK_LIST_ID
   const healed = normalizeTasksStorage({
     lists: [{ id: 'custom-a', name: '项目 A', color: 'invalid-color', createdAt: 200 }],
     activeScope: 'missing-list',
@@ -90,43 +99,72 @@ test('normalizeTasksStorage migrates legacy tasks and self-heals orphaned listId
       { id: 't2', title: '孤儿任务', status: 'todo', priority: 'p9', listId: 'deleted-list', createdAt: 300 },
     ],
   });
-  assert.ok(healed.lists.some((l) => l.id === DEFAULT_TASK_LIST_ID && l.isDefault));
-  assert.equal(healed.activeScope, DEFAULT_TASK_LIST_ID);
-  assert.equal(healed.tasks[0].listId, DEFAULT_TASK_LIST_ID);
+  assert.equal(healed.lists.length, 1);
+  assert.equal(healed.lists[0].id, 'custom-a');
+  assert.equal(healed.lists[0].isDefault, true);
+  assert.equal(healed.lists[0].color, 'blue');
+  assert.equal(healed.activeScope, 'custom-a');
+  assert.equal(healed.tasks[0].listId, 'custom-a');
   assert.equal(healed.tasks[0].priority, 'p2');
 });
 
-test('custom list CRUD and safe deletion preserve 100% of tasks without deleting default list', () => {
+test('flexible list rename, direct color set, default-list deletion + inheritance, and last-list protection', () => {
   const base = createDefaultTasksStorage([
     { id: 't1', title: '任务 1', status: 'todo', priority: 'p2', createdAt: 1 },
     { id: 't2', title: '任务 2', status: 'todo', priority: 'p1', createdAt: 2 },
   ]);
 
-  const { nextStorage: s1, createdList } = createTaskListInStorage(base, '研发迭代', 'emerald', 1000, 'abcd');
+  // Cannot delete when only 1 list remains
+  const blockedLast = deleteTaskListSafely(base, DEFAULT_TASK_LIST_ID);
+  assert.equal(blockedLast.movedCount, 0);
+  assert.equal(blockedLast.deletedList, null);
+  assert.equal(blockedLast.nextStorage.lists.length, 1);
+
+  // Can rename original default list directly
+  const renamedDefault = renameTaskListInStorage(base, DEFAULT_TASK_LIST_ID, '主待办箱');
+  assert.equal(renamedDefault.lists[0].name, '主待办箱');
+
+  const { nextStorage: s1, createdList } = createTaskListInStorage(renamedDefault, '研发迭代', 'emerald', 1000, 'abcd');
   assert.ok(createdList);
   assert.equal(s1.activeScope, createdList.id);
 
-  const s2 = renameTaskListInStorage(s1, createdList.id, '核心研发');
-  assert.equal(s2.lists.find((l) => l.id === createdList.id)?.name, '核心研发');
+  // Direct color assignment sets exact color and ignores invalid color
+  const s2 = setTaskListColorInStorage(s1, createdList.id, 'purple');
+  assert.equal(s2.lists.find((l) => l.id === createdList.id)?.color, 'purple');
+  const s2Invalid = setTaskListColorInStorage(s2, createdList.id, 'not-a-color');
+  assert.equal(s2Invalid.lists.find((l) => l.id === createdList.id)?.color, 'purple');
 
   const s3 = cycleTaskListColorInStorage(s2, createdList.id);
-  assert.notEqual(s3.lists.find((l) => l.id === createdList.id)?.color, 'emerald');
+  assert.notEqual(s3.lists.find((l) => l.id === createdList.id)?.color, 'purple');
 
-  const s4 = { ...s3, tasks: moveTaskToList(s3.tasks, 't2', createdList.id) };
+  const s4 = { ...s3, tasks: moveTaskToList(s3.tasks, 't2', createdList.id), activeScope: DEFAULT_TASK_LIST_ID };
   assert.equal(s4.tasks.find((t) => t.id === 't2')?.listId, createdList.id);
 
-  // Attempting to delete default list is blocked
-  const blocked = deleteTaskListSafely(s4, DEFAULT_TASK_LIST_ID);
-  assert.equal(blocked.movedCount, 0);
-  assert.equal(blocked.nextStorage.lists.length, 2);
+  // Deleting original default list when >= 2 lists exist migrates t1 to remaining list & promotes it to isDefault
+  const deletedDefault = deleteTaskListSafely(s4, DEFAULT_TASK_LIST_ID);
+  assert.equal(deletedDefault.movedCount, 1);
+  assert.equal(deletedDefault.deletedList?.id, DEFAULT_TASK_LIST_ID);
+  assert.equal(deletedDefault.targetListName, '研发迭代');
+  assert.equal(deletedDefault.nextStorage.lists.length, 1);
+  assert.equal(deletedDefault.nextStorage.lists[0].id, createdList.id);
+  assert.equal(deletedDefault.nextStorage.lists[0].isDefault, true);
+  assert.equal(deletedDefault.nextStorage.tasks.length, 2);
+  assert.equal(deletedDefault.nextStorage.tasks.find((t) => t.id === 't1')?.listId, createdList.id);
+  assert.equal(deletedDefault.nextStorage.activeScope, createdList.id);
+  assert.equal(resolveFallbackListId(deletedDefault.nextStorage.lists), createdList.id);
 
-  // Deleting custom list re-homes t2 to default list cleanly
-  const dissolved = deleteTaskListSafely(s4, createdList.id);
-  assert.equal(dissolved.movedCount, 1);
-  assert.equal(dissolved.nextStorage.lists.length, 1);
-  assert.equal(dissolved.nextStorage.tasks.length, 2);
-  assert.equal(dissolved.nextStorage.tasks.find((t) => t.id === 't2')?.listId, DEFAULT_TASK_LIST_ID);
-  assert.equal(dissolved.nextStorage.activeScope, DEFAULT_TASK_LIST_ID);
+  // Reloading through normalizeTasksStorage MUST NOT resurrect list-inbox
+  const reloaded = normalizeTasksStorage(deletedDefault.nextStorage);
+  assert.equal(reloaded.lists.length, 1);
+  assert.equal(reloaded.lists[0].id, createdList.id);
+  assert.equal(reloaded.lists[0].isDefault, true);
+  assert.equal(reloaded.tasks.length, 2);
+
+  // Now deleting the sole remaining list MUST be blocked
+  const blockedFinal = deleteTaskListSafely(reloaded, createdList.id);
+  assert.equal(blockedFinal.movedCount, 0);
+  assert.equal(blockedFinal.deletedList, null);
+  assert.equal(blockedFinal.nextStorage.lists.length, 1);
 });
 
 test('getDueDateState classifies overdue, today, tomorrow, and upcoming accurately', () => {

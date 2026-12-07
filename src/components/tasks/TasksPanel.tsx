@@ -9,7 +9,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_TASK_LIST_ID,
   TASK_LIST_COLOR_SPECS,
   type TaskActiveScope,
   type TaskFilterTab,
@@ -26,6 +25,7 @@ import {
   filterTasksForScope,
   isSmartViewScope,
   parseQuickTaskInput,
+  resolveFallbackListId,
 } from '../../utils/tasksEngine.ts';
 import { TaskItemRow } from './TaskItemRow.tsx';
 
@@ -94,6 +94,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
     resolveToolbarDensity(panelWidth, TASKS_HEADER_DENSITY_POLICY, 'compact') === 'compact';
 
   const isSmart = isSmartViewScope(activeScope);
+  const fallbackListId = useMemo(() => resolveFallbackListId(lists), [lists]);
   const currentList = useMemo(
     () => lists.find((l) => l.id === activeScope) || lists[0],
     [lists, activeScope]
@@ -108,25 +109,25 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       ? '全部待办'
       : activeScope === 'smart:done'
       ? '已完成'
-      : currentList?.name || '收集箱';
+      : currentList?.name || lists[0]?.name || '清单';
 
   // 当前作用域内各子状态计数
   const scopedBaseTasks = useMemo(
-    () => filterTasksForScope(tasks, activeScope, 'all', ''),
-    [tasks, activeScope]
+    () => filterTasksForScope(tasks, activeScope, 'all', '', undefined, fallbackListId),
+    [tasks, activeScope, fallbackListId]
   );
 
   const counts = useMemo(() => {
     const all = scopedBaseTasks.length;
-    const today = filterTasksForScope(tasks, activeScope, 'today', '').length;
+    const today = filterTasksForScope(tasks, activeScope, 'today', '', undefined, fallbackListId).length;
     const pending = scopedBaseTasks.filter((t) => t.status !== 'done').length;
     const done = scopedBaseTasks.filter((t) => t.status === 'done').length;
     return { all, today, pending, done };
-  }, [scopedBaseTasks, tasks, activeScope]);
+  }, [scopedBaseTasks, tasks, activeScope, fallbackListId]);
 
   const filteredTasks = useMemo(
-    () => filterTasksForScope(tasks, activeScope, activeTab, searchQuery),
-    [tasks, activeScope, activeTab, searchQuery]
+    () => filterTasksForScope(tasks, activeScope, activeTab, searchQuery, undefined, fallbackListId),
+    [tasks, activeScope, activeTab, searchQuery, fallbackListId]
   );
 
   const liveParsed = useMemo(() => parseQuickTaskInput(inputText), [inputText]);
@@ -139,7 +140,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
   const handleSubmitQuickAdd = () => {
     const parsed = parseQuickTaskInput(inputText);
     if (!parsed.title) return;
-    const targetListId = isSmart ? DEFAULT_TASK_LIST_ID : activeScope;
+    const targetListId = isSmart ? fallbackListId : activeScope;
     const forceToday = activeScope === 'smart:today' || (!isSmart && activeTab === 'today');
     onAddTask({
       title: parsed.title,
