@@ -8,7 +8,6 @@ import {
   Edit2,
   MoreVertical,
   Clock,
-  Layers,
   FolderInput,
   Network,
   X,
@@ -22,6 +21,7 @@ import {
   RECYCLE_BIN_PARTITION_ID,
 } from '../../types/mindmap.ts';
 import { PanelResizeHandle } from '../ui/PanelResizeHandle.tsx';
+import { XuanshuPartitionIcon } from '../ui/XuanshuIcons.tsx';
 import { useResizablePanel } from '../../hooks/useResizablePanel.ts';
 
 interface MindMapPartitionViewProps {
@@ -327,7 +327,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
         <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <Layers className="w-4 h-4 text-fg-secondary shrink-0" />
+            <XuanshuPartitionIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
             <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
               分区管理
             </h2>

@@ -51,9 +51,9 @@ export const FONT_FAMILY_OPTIONS: Array<{
   css: string;
 }> = [
   { id: 'system', label: '默认', css: 'inherit' },
-  { id: 'sans', label: '无衬线', css: '"Microsoft YaHei", "PingFang SC", Inter, sans-serif' },
+  { id: 'sans', label: '无衬线', css: 'var(--font-sans)' },
   { id: 'serif', label: '衬线体', css: '"Noto Serif SC", "Songti SC", Georgia, serif' },
-  { id: 'mono', label: '等宽体', css: '"JetBrains Mono", Consolas, monospace' },
+  { id: 'mono', label: '等宽体', css: 'var(--font-mono)' },
   { id: 'hand', label: '手写风', css: '"KaiTi", "STKaiti", "Comic Sans MS", cursive' },
 ];
 

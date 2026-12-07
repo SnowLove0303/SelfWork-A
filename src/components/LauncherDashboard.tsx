@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
-  Rocket,
   Plus,
   Search,
   Trash2,
@@ -10,8 +9,6 @@ import {
   Folder,
   FolderOpen,
   Terminal,
-  Globe,
-  Cpu,
   X,
   Check,
   MoreVertical,
@@ -30,6 +27,14 @@ import {
   ChevronDown,
   FolderInput,
 } from 'lucide-react';
+import {
+  XuanshuLauncherIcon,
+  XuanshuBundleIcon,
+  XuanshuAppIcon,
+  XuanshuScriptIcon,
+  XuanshuUrlIcon,
+  XuanshuFolderIcon,
+} from './ui/XuanshuIcons.tsx';
 import {
   LauncherItem,
   LauncherCategory,
@@ -78,7 +83,12 @@ function formatTimestamp(): string {
   return `${hh}:${mm}:${ss}.${ms}`;
 }
 
-// 渲染启动项类型语义小徽章与精工宝石色图标底托 (Impeccable Colorize Operate 策略)
+// 区块标题专用的柔和版组合图标（避免 render 内匿名组件重挂载）
+const SubtleBundleSectionIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <XuanshuBundleIcon tone="subtle" className={className} />
+);
+
+// 渲染启动项类型语义小徽章与暗玻璃微雕底托（采用玄枢定制双色精工符号，去粗暴彩框边）
 function renderTypeBadge(type: LauncherItemType) {
   switch (type) {
     case 'bundle':
@@ -86,32 +96,32 @@ function renderTypeBadge(type: LauncherItemType) {
         label: '组合',
         className: 'bg-[#8c78f5]/15 text-[#c0b3ff] border-[#9d8bfa]/35',
         medallion:
-          'bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border-[#a998ff]/35 text-[#c4b8ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
-        Icon: Layers,
+          'bg-gradient-to-b from-[#9c89fa]/14 to-[#6f5ad6]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+        Icon: XuanshuBundleIcon,
       };
     case 'app':
       return {
         label: '应用',
         className: 'bg-brand-subtle text-[#77bdfc] border-brand-border/60',
         medallion:
-          'bg-gradient-to-b from-[#459ff4]/24 to-[#2878c8]/15 border-[#63b3fc]/35 text-[#7cc4ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
-        Icon: Cpu,
+          'bg-gradient-to-b from-[#459ff4]/14 to-[#2878c8]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+        Icon: XuanshuAppIcon,
       };
     case 'script':
       return {
         label: '脚本',
         className: 'bg-[#8c78f5]/14 text-[#bdaeff] border-[#9d8bfa]/30',
         medallion:
-          'bg-gradient-to-b from-[#9c89fa]/24 to-[#6e5ad4]/15 border-[#a897ff]/35 text-[#c5b9ff] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
-        Icon: Terminal,
+          'bg-gradient-to-b from-[#9c89fa]/14 to-[#6e5ad4]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+        Icon: XuanshuScriptIcon,
       };
     case 'url':
       return {
         label: '网页',
         className: 'bg-[#3fb97d]/14 text-[#74dbab] border-[#4cc38a]/30',
         medallion:
-          'bg-gradient-to-b from-[#47c488]/24 to-[#2a9360]/15 border-[#60d39b]/35 text-[#78e0ae] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
-        Icon: Globe,
+          'bg-gradient-to-b from-[#47c488]/14 to-[#2a9360]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+        Icon: XuanshuUrlIcon,
       };
     case 'folder':
     default:
@@ -119,8 +129,8 @@ function renderTypeBadge(type: LauncherItemType) {
         label: '目录',
         className: 'bg-[#e59234]/14 text-[#f6ba6f] border-[#eb9e42]/30',
         medallion:
-          'bg-gradient-to-b from-[#ef9e3f]/24 to-[#c5771e]/15 border-[#f4b362]/35 text-[#f9c582] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)]',
-        Icon: FolderOpen,
+          'bg-gradient-to-b from-[#ef9e3f]/14 to-[#c5771e]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+        Icon: XuanshuFolderIcon,
       };
   }
 }
@@ -1724,7 +1734,7 @@ interface LauncherProcessStatus {
               <div
                 className={`w-10 h-10 rounded-[10px] border flex items-center justify-center transition-all ${badge.medallion}`}
               >
-                <badge.Icon className="w-[18px] h-[18px]" />
+                <badge.Icon className="w-5 h-5" />
               </div>
             )}
           </div>
@@ -1760,7 +1770,7 @@ interface LauncherProcessStatus {
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
         <div className="h-[49px] px-3.5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <Rocket className="w-4 h-4 text-[#6cbaff] shrink-0" />
+            <XuanshuLauncherIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
             <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
               快速启动
             </h2>
@@ -2343,7 +2353,7 @@ interface LauncherProcessStatus {
                 <CollapsibleSectionHeader
                   title="工作流组合"
                   count={comboSuites.length}
-                  icon={Layers}
+                  icon={SubtleBundleSectionIcon}
                   runningCount={runningCombosCount}
                   isCollapsed={isBundlesCollapsed}
                   onToggle={() => collapsible.toggle(bundlesSectionKey)}
@@ -2450,8 +2460,8 @@ interface LauncherProcessStatus {
                                   isSelectMode ? '' : 'cursor-pointer'
                                 }`}
                               >
-                                <div className="w-8 h-8 rounded-[8px] bg-gradient-to-b from-[#9c89fa]/24 to-[#705bd6]/16 border border-[#a998ff]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_6px_rgba(0,0,0,0.28)] flex items-center justify-center text-[#c4b8ff] shrink-0">
-                                  <Layers className="w-4 h-4" />
+                                <div className="w-8 h-8 rounded-[9px] bg-gradient-to-b from-[#9c89fa]/15 to-[#6f5ad6]/05 border border-white/[0.08] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_6px_rgba(0,0,0,0.26)] flex items-center justify-center shrink-0">
+                                  <XuanshuBundleIcon tone="accent" className="w-[17px] h-[17px]" />
                                 </div>
                                 <div className="min-w-0">
                                   <h3 className="text-[13px] font-semibold text-fg-primary truncate leading-snug">

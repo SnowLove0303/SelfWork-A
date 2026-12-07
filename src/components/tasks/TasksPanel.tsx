@@ -5,9 +5,9 @@ import {
   Trash2,
   Calendar,
   CheckCircle2,
-  ListTodo,
   GripVertical,
 } from 'lucide-react';
+import { XuanshuTasksIcon } from '../ui/XuanshuIcons.tsx';
 import { TaskItem, TaskPriority, TaskFilterTab } from '../../types/tasks.ts';
 
 interface TasksPanelProps {
@@ -120,7 +120,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 水平基线 */}
       <div className="h-[49px] px-4 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
         <div className="flex items-center gap-2 shrink-0">
-          <ListTodo className="w-4 h-4 text-[#66d49e] shrink-0" />
+          <XuanshuTasksIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
             待办清单
           </h2>

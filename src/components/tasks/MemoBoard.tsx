@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  StickyNote,
   Plus,
   Pin,
   Copy,
@@ -9,6 +8,7 @@ import {
   Palette,
   GripHorizontal,
 } from 'lucide-react';
+import { XuanshuMemoIcon } from '../ui/XuanshuIcons.tsx';
 import { MemoItem, MemoTheme } from '../../types/tasks.ts';
 
 interface MemoBoardProps {
@@ -141,7 +141,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
       {/* 顶部标题与操作栏 */}
       <div className="h-[49px] px-4 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
-          <StickyNote className="w-4 h-4 text-[#f4913a] shrink-0" />
+          <XuanshuMemoIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
             灵感便签
           </h2>

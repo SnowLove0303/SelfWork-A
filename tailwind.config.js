@@ -57,17 +57,17 @@ export default {
       },
       fontFamily: {
         sans: [
+          '"Inter Variable"',
+          '"HarmonyOS Sans"',
           '-apple-system',
           'BlinkMacSystemFont',
-          '"Segoe UI Variable Text"',
-          '"Segoe UI"',
           '"PingFang SC"',
-          '"Microsoft YaHei UI"',
-          '"Microsoft YaHei"',
+          '"Segoe UI Variable Text"',
           'sans-serif'
         ],
         mono: [
-          '"JetBrains Mono"',
+          '"JetBrains Mono Variable"',
+          '"Cascadia Code"',
           'Consolas',
           'ui-monospace',
           'SFMono-Regular',
