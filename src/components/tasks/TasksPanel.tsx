@@ -1,4 +1,4 @@
-import React, { useState, useMemo, KeyboardEvent } from 'react';
+import React, { useState, useMemo, useRef, KeyboardEvent } from 'react';
 import {
   Check,
   Plus,
@@ -9,6 +9,15 @@ import {
 } from 'lucide-react';
 import { XuanshuTasksIcon } from '../ui/XuanshuIcons.tsx';
 import { TaskItem, TaskPriority, TaskFilterTab } from '../../types/tasks.ts';
+import { useElementWidth } from '../../hooks/useResizablePanel.ts';
+import {
+  resolveToolbarDensity,
+  type ToolbarDensityTier,
+} from '../../utils/toolbarDensity.ts';
+
+const TASKS_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
+  { mode: 'comfortable', minWidth: 460 },
+];
 
 interface TasksPanelProps {
   tasks: TaskItem[];
@@ -42,6 +51,10 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
   const [activeTab, setActiveTab] = useState<TaskFilterTab>('all');
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropTargetTaskId, setDropTargetTaskId] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const panelWidth = useElementWidth(panelRef);
+  const isCompactHeader =
+    resolveToolbarDensity(panelWidth, TASKS_HEADER_DENSITY_POLICY, 'compact') === 'compact';
 
   // 键盘回车秒建
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -116,21 +129,26 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-default border-r border-border-default select-none min-w-0">
-      {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 水平基线 */}
-      <div className="h-[49px] px-4 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
-        <div className="flex items-center gap-2 shrink-0">
+    <div
+      ref={panelRef}
+      className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-default border-r border-border-default select-none min-w-0"
+    >
+      {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 水平基线，窄分栏自动紧凑防溢出 */}
+      <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           <XuanshuTasksIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
           <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
             待办清单
           </h2>
-          <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
-            {counts.pending} / {counts.all}
-          </span>
+          {!isCompactHeader && (
+            <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
+              {counts.pending} / {counts.all}
+            </span>
+          )}
         </div>
 
         {/* 精工内凹轨道分段过滤条 */}
-        <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-[8px] shrink-0 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-[8px] min-w-0 shrink overflow-x-auto no-scrollbar">
           {FILTER_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const count = counts[tab.id];
@@ -139,7 +157,9 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[11.5px] font-medium transition-all shrink-0 whitespace-nowrap ${
+                className={`flex items-center py-1 rounded-[6px] text-[11.5px] font-medium transition-all shrink-0 whitespace-nowrap ${
+                  isCompactHeader ? 'gap-1 px-1.5' : 'gap-1.5 px-2.5'
+                } ${
                   isActive
                     ? 'vk-seg-active text-fg-primary'
                     : 'text-fg-muted hover:text-fg-primary border border-transparent'
@@ -160,7 +180,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       </div>
 
       {/* 快捷录入条 */}
-      <div className="px-4 pt-3 pb-2 shrink-0 min-w-0">
+      <div className="vk-split-gutter-x pt-3 pb-2 shrink-0 min-w-0">
         <div className="relative flex items-center min-w-0">
           <input
             type="text"
@@ -189,7 +209,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       </div>
 
       {/* 待办列表内容区 */}
-      <div className="flex-1 overflow-y-auto px-4 py-2 space-y-1.5 min-w-0">
+      <div className="flex-1 overflow-y-auto vk-split-gutter-x py-2 space-y-1.5 min-w-0">
         {filteredTasks.length === 0 ? (
           <div className="h-44 flex flex-col items-center justify-center text-center">
             <span className="text-xs text-fg-muted shrink-0 whitespace-nowrap">
@@ -333,7 +353,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       </div>
 
       {/* 底部极简状态与清理栏 */}
-      <div className="h-9 px-4 flex items-center justify-between border-t border-border-subtle bg-canvas-sidebar/50 shrink-0 text-[11px] text-fg-muted min-w-0">
+      <div className="h-9 vk-split-gutter-x flex items-center justify-between border-t border-border-subtle bg-canvas-sidebar/50 shrink-0 text-[11px] text-fg-muted min-w-0">
         <span className="tabular-nums shrink-0 whitespace-nowrap">
           {counts.done > 0 ? `已完成 ${counts.done} 项` : '暂无已完成项'}
         </span>

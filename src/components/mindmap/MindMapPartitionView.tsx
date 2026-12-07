@@ -22,7 +22,22 @@ import {
 } from '../../types/mindmap.ts';
 import { PanelResizeHandle } from '../ui/PanelResizeHandle.tsx';
 import { XuanshuPartitionIcon } from '../ui/XuanshuIcons.tsx';
-import { useResizablePanel } from '../../hooks/useResizablePanel.ts';
+import { useResizablePanel, useElementWidth } from '../../hooks/useResizablePanel.ts';
+import {
+  resolveToolbarDensity,
+  computeElasticSlotWidth,
+  type ToolbarDensityTier,
+} from '../../utils/toolbarDensity.ts';
+
+const MINDMAP_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
+  { mode: 'comfortable', minWidth: 620 },
+];
+
+const MINDMAP_HEADER_COUNT_POLICY: readonly ToolbarDensityTier<'visible' | 'hidden'>[] = [
+  { mode: 'visible', minWidth: 520 },
+];
+
+const MINDMAP_SEARCH_SLOT_POLICY = { reserved: 340, min: 112, max: 208 } as const;
 
 interface MindMapPartitionViewProps {
   partitions: MindMapPartition[];
@@ -212,6 +227,18 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
   const partitionInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
   const partitionContainerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageWidth = useElementWidth(stageRef);
+  const isCompactStageHeader =
+    resolveToolbarDensity(stageWidth, MINDMAP_HEADER_DENSITY_POLICY, 'compact') === 'compact';
+  const showStageCount =
+    resolveToolbarDensity(stageWidth, MINDMAP_HEADER_COUNT_POLICY, 'hidden') === 'visible';
+  const searchSlotWidth = computeElasticSlotWidth(
+    stageWidth,
+    MINDMAP_SEARCH_SLOT_POLICY.reserved,
+    MINDMAP_SEARCH_SLOT_POLICY.min,
+    MINDMAP_SEARCH_SLOT_POLICY.max
+  );
   const partitionSidebarResize = useResizablePanel({
     id: 'mindmap-partitions',
     defaultWidth: 224,
@@ -493,32 +520,44 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
       />
 
       {/* ================= 右侧导图卡片大盘 ================= */}
-      <div className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden">
-        {/* 顶部工具栏：严格对齐 h-[49px] 水平基线 */}
-        <div className="h-[49px] px-5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
-          <div className="flex items-center gap-2 min-w-0">
+      <div
+        ref={stageRef}
+        className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden"
+      >
+        {/* 顶部工具栏：严格对齐 h-[49px] 与 L1 统一呼吸留白，长分区名安全截断且搜索框弹性收缩 */}
+        <div className="h-[49px] vk-stage-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
+          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <h2
-              className={`text-[13px] font-semibold tracking-tight shrink-0 whitespace-nowrap ${
+              title={isViewingRecycleBin ? '回收站' : activePartition?.name || '思维导图'}
+              className={`text-[13px] font-semibold tracking-tight truncate whitespace-nowrap ${
                 isViewingRecycleBin ? 'text-[#f29999]' : 'text-fg-primary'
               }`}
             >
               {isViewingRecycleBin ? '回收站' : activePartition?.name || '思维导图'}
             </h2>
-            <span
-              className={`text-[11.5px] tabular-nums shrink-0 whitespace-nowrap ${
-                isViewingRecycleBin ? 'text-[#f29999]' : 'text-fg-muted'
-              }`}
-            >
-              {currentDocs.length} 篇
-            </span>
+            {showStageCount && (
+              <span
+                className={`text-[11.5px] tabular-nums shrink-0 whitespace-nowrap ${
+                  isViewingRecycleBin ? 'text-[#f29999]' : 'text-fg-muted'
+                }`}
+              >
+                {currentDocs.length} 篇
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="relative w-52 shrink-0">
+            <div style={{ width: searchSlotWidth }} className="relative shrink-0">
               <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder={isViewingRecycleBin ? '搜索回收站导图...' : '搜索导图...'}
+                placeholder={
+                  isCompactStageHeader
+                    ? '搜索...'
+                    : isViewingRecycleBin
+                    ? '搜索回收站导图...'
+                    : '搜索导图...'
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full h-7 vk-input rounded-[6px] pl-8 pr-7 text-xs"
@@ -570,7 +609,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
             <span className="text-xs text-fg-muted">回收站为空</span>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-5 min-w-0">
+          <div className="flex-1 overflow-y-auto vk-stage-gutter-x py-5 min-w-0">
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-4">
               {/* 常规模式首卡：+ 新建导图（无框微凹槽，告别粗糙虚线框） */}
               {!isViewingRecycleBin && (

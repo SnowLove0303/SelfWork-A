@@ -12,6 +12,7 @@ import {
   X,
   Check,
   MoreVertical,
+  MoreHorizontal,
   CheckCircle2,
   AlertCircle,
   Zap,
@@ -66,6 +67,11 @@ import {
 import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
 import { useResizablePanel, useElementWidth } from '../hooks/useResizablePanel.ts';
 import { useCollapsibleSet } from '../hooks/useCollapsibleSet.ts';
+import {
+  resolveToolbarDensity,
+  computeElasticSlotWidth,
+  type ToolbarDensityTier,
+} from '../utils/toolbarDensity.ts';
 import {
   loadLauncherStorage,
   saveLauncherStorage,
@@ -191,6 +197,31 @@ const LAYOUT_PRESETS: LayoutPresetDef[] = [
   },
 ];
 
+type LauncherToolbarDensity = 'comfortable' | 'compact' | 'tight';
+
+// L1 声明式顶栏密度与弹性槽位策略表（依据中心舞台实测容器宽度逐级退让，严格守恒右侧呼吸空间）
+const LAUNCHER_TOOLBAR_DENSITY_POLICY: readonly ToolbarDensityTier<LauncherToolbarDensity>[] = [
+  { mode: 'comfortable', minWidth: 920 },
+  { mode: 'compact', minWidth: 640 },
+];
+
+const LAUNCHER_HEADER_COUNT_POLICY: readonly ToolbarDensityTier<'visible' | 'hidden'>[] = [
+  { mode: 'visible', minWidth: 700 },
+];
+
+const LAUNCHER_SEARCH_SLOT_POLICY: Record<
+  LauncherToolbarDensity,
+  { readonly reserved: number; readonly min: number; readonly max: number }
+> = {
+  comfortable: { reserved: 760, min: 128, max: 176 },
+  compact: { reserved: 580, min: 108, max: 152 },
+  tight: { reserved: 372, min: 84, max: 132 },
+};
+
+const LAUNCHER_SELECT_TOOLBAR_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
+  { mode: 'comfortable', minWidth: 820 },
+];
+
 export const LauncherDashboard: React.FC = () => {
   // 1. 本地快速缓存优先秒开
   const [storage, setStorage] = useState<LauncherStorageData>(() => {
@@ -232,6 +263,7 @@ export const LauncherDashboard: React.FC = () => {
   const [editingSubGroupName, setEditingSubGroupName] = useState('');
   const [isBatchGroupMenuOpen, setIsBatchGroupMenuOpen] = useState(false);
   const [batchNewGroupName, setBatchNewGroupName] = useState('');
+  const [isOverflowToolsOpen, setIsOverflowToolsOpen] = useState(false);
 
   // 启动项创建与编辑弹窗状态
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
@@ -319,8 +351,35 @@ interface LauncherProcessStatus {
     disabled: !isTelemetryOpen,
   });
   const centerStageWidth = useElementWidth(centerStageRef);
-  const isCompactToolbar =
-    isTelemetryOpen || (centerStageWidth > 0 && centerStageWidth < 740);
+  const toolbarDensity = resolveToolbarDensity(
+    centerStageWidth,
+    LAUNCHER_TOOLBAR_DENSITY_POLICY,
+    'tight'
+  );
+  const isCompactToolbar = toolbarDensity !== 'comfortable';
+  const isTightToolbar = toolbarDensity === 'tight';
+  const showHeaderItemCount =
+    resolveToolbarDensity(centerStageWidth, LAUNCHER_HEADER_COUNT_POLICY, 'hidden') === 'visible';
+  const selectToolbarDensity = resolveToolbarDensity(
+    centerStageWidth,
+    LAUNCHER_SELECT_TOOLBAR_POLICY,
+    'compact'
+  );
+  const isCompactSelectToolbar = selectToolbarDensity === 'compact';
+  const searchSlotSpec = LAUNCHER_SEARCH_SLOT_POLICY[toolbarDensity];
+  const searchSlotWidth = computeElasticSlotWidth(
+    centerStageWidth,
+    searchSlotSpec.reserved,
+    searchSlotSpec.min,
+    searchSlotSpec.max
+  );
+
+  // 当退出极窄档或进入多选态时自动收起溢出工具菜单
+  useEffect(() => {
+    if (!isTightToolbar || isSelectMode) {
+      setIsOverflowToolsOpen(false);
+    }
+  }, [isTightToolbar, isSelectMode]);
   const [logs, setLogs] = useState<TelemetryLogEntry[]>([
     {
       id: 'init-1',
@@ -1836,6 +1895,7 @@ interface LauncherProcessStatus {
                   setIsCreatingSubGroup(false);
                   setRenamingSubGroupId(null);
                   setIsBatchGroupMenuOpen(false);
+                  setIsOverflowToolsOpen(false);
                   setActiveMenuDocId(null);
                   if (isSelectMode) setSelectedItemIds([]);
                 }}
@@ -1918,12 +1978,12 @@ interface LauncherProcessStatus {
         ref={centerStageRef}
         className="flex-1 flex flex-col min-w-0 vk-stage-ambient overflow-hidden"
       >
-        {/* 顶部工具栏：严格对齐 h-[49px]，随中间列宽度自适应紧凑不溢出 */}
-        <div className="h-[49px] px-4 md:px-5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">
+        {/* 顶部工具栏：严格对齐 h-[49px]，采用 L1 统一呼吸留白与容器宽三级退让，绝不侵占右侧边距 */}
+        <div className="h-[49px] vk-stage-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-3">
           {isSelectMode ? (
-            <div className="flex items-center gap-2 min-w-0 shrink">
-              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium bg-brand-subtle text-[#69aeee] border border-brand-border tabular-nums shrink-0">
-                <CheckSquare className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-1.5 min-w-0 shrink">
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium bg-brand-subtle text-[#69aeee] border border-brand-border tabular-nums shrink-0 whitespace-nowrap">
+                <CheckSquare className="w-3.5 h-3.5 shrink-0" />
                 <span>已选 {selectedItemIds.length} 项</span>
               </span>
               <button
@@ -1931,15 +1991,24 @@ interface LauncherProcessStatus {
                 onClick={handleSelectAll}
                 className="px-2 py-1 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors whitespace-nowrap shrink-0"
               >
-                {selectedItemIds.length === currentItems.length ? '取消全选' : '全选本类'}
+                {selectedItemIds.length === currentItems.length
+                  ? isTightToolbar
+                    ? '反选'
+                    : '取消全选'
+                  : isTightToolbar
+                  ? '全选'
+                  : '全选本类'}
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 min-w-[72px] shrink">
-              <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap">
+            <div className="flex items-center gap-2 min-w-[60px] flex-1 overflow-hidden">
+              <h2
+                title={activeCategory?.name || '默认工具'}
+                className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap"
+              >
                 {activeCategory?.name || '默认工具'}
               </h2>
-              {!isCompactToolbar && (
+              {showHeaderItemCount && (
                 <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
                   {currentItems.length} 项
                 </span>
@@ -1957,14 +2026,16 @@ interface LauncherProcessStatus {
                     disabled={selectedStandardItemIds.length === 0}
                     onClick={() => setIsBatchGroupMenuOpen((prev) => !prev)}
                     title="将所选单项批量移入子分组"
-                    className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
+                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                      isTightToolbar ? 'w-7 px-0' : 'px-2.5'
+                    } ${
                       selectedStandardItemIds.length > 0
                         ? 'vk-btn text-fg-primary'
                         : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
                     }`}
                   >
                     <FolderInput className="w-3.5 h-3.5 shrink-0" />
-                    <span>归组</span>
+                    {!isTightToolbar && <span>归组</span>}
                   </button>
 
                   {isBatchGroupMenuOpen && selectedStandardItemIds.length > 0 && (
@@ -2044,14 +2115,16 @@ interface LauncherProcessStatus {
                   disabled={selectedItemIds.length === 0}
                   onClick={() => handleOpenCreateComboModal(selectedItemIds)}
                   title="将已勾选项目保存为新组合"
-                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
+                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                    isCompactSelectToolbar ? 'w-7 px-0' : 'px-2.5'
+                  } ${
                     selectedItemIds.length > 0
                       ? 'vk-btn text-fg-primary'
                       : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5 shrink-0" />
-                  <span>保存为组合</span>
+                  {!isCompactSelectToolbar && <span>保存为组合</span>}
                 </button>
 
                 {selectedItemIds.length >= 2 && selectedItemIds.length <= 4 && (
@@ -2060,11 +2133,15 @@ interface LauncherProcessStatus {
                       type="button"
                       onClick={handleLaunchSelectedWithTiling}
                       title="以分屏平铺方式启动所选项"
-                      className="flex items-center gap-1.5 h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0"
+                      className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap ${
+                        isCompactSelectToolbar ? 'px-2' : 'px-3'
+                      }`}
                     >
                       <Monitor className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        {selectedItemIds.length === 4
+                        {isCompactSelectToolbar
+                          ? `分屏 (${selectedItemIds.length})`
+                          : selectedItemIds.length === 4
                           ? '四分屏启动 (4)'
                           : selectedItemIds.length === 2
                           ? '双分屏启动 (2)'
@@ -2072,21 +2149,27 @@ interface LauncherProcessStatus {
                       </span>
                     </button>
 
-                    {systemMonitors.length > 1 && (
+                    {systemMonitors.length > 1 && !isTightToolbar && (
                       <div className="flex items-center gap-1 bg-canvas-inset px-1.5 h-7 rounded-[6px] border border-border-subtle shrink-0">
-                        <span className="text-[10.5px] text-fg-muted px-1">屏幕</span>
+                        {!isCompactSelectToolbar && (
+                          <span className="text-[10.5px] text-fg-muted px-1">屏幕</span>
+                        )}
                         {systemMonitors.map((mon) => (
                           <button
                             key={mon.index}
                             type="button"
                             onClick={() => setMultiSelectMonitorIndex(mon.index)}
-                            className={`px-1.5 py-0.5 rounded-[4px] text-[10.5px] transition-colors ${
+                            className={`px-1.5 py-0.5 rounded-[4px] text-[10.5px] transition-colors whitespace-nowrap ${
                               multiSelectMonitorIndex === mon.index
                                 ? 'bg-canvas-card text-fg-primary font-medium border border-border-default'
                                 : 'text-fg-muted hover:text-fg-primary'
                             }`}
                           >
-                            {mon.isPrimary ? `${mon.index + 1}(主)` : `${mon.index + 1}(副)`}
+                            {isCompactSelectToolbar
+                              ? `${mon.index + 1}`
+                              : mon.isPrimary
+                              ? `${mon.index + 1}(主)`
+                              : `${mon.index + 1}(副)`}
                           </button>
                         ))}
                       </div>
@@ -2099,7 +2182,9 @@ interface LauncherProcessStatus {
                   disabled={selectedItemIds.length === 0}
                   onClick={handleLaunchSelected}
                   title="同时启动所选项目"
-                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
+                  className={`flex items-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                    isCompactSelectToolbar ? 'px-2' : 'px-2.5'
+                  } ${
                     selectedItemIds.length > 0
                       ? 'bg-[#2f9952]/18 hover:bg-[#2f9952]/28 text-[#97cca9] border border-[#2f9952]/35'
                       : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
@@ -2116,19 +2201,21 @@ interface LauncherProcessStatus {
                     setIsBatchGroupMenuOpen(false);
                     setSelectedItemIds([]);
                   }}
-                  className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs vk-btn"
+                  title="退出多选模式"
+                  className={`flex items-center justify-center gap-1 h-7 rounded-[6px] text-xs vk-btn shrink-0 whitespace-nowrap ${
+                    isCompactSelectToolbar ? 'w-7 px-0' : 'px-2.5'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>退出</span>
+                  <X className="w-3.5 h-3.5 shrink-0" />
+                  {!isCompactSelectToolbar && <span>退出</span>}
                 </button>
               </>
             ) : (
               <>
-                {/* 搜索框 */}
+                {/* 容器弹性搜索框（由 centerStageWidth 精确求解，摆脱视口断点锁死） */}
                 <div
-                  className={`relative shrink ${
-                    isCompactToolbar ? 'w-24' : 'w-28 sm:w-36 md:w-44 min-w-[88px]'
-                  }`}
+                  style={{ width: searchSlotWidth }}
+                  className="relative shrink-0"
                 >
                   <Search className="w-3.5 h-3.5 text-fg-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
@@ -2148,67 +2235,143 @@ interface LauncherProcessStatus {
                   )}
                 </div>
 
-                {currentItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsSelectMode(true);
-                      setSelectedItemIds([]);
-                    }}
-                    title="多选启动或分屏"
-                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
-                      isCompactToolbar ? 'w-7 px-0' : 'px-2'
-                    }`}
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
-                    {!isCompactToolbar && <span>多选</span>}
-                  </button>
+                {isTightToolbar ? (
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      aria-expanded={isOverflowToolsOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setIsOverflowToolsOpen((prev) => !prev)}
+                      title="更多工具"
+                      className={`flex items-center justify-center w-7 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
+                        isOverflowToolsOpen
+                          ? 'bg-mist-active text-fg-primary'
+                          : 'vk-btn-ghost'
+                      }`}
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+
+                    {isOverflowToolsOpen && (
+                      <div className="absolute right-0 top-full mt-1.5 w-36 rounded-[8px] vk-surface-popover p-1 z-40 space-y-0.5">
+                        {currentItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsOverflowToolsOpen(false);
+                              setIsSelectMode(true);
+                              setSelectedItemIds([]);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors text-left"
+                          >
+                            <CheckSquare className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                            <span>多选启动</span>
+                          </button>
+                        )}
+                        {currentItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsOverflowToolsOpen(false);
+                              handleBatchLaunchAll();
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors text-left"
+                          >
+                            <Zap className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
+                            <span>一键全启动</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOverflowToolsOpen(false);
+                            handleOpenCreateComboModal();
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors text-left"
+                        >
+                          <Monitor className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                          <span>分屏组合</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOverflowToolsOpen(false);
+                            setIsCreatingSubGroup((prev) => !prev);
+                            setNewSubGroupName('');
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors text-left"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                          <span>新建分组</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {currentItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSelectMode(true);
+                          setSelectedItemIds([]);
+                        }}
+                        title="多选启动或分屏"
+                        className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
+                          isCompactToolbar ? 'w-7 px-0' : 'px-2'
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
+                        {!isCompactToolbar && <span>多选</span>}
+                      </button>
+                    )}
+
+                    {currentItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleBatchLaunchAll}
+                        title="启动当前分类全部项目"
+                        className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
+                          isCompactToolbar ? 'w-7 px-0' : 'px-2'
+                        }`}
+                      >
+                        <Zap className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
+                        {!isCompactToolbar && <span>全启动</span>}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCreateComboModal()}
+                      title="创建组合并编排分屏"
+                      className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
+                        isCompactToolbar ? 'w-7 px-0' : 'px-2'
+                      }`}
+                    >
+                      <Monitor className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
+                      {!isCompactToolbar && <span>分屏组合</span>}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingSubGroup((prev) => !prev);
+                        setNewSubGroupName('');
+                      }}
+                      title="在当前分类新建子分组"
+                      className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                        isCompactToolbar ? 'w-7 px-0' : 'px-2'
+                      } ${
+                        isCreatingSubGroup
+                          ? 'bg-mist-active text-fg-primary'
+                          : 'vk-btn-ghost'
+                      }`}
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
+                      {!isCompactToolbar && <span>分组</span>}
+                    </button>
+                  </>
                 )}
-
-                {currentItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleBatchLaunchAll}
-                    title="启动当前分类全部项目"
-                    className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
-                      isCompactToolbar ? 'w-7 px-0' : 'px-2'
-                    }`}
-                  >
-                    <Zap className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
-                    {!isCompactToolbar && <span>全启动</span>}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenCreateComboModal()}
-                  title="创建组合并编排分屏"
-                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium vk-btn-ghost shrink-0 whitespace-nowrap ${
-                    isCompactToolbar ? 'w-7 px-0' : 'px-2'
-                  }`}
-                >
-                  <Monitor className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
-                  {!isCompactToolbar && <span>分屏组合</span>}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsCreatingSubGroup((prev) => !prev);
-                    setNewSubGroupName('');
-                  }}
-                  title="在当前分类新建子分组"
-                  className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
-                    isCompactToolbar ? 'w-7 px-0' : 'px-2'
-                  } ${
-                    isCreatingSubGroup
-                      ? 'bg-mist-active text-fg-primary'
-                      : 'vk-btn-ghost'
-                  }`}
-                >
-                  <FolderPlus className="w-3.5 h-3.5 shrink-0 text-fg-muted" />
-                  {!isCompactToolbar && <span>分组</span>}
-                </button>
 
                 <div className="w-px h-3.5 bg-white/[0.08] mx-0.5 shrink-0" />
 
@@ -2291,10 +2454,11 @@ interface LauncherProcessStatus {
 
         {/* 启动项主容器 */}
         <div
-          className="flex-1 overflow-y-auto p-5 min-w-0 space-y-5"
+          className="flex-1 overflow-y-auto vk-stage-gutter-x py-5 min-w-0 space-y-5"
           onClick={() => {
             if (activeMenuDocId) setActiveMenuDocId(null);
             if (isBatchGroupMenuOpen) setIsBatchGroupMenuOpen(false);
+            if (isOverflowToolsOpen) setIsOverflowToolsOpen(false);
           }}
         >
           {/* 行内新建二级子分组输入条 */}

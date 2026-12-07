@@ -138,11 +138,11 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar/60 select-none min-w-0">
-      {/* 顶部标题与操作栏 */}
-      <div className="h-[49px] px-4 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">
-        <div className="flex items-center gap-2 shrink-0">
+      {/* 顶部标题与操作栏：统一分栏呼吸留白，保障最右操作钮不贴边 */}
+      <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2">
+        <div className="flex items-center gap-2 min-w-0 overflow-hidden">
           <XuanshuMemoIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
-          <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight shrink-0 whitespace-nowrap">
+          <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap">
             灵感便签
           </h2>
           <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
@@ -161,7 +161,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
       </div>
 
       {/* 便签卡片区 */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 min-w-0">
+      <div className="flex-1 overflow-y-auto vk-split-gutter-x py-4 space-y-3 min-w-0">
         {sortedMemos.length === 0 ? (
           <div className="h-44 flex flex-col items-center justify-center text-center">
             <span className="text-xs text-fg-muted shrink-0 whitespace-nowrap">

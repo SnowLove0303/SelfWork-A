@@ -1,7 +1,15 @@
 ﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { DocPage, DbCollection, DocPartition } from '../types/docs.ts';
 import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
-import { useResizablePanel } from '../hooks/useResizablePanel.ts';
+import { useResizablePanel, useElementWidth } from '../hooks/useResizablePanel.ts';
+import {
+  resolveToolbarDensity,
+  type ToolbarDensityTier,
+} from '../utils/toolbarDensity.ts';
+
+const DOCS_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
+  { mode: 'comfortable', minWidth: 520 },
+];
 import {
   loadDocPartitions,
   saveDocPartition,
@@ -56,6 +64,10 @@ export const DocsView: React.FC = () => {
   const [isBatchMode, setIsBatchMode] = useState(false);
   const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
   const [isImporterOpen, setIsImporterOpen] = useState(false);
+  const docsStageRef = useRef<HTMLDivElement>(null);
+  const docsStageWidth = useElementWidth(docsStageRef);
+  const isCompactDocsHeader =
+    resolveToolbarDensity(docsStageWidth, DOCS_HEADER_DENSITY_POLICY, 'compact') === 'compact';
 
   // 批量导入完成回调
   const handleImportSuccess = (newPages: DocPage[]) => {
@@ -1156,10 +1168,13 @@ export const DocsView: React.FC = () => {
       )}
 
       {/* 右侧主工作区 */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient">
-        {/* 面包屑与顶部导航栏 */}
-        <div className="h-[49px] border-b border-border-subtle px-5 vk-header-bar flex items-center justify-between shrink-0 select-none">
-          <div className="flex items-center gap-2 text-xs text-fg-secondary">
+      <div
+        ref={docsStageRef}
+        className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient"
+      >
+        {/* 面包屑与顶部导航栏：统一 L1 呼吸留白，长路径安全截断不挤占右侧动作区 */}
+        <div className="h-[49px] border-b border-border-subtle vk-stage-gutter-x vk-header-bar flex items-center justify-between gap-3 shrink-0 min-w-0 select-none">
+          <div className="flex items-center gap-2 text-xs text-fg-secondary min-w-0 flex-1 overflow-hidden">
             {breadcrumbPath && (
               <button
                 type="button"
@@ -1170,10 +1185,10 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className="group/breadcrumb flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-[6px] hover:bg-mist-hover transition-colors cursor-pointer text-left"
+                className="group/breadcrumb flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-[6px] hover:bg-mist-hover transition-colors cursor-pointer text-left min-w-0 max-w-full"
                 title="点击复制完整文档路径"
               >
-                <span className="font-medium text-fg-primary truncate max-w-md transition-colors">
+                <span className="font-medium text-fg-primary truncate min-w-0 transition-colors">
                   {breadcrumbPath}
                 </span>
                 <Copy size={11} className="text-fg-muted group-hover/breadcrumb:text-brand-primary transition-colors shrink-0" />
@@ -1181,7 +1196,7 @@ export const DocsView: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-fg-secondary">
+          <div className="flex items-center gap-1.5 text-xs text-fg-secondary shrink-0">
             {activeId && breadcrumbPath && (
               <button
                 type="button"
@@ -1192,7 +1207,9 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className={`flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                  isCompactDocsHeader ? 'w-7 px-0' : 'px-2.5'
+                } ${
                   copiedTopPath
                     ? 'bg-[#3fb97d]/15 text-[#7be0ae]'
                     : 'vk-btn-ghost'
@@ -1201,13 +1218,13 @@ export const DocsView: React.FC = () => {
               >
                 {copiedTopPath ? (
                   <>
-                    <Check size={12} className="text-[#52aa6f]" />
-                    <span className="font-medium">已复制路径</span>
+                    <Check size={12} className="text-[#52aa6f] shrink-0" />
+                    {!isCompactDocsHeader && <span className="font-medium">已复制路径</span>}
                   </>
                 ) : (
                   <>
-                    <Copy size={12} className="text-fg-muted" />
-                    <span>复制路径</span>
+                    <Copy size={12} className="text-fg-muted shrink-0" />
+                    {!isCompactDocsHeader && <span>复制路径</span>}
                   </>
                 )}
               </button>
@@ -1216,7 +1233,7 @@ export const DocsView: React.FC = () => {
             {activeId && (
               <button
                 onClick={handleToggleCurrentFavorite}
-                className={`p-1.5 rounded-[6px] transition-colors ${
+                className={`p-1.5 rounded-[6px] transition-colors shrink-0 ${
                   isCurrentFavorite
                     ? 'text-[#f4913a]'
                     : 'hover:bg-mist-hover text-fg-muted hover:text-fg-primary'

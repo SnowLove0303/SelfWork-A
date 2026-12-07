@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   DbCollection,
   DbCollectionRow,
@@ -15,6 +15,8 @@ import {
   deleteDbCollectionRow,
   saveDbCollection,
 } from '../../../services/docsDb.ts';
+import { useElementWidth } from '../../../hooks/useResizablePanel.ts';
+import { computeElasticSlotWidth } from '../../../utils/toolbarDensity.ts';
 import {
   Plus,
   Search,
@@ -30,6 +32,8 @@ interface TableDatabaseViewProps {
   onUpdateCollection?: (col: DbCollection) => void;
 }
 
+const TABLE_SEARCH_SLOT_POLICY = { reserved: 380, min: 108, max: 168 } as const;
+
 export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
   collection,
   onUpdateCollection,
@@ -42,6 +46,14 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
   const [isSidePeekMaximized, setIsSidePeekMaximized] = useState(false);
   const [activeViewId, setActiveViewId] = useState<string>(
     collection.views?.[0]?.id || 'v1'
+  );
+  const tableStageRef = useRef<HTMLDivElement>(null);
+  const tableStageWidth = useElementWidth(tableStageRef);
+  const searchSlotWidth = computeElasticSlotWidth(
+    tableStageWidth,
+    TABLE_SEARCH_SLOT_POLICY.reserved,
+    TABLE_SEARCH_SLOT_POLICY.min,
+    TABLE_SEARCH_SLOT_POLICY.max
   );
 
   // 加载数据行
@@ -241,20 +253,21 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
     <div className="flex-1 flex h-full w-full bg-canvas-default text-fg-primary overflow-hidden select-none">
       {/* 左侧表格主体 */}
       <div
+        ref={tableStageRef}
         className={`flex-1 flex flex-col h-full min-w-0 overflow-hidden transition-all duration-200 ${
           selectedRow && !isSidePeekMaximized ? 'opacity-95' : ''
         }`}
       >
-        {/* 顶部多视图 Tab 栏与工具栏 (49px 高度对齐基准线) */}
-        <div className="h-[49px] border-b border-border-subtle px-4 flex items-center justify-between bg-canvas-default shrink-0">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        {/* 顶部多视图 Tab 栏与工具栏 (49px 高度对齐基准线 + 统一 L1 呼吸留白) */}
+        <div className="h-[49px] border-b border-border-subtle vk-stage-gutter-x flex items-center justify-between gap-3 bg-canvas-default shrink-0 min-w-0">
+          <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
             {views.map((v) => {
               const isActive = activeViewId === v.id;
               return (
                 <button
                   key={v.id}
                   onClick={() => setActiveViewId(v.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium transition-colors shrink-0 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
                     isActive
                       ? 'bg-mist-active text-fg-primary border border-border-default'
                       : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
@@ -268,7 +281,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="relative">
+            <div style={{ width: searchSlotWidth }} className="relative shrink-0">
               <Search
                 size={13}
                 className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-muted"
@@ -278,13 +291,13 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                 placeholder="搜索记录..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-36 h-7 vk-input rounded-[6px] pl-8 pr-2.5 text-xs transition-all focus:w-48"
+                className="w-full h-7 vk-input rounded-[6px] pl-8 pr-2.5 text-xs"
               />
             </div>
 
             <button
               onClick={() => setIsAddColModalOpen(true)}
-              className="h-7 w-7 flex items-center justify-center vk-btn-ghost rounded-[6px]"
+              className="h-7 w-7 flex items-center justify-center vk-btn-ghost rounded-[6px] shrink-0"
               title="添加属性字段"
             >
               <SlidersHorizontal size={13} />
@@ -292,7 +305,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
 
             <button
               onClick={handleAddRow}
-              className="flex items-center gap-1.5 h-7 px-3 vk-btn-primary rounded-[6px] text-xs font-medium"
+              className="flex items-center gap-1.5 h-7 px-3 vk-btn-primary rounded-[6px] text-xs font-medium shrink-0 whitespace-nowrap"
             >
               <Plus size={13} strokeWidth={2.5} />
               <span>新建</span>
