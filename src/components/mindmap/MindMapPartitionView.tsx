@@ -470,7 +470,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                       <button
                         onClick={() => onDeletePartition(partition.id)}
                         title="删除分区"
-                        className="p-1 text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 rounded-[4px]"
+                        className="p-1 text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.12] rounded-[4px]"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -488,7 +488,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
             onClick={() => onSelectPartition(RECYCLE_BIN_PARTITION_ID)}
             className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[6px] cursor-pointer text-[12.5px] transition-colors ${
               isViewingRecycleBin
-                ? 'bg-[#e95454]/14 text-[#f29999] font-medium'
+                ? 'bg-[#e95454]/[0.14] text-[#f29999] font-medium'
                 : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
             }`}
           >
@@ -591,7 +591,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                     onEmptyRecycleBin();
                   }
                 }}
-                className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 whitespace-nowrap"
+                className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 <span>清空回收站</span>
@@ -674,7 +674,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                                 onPermanentDeleteDocument?.(doc.id);
                               }
                             }}
-                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-[5px] text-[11px] font-medium bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border border-[#e95454]/25 transition-colors"
+                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-[5px] text-[11px] font-medium bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border border-[#e95454]/25 transition-colors"
                             title="彻底物理删除"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -770,7 +770,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                                     onDeleteDocument(doc.id);
                                     setActiveMenuDocId(null);
                                   }}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/[0.12]"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   <span>移入回收站</span>

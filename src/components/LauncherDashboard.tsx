@@ -102,7 +102,7 @@ function renderTypeBadge(type: LauncherItemType) {
         label: '组合',
         className: 'bg-[#8c78f5]/15 text-[#c0b3ff] border-[#9d8bfa]/35',
         medallion:
-          'bg-gradient-to-b from-[#9c89fa]/14 to-[#6f5ad6]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+          'bg-gradient-to-b from-[#9c89fa]/[0.14] to-[#6f5ad6]/[0.05] border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
         Icon: XuanshuBundleIcon,
       };
     case 'app':
@@ -110,32 +110,32 @@ function renderTypeBadge(type: LauncherItemType) {
         label: '应用',
         className: 'bg-brand-subtle text-[#77bdfc] border-brand-border/60',
         medallion:
-          'bg-gradient-to-b from-[#459ff4]/14 to-[#2878c8]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+          'bg-gradient-to-b from-[#459ff4]/[0.14] to-[#2878c8]/[0.05] border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
         Icon: XuanshuAppIcon,
       };
     case 'script':
       return {
         label: '脚本',
-        className: 'bg-[#8c78f5]/14 text-[#bdaeff] border-[#9d8bfa]/30',
+        className: 'bg-[#8c78f5]/[0.14] text-[#bdaeff] border-[#9d8bfa]/30',
         medallion:
-          'bg-gradient-to-b from-[#9c89fa]/14 to-[#6e5ad4]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+          'bg-gradient-to-b from-[#9c89fa]/[0.14] to-[#6e5ad4]/[0.05] border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
         Icon: XuanshuScriptIcon,
       };
     case 'url':
       return {
         label: '网页',
-        className: 'bg-[#3fb97d]/14 text-[#74dbab] border-[#4cc38a]/30',
+        className: 'bg-[#3fb97d]/[0.14] text-[#74dbab] border-[#4cc38a]/30',
         medallion:
-          'bg-gradient-to-b from-[#47c488]/14 to-[#2a9360]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+          'bg-gradient-to-b from-[#47c488]/[0.14] to-[#2a9360]/[0.05] border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
         Icon: XuanshuUrlIcon,
       };
     case 'folder':
     default:
       return {
         label: '目录',
-        className: 'bg-[#e59234]/14 text-[#f6ba6f] border-[#eb9e42]/30',
+        className: 'bg-[#e59234]/[0.14] text-[#f6ba6f] border-[#eb9e42]/30',
         medallion:
-          'bg-gradient-to-b from-[#ef9e3f]/14 to-[#c5771e]/05 border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
+          'bg-gradient-to-b from-[#ef9e3f]/[0.14] to-[#c5771e]/[0.05] border-white/[0.075] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_8px_rgba(0,0,0,0.28)]',
         Icon: XuanshuFolderIcon,
       };
   }
@@ -1667,7 +1667,7 @@ interface LauncherProcessStatus {
                   type="button"
                   onClick={(e) => handleTerminateProcess(item, e)}
                   title="运行中 · 点击关闭"
-                  className="group/proc w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/22"
+                  className="group/proc w-5 h-5 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[#e95454]/[0.22]"
                 >
                   {isTerminating ? (
                     <Loader2 className="w-3 h-3 animate-spin text-[#f8a0a0]" />
@@ -1706,7 +1706,7 @@ interface LauncherProcessStatus {
                             handleTerminateProcess(item);
                             setActiveMenuDocId(null);
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/[0.12]"
                         >
                           <Square className="w-3 h-3 fill-current" />
                           <span>结束 ({procStatus.instance_count})</span>
@@ -1766,7 +1766,7 @@ interface LauncherProcessStatus {
                         handleDeleteItem(item.id);
                         setActiveMenuDocId(null);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/[0.12]"
                     >
                       <Trash2 className="w-3 h-3" />
                       <span>删除</span>
@@ -1952,7 +1952,7 @@ interface LauncherProcessStatus {
                       <button
                         onClick={() => handleDeleteCategory(cat.id)}
                         title="删除分类"
-                        className="p-1 text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 rounded-[4px]"
+                        className="p-1 text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.12] rounded-[4px]"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -2186,7 +2186,7 @@ interface LauncherProcessStatus {
                     isCompactSelectToolbar ? 'px-2' : 'px-2.5'
                   } ${
                     selectedItemIds.length > 0
-                      ? 'bg-[#2f9952]/18 hover:bg-[#2f9952]/28 text-[#97cca9] border border-[#2f9952]/35'
+                      ? 'bg-[#2f9952]/[0.18] hover:bg-[#2f9952]/[0.28] text-[#97cca9] border border-[#2f9952]/35'
                       : 'bg-canvas-elevated/40 text-fg-subtle border border-border-subtle cursor-not-allowed'
                   }`}
                 >
@@ -2386,7 +2386,7 @@ interface LauncherProcessStatus {
                     isCompactToolbar ? 'px-2' : 'px-2.5'
                   } ${
                     totalRunningAppsCount > 0
-                      ? 'bg-[#3fb97d]/14 hover:bg-[#3fb97d]/22 text-[#80e0b2]'
+                      ? 'bg-[#3fb97d]/[0.14] hover:bg-[#3fb97d]/[0.22] text-[#80e0b2]'
                       : 'vk-btn-ghost'
                   }`}
                 >
@@ -2439,8 +2439,8 @@ interface LauncherProcessStatus {
           <div
             className={`px-4 py-2 text-xs flex items-center gap-2 shrink-0 border-b transition-colors ${
               feedback.type === 'success'
-                ? 'bg-[#2f9952]/12 border-[#2f9952]/25 text-[#97cca9]'
-                : 'bg-[#e53232]/12 border-[#e53232]/25 text-[#f29999]'
+                ? 'bg-[#2f9952]/[0.12] border-[#2f9952]/25 text-[#97cca9]'
+                : 'bg-[#e53232]/[0.12] border-[#e53232]/25 text-[#f29999]'
             }`}
           >
             {feedback.type === 'success' ? (
@@ -2624,7 +2624,7 @@ interface LauncherProcessStatus {
                                   isSelectMode ? '' : 'cursor-pointer'
                                 }`}
                               >
-                                <div className="w-8 h-8 rounded-[9px] bg-gradient-to-b from-[#9c89fa]/15 to-[#6f5ad6]/05 border border-white/[0.08] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_6px_rgba(0,0,0,0.26)] flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-[9px] bg-gradient-to-b from-[#9c89fa]/15 to-[#6f5ad6]/[0.05] border border-white/[0.08] border-t-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_6px_rgba(0,0,0,0.26)] flex items-center justify-center shrink-0">
                                   <XuanshuBundleIcon tone="accent" className="w-[17px] h-[17px]" />
                                 </div>
                                 <div className="min-w-0">
@@ -2686,8 +2686,8 @@ interface LauncherProcessStatus {
                                       title={`点击关闭组合进程 (${runningSubCount})`}
                                       className={`group/stop h-6 px-2.5 rounded-full text-[11px] font-medium tabular-nums flex items-center gap-1.5 transition-colors cursor-pointer ${
                                         isComboAllRunning
-                                          ? 'bg-[#3fb97d]/14 hover:bg-[#e95454]/18 text-[#7be0ae] hover:text-[#f8a0a0]'
-                                          : 'bg-[#e59234]/14 hover:bg-[#e95454]/18 text-[#f6ba6f] hover:text-[#f8a0a0]'
+                                          ? 'bg-[#3fb97d]/[0.14] hover:bg-[#e95454]/[0.18] text-[#7be0ae] hover:text-[#f8a0a0]'
+                                          : 'bg-[#e59234]/[0.14] hover:bg-[#e95454]/[0.18] text-[#f6ba6f] hover:text-[#f8a0a0]'
                                       }`}
                                     >
                                       {isComboTerminating ? (
@@ -2751,7 +2751,7 @@ interface LauncherProcessStatus {
                                               handleTerminateComboSuite(combo);
                                               setActiveMenuDocId(null);
                                             }}
-                                            className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                            className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/[0.12]"
                                           >
                                             <Square className="w-3 h-3 fill-current" />
                                             <span>关闭进程 ({runningSubCount})</span>
@@ -2775,7 +2775,7 @@ interface LauncherProcessStatus {
                                           handleDeleteItem(combo.id);
                                           setActiveMenuDocId(null);
                                         }}
-                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/12"
+                                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#f29999] hover:bg-[#e95454]/[0.12]"
                                       >
                                         <Trash2 className="w-3 h-3" />
                                         <span>删除</span>
@@ -2798,7 +2798,7 @@ interface LauncherProcessStatus {
                                     className={`w-7 h-7 rounded-[7px] flex items-center justify-center shrink-0 transition-colors ml-0.5 ${
                                       isRunning
                                         ? 'bg-brand-subtle text-[#99c7f2] cursor-wait'
-                                        : 'bg-[#3b95eb]/16 hover:bg-[#3b95eb]/28 text-[#6cbaff] hover:text-white border border-[#52a6f5]/25'
+                                        : 'bg-[#3b95eb]/[0.16] hover:bg-[#3b95eb]/[0.28] text-[#6cbaff] hover:text-white border border-[#52a6f5]/25'
                                     }`}
                                   >
                                     {isRunning ? (
@@ -2848,7 +2848,7 @@ interface LauncherProcessStatus {
                                               type="button"
                                               title={`关闭【${sItem.name}】`}
                                               onClick={(e) => handleTerminateProcess(sItem, e)}
-                                              className="w-4 h-4 rounded-full hover:bg-[#e95454]/22 text-[#4cc38a] hover:text-[#f8a0a0] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                              className="w-4 h-4 rounded-full hover:bg-[#e95454]/[0.22] text-[#4cc38a] hover:text-[#f8a0a0] flex items-center justify-center transition-colors cursor-pointer shrink-0"
                                             >
                                               {isSubTerminating ? (
                                                 <Loader2 className="w-2.5 h-2.5 animate-spin text-[#f8a0a0]" />
@@ -2884,7 +2884,7 @@ interface LauncherProcessStatus {
                                   className={`w-full h-8 rounded-[8px] flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
                                     isRunning
                                       ? 'bg-brand-subtle text-[#99c7f2] cursor-wait'
-                                      : 'bg-white/[0.055] hover:bg-[#3b95eb]/22 text-fg-secondary hover:text-fg-primary'
+                                      : 'bg-white/[0.055] hover:bg-[#3b95eb]/[0.22] text-fg-secondary hover:text-fg-primary'
                                   }`}
                                 >
                                   <Play className="w-3 h-3 fill-current text-[#59aef9]" />

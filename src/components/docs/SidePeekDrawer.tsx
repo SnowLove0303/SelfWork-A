@@ -98,7 +98,7 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
           </span>
           <button
             onClick={() => onDeleteRow(row.id)}
-            className="p-1.5 text-fg-muted hover:text-[#f29999] rounded-[6px] hover:bg-[#e95454]/12 transition-colors"
+            className="p-1.5 text-fg-muted hover:text-[#f29999] rounded-[6px] hover:bg-[#e95454]/[0.12] transition-colors"
             title="删除此行页面"
           >
             <Trash2 size={14} />

@@ -54,28 +54,28 @@ function getThemeStyles(theme: MemoTheme) {
     case 'blue':
       return {
         bg: 'bg-gradient-to-b from-[#23303e] to-[#1c2530] hover:from-[#283747] hover:to-[#202b38]',
-        border: 'border-white/[0.045] border-t-[#7cc4ff]/34 hover:border-t-[#7cc4ff]/52',
+        border: 'border-white/[0.045] border-t-[#7cc4ff]/[0.34] hover:border-t-[#7cc4ff]/[0.52]',
         accent: 'text-[#77bdfc]',
         dot: 'bg-[#479eed]',
       };
     case 'emerald':
       return {
         bg: 'bg-gradient-to-b from-[#20322a] to-[#192721] hover:from-[#253a31] hover:to-[#1e2e27]',
-        border: 'border-white/[0.045] border-t-[#7ce2b0]/32 hover:border-t-[#7ce2b0]/50',
+        border: 'border-white/[0.045] border-t-[#7ce2b0]/[0.32] hover:border-t-[#7ce2b0]/50',
         accent: 'text-[#74d9a6]',
         dot: 'bg-[#52aa6f]',
       };
     case 'purple':
       return {
         bg: 'bg-gradient-to-b from-[#2c273b] to-[#231f30] hover:from-[#322c44] hover:to-[#292438]',
-        border: 'border-white/[0.045] border-t-[#c4b8ff]/32 hover:border-t-[#c4b8ff]/50',
+        border: 'border-white/[0.045] border-t-[#c4b8ff]/[0.32] hover:border-t-[#c4b8ff]/50',
         accent: 'text-[#b9acff]',
         dot: 'bg-[#9263e3]',
       };
     case 'amber':
       return {
         bg: 'bg-gradient-to-b from-[#342c21] to-[#292219] hover:from-[#3c3326] hover:to-[#30281e]',
-        border: 'border-white/[0.045] border-t-[#f7c17a]/34 hover:border-t-[#f7c17a]/52',
+        border: 'border-white/[0.045] border-t-[#f7c17a]/[0.34] hover:border-t-[#f7c17a]/[0.52]',
         accent: 'text-[#f6b868]',
         dot: 'bg-[#f4913a]',
       };
@@ -576,7 +576,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       title={memo.isPinned ? '取消置顶' : '置顶便签'}
                       className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
                         memo.isPinned
-                          ? 'text-[#f4913a] bg-[#f4913a]/12'
+                          ? 'text-[#f4913a] bg-[#f4913a]/[0.12]'
                           : 'hover:text-fg-primary opacity-0 group-hover:opacity-100 hover:bg-mist-hover'
                       }`}
                     >
@@ -611,7 +611,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       title={isChecklist ? '转为纯文本' : '转为勾选清单'}
                       className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
                         isChecklist
-                          ? 'text-[#6cbaff] bg-[#3b95eb]/12 opacity-100'
+                          ? 'text-[#6cbaff] bg-[#3b95eb]/[0.12] opacity-100'
                           : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
                       }`}
                     >
@@ -655,7 +655,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
                         isConverted
                           ? 'text-[#52aa6f] bg-[#52aa6f]/15 opacity-100'
-                          : 'opacity-0 group-hover:opacity-100 hover:text-[#7cc4ff] hover:bg-[#3b95eb]/14'
+                          : 'opacity-0 group-hover:opacity-100 hover:text-[#7cc4ff] hover:bg-[#3b95eb]/[0.14]'
                       }`}
                     >
                       {isConverted ? (

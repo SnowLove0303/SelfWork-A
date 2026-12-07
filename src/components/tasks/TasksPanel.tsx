@@ -333,14 +333,14 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                 </span>
               )}
               {liveParsed.dueDate && (
-                <span className="px-1.5 py-0.5 rounded-[4px] bg-[#f27b13]/14 text-[#f6ad69] tabular-nums">
+                <span className="px-1.5 py-0.5 rounded-[4px] bg-[#f27b13]/[0.14] text-[#f6ad69] tabular-nums">
                   {liveParsed.isToday ? '今日' : liveParsed.dueDate}
                 </span>
               )}
               {liveParsed.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/14 text-[#85c5ff]"
+                  className="px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/[0.14] text-[#85c5ff]"
                 >
                   #{tag}
                 </span>
@@ -414,7 +414,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           <button
             type="button"
             onClick={onClearCompleted}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.12] transition-colors shrink-0 whitespace-nowrap cursor-pointer"
           >
             <CheckCircle2 className="w-3 h-3 shrink-0" />
             <span>清理已完成</span>

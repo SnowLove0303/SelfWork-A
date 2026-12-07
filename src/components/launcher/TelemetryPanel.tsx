@@ -134,7 +134,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
             onClick={onClearLogs}
             disabled={logs.length === 0}
             title="清空报文"
-            className="h-6 w-6 rounded-[6px] vk-btn-ghost hover:text-[#f29999] hover:bg-[#e95454]/14 flex items-center justify-center shrink-0 disabled:opacity-35"
+            className="h-6 w-6 rounded-[6px] vk-btn-ghost hover:text-[#f29999] hover:bg-[#e95454]/[0.14] flex items-center justify-center shrink-0 disabled:opacity-35"
           >
             <Trash2 className="w-3 h-3 shrink-0" />
           </button>

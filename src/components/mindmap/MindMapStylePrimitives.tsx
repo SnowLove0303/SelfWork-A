@@ -443,7 +443,7 @@ export const SegmentBar: React.FC<{
         onClick={item.onClick}
         className={`flex-1 flex items-center justify-center text-[11px] transition-colors cursor-pointer ${
           item.active
-            ? 'bg-sky-500/22 text-sky-300'
+            ? 'bg-sky-500/[0.22] text-sky-300'
             : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.05]'
         }`}
       >
@@ -881,7 +881,7 @@ export const UpdateStylePopover: React.FC<{
               className={`flex-1 h-7 px-2.5 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                 isOpen
                   ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                  : 'bg-white/[0.06] border-white/12 hover:bg-white/10 text-slate-200'
+                  : 'bg-white/[0.06] border-white/[0.12] hover:bg-white/10 text-slate-200'
               }`}
             >
               <RefreshCw className="w-3 h-3" />

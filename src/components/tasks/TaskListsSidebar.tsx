@@ -466,7 +466,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
               }}
               className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] transition-colors ${
                 canDeleteList
-                  ? 'text-[#f29999] hover:bg-[#e95454]/14 cursor-pointer'
+                  ? 'text-[#f29999] hover:bg-[#e95454]/[0.14] cursor-pointer'
                   : 'text-fg-muted/45 cursor-not-allowed'
               }`}
             >

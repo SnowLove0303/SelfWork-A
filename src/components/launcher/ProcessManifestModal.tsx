@@ -262,7 +262,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
               className={`flex items-center gap-1.5 h-7 px-3 rounded-[6px] text-xs font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                 confirmKillAll
                   ? 'bg-[#e53232] hover:bg-[#bf2a2a] text-white border-[#e95454]'
-                  : 'bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border-[#e95454]/30'
+                  : 'bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border-[#e95454]/30'
               }`}
             >
               {isTerminatingAll ? (
@@ -432,7 +432,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                               type="button"
                               disabled={isKilling}
                               onClick={() => onTerminateCombo(combo)}
-                              className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 disabled:opacity-50"
+                              className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 disabled:opacity-50"
                             >
                               {isKilling ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -500,7 +500,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                             type="button"
                             disabled={isKilling}
                             onClick={() => onTerminateItem(item)}
-                            className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/12 hover:bg-[#e95454]/22 text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 disabled:opacity-50"
+                            className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 disabled:opacity-50"
                           >
                             {isKilling ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />

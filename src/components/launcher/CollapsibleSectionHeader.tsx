@@ -136,7 +136,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
               type="button"
               onClick={onDeleteGroup}
               title="解散分组（保留启动项）"
-              className="p-1 rounded-[5px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/12 transition-colors"
+              className="p-1 rounded-[5px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.12] transition-colors"
             >
               <Trash2 className="w-3 h-3" />
             </button>

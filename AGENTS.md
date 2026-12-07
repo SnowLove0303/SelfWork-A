@@ -24,6 +24,8 @@
 3. **顶栏窄窗右缘呼吸空间与多视口几何硬门禁 (L2 Responsive Toolbar Gate)**：
    - 常规校验 `pnpm check` 自动联动 `pnpm run check:layout`（密度单调性单测 + 静态顶栏契约守卫，依据 `scripts/toolbar-layout-contract.json`）；
    - 凡修改任何工作台顶栏、侧栏最小宽度或新增顶部动作按钮，发版前必须执行 `pnpm build && pnpm run verify:geometry` 跑通全视口真实 DOM 几何回归（`scrollWidth <= clientWidth` 且右缘留白达标），任一越界即阻断交付。
+4. **Tailwind v3 非阶梯透明度静态防线 (L2 Tailwind Opacity Guard)**：
+   - `pnpm check` 自动执行 `node scripts/check-tailwind-opacity.mjs`（动态读取 `tailwindcss/defaultTheme` 与 `tailwind.config.js` 合法阶梯），强制阻断任何未加方括号的非 5 倍数色值透明度（如 `/14`、`/22`、`/05`），须统一书写为显式任意透明度 `/[0.xx]` 或标准 5 的倍数阶梯，杜绝 Tailwind 静默丢弃样式。
 
 ### Layer 3: 契约立法与剧本库 (Contracts & Playbooks)
 1. **OpenSpec 增量生命周期**：

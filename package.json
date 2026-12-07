@@ -11,7 +11,8 @@
     "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs",
     "check:layout": "node scripts/test-toolbar-density.mjs && node scripts/check-responsive-toolbar-contract.mjs",
     "verify:geometry": "node scripts/verify-toolbar-geometry.mjs",
-    "check": "tsc --noEmit && pnpm run test:unit && node scripts/check-responsive-toolbar-contract.mjs"
+    "check:opacity": "node scripts/check-tailwind-opacity.mjs",
+    "check": "tsc --noEmit && pnpm run test:unit && node scripts/check-responsive-toolbar-contract.mjs && node scripts/check-tailwind-opacity.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",

@@ -201,7 +201,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           zIndex: 999999,
         }}
         onContextMenu={(e) => e.preventDefault()}
-        className="w-64 bg-[#0c101a]/98 backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl p-2 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100 space-y-2 pointer-events-auto"
+        className="w-64 bg-[#0c101a]/[0.98] backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl p-2 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100 space-y-2 pointer-events-auto"
       >
         {/* 1. 行内排版工具行 */}
         <div>
@@ -494,7 +494,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           onMouseEnter={handleCancelCloseSubmenu}
           onMouseLeave={handleScheduleCloseSubmenu}
           onContextMenu={(e) => e.preventDefault()}
-          className="w-48 bg-[#0c101a]/98 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
+          className="w-48 bg-[#0c101a]/[0.98] backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
         >
           <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
             选择标题层级

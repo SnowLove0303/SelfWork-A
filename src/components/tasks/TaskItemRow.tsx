@@ -262,11 +262,11 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
                 <span
                   className={`inline-flex items-center text-[10.5px] tabular-nums px-1.5 py-0.5 rounded-[4px] border whitespace-nowrap ${
                     dueBadge.kind === 'overdue'
-                      ? 'bg-[#e95454]/14 text-[#f69c9c] border-[#e95454]/30'
+                      ? 'bg-[#e95454]/[0.14] text-[#f69c9c] border-[#e95454]/30'
                       : dueBadge.kind === 'today'
-                      ? 'bg-[#f27b13]/14 text-[#f6ad69] border-[#f27b13]/30'
+                      ? 'bg-[#f27b13]/[0.14] text-[#f6ad69] border-[#f27b13]/30'
                       : dueBadge.kind === 'tomorrow'
-                      ? 'bg-[#3b95eb]/14 text-[#85c4ff] border-[#52a6f5]/25'
+                      ? 'bg-[#3b95eb]/[0.14] text-[#85c4ff] border-[#52a6f5]/25'
                       : 'bg-white/[0.04] text-fg-muted border-white/[0.06]'
                   }`}
                 >
@@ -281,7 +281,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
               {(task.tags || []).slice(0, 2).map((tag) => (
                 <span
                   key={tag}
-                  className="hidden md:inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/12 text-[#85c5ff] whitespace-nowrap"
+                  className="hidden md:inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/[0.12] text-[#85c5ff] whitespace-nowrap"
                 >
                   #{tag}
                 </span>
@@ -418,7 +418,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
               {task.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/14 text-[#85c5ff]"
+                  className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/[0.14] text-[#85c5ff]"
                 >
                   <span>#{tag}</span>
                   <button

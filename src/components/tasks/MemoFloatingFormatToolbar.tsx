@@ -132,7 +132,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             onClick={handleConfirmLink}
             title="确认插入链接"
             aria-label="确认插入链接"
-            className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[#7cc4ff] hover:bg-[#3b95eb]/18 transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[#7cc4ff] hover:bg-[#3b95eb]/[0.18] transition-colors cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
           </button>
@@ -222,7 +222,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             onClick={() => onApplyFormat('clear')}
             title="清除格式"
             aria-label="清除格式"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/14 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.14] transition-colors cursor-pointer"
           >
             <Eraser className="w-3.5 h-3.5" />
           </button>

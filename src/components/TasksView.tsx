@@ -530,7 +530,7 @@ export const TasksView: React.FC = () => {
                 <button
                   type="button"
                   onClick={toast.onUndo}
-                  className="ml-0.5 px-2 py-0.5 rounded-[5px] text-[11.5px] font-medium text-[#7ec0ff] bg-[#3b95eb]/14 hover:bg-[#3b95eb]/24 border border-[#52a6f5]/30 transition-colors cursor-pointer shrink-0"
+                  className="ml-0.5 px-2 py-0.5 rounded-[5px] text-[11.5px] font-medium text-[#7ec0ff] bg-[#3b95eb]/[0.14] hover:bg-[#3b95eb]/[0.24] border border-[#52a6f5]/30 transition-colors cursor-pointer shrink-0"
                 >
                   {toast.undoLabel || '撤销'}
                 </button>
