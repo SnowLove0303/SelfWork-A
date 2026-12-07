@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "tokensFile": "src/styles/globals.css",
+  "scanRoot": "src/components",
+  "tokens": [
+    {
+      "name": "--stage-gutter-x",
+      "minPx": 24,
+      "utilityClass": ".vk-stage-gutter-x"
+    },
+    {
+      "name": "--split-gutter-x",
+      "minPx": 20,
+      "utilityClass": ".vk-split-gutter-x"
+    }
+  ],
+  "gutterRoles": [
+    {
+      "className": "vk-stage-gutter-x",
+      "minRightGapPx": 24
+    },
+    {
+      "className": "vk-split-gutter-x",
+      "minRightGapPx": 20
+    }
+  ],
+  "headerHeightMarker": "h-[49px]",
+  "minHeadingWidthPx": 28,
+  "overflowTolerancePx": 1,
+  "forbiddenViewportLockedHeaderPatterns": [
+    {
+      "id": "viewport-locked-search-width",
+      "regex": "\\b(?:sm|md|lg|xl|2xl):w-(?:36|40|44|48|52|56|60|64)\\b",
+      "reason": "Resizable stage toolbar controls must derive elastic width from container width, not viewport breakpoints."
+    },
+    {
+      "id": "rigid-wide-search-shrink0",
+      "regex": "\\bw-(?:48|52|56|60|64)\\b[^\"'`]*\\bshrink-0\\b",
+      "reason": "Toolbar search slots must not lock wide fixed widths with shrink-0."
+    }
+  ],
+  "viewports": [
+    { "name": "min-960", "width": 960, "height": 680 },
+    { "name": "compact-1024", "width": 1024, "height": 700 },
+    { "name": "shrunk-1120", "width": 1120, "height": 720 },
+    { "name": "default-1280", "width": 1280, "height": 840 },
+    { "name": "wide-1600", "width": 1600, "height": 900 }
+  ],
+  "moduleProbes": [
+    {
+      "id": "module-0",
+      "navIndex": 0,
+      "toggleProbes": [
+        {
+          "id": "narrow-drawer-tight-mode",
+          "viewportNames": ["min-960"],
+          "openButtonTitleIncludes": "展开报文面板",
+          "closeButtonTitleIncludes": "收起报文面板",
+          "popoverTriggerTitleIncludes": "更多工具",
+          "expectedPopoverContains": "分屏组合"
+        }
+      ]
+    },
+    {
+      "id": "module-1",
+      "navIndex": 1
+    },
+    {
+      "id": "module-2",
+      "navIndex": 2
+    },
+    {
+      "id": "module-3",
+      "navIndex": 3
+    }
+  ]
+}

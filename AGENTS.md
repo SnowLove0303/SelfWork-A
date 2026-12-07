@@ -21,6 +21,9 @@
    - 严禁使用 `@ts-ignore`、`eslint-disable` 或 `as any` 绕过检查。
 2. **纠错两遍即立项为硬规则 (Two-Strike Escalation)**：
    - 人工纠错两次的模式，必须机械化下沉为 Lint 规则或测试断言。
+3. **顶栏窄窗右缘呼吸空间与多视口几何硬门禁 (L2 Responsive Toolbar Gate)**：
+   - 常规校验 `pnpm check` 自动联动 `pnpm run check:layout`（密度单调性单测 + 静态顶栏契约守卫，依据 `scripts/toolbar-layout-contract.json`）；
+   - 凡修改任何工作台顶栏、侧栏最小宽度或新增顶部动作按钮，发版前必须执行 `pnpm build && pnpm run verify:geometry` 跑通全视口真实 DOM 几何回归（`scrollWidth <= clientWidth` 且右缘留白达标），任一越界即阻断交付。
 
 ### Layer 3: 契约立法与剧本库 (Contracts & Playbooks)
 1. **OpenSpec 增量生命周期**：

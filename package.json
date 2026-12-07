@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "check": "tsc --noEmit"
+    "check:layout": "node scripts/test-toolbar-density.mjs && node scripts/check-responsive-toolbar-contract.mjs",
+    "verify:geometry": "node scripts/verify-toolbar-geometry.mjs",
+    "check": "tsc --noEmit && pnpm run check:layout"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
