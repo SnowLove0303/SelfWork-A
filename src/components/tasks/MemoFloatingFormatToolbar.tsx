@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Bold,
   Italic,
+  Underline,
   Strikethrough,
   Code,
   Highlighter,
@@ -11,20 +12,49 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import {
-  normalizeSafeLinkUrl,
-  type MemoInlineFormat,
-} from '../../utils/memoMarkdown.ts';
+import { normalizeSafeLinkUrl } from '../../utils/memoMarkdown.ts';
+
+export type MemoWysiwygFormat =
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'strike'
+  | 'code'
+  | 'highlight'
+  | 'link'
+  | 'clear';
+
+export interface MemoActiveFormats {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  code: boolean;
+  highlight: boolean;
+  link: boolean;
+}
+
+export const EMPTY_ACTIVE_FORMATS: MemoActiveFormats = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  code: false,
+  highlight: false,
+  link: false,
+};
 
 export interface MemoFloatingFormatToolbarProps {
   position: { top: number; left: number };
+  activeFormats: MemoActiveFormats;
   initialLinkMode?: boolean;
-  onApplyFormat: (format: MemoInlineFormat, linkUrl?: string) => void;
+  onApplyFormat: (format: MemoWysiwygFormat, linkUrl?: string) => void;
   onClose: () => void;
 }
 
 export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps> = ({
   position,
+  activeFormats,
   initialLinkMode = false,
   onApplyFormat,
   onClose,
@@ -49,7 +79,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (toolbarRef.current?.contains(target)) return;
-      if (target?.closest('[data-memo-editor-textarea]')) return;
+      if (target?.closest('[data-memo-wysiwyg-editor]')) return;
       onClose();
     };
     const handleKey = (e: KeyboardEvent) => {
@@ -85,9 +115,16 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
 
   if (typeof document === 'undefined') return null;
 
-  const width = linkMode ? 284 : 244;
+  const width = linkMode ? 284 : 276;
   const top = Math.max(10, Math.min(position.top, window.innerHeight - 48));
   const left = Math.max(10, Math.min(position.left, window.innerWidth - width - 10));
+
+  const btnCls = (active: boolean, activeClass = 'bg-[#3b95eb]/[0.20] text-[#85c5ff]') =>
+    `w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer ${
+      active
+        ? activeClass
+        : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+    }`;
 
   return createPortal(
     <div
@@ -155,51 +192,71 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
         <>
           <button
             type="button"
+            aria-pressed={activeFormats.bold}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onApplyFormat('bold')}
             title="加粗 (Ctrl+B)"
             aria-label="加粗"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+            className={btnCls(activeFormats.bold)}
           >
             <Bold className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
+            aria-pressed={activeFormats.italic}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onApplyFormat('italic')}
             title="斜体 (Ctrl+I)"
             aria-label="斜体"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+            className={btnCls(activeFormats.italic)}
           >
             <Italic className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
+            aria-pressed={activeFormats.underline}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onApplyFormat('underline')}
+            title="下划线 (Ctrl+U)"
+            aria-label="下划线"
+            className={btnCls(activeFormats.underline)}
+          >
+            <Underline className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-pressed={activeFormats.strike}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onApplyFormat('strike')}
             title="删除线 (Ctrl+Shift+X)"
             aria-label="删除线"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+            className={btnCls(activeFormats.strike)}
           >
             <Strikethrough className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
+            aria-pressed={activeFormats.code}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onApplyFormat('code')}
             title="行内代码 (Ctrl+E)"
             aria-label="行内代码"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-[#f6c982] hover:bg-mist-hover transition-colors cursor-pointer"
+            className={btnCls(activeFormats.code, 'bg-[#f6c453]/[0.18] text-[#f6c982]')}
           >
             <Code className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
+            aria-pressed={activeFormats.highlight}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onApplyFormat('highlight')}
             title="荧光高亮 (Ctrl+Shift+H)"
             aria-label="荧光高亮"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#f6d365] hover:bg-[#ffd93d]/15 transition-colors cursor-pointer"
+            className={
+              activeFormats.highlight
+                ? 'w-7 h-7 rounded-[6px] flex items-center justify-center bg-[#f6c453]/[0.24] text-[#fde68a] transition-colors cursor-pointer'
+                : 'w-7 h-7 rounded-[6px] flex items-center justify-center text-[#f6d365] hover:bg-[#ffd93d]/15 transition-colors cursor-pointer'
+            }
           >
             <Highlighter className="w-3.5 h-3.5" />
           </button>
@@ -208,11 +265,12 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
 
           <button
             type="button"
+            aria-pressed={activeFormats.link}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => setLinkMode(true)}
             title="插入链接 (Ctrl+K)"
             aria-label="插入链接"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-[#7cc4ff] hover:bg-[#3b95eb]/15 transition-colors cursor-pointer"
+            className={btnCls(activeFormats.link)}
           >
             <Link2 className="w-3.5 h-3.5" />
           </button>

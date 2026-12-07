@@ -1,0 +1,13 @@
+## 1. `[ISSUE-01]` & `[ISSUE-02]` L2 Pure Rich-Content Bridge, HTML Sanitizer & Undo/Redo Engine
+- [x] 1.1 `[ISSUE-01]` Implement `src/utils/memoRichContent.ts` (lossless Markdown-to-rich-HTML with recursive nested inline parsing, strict XSS HTML sanitizer, plain-text extractor, checklist extraction & bidirectional conversion) and update `src/utils/memoChecklist.ts` & `src/utils/tasksEngine.ts` for HTML-aware search and task extraction.
+- [x] 1.2 `[ISSUE-02]` Implement `src/utils/memoHistory.ts` (pure per-memo multi-step undo/redo state machine with coalesced typing & discrete format checkpoints) and add unit tests in `scripts/test-memo-rich-editor.mjs` wired into `package.json` `test:unit`.
+
+## 2. `[ISSUE-01]` & `[ISSUE-02]` True WYSIWYG Memo Editor, Active Format Toolbar & Persistent Undo Wiring
+- [x] 2.1 `[ISSUE-01]` Create `src/components/tasks/MemoWysiwygEditor.tsx` and `.vk-memo-editor` styles in `src/styles/globals.css` (live `contentEditable` WYSIWYG bold/italic/underline/strike/code/highlight/link/clear, multi-line & layered range formatting, empty-caret bold typing, interactive checkboxes, code block copy, live Markdown shortcuts, plain-text paste).
+- [x] 2.2 `[ISSUE-01]` Upgrade `src/components/tasks/MemoFloatingFormatToolbar.tsx` with `Underline` button and active-state visual indicators for currently active formats.
+- [x] 2.3 `[ISSUE-01]` `[ISSUE-02]` Upgrade `src/components/tasks/MemoBoard.tsx` to integrate `MemoWysiwygEditor`, persistent per-memo `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` undo/redo stack (surviving toolbar edits, checklist conversions, and blur/refocus) + subtle header undo trigger, and remove superseded `MemoRichView.tsx`.
+
+## 3. Verification, Live Browser Audit & Desktop Build
+- [x] 3.1 Run `pnpm check`, `pnpm build`, `pnpm run verify:geometry` (21/21), `check-ui-slop.mjs`, `check-anti-hardcoding.mjs`, and `openspec validate 2026-12-07-memo-wysiwyg-editor-and-undo-stack --strict`.
+- [x] 3.2 Run live browser interactive & visual audit verifying: (a) selecting text & clicking Bold/Italic/Underline/Strike/Code/Highlight/Link/Clear produces live visual formatting with ZERO raw `*`/`==`/`~~` symbols; (b) stacking Bold + Highlight + Italic works; (c) pressing `Ctrl+B` with empty caret and typing produces bold text with ZERO `*`; (d) pressing `Ctrl+Z` repeatedly undoes formatting, typing, and checklist conversion cleanly & `Ctrl+Y` redoes; (e) checklist toggle, code copy, and memo-to-task extraction work cleanly; inspect final screenshot directly.
+- [x] 3.3 Commit verified changes, rebuild Tauri release binary (`pnpm tauri build --no-bundle`), check/sync `SelfWork.exe` & `玄枢.exe` safely (never force-kill running `玄枢.exe`), and deliver 1:1 verification + issue clearance ledger.

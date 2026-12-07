@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus,
@@ -12,24 +12,26 @@ import {
   X,
   ListChecks,
   ArrowLeftToLine,
-  Edit3,
+  Undo2,
 } from 'lucide-react';
 import { XuanshuMemoIcon } from '../ui/XuanshuIcons.tsx';
 import { MemoItem, MemoTheme } from '../../types/tasks.ts';
+import { filterMemos } from '../../utils/memoChecklist.ts';
 import {
-  convertChecklistToPlainText,
-  convertMemoToChecklist,
-  filterMemos,
-  hasMemoCheckboxes,
-  toggleMemoLineCheckbox,
-} from '../../utils/memoChecklist.ts';
+  convertMemoHtmlChecklistMode,
+  hasMemoRichCheckboxes,
+  memoContentToRichHtml,
+  memoHtmlToPlainText,
+} from '../../utils/memoRichContent.ts';
 import {
-  applyMemoInlineFormat,
-  continueMemoListOnEnter,
-  type MemoInlineFormat,
-} from '../../utils/memoMarkdown.ts';
-import { MemoRichView } from './MemoRichView.tsx';
-import { MemoFloatingFormatToolbar } from './MemoFloatingFormatToolbar.tsx';
+  canUndoMemoHistory,
+  createMemoHistory,
+  pushMemoHistory,
+  redoMemoHistory,
+  undoMemoHistory,
+  type MemoHistoryState,
+} from '../../utils/memoHistory.ts';
+import { MemoWysiwygEditor } from './MemoWysiwygEditor.tsx';
 
 interface MemoBoardProps {
   memos: MemoItem[];
@@ -113,15 +115,12 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [convertedId, setConvertedId] = useState<string | null>(null);
-  const [editingMemoId, setEditingMemoId] = useState<string | null>(null);
-  const [selectionToolbar, setSelectionToolbar] = useState<{
-    memoId: string;
-    start: number;
-    end: number;
-    top: number;
-    left: number;
-    openLink?: boolean;
-  } | null>(null);
+  const [autoFocusMemoId, setAutoFocusMemoId] = useState<string | null>(null);
+  const [syncNonceMap, setSyncNonceMap] = useState<Record<string, number>>({});
+  const [pendingCaretMap, setPendingCaretMap] = useState<
+    Record<string, { start: number; end: number } | null>
+  >({});
+  const [, setHistoryVersion] = useState(0);
   const [themePicker, setThemePicker] = useState<{
     memoId: string;
     x: number;
@@ -133,16 +132,26 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   const [draggedMemoId, setDraggedMemoId] = useState<string | null>(null);
   const [dropTargetMemoId, setDropTargetMemoId] = useState<string | null>(null);
 
-  const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const historyMapRef = useRef<Map<string, MemoHistoryState>>(new Map());
   const themePickerRef = useRef<HTMLDivElement>(null);
   const prevMemoIdsRef = useRef<Set<string>>(new Set(memos.map((m) => m.id)));
 
-  // 新建空白便签时自动进入编辑态，确保 0.1 秒开写体验
+  // 初始化或获取单张便签的独立撤销/重做栈（不随卡片失焦/重建而清空）
+  const ensureHistory = useCallback((memo: MemoItem): MemoHistoryState => {
+    const existing = historyMapRef.current.get(memo.id);
+    if (existing) return existing;
+    const initialHtml = memoContentToRichHtml(memo.content);
+    const created = createMemoHistory(initialHtml);
+    historyMapRef.current.set(memo.id, created);
+    return created;
+  }, []);
+
+  // 新建空白便签时自动聚焦正文，确保 0.1 秒开写体验
   useEffect(() => {
     const prevIds = prevMemoIdsRef.current;
     const newlyAdded = memos.find((m) => !prevIds.has(m.id));
     if (newlyAdded && !newlyAdded.content.trim() && !newlyAdded.title?.trim()) {
-      setEditingMemoId(newlyAdded.id);
+      setAutoFocusMemoId(newlyAdded.id);
     }
     prevMemoIdsRef.current = new Set(memos.map((m) => m.id));
   }, [memos]);
@@ -177,148 +186,70 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
 
   const isFiltered = Boolean(searchQuery.trim()) || themeFilter !== 'all';
 
-  const openSelectionToolbar = (
-    memoId: string,
-    el: HTMLTextAreaElement,
-    anchorClientX?: number,
-    openLink = false
-  ) => {
-    const start = el.selectionStart ?? 0;
-    const end = el.selectionEnd ?? 0;
-    if (!openLink && end <= start) {
-      setSelectionToolbar(null);
-      return;
-    }
-    const rect = el.getBoundingClientRect();
-    const rawLeft =
-      anchorClientX !== undefined
-        ? Math.max(rect.left, Math.min(anchorClientX - 110, rect.right - 220))
-        : rect.left + Math.max(0, (rect.width - 244) / 2);
-    const rawTop = rect.top >= 56 ? rect.top - 42 : rect.bottom + 8;
-    setSelectionToolbar({
-      memoId,
-      start,
-      end,
-      top: rawTop,
-      left: rawLeft,
-      openLink,
-    });
-  };
+  const commitMemoContentWithHistory = useCallback(
+    (
+      memo: MemoItem,
+      nextHtml: string,
+      caret: { start?: number; end?: number } | undefined,
+      options: { coalesce: boolean; forceSyncDom?: boolean }
+    ) => {
+      const currentHistory = ensureHistory(memo);
+      const nextHistory = pushMemoHistory(currentHistory, nextHtml, caret, {
+        coalesce: options.coalesce,
+      });
+      historyMapRef.current.set(memo.id, nextHistory);
+      setHistoryVersion((v) => v + 1);
+      onUpdateMemo(memo.id, { content: nextHtml, updatedAt: Date.now() });
+      setPendingCaretMap((prev) => (prev[memo.id] ? { ...prev, [memo.id]: null } : prev));
 
-  const applyFormatToMemo = (
-    memo: MemoItem,
-    format: MemoInlineFormat,
-    linkUrl?: string
-  ) => {
-    const el = activeTextareaRef.current;
-    const isTextareaFocused = Boolean(el && document.activeElement === el);
-    const start =
-      isTextareaFocused && el
-        ? el.selectionStart
-        : selectionToolbar?.memoId === memo.id
-        ? selectionToolbar.start
-        : el?.selectionStart ?? 0;
-    const end =
-      isTextareaFocused && el
-        ? el.selectionEnd
-        : selectionToolbar?.memoId === memo.id
-        ? selectionToolbar.end
-        : el?.selectionEnd ?? 0;
+      if (options.forceSyncDom) {
+        setSyncNonceMap((prev) => ({ ...prev, [memo.id]: (prev[memo.id] ?? 0) + 1 }));
+      }
+    },
+    [ensureHistory, onUpdateMemo]
+  );
 
-    const updated = applyMemoInlineFormat(memo.content, start, end, format, linkUrl);
-    if (updated.nextText !== memo.content) {
-      onUpdateMemo(memo.id, { content: updated.nextText, updatedAt: Date.now() });
-    }
+  const handleUndoMemo = useCallback(
+    (memo: MemoItem) => {
+      const currentHistory = ensureHistory(memo);
+      const result = undoMemoHistory(currentHistory);
+      if (!result) return;
+      historyMapRef.current.set(memo.id, result.nextState);
+      setHistoryVersion((v) => v + 1);
+      const caret =
+        typeof result.snapshot.caretStart === 'number' &&
+        typeof result.snapshot.caretEnd === 'number'
+          ? { start: result.snapshot.caretStart, end: result.snapshot.caretEnd }
+          : null;
+      setPendingCaretMap((prev) => ({ ...prev, [memo.id]: caret }));
+      setSyncNonceMap((prev) => ({ ...prev, [memo.id]: (prev[memo.id] ?? 0) + 1 }));
+      onUpdateMemo(memo.id, { content: result.snapshot.content, updatedAt: Date.now() });
+    },
+    [ensureHistory, onUpdateMemo]
+  );
 
-    window.requestAnimationFrame(() => {
-      const ta = activeTextareaRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.setSelectionRange(updated.nextStart, updated.nextEnd);
-      if (updated.nextEnd > updated.nextStart && format !== 'link') {
-        setSelectionToolbar((prev) =>
-          prev
-            ? { ...prev, start: updated.nextStart, end: updated.nextEnd, openLink: false }
-            : null
-        );
-      } else {
-        setSelectionToolbar(null);
-      }
-    });
-  };
-
-  const handleTextareaKeyDown = (
-    e: React.KeyboardEvent<HTMLTextAreaElement>,
-    memo: MemoItem
-  ) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      setSelectionToolbar(null);
-      setEditingMemoId(null);
-      return;
-    }
-
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      const lower = e.key.toLowerCase();
-      if (lower === 'b') {
-        e.preventDefault();
-        applyFormatToMemo(memo, 'bold');
-        return;
-      }
-      if (lower === 'i') {
-        e.preventDefault();
-        applyFormatToMemo(memo, 'italic');
-        return;
-      }
-      if (lower === 'e') {
-        e.preventDefault();
-        applyFormatToMemo(memo, 'code');
-        return;
-      }
-      if (lower === 'k') {
-        e.preventDefault();
-        openSelectionToolbar(memo.id, e.currentTarget, undefined, true);
-        return;
-      }
-      if (e.shiftKey && lower === 'x') {
-        e.preventDefault();
-        applyFormatToMemo(memo, 'strike');
-        return;
-      }
-      if (e.shiftKey && lower === 'h') {
-        e.preventDefault();
-        applyFormatToMemo(memo, 'highlight');
-        return;
-      }
-    }
-
-    if (
-      e.key === 'Enter' &&
-      !e.shiftKey &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      !e.altKey &&
-      !e.nativeEvent.isComposing
-    ) {
-      const el = e.currentTarget;
-      if (el.selectionStart === el.selectionEnd) {
-        const cont = continueMemoListOnEnter(memo.content, el.selectionStart);
-        if (cont) {
-          e.preventDefault();
-          onUpdateMemo(memo.id, { content: cont.nextText, updatedAt: Date.now() });
-          window.requestAnimationFrame(() => {
-            const ta = activeTextareaRef.current;
-            if (!ta) return;
-            ta.focus();
-            ta.setSelectionRange(cont.nextStart, cont.nextEnd);
-          });
-        }
-      }
-    }
-  };
+  const handleRedoMemo = useCallback(
+    (memo: MemoItem) => {
+      const currentHistory = ensureHistory(memo);
+      const result = redoMemoHistory(currentHistory);
+      if (!result) return;
+      historyMapRef.current.set(memo.id, result.nextState);
+      setHistoryVersion((v) => v + 1);
+      const caret =
+        typeof result.snapshot.caretStart === 'number' &&
+        typeof result.snapshot.caretEnd === 'number'
+          ? { start: result.snapshot.caretStart, end: result.snapshot.caretEnd }
+          : null;
+      setPendingCaretMap((prev) => ({ ...prev, [memo.id]: caret }));
+      setSyncNonceMap((prev) => ({ ...prev, [memo.id]: (prev[memo.id] ?? 0) + 1 }));
+      onUpdateMemo(memo.id, { content: result.snapshot.content, updatedAt: Date.now() });
+    },
+    [ensureHistory, onUpdateMemo]
+  );
 
   const handleCopy = async (memo: MemoItem) => {
-    const textToCopy = memo.title ? `${memo.title}\n\n${memo.content}` : memo.content;
+    const plainBody = memoHtmlToPlainText(memo.content);
+    const textToCopy = memo.title ? `${memo.title}\n\n${plainBody}` : plainBody;
     try {
       await navigator.clipboard.writeText(textToCopy);
       setCopiedId(memo.id);
@@ -349,16 +280,11 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   };
 
   const handleToggleChecklistMode = (memo: MemoItem) => {
-    const currentlyChecklist = hasMemoCheckboxes(memo.content);
-    if (!currentlyChecklist) {
-      const converted = convertMemoToChecklist(memo.content);
-      onUpdateMemo(memo.id, { content: converted, updatedAt: Date.now() });
-    } else {
-      const restored = convertChecklistToPlainText(memo.content);
-      onUpdateMemo(memo.id, { content: restored, updatedAt: Date.now() });
-    }
-    setSelectionToolbar(null);
-    setEditingMemoId(null);
+    const converted = convertMemoHtmlChecklistMode(memo.content);
+    commitMemoContentWithHistory(memo, converted, undefined, {
+      coalesce: false,
+      forceSyncDom: true,
+    });
   };
 
   const handleConvertClick = (memo: MemoItem) => {
@@ -492,7 +418,6 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
       <div
         onScroll={() => {
           if (themePicker) setThemePicker(null);
-          if (selectionToolbar) setSelectionToolbar(null);
         }}
         className="flex-1 overflow-y-auto vk-split-gutter-x py-4 space-y-3 min-w-0"
       >
@@ -507,8 +432,8 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
             const themeStyle = getThemeStyles(memo.theme);
             const isCopied = copiedId === memo.id;
             const isConverted = convertedId === memo.id;
-            const isChecklist = hasMemoCheckboxes(memo.content);
-            const isEditing = editingMemoId === memo.id;
+            const isChecklist = hasMemoRichCheckboxes(memo.content);
+            const canUndo = canUndoMemoHistory(historyMapRef.current.get(memo.id));
             const isThemePickerOpen = themePicker?.memoId === memo.id;
             const isDragging = draggedMemoId === memo.id;
             const isDropTarget = dropTargetMemoId === memo.id;
@@ -517,8 +442,28 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
               <div
                 key={memo.id}
                 draggable
+                onKeyDown={(e) => {
+                  // 当焦点在便签卡片非编辑子元素上（例如刚点完勾选清单转换按钮）时，依然响应 Ctrl+Z / Ctrl+Y
+                  if ((e.target as HTMLElement)?.closest('[data-memo-wysiwyg-editor], input')) {
+                    return;
+                  }
+                  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                    const lower = e.key.toLowerCase();
+                    if (lower === 'z' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleUndoMemo(memo);
+                    } else if (lower === 'y' || (lower === 'z' && e.shiftKey)) {
+                      e.preventDefault();
+                      handleRedoMemo(memo);
+                    }
+                  }
+                }}
                 onDragStart={(e) => {
-                  if ((e.target as HTMLElement).closest('button, input, textarea')) {
+                  if (
+                    (e.target as HTMLElement).closest(
+                      'button, input, textarea, [data-memo-wysiwyg-editor]'
+                    )
+                  ) {
                     e.preventDefault();
                     return;
                   }
@@ -618,24 +563,19 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       <ListChecks className="w-3.5 h-3.5 shrink-0" />
                     </button>
 
-                    <button
-                      type="button"
-                      draggable={false}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={() => {
-                        setSelectionToolbar(null);
-                        setEditingMemoId((prev) => (prev === memo.id ? null : memo.id));
-                      }}
-                      title={isEditing ? '完成编辑并渲染排版' : '编辑 Markdown 源码'}
-                      aria-label={isEditing ? '完成编辑' : '编辑源码'}
-                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
-                        isEditing
-                          ? 'text-fg-primary bg-mist-active opacity-100'
-                          : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
-                      }`}
-                    >
-                      <Edit3 className="w-3 h-3 shrink-0" />
-                    </button>
+                    {canUndo && (
+                      <button
+                        type="button"
+                        draggable={false}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={() => handleUndoMemo(memo)}
+                        title="撤回上一步 (Ctrl+Z)"
+                        aria-label="撤回修改"
+                        className="p-1 rounded-[5px] opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    )}
                   </div>
 
                   <div
@@ -709,60 +649,19 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                   className="bg-transparent border-none text-[13px] font-semibold text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 min-w-0 cursor-text"
                 />
 
-                {/* 便签正文：模式 1 默认轻量 Markdown 渲染阅读态，点击正文切入编辑态（支持划词浮条 + 快捷键 + 续行） */}
-                {isEditing ? (
-                  <textarea
-                    ref={(el) => {
-                      if (isEditing) activeTextareaRef.current = el;
-                    }}
-                    data-memo-editor-textarea={memo.id}
-                    autoFocus
-                    rows={Math.max(4, Math.min(14, (memo.content.split('\n').length || 1) + 1))}
-                    draggable={false}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    value={memo.content}
-                    placeholder="随时记录灵感、命令或备忘（支持 **加粗**、==高亮==、- [ ] 清单、```代码块）..."
-                    onChange={(e) =>
-                      onUpdateMemo(memo.id, {
-                        content: e.target.value,
-                        updatedAt: Date.now(),
-                      })
-                    }
-                    onKeyDown={(e) => handleTextareaKeyDown(e, memo)}
-                    onSelect={(e) => {
-                      if (e.currentTarget.selectionEnd > e.currentTarget.selectionStart) {
-                        openSelectionToolbar(memo.id, e.currentTarget);
-                      }
-                    }}
-                    onMouseUp={(e) => openSelectionToolbar(memo.id, e.currentTarget, e.clientX)}
-                    onKeyUp={(e) => {
-                      if (e.shiftKey || e.key.startsWith('Arrow')) {
-                        openSelectionToolbar(memo.id, e.currentTarget);
-                      }
-                    }}
-                    onBlur={(e) => {
-                      const nextFocused = e.relatedTarget as HTMLElement | null;
-                      if (nextFocused?.closest('[data-memo-format-toolbar]')) return;
-                      setSelectionToolbar(null);
-                      setEditingMemoId((prev) => (prev === memo.id ? null : prev));
-                    }}
-                    className="bg-black/15 border border-white/[0.08] rounded-[6px] px-2 py-1.5 text-[12.5px] leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:border-brand-border/60 resize-y font-sans min-w-0 break-words cursor-text"
-                  />
-                ) : (
-                  <MemoRichView
-                    content={memo.content}
-                    onToggleCheckbox={(lineIndex) =>
-                      onUpdateMemo(memo.id, {
-                        content: toggleMemoLineCheckbox(memo.content, lineIndex),
-                        updatedAt: Date.now(),
-                      })
-                    }
-                    onEnterEdit={() => {
-                      setSelectionToolbar(null);
-                      setEditingMemoId(memo.id);
-                    }}
-                  />
-                )}
+                {/* 便签正文：真正所见即所得富排版编辑器（零裸 * 符号 + 独立多步 Ctrl+Z 撤回） */}
+                <MemoWysiwygEditor
+                  memoId={memo.id}
+                  content={memo.content}
+                  autoFocus={autoFocusMemoId === memo.id}
+                  externalSyncNonce={syncNonceMap[memo.id] ?? 0}
+                  pendingCaret={pendingCaretMap[memo.id] ?? null}
+                  onCommitContent={(nextHtml, caret, opts) =>
+                    commitMemoContentWithHistory(memo, nextHtml, caret, opts)
+                  }
+                  onRequestUndo={() => handleUndoMemo(memo)}
+                  onRequestRedo={() => handleRedoMemo(memo)}
+                />
 
                 {/* 底部更新时间 */}
                 <div className="flex items-center justify-end text-[10.5px] text-fg-muted tabular-nums select-none">
@@ -773,20 +672,6 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
           })
         )}
       </div>
-
-      {/* 划词悬浮微格式条（Portal 挂载至 body，彻底防裁切） */}
-      {selectionToolbar && (() => {
-        const targetMemo = memos.find((m) => m.id === selectionToolbar.memoId);
-        if (!targetMemo || editingMemoId !== targetMemo.id) return null;
-        return (
-          <MemoFloatingFormatToolbar
-            position={{ top: selectionToolbar.top, left: selectionToolbar.left }}
-            initialLinkMode={Boolean(selectionToolbar.openLink)}
-            onApplyFormat={(format, linkUrl) => applyFormatToMemo(targetMemo, format, linkUrl)}
-            onClose={() => setSelectionToolbar(null)}
-          />
-        );
-      })()}
 
       {/* 5 色直选主题面板（Portal 挂载至 body，彻底防裁切） */}
       {themePicker &&

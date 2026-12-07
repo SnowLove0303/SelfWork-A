@@ -6,6 +6,7 @@
  */
 
 import type { MemoItem, MemoTheme } from '../types/tasks.ts';
+import { memoHtmlToPlainText } from './memoRichContent.ts';
 
 export interface ParsedMemoLine {
   index: number;
@@ -107,7 +108,8 @@ export function filterMemos(
     if (themeFilter !== 'all' && memo.theme !== themeFilter) return false;
     if (!q) return true;
     const inTitle = (memo.title || '').toLowerCase().includes(q);
-    const inContent = (memo.content || '').toLowerCase().includes(q);
+    const plainBody = memoHtmlToPlainText(memo.content || '').toLowerCase();
+    const inContent = plainBody.includes(q);
     return inTitle || inContent;
   });
 

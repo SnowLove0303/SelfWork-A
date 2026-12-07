@@ -20,7 +20,10 @@ import {
   type TaskStatus,
   type TaskSubtask,
 } from '../types/tasks.ts';
-import { parseMemoLines } from './memoChecklist.ts';
+import {
+  extractMemoChecklistItems,
+  memoHtmlToPlainText,
+} from './memoRichContent.ts';
 
 const VALID_PRIORITIES: ReadonlySet<TaskPriority> = new Set(['p1', 'p2', 'p3']);
 const VALID_STATUSES: ReadonlySet<TaskStatus> = new Set(['todo', 'in_progress', 'done']);
@@ -616,17 +619,17 @@ export interface ExtractedTaskDraft {
 export function extractTasksFromMemo(
   memo: Pick<MemoItem, 'title' | 'content'>
 ): ExtractedTaskDraft[] {
-  const lines = parseMemoLines(memo.content || '');
-  const uncheckedChecklist = lines.filter((l) => l.isCheckbox && !l.checked && l.text.trim());
+  const checklistItems = extractMemoChecklistItems(memo.content || '');
+  const uncheckedChecklist = checklistItems.filter((item) => !item.checked && item.text.trim());
   if (uncheckedChecklist.length > 0) {
-    return uncheckedChecklist.map((l) => ({
-      title: l.text.trim(),
+    return uncheckedChecklist.map((item) => ({
+      title: item.text.trim(),
       notes: memo.title?.trim() ? `来自便签：${memo.title.trim()}` : undefined,
     }));
   }
 
   const cleanTitle = (memo.title || '').trim();
-  const cleanBody = (memo.content || '').trim();
+  const cleanBody = memoHtmlToPlainText(memo.content || '').trim();
 
   if (cleanTitle) {
     return [{ title: cleanTitle, notes: cleanBody || undefined }];
