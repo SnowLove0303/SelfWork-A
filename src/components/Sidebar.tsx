@@ -2,6 +2,7 @@ import React from 'react';
 import {
   PanelLeftClose,
   PanelLeftOpen,
+  Palette,
 } from 'lucide-react';
 import { ModuleId, ModuleItem } from '../types/workbench.ts';
 import appIcon from '../assets/app-icon.png';
@@ -14,6 +15,8 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   width?: number;
   isResizing?: boolean;
+  isAppearanceOpen?: boolean;
+  onToggleAppearance?: () => void;
 }
 
 export const MODULES: ModuleItem[] = [
@@ -67,11 +70,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   width = 162,
   isResizing = false,
+  isAppearanceOpen = false,
+  onToggleAppearance,
 }) => {
   return (
     <aside
       style={{ width: collapsed ? 54 : width }}
-      className={`relative z-10 flex flex-col bg-canvas-sidebar vk-seam-r select-none overflow-x-hidden shrink-0 ${
+      className={`relative z-10 flex flex-col vk-sidebar-surface vk-seam-r select-none overflow-x-hidden shrink-0 ${
         isResizing ? '' : 'transition-[width] duration-200 ease-out'
       }`}
     >
@@ -145,6 +150,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
+
+      {/* 底部独立外观背景入口（严格位于 <nav> 之外，保持四大模块导航索引纯净） */}
+      {onToggleAppearance && (
+        <div className="p-2 border-t border-border-subtle shrink-0">
+          <button
+            type="button"
+            data-appearance-trigger="true"
+            aria-expanded={isAppearanceOpen}
+            onClick={onToggleAppearance}
+            title={collapsed ? '外观背景' : '切换氛围动效与自定义壁纸'}
+            className={`group flex w-full h-8 items-center rounded-[7px] text-[12.5px] transition-all overflow-hidden cursor-pointer ${
+              collapsed ? 'justify-center px-0 gap-0' : 'px-2.5 gap-2.5'
+            } ${
+              isAppearanceOpen
+                ? 'vk-seg-active text-fg-primary font-medium'
+                : 'border border-transparent text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
+            }`}
+          >
+            <Palette
+              className={`w-4 h-4 shrink-0 transition-colors ${
+                isAppearanceOpen ? 'text-[#6cbaff]' : 'text-fg-muted group-hover:text-fg-secondary'
+              }`}
+            />
+            <span
+              className={`truncate text-left transition-opacity duration-150 ${
+                collapsed
+                  ? 'opacity-0 max-w-0 pointer-events-none'
+                  : 'opacity-100 flex-1 min-w-0'
+              }`}
+            >
+              外观背景
+            </span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 };

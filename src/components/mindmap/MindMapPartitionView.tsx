@@ -344,12 +344,12 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
   return (
     <div
       ref={partitionContainerRef}
-      className="flex h-full w-full bg-canvas-default text-fg-primary select-none overflow-hidden min-w-0"
+      className="flex h-full w-full vk-stage-ambient text-fg-primary select-none overflow-hidden min-w-0"
     >
       {/* ================= 左侧分区管理侧栏（总宽守恒自由伸缩） ================= */}
       <div
         style={{ width: partitionSidebarResize.width }}
-        className="flex-shrink-0 flex flex-col vk-seam-r bg-canvas-sidebar min-w-0 overflow-hidden"
+        className="flex-shrink-0 flex flex-col vk-seam-r vk-sidebar-surface min-w-0 overflow-hidden"
       >
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
         <div className="h-[49px] px-3.5 flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">

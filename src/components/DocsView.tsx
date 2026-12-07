@@ -524,12 +524,12 @@ export const DocsView: React.FC = () => {
   return (
     <div
       ref={docsContainerRef}
-      className="flex-1 flex h-full w-full bg-canvas-default text-fg-primary overflow-hidden select-none min-w-0"
+      className="flex-1 flex h-full w-full vk-stage-ambient text-fg-primary overflow-hidden select-none min-w-0"
     >
       {/* 左侧静谧三分区侧栏（展开态支持总宽守恒自由伸缩） */}
       <div
         style={{ width: sidebarCollapsed ? 44 : docsSidebarResize.width }}
-        className={`vk-seam-r bg-canvas-sidebar flex flex-col shrink-0 relative min-w-0 overflow-hidden ${
+        className={`vk-seam-r vk-sidebar-surface flex flex-col shrink-0 relative min-w-0 overflow-hidden ${
           docsSidebarResize.isDragging ? '' : 'transition-[width] duration-200'
         }`}
       >

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ModuleId } from '../types/workbench.ts';
 import { AppearanceSettings } from '../types/settings.ts';
+import { AmbientBackdrop } from './ui/AmbientBackdrop.tsx';
 import { LauncherDashboard } from './LauncherDashboard.tsx';
 import { TasksView } from './TasksView.tsx';
 import { MindMapView } from './MindMapView.tsx';
@@ -15,57 +16,25 @@ export const SlotContainer: React.FC<SlotContainerProps> = ({
   activeModule,
   settings,
 }) => {
-  const hasStageWallpaper =
-    settings.scope === 'stage' && settings.type !== 'fluid' && Boolean(settings.imageUrl);
-  const hasWindowWallpaper =
-    settings.scope === 'window' && settings.type !== 'fluid' && Boolean(settings.imageUrl);
-
   return (
-    <main className="flex-1 h-full w-full overflow-hidden box-border min-w-0 relative vk-stage-ambient">
-      {/* 无缝贴边主舞台：默认采用微冷钢蓝石墨与静态天光层次，仅当用户显式配置图片壁纸时启用防眩磨砂层 */}
-      <div
-        style={
-          hasWindowWallpaper
-            ? {
-                backgroundColor: `rgba(31, 35, 38, ${Math.max(0.75, settings.opacity)})`,
-                backdropFilter: `blur(${Math.min(16, settings.blur)}px)`,
-                WebkitBackdropFilter: `blur(${Math.min(16, settings.blur)}px)`,
-              }
-            : undefined
-        }
-        className="h-full w-full flex flex-col relative overflow-hidden box-border min-w-0"
-      >
-        {hasStageWallpaper && (
-          <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
-            <img
-              src={settings.imageUrl}
-              alt="主画板背景"
-              className="h-full w-full object-cover"
-            />
-            <div
-              style={{
-                backgroundColor: `rgba(18, 20, 22, ${settings.overlayDarkness})`,
-              }}
-              className="absolute inset-0 transition-colors duration-150"
-            />
-          </div>
-        )}
+    <main className="flex-1 h-full w-full overflow-hidden box-border min-w-0 relative bg-transparent">
+      {/* 当 scope === 'stage' 时，在主舞台底层渲染玄枢精工氛围预设或自定义壁纸 */}
+      {settings.scope === 'stage' && <AmbientBackdrop settings={settings} />}
 
-        {/* 内容展示区 */}
-        <div
-          key={activeModule}
-          className="animate-view-fade relative z-10 flex-1 flex flex-col h-full w-full overflow-hidden min-w-0"
-        >
-          {activeModule === 'launcher' ? (
-            <LauncherDashboard />
-          ) : activeModule === 'mindmap' ? (
-            <MindMapView />
-          ) : activeModule === 'docs' ? (
-            <DocsView />
-          ) : (
-            <TasksView />
-          )}
-        </div>
+      {/* 内容展示区：子模块主舞台采用透明透光表面令牌，使底层氛围与壁纸自然透出 */}
+      <div
+        key={activeModule}
+        className="animate-view-fade relative z-10 flex-1 flex flex-col h-full w-full overflow-hidden min-w-0"
+      >
+        {activeModule === 'launcher' ? (
+          <LauncherDashboard />
+        ) : activeModule === 'mindmap' ? (
+          <MindMapView />
+        ) : activeModule === 'docs' ? (
+          <DocsView />
+        ) : (
+          <TasksView />
+        )}
       </div>
     </main>
   );

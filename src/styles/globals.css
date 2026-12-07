@@ -61,6 +61,12 @@
   --stage-gutter-x: 24px;
   --split-gutter-x: 20px;
 
+  /* Runtime Backdrop Surface Translucency Tokens (Driven by L2 Appearance Engine) */
+  --stage-surface-bg: transparent;
+  --sidebar-surface-bg: var(--color-canvas-sidebar);
+  --sidebar-surface-blur: 0px;
+  --ambient-motion-opacity: 1;
+
   /* Commercial-Grade Offline Variable Typography Tokens (Inter + HarmonyOS Sans + JetBrains Mono) */
   --font-sans: "Inter Variable", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI Variable Text", sans-serif;
   --font-mono: "JetBrains Mono Variable", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, monospace;
@@ -109,13 +115,79 @@ a:focus-visible {
    Reusable Borderless Tonal Depth Surfaces, Ghost Controls & Recessed Wells
    ========================================================================== */
 .vk-stage-ambient {
-  background-color: var(--color-canvas-default);
-  background-image: radial-gradient(
-    ellipse 85% 44% at 50% -12%,
-    rgba(116, 174, 236, 0.07) 0%,
-    rgba(116, 174, 236, 0.018) 45%,
-    transparent 75%
-  );
+  background-color: var(--stage-surface-bg, transparent);
+}
+
+.vk-sidebar-surface {
+  background-color: var(--sidebar-surface-bg, var(--color-canvas-sidebar));
+  backdrop-filter: blur(var(--sidebar-surface-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--sidebar-surface-blur, 0px));
+  transition: background-color var(--motion-standard);
+}
+
+/* ==========================================================================
+   GPU-Composited Ambient Backdrop Motion (Transform & Opacity Only, Zero Jank)
+   ========================================================================== */
+@keyframes vkOrbDriftA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-4.5%, 3.5%, 0) scale(1.07);
+  }
+}
+
+@keyframes vkOrbDriftB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(5%, -4%, 0) scale(1.08);
+  }
+}
+
+@keyframes vkAuroraWave {
+  0%, 100% {
+    transform: translate3d(-2%, 0, 0) scaleX(1) scaleY(1);
+  }
+  50% {
+    transform: translate3d(3%, 2.5%, 0) scaleX(1.06) scaleY(1.04);
+  }
+}
+
+.vk-ambient-orb-a {
+  will-change: transform;
+  animation: vkOrbDriftA 22s ease-in-out infinite;
+}
+
+.vk-ambient-orb-b {
+  will-change: transform;
+  animation: vkOrbDriftB 28s ease-in-out infinite;
+}
+
+.vk-ambient-aurora {
+  will-change: transform;
+  animation: vkAuroraWave 26s ease-in-out infinite;
+}
+
+[data-ambient-motion='off'] .vk-ambient-orb-a,
+[data-ambient-motion='off'] .vk-ambient-orb-b,
+[data-ambient-motion='off'] .vk-ambient-aurora {
+  animation: none !important;
+}
+
+[data-ambient-paused='true'] .vk-ambient-orb-a,
+[data-ambient-paused='true'] .vk-ambient-orb-b,
+[data-ambient-paused='true'] .vk-ambient-aurora {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vk-ambient-orb-a,
+  .vk-ambient-orb-b,
+  .vk-ambient-aurora {
+    animation: none !important;
+  }
 }
 
 .vk-header-bar {

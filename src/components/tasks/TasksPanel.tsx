@@ -131,7 +131,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
   return (
     <div
       ref={panelRef}
-      className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-default border-r border-border-default select-none min-w-0"
+      className="flex-1 flex flex-col h-full overflow-hidden vk-stage-ambient border-r border-border-default select-none min-w-0"
     >
       {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 水平基线，窄分栏自动紧凑防溢出 */}
       <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2.5">

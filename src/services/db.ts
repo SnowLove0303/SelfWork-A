@@ -3,6 +3,7 @@ import {
   AppearanceSettings,
   DEFAULT_APPEARANCE_SETTINGS,
 } from '../types/settings.ts';
+import { normalizeAppearanceSettings } from '../utils/appearanceEngine.ts';
 import { INITIAL_TASKS, INITIAL_MEMOS } from '../components/tasks/initialData.ts';
 import {
   MindMapNode,
@@ -230,8 +231,7 @@ export async function loadAppearanceSettings(): Promise<AppearanceSettings> {
       key: 'appearance',
     });
     if (raw) {
-      const parsed = JSON.parse(raw);
-      return { ...DEFAULT_APPEARANCE_SETTINGS, ...parsed };
+      return normalizeAppearanceSettings(JSON.parse(raw));
     }
   } catch (_err) {
     // ignore
@@ -240,14 +240,13 @@ export async function loadAppearanceSettings(): Promise<AppearanceSettings> {
   try {
     const cached = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (cached) {
-      const parsed = JSON.parse(cached);
-      return { ...DEFAULT_APPEARANCE_SETTINGS, ...parsed };
+      return normalizeAppearanceSettings(JSON.parse(cached));
     }
   } catch (_e) {
     // ignore
   }
 
-  return DEFAULT_APPEARANCE_SETTINGS;
+  return { ...DEFAULT_APPEARANCE_SETTINGS };
 }
 
 /**
@@ -256,8 +255,9 @@ export async function loadAppearanceSettings(): Promise<AppearanceSettings> {
 export async function saveAppearanceSettings(
   settings: AppearanceSettings,
 ): Promise<void> {
+  const normalized = normalizeAppearanceSettings(settings);
   try {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
   } catch (_e) {
     // ignore
   }
@@ -265,7 +265,7 @@ export async function saveAppearanceSettings(
   try {
     await tauriInvoke('db_set_setting', {
       key: 'appearance',
-      value: JSON.stringify(settings),
+      value: JSON.stringify(normalized),
     });
   } catch (_err) {
     // ignore

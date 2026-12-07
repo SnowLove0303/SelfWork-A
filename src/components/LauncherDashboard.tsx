@@ -1824,7 +1824,7 @@ interface LauncherProcessStatus {
       {/* ================= 左侧分类管理侧栏（可拖拽自由伸缩，总宽守恒） ================= */}
       <div
         style={{ width: categoryPanelResize.width }}
-        className="vk-seam-r bg-canvas-sidebar flex flex-col shrink-0 min-w-0 overflow-hidden"
+        className="vk-seam-r vk-sidebar-surface flex flex-col shrink-0 min-w-0 overflow-hidden"
       >
         {/* 侧栏顶标：严格对齐 h-[49px] 水平基线 */}
         <div className="h-[49px] px-3.5 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0">

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Titlebar } from './components/Titlebar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { SlotContainer } from './components/SlotContainer.tsx';
+import { AppearanceDrawer } from './components/AppearanceDrawer.tsx';
+import { AmbientBackdrop } from './components/ui/AmbientBackdrop.tsx';
 import { PanelResizeHandle } from './components/ui/PanelResizeHandle.tsx';
 import { useResizablePanel } from './hooks/useResizablePanel.ts';
 import { ModuleId, WorkbenchKernelStatus } from './types/workbench.ts';
@@ -11,8 +13,13 @@ import {
 } from './types/settings.ts';
 import {
   loadAppearanceSettings,
+  saveAppearanceSettings,
   SETTINGS_STORAGE_KEY,
 } from './services/db.ts';
+import {
+  normalizeAppearanceSettings,
+  resolveBackdropSurfaceVars,
+} from './utils/appearanceEngine.ts';
 
 // 动态兼容 Tauri 与 Web 预览环境
 async function pingTauriKernel(): Promise<WorkbenchKernelStatus> {
@@ -81,19 +88,28 @@ export default function App(): React.JSX.Element {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // 外观与背景设置：初始化尝试从本地同步缓存瞬时恢复
+  // 外观与背景设置：初始化尝试从本地同步缓存瞬时恢复并经 L2 引擎归一化
   const [appearanceSettings, setAppearanceSettings] =
     useState<AppearanceSettings>(() => {
       try {
         const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (saved) {
-          return { ...DEFAULT_APPEARANCE_SETTINGS, ...JSON.parse(saved) };
+          return normalizeAppearanceSettings(JSON.parse(saved));
         }
       } catch (_e) {
         // 本地读取异常则降级为默认值
       }
-      return DEFAULT_APPEARANCE_SETTINGS;
+      return { ...DEFAULT_APPEARANCE_SETTINGS };
     });
+  const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
+
+  const handleUpdateAppearance = useCallback((next: AppearanceSettings) => {
+    const normalized = normalizeAppearanceSettings(next);
+    setAppearanceSettings(normalized);
+    saveAppearanceSettings(normalized);
+  }, []);
+
+  const surfaceVars = resolveBackdropSurfaceVars(appearanceSettings);
 
   // 挂载时通过 SQLite 数据库权威水合外观配置
   useEffect(() => {
@@ -142,26 +158,14 @@ export default function App(): React.JSX.Element {
       {/* 主体工作区容器 (导航侧栏 + 隐形伸缩手柄 + 无缝贴边主舞台，总宽度恒等于 100%) */}
       <div
         ref={workspaceContainerRef}
+        style={surfaceVars as React.CSSProperties}
+        data-backdrop-scope={appearanceSettings.scope}
         className="relative flex flex-1 overflow-hidden min-w-0 bg-canvas-default"
       >
-        {/* 当 scope === 'window' 且有自定义壁纸时，在视口渲染底层全景壁纸与防眩遮罩 */}
-        {appearanceSettings.scope === 'window' &&
-          appearanceSettings.type !== 'fluid' &&
-          appearanceSettings.imageUrl && (
-            <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
-              <img
-                src={appearanceSettings.imageUrl}
-                alt="全视口背景"
-                className="h-full w-full object-cover"
-              />
-              <div
-                style={{
-                  backgroundColor: `rgba(18, 20, 22, ${appearanceSettings.overlayDarkness})`,
-                }}
-                className="absolute inset-0 transition-colors duration-150"
-              />
-            </div>
-          )}
+        {/* 当 scope === 'window' 时，在全工作区底层统一渲染玄枢氛围动效或自定义壁纸 */}
+        {appearanceSettings.scope === 'window' && (
+          <AmbientBackdrop settings={appearanceSettings} />
+        )}
 
         {/* 侧边功能导航栏 */}
         <Sidebar
@@ -171,6 +175,8 @@ export default function App(): React.JSX.Element {
           onToggleCollapse={toggleSidebar}
           width={workspaceSidebarResize.width}
           isResizing={workspaceSidebarResize.isDragging}
+          isAppearanceOpen={isAppearanceOpen}
+          onToggleAppearance={() => setIsAppearanceOpen((prev) => !prev)}
         />
 
         {!sidebarCollapsed && (
@@ -190,6 +196,14 @@ export default function App(): React.JSX.Element {
             settings={appearanceSettings}
           />
         </div>
+
+        {/* 悬浮实时预览外观背景工作室 */}
+        <AppearanceDrawer
+          isOpen={isAppearanceOpen}
+          onClose={() => setIsAppearanceOpen(false)}
+          settings={appearanceSettings}
+          onChange={handleUpdateAppearance}
+        />
       </div>
     </div>
   );
