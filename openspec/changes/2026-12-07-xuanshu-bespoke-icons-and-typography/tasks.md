@@ -6,3 +6,5 @@
 - [x] 1.3 `[REQ-01][ISSUE-01]` 在 `Sidebar.tsx`、`LauncherDashboard.tsx`、`TasksPanel.tsx`、`MemoBoard.tsx`、`MindMapPartitionView.tsx` 全面接入定制精工图标并拆除侧栏静息态廉价彩框小方盒
 - [x] 2.1 执行全链路机械校验：`node scripts/test-launcher-grouping.mjs`、`pnpm check`、`pnpm build`、`check-ui-slop.mjs`、`check-anti-hardcoding.mjs`、`openspec validate 2026-12-07-xuanshu-bespoke-icons-and-typography --strict`
 - [x] 2.2 在实时浏览器预览中跨 4 大模块检验定制图标质感、侧栏展开/折叠态、以及 `document.fonts` 离线字体实测加载（确认非微软雅黑、真实 400/500/600 字重生效、零溢出错位），随后提交 Git 并重编同步 `玄枢.exe` / `SelfWork.exe`
+- [x] 3.1 `[REQ-03][ISSUE-03]` 在 `src/styles/globals.css` 将全局唯一主按钮令牌 `.vk-btn-primary` 升级为「暗曜冰蓝微玻」（B1）材质并补全五态与禁用态
+- [x] 3.2 执行全链路校验（`pnpm check`、`pnpm build`、`check-ui-slop.mjs`、`openspec validate --strict`）与实时浏览器预览核查，提交 Git 并重编同步 `玄枢.exe` / `SelfWork.exe`

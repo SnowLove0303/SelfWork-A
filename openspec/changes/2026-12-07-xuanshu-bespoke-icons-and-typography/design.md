@@ -29,6 +29,8 @@
 - **`[ISSUE-02]` 商业级全局字体系统升级（F1 `Inter Variable` + `HarmonyOS Sans` + `JetBrains Mono Variable`）**：
   - 安装离线自托管可变字体包并在 `src/main.tsx` 顶层引入；
   - 在 `src/styles/globals.css`、`tailwind.config.js`、`src/components/mindmap/styleEngine.ts` 统一升级 `--font-sans` 与 `--font-mono`，开启 `font-synthesis: none`、`font-feature-settings: "cv02", "cv03", "cv04", "cv11"`、优化深色小字字距与抗锯齿。
+- **`[ISSUE-03]` 全局主按钮暗曜冰蓝微玻化升级（B1）**：
+  - 仅通过改造 `src/styles/globals.css` 中的单一 L1 令牌 `.vk-btn-primary`，去除高饱和 `#47a1f5 -> #2c83d8` 塑料渐变与蓝色外发光阴影，切换为低饱和深海冰蓝微透暗玻璃面（`rgba(64,146,232,0.24) -> rgba(44,112,190,0.16)`）、`1px` 柔冷蓝边与细腻顶沿高光、清透冰蓝白字（`#d8eeff`，对比度 ~`10:1`），补全 `:hover:not(:disabled)`、`:active:not(:disabled)`、`:disabled` 五态，一次覆盖全站 9 处主操作按钮（快速启动/待办便签/导图/多维表/全部弹窗）。
 
 ## 4. 【双清单】变更范围与保持现状承诺
 

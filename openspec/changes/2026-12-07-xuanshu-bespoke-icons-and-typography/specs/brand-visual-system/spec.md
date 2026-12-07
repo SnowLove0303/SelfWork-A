@@ -21,3 +21,10 @@ The workbench SHALL bundle self-hosted offline variable fonts (`@fontsource-vari
 #### Scenario: Typography tokens propagate consistently across all four workbench modules
 - **WHEN** a user navigates between Launcher, Tasks/Memos, MindMap canvas/partitions, and Docs/Tables
 - **THEN** `body`, `.doc-typography`, Tailwind `font-sans`/`font-mono`, and MindMap `styleEngine` sans/mono presets all resolve through the unified L1 typography tokens without falling back to `Microsoft YaHei`.
+
+### Requirement: Harmonized Tinted Obsidian-Glass Primary Action Control
+The global primary button token (`.vk-btn-primary`) SHALL replace high-chroma bright-blue plastic fills and colored drop-shadow glows with a restrained tinted obsidian-glass sapphire material harmonized with the dark cool-slate workbench, preserving full 5-state feedback (`default`, `hover`, `active`, `focus-visible`, `disabled`) and WCAG AA+ contrast across all modules and modals.
+
+#### Scenario: Primary CTA harmonizes with ghost toolbar controls across all modules
+- **WHEN** a user views primary actions such as `+ 新建项`, `新建便签`, `新建导图`, table actions, or modal confirmation buttons
+- **THEN** all primary buttons render via the unified `.vk-btn-primary` tinted obsidian-glass surface with crisp ice-blue specular top rim, zero colored outer glow, clear primary hierarchy above ghost controls, and high-contrast `#d8eeff` / `#f4faff` foreground text.
