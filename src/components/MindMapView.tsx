@@ -20,6 +20,7 @@ import {
   AlignLeft,
   GanttChart,
   Presentation,
+  Camera,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -65,13 +66,25 @@ import {
 } from './mindmap/MindMapStylePanel.tsx';
 import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
-import { MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
+import { exportSvgAsPng, MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
 import { MindMapSheetTabs } from './mindmap/MindMapSheetTabs.tsx';
 import { MindMapFilterBar } from './mindmap/MindMapFilterBar.tsx';
 import { MindMapKeyAssistModal } from './mindmap/MindMapKeyAssistModal.tsx';
 import { MindMapOutlinerView } from './mindmap/MindMapOutlinerView.tsx';
 import { MindMapGanttView } from './mindmap/MindMapGanttView.tsx';
 import { MindMapPitchOverlay } from './mindmap/MindMapPitchOverlay.tsx';
+import { MindMapTemplateModal } from './mindmap/MindMapTemplateModal.tsx';
+import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
+import {
+  alignRectItems,
+  applyZoneZOrder,
+  computeZoneFitRect,
+  distributeRectItems,
+  isRectInsideZone,
+  type CanvasAlignment,
+} from './mindmap/canvasTools.ts';
+import type { MindMapTemplateSpec } from './mindmap/catalogs.ts';
+import { buildHighFidelitySvg } from './mindmap/xmindCodec.ts';
 import {
   applyOutlinerAddNext,
   applyOutlinerIndent,
@@ -248,6 +261,9 @@ export const MindMapView: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
   const [isKeyAssistOpen, setIsKeyAssistOpen] = useState(false);
+  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
+  const [isMapShotMode, setIsMapShotMode] = useState(false);
+  const [lightboxNodeId, setLightboxNodeId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<MindMapViewMode>('map');
   const [branchFocusId, setBranchFocusId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<MindMapFilterCriteria>({});
@@ -2158,6 +2174,208 @@ export const MindMapView: React.FC = () => {
     return { updatedCount: res.updatedCount };
   }, [activeDocument, activeSnapshot, commitSnapshot]);
 
+  // ==================== Wave 5: 模板 / 对齐分布 / 分区超能力 / 区域截图 ====================
+
+  const handleCreateFromTemplate = useCallback(
+    (tpl: MindMapTemplateSpec) => {
+      const now = Date.now();
+      const newDocId = uid('doc');
+      const targetPartitionId =
+        storage.activePartitionId !== RECYCLE_BIN_PARTITION_ID
+          ? storage.activePartitionId
+          : DEFAULT_PARTITION_ID;
+      const clonedRoot = { ...deepCloneWithNewIds(tpl.root), isRoot: true };
+      const sheet: MindMapSheet = {
+        id: uid('sheet'),
+        title: tpl.title,
+        root: clonedRoot,
+        relationships: [],
+        floatingTopics: [],
+        zones: [],
+        layout: tpl.structure,
+        branchStyle: 'curve',
+        rainbowBranch: tpl.rainbowBranch,
+        branchColor: '#4F87FF',
+        canvasBg: 'dots',
+      };
+      const newDoc = syncActiveSheetToDocFields(
+        {
+          id: newDocId,
+          partitionId: targetPartitionId,
+          title: tpl.title,
+          root: clonedRoot,
+          sheets: [sheet],
+          activeSheetId: sheet.id,
+          createdAt: now,
+          updatedAt: now,
+        },
+        sheet
+      );
+      setStorage((prev) => ({
+        ...prev,
+        documents: [newDoc, ...prev.documents],
+        activeDocumentId: newDocId,
+        activePartitionId: targetPartitionId,
+      }));
+      setActiveDocId(newDocId);
+      selectOnlyNodes([clonedRoot.id]);
+      setEditingId(null);
+      setBranchFocusId(null);
+      setViewMode('map');
+      setCurrentView('canvas');
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [storage.activePartitionId, selectOnlyNodes]
+  );
+
+  const handleFitZoneToContent = useCallback(
+    (zoneId: string) => {
+      commitSnapshot((snap) => {
+        const zone = snap.zones.find((z) => z.id === zoneId);
+        if (!zone) return null;
+        const rects = (layoutResultRef.current?.layouts ?? []).map((l) => ({
+          id: l.node.id,
+          x: l.x,
+          y: l.y,
+          width: l.width,
+          height: l.height,
+        }));
+        const fitted = computeZoneFitRect(zone, rects);
+        if (!fitted) return null;
+        return {
+          ...snap,
+          zones: snap.zones.map((z) =>
+            z.id === zoneId ? { ...z, ...fitted, folded: false } : z
+          ),
+        };
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleZoneZOrder = useCallback(
+    (zoneId: string, dir: 'front' | 'back') => {
+      commitSnapshot((snap) => ({
+        ...snap,
+        zones: applyZoneZOrder(snap.zones, zoneId, dir),
+      }));
+    },
+    [commitSnapshot]
+  );
+
+  const handleDuplicateZone = useCallback(
+    (zoneId: string) => {
+      commitSnapshot((snap) => {
+        const src = snap.zones.find((z) => z.id === zoneId);
+        if (!src) return null;
+        const dup: MindMapZone = {
+          ...cloneValue(src),
+          id: uid('zone'),
+          x: src.x + 28,
+          y: src.y + 28,
+          title: `${src.title || '分区'} 副本`,
+        };
+        return { ...snap, zones: [...snap.zones, dup] };
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleClearZoneContent = useCallback(
+    (zoneId: string) => {
+      commitSnapshot((snap) => {
+        const zone = snap.zones.find((z) => z.id === zoneId);
+        if (!zone) return null;
+        const kept = snap.floatingTopics.filter((ft) => {
+          const rect = { x: ft.x, y: ft.y, width: 120, height: 36 };
+          return !isRectInsideZone(rect, zone);
+        });
+        if (kept.length === snap.floatingTopics.length) return null;
+        return { ...snap, floatingTopics: kept };
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleAlignFloatingTopics = useCallback(
+    (alignment: CanvasAlignment) => {
+      commitSnapshot((snap) => {
+        const selectedSet = new Set(selectedIds);
+        const targetFloats = snap.floatingTopics.filter((ft) => selectedSet.has(ft.node.id));
+        if (targetFloats.length < 2) return null;
+        const rects = targetFloats.map((ft) => {
+          const lay = layoutResultRef.current?.layouts.find((l) => l.floatingId === ft.id && l.isFloatingRoot);
+          return {
+            id: ft.id,
+            x: ft.x,
+            y: ft.y,
+            width: lay?.width ?? 120,
+            height: lay?.height ?? 36,
+          };
+        });
+        const nextPos = alignRectItems(rects, alignment);
+        return {
+          ...snap,
+          floatingTopics: snap.floatingTopics.map((ft) => {
+            const p = nextPos.get(ft.id);
+            return p ? { ...ft, x: p.x, y: p.y } : ft;
+          }),
+        };
+      });
+    },
+    [selectedIds, commitSnapshot]
+  );
+
+  const handleDistributeFloatingTopics = useCallback(
+    (axis: 'horizontal' | 'vertical') => {
+      commitSnapshot((snap) => {
+        const selectedSet = new Set(selectedIds);
+        const targetFloats = snap.floatingTopics.filter((ft) => selectedSet.has(ft.node.id));
+        if (targetFloats.length < 3) return null;
+        const rects = targetFloats.map((ft) => {
+          const lay = layoutResultRef.current?.layouts.find((l) => l.floatingId === ft.id && l.isFloatingRoot);
+          return {
+            id: ft.id,
+            x: ft.x,
+            y: ft.y,
+            width: lay?.width ?? 120,
+            height: lay?.height ?? 36,
+          };
+        });
+        const nextPos = distributeRectItems(rects, axis);
+        return {
+          ...snap,
+          floatingTopics: snap.floatingTopics.map((ft) => {
+            const p = nextPos.get(ft.id);
+            return p ? { ...ft, x: p.x, y: p.y } : ft;
+          }),
+        };
+      });
+    },
+    [selectedIds, commitSnapshot]
+  );
+
+  const handleCompleteMapShot = useCallback(
+    async (cropRect: { x: number; y: number; width: number; height: number }) => {
+      setIsMapShotMode(false);
+      if (!activeSheet) return;
+      const { svg, width, height } = buildHighFidelitySvg({
+        sheet: activeSheet,
+        numberingMap,
+        dataMasking,
+        cropRect,
+      });
+      const safeName = (activeDocument?.title || 'mapshot').replace(/[\\/:*?"<>|]/g, '_');
+      try {
+        await exportSvgAsPng(svg, width, height, `${safeName}-shot.png`, 2);
+      } catch {
+        // ignore export cancellation
+      }
+    },
+    [activeSheet, activeDocument, numberingMap, dataMasking]
+  );
+
   const handleDropNode = useCallback(
     (draggedId: string, targetId: string, position: NodeDropPosition) => {
       if (!activeDocument) return;
@@ -2697,6 +2915,7 @@ export const MindMapView: React.FC = () => {
           onPermanentDeleteDocument={handlePermanentDeleteDocument}
           onEmptyRecycleBin={handleEmptyRecycleBin}
           onOpenImport={() => setIoModal({ open: true, mode: 'import' })}
+          onOpenTemplates={() => setIsTemplateModalOpen(true)}
         />
         <MindMapIOModal
           isOpen={ioModal.open}
@@ -2705,6 +2924,11 @@ export const MindMapView: React.FC = () => {
           activeSheet={null}
           onClose={() => setIoModal((s) => ({ ...s, open: false }))}
           onImportPayload={handleImportPayload}
+        />
+        <MindMapTemplateModal
+          isOpen={isTemplateModalOpen}
+          onClose={() => setIsTemplateModalOpen(false)}
+          onSelectTemplate={handleCreateFromTemplate}
         />
       </div>
     );
@@ -3272,6 +3496,10 @@ export const MindMapView: React.FC = () => {
             showTopicCount={showTopicCount}
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
+            isMapShotMode={isMapShotMode}
+            onCompleteMapShot={(r) => void handleCompleteMapShot(r)}
+            onCancelMapShot={() => setIsMapShotMode(false)}
+            onPreviewImage={(nid) => setLightboxNodeId(nid)}
               onViewportSizeChange={setViewportSize}
               onDropNode={handleDropNode}
             />
@@ -3345,6 +3573,23 @@ export const MindMapView: React.FC = () => {
               }`}
             >
               <EyeOff className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-mapshot-btn"
+              aria-pressed={isMapShotMode}
+              onClick={() => {
+                setViewMode('map');
+                setIsMapShotMode((v) => !v);
+              }}
+              title="区域截图 (Map Shot)"
+              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+                isMapShotMode
+                  ? 'bg-brand-subtle text-[#69aeee]'
+                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -3474,6 +3719,13 @@ export const MindMapView: React.FC = () => {
               setSelectedBoundaryRef(null);
             }}
             onUpdateZone={handleUpdateZone}
+            onFitZoneToContent={handleFitZoneToContent}
+            onZoneZOrder={handleZoneZOrder}
+            onDuplicateZone={handleDuplicateZone}
+            onClearZoneContent={handleClearZoneContent}
+            onAlignFloatingTopics={handleAlignFloatingTopics}
+            onDistributeFloatingTopics={handleDistributeFloatingTopics}
+            onPreviewImage={(nid) => setLightboxNodeId(nid)}
             onDeleteZone={(id) => {
               commitSnapshot((snap) => ({
                 ...snap,
@@ -3592,6 +3844,10 @@ export const MindMapView: React.FC = () => {
             setSelectedRelationshipId(null);
           }}
           onRenameZone={() => setRightPanelMode('format')}
+          onToggleZoneFold={(zone) => handleUpdateZone(zone.id, { folded: !zone.folded })}
+          onFitZoneToContent={handleFitZoneToContent}
+          onDuplicateZone={handleDuplicateZone}
+          onZoneZOrder={handleZoneZOrder}
           onDeleteZone={(id) => {
             commitSnapshot((snap) => ({
               ...snap,
@@ -3653,6 +3909,21 @@ export const MindMapView: React.FC = () => {
       <MindMapKeyAssistModal
         isOpen={isKeyAssistOpen}
         onClose={() => setIsKeyAssistOpen(false)}
+      />
+
+      {/* 图片大图预览与 90° 旋转灯箱 */}
+      <MindMapImageLightbox
+        image={
+          lightboxNodeId && activeSnapshot
+            ? findNodeInSnapshot(activeSnapshot, lightboxNodeId)?.node.image ?? null
+            : null
+        }
+        onRotate={(nextRot) => {
+          if (!lightboxNodeId || !activeSnapshot) return;
+          const img = findNodeInSnapshot(activeSnapshot, lightboxNodeId)?.node.image;
+          if (img) handleUpdateImage(lightboxNodeId, { ...img, rotation: nextRot });
+        }}
+        onClose={() => setLightboxNodeId(null)}
       />
 
       {/* 笔记 / 标签 / 内链 / 网页链接 / 公式 / 任务 / 附件 就地浮层编辑器 */}

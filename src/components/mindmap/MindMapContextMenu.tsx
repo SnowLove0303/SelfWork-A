@@ -120,6 +120,10 @@ interface MindMapContextMenuProps {
   onResetRelCurve?: (id: string) => void;
   onDeleteRel?: (id: string) => void;
   onRenameZone?: (zone: MindMapZone) => void;
+  onToggleZoneFold?: (zone: MindMapZone) => void;
+  onFitZoneToContent?: (id: string) => void;
+  onDuplicateZone?: (id: string) => void;
+  onZoneZOrder?: (id: string, dir: 'front' | 'back') => void;
   onDeleteZone?: (id: string) => void;
   onEditBoundaryTitle?: (hostNodeId: string, boundaryId: string) => void;
   onDeleteBoundary?: (hostNodeId: string, boundaryId: string) => void;
@@ -236,6 +240,10 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onResetRelCurve,
   onDeleteRel,
   onRenameZone,
+  onToggleZoneFold,
+  onFitZoneToContent,
+  onDuplicateZone,
+  onZoneZOrder,
   onDeleteZone,
   onEditBoundaryTitle,
   onDeleteBoundary,
@@ -388,6 +396,34 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           label="重命名分区"
           onClick={() => run(() => onRenameZone?.(target.zone))}
         />
+        {onToggleZoneFold && (
+          <MenuItem
+            icon={<ChevronsDownUp className="w-3.5 h-3.5 text-cyan-400" />}
+            label={target.zone.folded ? '展开分区' : '折叠分区'}
+            onClick={() => run(() => onToggleZoneFold(target.zone))}
+          />
+        )}
+        {onFitZoneToContent && (
+          <MenuItem
+            icon={<Maximize2 className="w-3.5 h-3.5 text-emerald-400" />}
+            label="贴合内容尺寸"
+            onClick={() => run(() => onFitZoneToContent(target.zone.id))}
+          />
+        )}
+        {onDuplicateZone && (
+          <MenuItem
+            icon={<Copy className="w-3.5 h-3.5 text-slate-300" />}
+            label="复制分区"
+            onClick={() => run(() => onDuplicateZone(target.zone.id))}
+          />
+        )}
+        {onZoneZOrder && (
+          <MenuItem
+            icon={<ArrowUp className="w-3.5 h-3.5 text-slate-300" />}
+            label="置顶图层"
+            onClick={() => run(() => onZoneZOrder(target.zone.id, 'front'))}
+          />
+        )}
         <MenuItem
           icon={<Trash2 className="w-3.5 h-3.5" />}
           label="删除分区框"

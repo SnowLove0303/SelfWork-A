@@ -11,6 +11,8 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  RotateCw,
+  Maximize,
 } from 'lucide-react';
 import {
   MindMapBoundary,
@@ -33,7 +35,6 @@ import {
   MindMapSummaryShape,
   MindMapZone,
   MINDMAP_COLOR_THEMES,
-  MINDMAP_MARKER_PRESETS,
 } from '../../types/mindmap.ts';
 import {
   FONT_FAMILY_OPTIONS,
@@ -42,7 +43,11 @@ import {
   resolveMultiSelectionStyleSummary,
   XMIND_NODE_SHAPES,
 } from './styleEngine.ts';
-import { MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
+import {
+  MINDMAP_MARKER_CATEGORIES,
+  MINDMAP_STRUCTURE_SPECS,
+} from './catalogs.ts';
+import type { CanvasAlignment } from './canvasTools.ts';
 import {
   ColorWell,
   CompactTriggerPopover,
@@ -277,6 +282,13 @@ interface MindMapStylePanelProps {
   onAddSummaryForBoundary?: (hostNodeId: string, boundary: MindMapBoundary) => void;
   onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
   onDeleteZone?: (id: string) => void;
+  onFitZoneToContent?: (id: string) => void;
+  onZoneZOrder?: (id: string, dir: 'front' | 'back') => void;
+  onDuplicateZone?: (id: string) => void;
+  onClearZoneContent?: (id: string) => void;
+  onAlignFloatingTopics?: (alignment: CanvasAlignment) => void;
+  onDistributeFloatingTopics?: (axis: 'horizontal' | 'vertical') => void;
+  onPreviewImage?: (nodeId: string) => void;
   onUpdateCallout?: (
     hostNodeId: string,
     calloutId: string,
@@ -667,6 +679,13 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onAddSummaryForBoundary,
   onUpdateZone,
   onDeleteZone,
+  onFitZoneToContent,
+  onZoneZOrder,
+  onDuplicateZone,
+  onClearZoneContent,
+  onAlignFloatingTopics,
+  onDistributeFloatingTopics,
+  onPreviewImage,
   onUpdateCallout,
   onDeleteCallout,
   onLayoutDirectionChange,
@@ -721,38 +740,58 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
         {selectedNode ? (
           <>
-            <SectionCollapse title="预设标记">
-              <div className="flex flex-wrap gap-1.5">
-                {MINDMAP_MARKER_PRESETS.map((m) => {
-                  const active = activeMarkers.includes(m.id);
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onToggleMarker(selectedNode.id, m.id)}
-                      className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-all cursor-pointer ${
-                        active
-                          ? 'ring-1 ring-white/50'
-                          : 'bg-white/[0.03] border-white/10 opacity-75 hover:opacity-100'
-                      }`}
-                      style={
-                        active
-                          ? {
-                              color: m.color,
-                              borderColor: `${m.color}88`,
-                              backgroundColor: `${m.color}24`,
-                            }
-                          : { color: m.color }
-                      }
-                    >
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </SectionCollapse>
-
-            <DividerLine />
+            {MINDMAP_MARKER_CATEGORIES.map((group) => (
+              <React.Fragment key={group.id}>
+                <SectionCollapse title={group.label}>
+                  <div className="flex flex-wrap gap-1.5">
+                    {group.markers.map((m) => {
+                      const active = activeMarkers.includes(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          data-marker-btn={m.id}
+                          title={m.label}
+                          onClick={() => onToggleMarker(selectedNode.id, m.id)}
+                          className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-all cursor-pointer flex items-center gap-1 ${
+                            active
+                              ? 'ring-1 ring-white/50'
+                              : 'bg-white/[0.03] border-white/10 opacity-80 hover:opacity-100'
+                          }`}
+                          style={
+                            active
+                              ? {
+                                  color: m.color,
+                                  borderColor: `${m.color}88`,
+                                  backgroundColor: `${m.color}24`,
+                                }
+                              : { color: m.color }
+                          }
+                        >
+                          {m.progress !== undefined ? (
+                            <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0">
+                              <circle cx="8" cy="8" r="6.5" fill="none" stroke={m.color} strokeWidth="1.6" strokeOpacity="0.4" />
+                              {m.progress >= 100 ? (
+                                <circle cx="8" cy="8" r="5" fill={m.color} />
+                              ) : m.progress > 0 ? (
+                                <path
+                                  d={`M 8 8 L 8 2.5 A 5.5 5.5 0 ${m.progress > 50 ? 1 : 0} 1 ${(8 + 5.5 * Math.sin((m.progress / 100) * Math.PI * 2)).toFixed(2)} ${(8 - 5.5 * Math.cos((m.progress / 100) * Math.PI * 2)).toFixed(2)} Z`}
+                                  fill={m.color}
+                                />
+                              ) : null}
+                            </svg>
+                          ) : m.symbol ? (
+                            <span>{m.symbol}</span>
+                          ) : null}
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </SectionCollapse>
+                <DividerLine />
+              </React.Fragment>
+            ))}
 
             <SectionCollapse title="标签">
               <div className="flex flex-wrap gap-1.5 items-center">
@@ -1608,7 +1647,63 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </div>
           </SectionCollapse>
 
-          <div className="mt-auto px-5 py-3 border-t border-white/[0.08] shrink-0">
+          <div className="mt-auto px-5 py-3 border-t border-white/[0.08] space-y-1.5 shrink-0">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                data-testid="zone-fold-btn"
+                onClick={() => onUpdateZone?.(selectedZone.id, { folded: !selectedZone.folded })}
+                className="h-7 rounded-md text-[11px] text-slate-200 border border-white/10 hover:bg-white/10 cursor-pointer"
+              >
+                {selectedZone.folded ? '展开分区' : '折叠分区'}
+              </button>
+              {onFitZoneToContent && (
+                <button
+                  type="button"
+                  data-testid="zone-fit-btn"
+                  onClick={() => onFitZoneToContent(selectedZone.id)}
+                  className="h-7 rounded-md text-[11px] text-sky-300 border border-sky-500/30 hover:bg-sky-500/15 cursor-pointer"
+                >
+                  贴合内容
+                </button>
+              )}
+              {onZoneZOrder && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onZoneZOrder(selectedZone.id, 'front')}
+                    className="h-7 rounded-md text-[11px] text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer"
+                  >
+                    置顶图层
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onZoneZOrder(selectedZone.id, 'back')}
+                    className="h-7 rounded-md text-[11px] text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer"
+                  >
+                    置底图层
+                  </button>
+                </>
+              )}
+              {onDuplicateZone && (
+                <button
+                  type="button"
+                  onClick={() => onDuplicateZone(selectedZone.id)}
+                  className="h-7 rounded-md text-[11px] text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer"
+                >
+                  复制分区
+                </button>
+              )}
+              {onClearZoneContent && (
+                <button
+                  type="button"
+                  onClick={() => onClearZoneContent(selectedZone.id)}
+                  className="h-7 rounded-md text-[11px] text-amber-300 border border-amber-500/30 hover:bg-amber-500/15 cursor-pointer"
+                >
+                  清空内容
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => onDeleteZone?.(selectedZone.id)}
@@ -1826,6 +1921,53 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             mixed={mixedState}
             onPatchStyle={(s) => onBatchUpdateNodeStyle?.(targetIds, s)}
           />
+
+          {onAlignFloatingTopics && (
+            <>
+              <DividerLine />
+              <SectionCollapse title="自由主题对齐">
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'left', label: '左对齐' },
+                      { id: 'center', label: '水平中' },
+                      { id: 'right', label: '右对齐' },
+                      { id: 'top', label: '顶对齐' },
+                      { id: 'middle', label: '垂直中' },
+                      { id: 'bottom', label: '底对齐' },
+                    ] as const
+                  ).map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => onAlignFloatingTopics(a.id)}
+                      className="h-6 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer"
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+                {onDistributeFloatingTopics && selectedNodes.length >= 3 && (
+                  <div className="grid grid-cols-2 gap-1.5 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => onDistributeFloatingTopics('horizontal')}
+                      className="h-6 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer"
+                    >
+                      水平等距
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDistributeFloatingTopics('vertical')}
+                      className="h-6 rounded text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer"
+                    >
+                      垂直等距
+                    </button>
+                  </div>
+                )}
+              </SectionCollapse>
+            </>
+          )}
 
           {canGroupSelectionAsOverlay && (
             <>
@@ -2100,11 +2242,36 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                     />
                   </label>
                 </div>
-                <div className="flex gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="image-rotate-btn"
+                    onClick={() =>
+                      onUpdateImage?.(nodeId, {
+                        ...selectedNode.image!,
+                        rotation: ((selectedNode.image!.rotation ?? 0) + 90) % 360,
+                      })
+                    }
+                    className="h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    <span>旋转 90°</span>
+                  </button>
+                  {onPreviewImage && (
+                    <button
+                      type="button"
+                      data-testid="image-preview-btn"
+                      onClick={() => onPreviewImage(nodeId)}
+                      className="h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-sky-300 hover:border-sky-400/40 flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Maximize className="w-3 h-3" />
+                      <span>大图预览</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => imgInputRef.current?.click()}
-                    className="flex-1 h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1 cursor-pointer"
+                    className="h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1 cursor-pointer"
                   >
                     <ImagePlus className="w-3 h-3" />
                     <span>换图</span>
@@ -2112,7 +2279,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onUpdateImage?.(nodeId, undefined)}
-                    className="px-2 h-6 rounded-md text-[10px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 cursor-pointer"
+                    className="h-6 rounded-md text-[10px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 cursor-pointer"
                   >
                     移除
                   </button>

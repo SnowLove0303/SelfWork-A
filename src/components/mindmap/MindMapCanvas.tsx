@@ -10,6 +10,8 @@ import {
   GripHorizontal,
   Trash2,
   X,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import {
   MindMapBoundary,
@@ -28,6 +30,7 @@ import {
 } from '../../types/mindmap.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
 import { countTotalDescendants } from './focusAndFilter.ts';
+import { isRectInsideZone } from './canvasTools.ts';
 import {
   BoundaryLayout,
   buildCloudBoundaryPath,
@@ -257,6 +260,10 @@ interface MindMapCanvasProps {
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
   dataMasking?: boolean;
+  isMapShotMode?: boolean;
+  onCompleteMapShot?: (cropRect: { x: number; y: number; width: number; height: number }) => void;
+  onCancelMapShot?: () => void;
+  onPreviewImage?: (nodeId: string) => void;
 }
 
 const MIN_ZOOM = 0.35;
@@ -340,8 +347,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   showTopicCount = false,
   expandAllNotes = false,
   dataMasking = false,
+  isMapShotMode = false,
+  onCompleteMapShot,
+  onCancelMapShot,
+  onPreviewImage,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [mapShotDraft, setMapShotDraft] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
 
   const effectiveSelectedSet = useMemo(() => {
     if (selectedIds && selectedIds.length > 0) return new Set(selectedIds);
@@ -1183,6 +1200,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const rootLayout = layoutResult.layouts.find((l) => l.depth === 0 && !l.isFloatingRoot);
   const rootCenterX = rootLayout ? rootLayout.x + rootLayout.width / 2 : 0;
 
+  const foldedZoneHiddenFloatingIds = useMemo(() => {
+    const hidden = new Set<string>();
+    const foldedZones = (zones ?? []).filter((z) => z.folded);
+    if (foldedZones.length === 0 || !floatingTopics) return hidden;
+    for (const ft of floatingTopics) {
+      const ftLayout = layoutResult.layouts.find((l) => l.floatingId === ft.id && l.isFloatingRoot);
+      const rect = ftLayout
+        ? { x: ftLayout.x, y: ftLayout.y, width: ftLayout.width, height: ftLayout.height }
+        : { x: ft.x, y: ft.y, width: 120, height: 36 };
+      if (foldedZones.some((z) => isRectInsideZone(rect, z))) {
+        hidden.add(ft.id);
+      }
+    }
+    return hidden;
+  }, [zones, floatingTopics, layoutResult.layouts]);
+
   // 按树分组切分要素，实现整树单容器 GPU 刚体同步平移（零断层、零重排）
   const groupedTreeLayers = useMemo(() => {
     const main = {
@@ -1203,6 +1236,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
 
     for (const l of layoutResult.layouts) {
+      if (l.floatingId && foldedZoneHiddenFloatingIds.has(l.floatingId)) continue;
       if (l.floatingId) ensureFloat(l.floatingId).layouts.push(l);
       else main.layouts.push(l);
     }
@@ -1728,6 +1762,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             showTopicCount={showTopicCount}
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
+            onPreviewImage={
+              onPreviewImage ? () => onPreviewImage(layout.node.id) : undefined
+            }
             isLeftBranch={
               layout.side === 'left' ||
               (layout.depth > 0 &&
@@ -1990,14 +2027,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* 1. 分区框图层 (Zones - 醒目顶部标题抓手栏 + 12px 宽边框 + 8向全向缩放柄；内部空白继续透传) */}
-        {(zones ?? []).map((z) => {
+        {/* 1. 分区框图层 (Zones - 按 zIndex 排序、支持折叠整区与 8 向缩放) */}
+        {[...(zones ?? [])]
+          .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+          .map((z) => {
           const isZSel = selectedZoneId === z.id;
           const baseColor = z.color || '#38BDF8';
           const box =
             zoneDragPreview?.zoneId === z.id
               ? zoneDragPreview
-              : { x: z.x, y: z.y, width: z.width, height: z.height };
+              : { x: z.x, y: z.y, width: z.width, height: z.folded ? 32 : z.height };
 
           const startZoneDrag = (mode: ZoneResizeDir) => (e: React.MouseEvent) => {
             if (e.button !== 0 || (e.target as HTMLElement).closest('input, button')) return;
@@ -2049,6 +2088,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           return (
             <div
               key={z.id}
+              data-zone-id={z.id}
+              data-zone-folded={z.folded ? 'true' : undefined}
               style={{
                 left: `${box.x}px`,
                 top: `${box.y}px`,
@@ -2098,6 +2139,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 className="mindmap-interactive pointer-events-auto absolute -top-6 left-2 h-6 px-2 rounded-t-lg bg-slate-900/90 border border-b-0 flex items-center gap-1.5 text-[11px] font-medium text-slate-200 cursor-move shadow-sm"
               >
                 <GripHorizontal className="w-3 h-3 opacity-60 shrink-0" />
+                <button
+                  type="button"
+                  data-zone-fold-toggle={z.id}
+                  title={z.folded ? '展开分区' : '折叠分区'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateZone?.(z.id, { folded: !z.folded });
+                  }}
+                  className="p-0.5 rounded text-slate-300 hover:bg-white/10 shrink-0"
+                >
+                  {z.folded ? (
+                    <ChevronRight className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </button>
                 {editingZoneId === z.id ? (
                   <input
                     autoFocus
@@ -2136,7 +2193,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               </div>
 
               {/* 8 向全向缩放方形控制柄 */}
-              {isZSel &&
+              {isZSel && !z.folded &&
                 resizeHandles.map(({ dir, posClass }) => (
                   <div
                     key={dir}
@@ -2629,6 +2686,76 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         )}
       </div>
 
+      {/* 区域截图框选遮罩层 (Map Shot) */}
+      {isMapShotMode && (
+        <div
+          data-testid="mapshot-overlay"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            setMapShotDraft({ startX: x, startY: y, curX: x, curY: y });
+          }}
+          onMouseMove={(e) => {
+            if (!mapShotDraft) return;
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            setMapShotDraft((prev) =>
+              prev
+                ? { ...prev, curX: e.clientX - rect.left, curY: e.clientY - rect.top }
+                : null
+            );
+          }}
+          onMouseUp={() => {
+            if (!mapShotDraft) return;
+            const x1 = Math.min(mapShotDraft.startX, mapShotDraft.curX);
+            const y1 = Math.min(mapShotDraft.startY, mapShotDraft.curY);
+            const w = Math.abs(mapShotDraft.curX - mapShotDraft.startX);
+            const h = Math.abs(mapShotDraft.curY - mapShotDraft.startY);
+            setMapShotDraft(null);
+            if (w >= 24 && h >= 24 && onCompleteMapShot) {
+              onCompleteMapShot({
+                x: (x1 - pan.x) / zoom,
+                y: (y1 - pan.y) / zoom,
+                width: w / zoom,
+                height: h / zoom,
+              });
+            }
+          }}
+          className="absolute inset-0 z-40 cursor-crosshair bg-black/30"
+        >
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full vk-surface-popover border-brand-border text-xs text-[#99c7f2] flex items-center gap-2 pointer-events-auto">
+            <span>框选画布区域导出高清 PNG</span>
+            <button
+              type="button"
+              data-testid="mapshot-cancel-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMapShotDraft(null);
+                onCancelMapShot?.();
+              }}
+              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-fg-primary text-[11px]"
+            >
+              取消
+            </button>
+          </div>
+          {mapShotDraft && (
+            <div
+              style={{
+                left: Math.min(mapShotDraft.startX, mapShotDraft.curX),
+                top: Math.min(mapShotDraft.startY, mapShotDraft.curY),
+                width: Math.abs(mapShotDraft.curX - mapShotDraft.startX),
+                height: Math.abs(mapShotDraft.curY - mapShotDraft.startY),
+              }}
+              className="absolute border-2 border-sky-400 bg-sky-400/15 pointer-events-none"
+            />
+          )}
+        </div>
+      )}
+
       {/* 拖拽预览浮标 */}
       {dragVisual && !dragVisual.isFloatingDrag && (
         <div
@@ -2677,6 +2804,7 @@ interface NodeCardItemProps {
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
   dataMasking?: boolean;
+  onPreviewImage?: () => void;
 }
 
 const PRIORITY_COLORS = [
@@ -2719,6 +2847,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   showTopicCount = false,
   expandAllNotes = false,
   dataMasking = false,
+  onPreviewImage,
 }) => {
   const { node, x, y, width, height, depth, isSummaryTopic, isFloatingRoot } = layout;
   const [editText, setEditText] = useState(node.title);
@@ -2930,17 +3059,24 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         <div className="absolute -bottom-1.5 left-0 right-0 h-0.5 rounded-full bg-brand-primary pointer-events-none" />
       )}
 
-      {/* 图像槽（选中支持右下角等比缩放大小） */}
+      {/* 图像槽（选中支持右下角等比缩放大小、旋转与双击大图预览） */}
       {node.image && (
-        <div className="relative inline-block group/img">
+        <div
+          className="relative inline-block group/img"
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onPreviewImage?.();
+          }}
+        >
           <img
             src={node.image.dataUrl}
             alt={node.image.name || ''}
             style={{
               width: imgSizePreview?.w ?? node.image.width,
               height: imgSizePreview?.h ?? node.image.height,
+              transform: node.image.rotation ? `rotate(${node.image.rotation}deg)` : undefined,
             }}
-            className="rounded object-contain pointer-events-none"
+            className="rounded object-contain pointer-events-none transition-transform"
           />
           {isSelected && !isEditing && onResizeImage && (
             <div

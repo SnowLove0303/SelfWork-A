@@ -1,0 +1,207 @@
+/**
+ * L2 Canvas Geometry Tools: Multi-Rect Alignment, Distribution, Smart Snap Guidelines,
+ * and Zone Superpowers (Fit-to-Content, Z-Order, Enclosure Predicate).
+ */
+
+import type { MindMapZone } from '../../types/mindmap.ts';
+
+export interface CanvasRectItem {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type CanvasAlignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
+
+export function alignRectItems(
+  items: CanvasRectItem[],
+  alignment: CanvasAlignment
+): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  if (items.length < 2) return out;
+
+  const minX = Math.min(...items.map((i) => i.x));
+  const maxX = Math.max(...items.map((i) => i.x + i.width));
+  const minY = Math.min(...items.map((i) => i.y));
+  const maxY = Math.max(...items.map((i) => i.y + i.height));
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+
+  for (const item of items) {
+    let x = item.x;
+    let y = item.y;
+    if (alignment === 'left') x = minX;
+    else if (alignment === 'center') x = midX - item.width / 2;
+    else if (alignment === 'right') x = maxX - item.width;
+    else if (alignment === 'top') y = minY;
+    else if (alignment === 'middle') y = midY - item.height / 2;
+    else if (alignment === 'bottom') y = maxY - item.height;
+    out.set(item.id, { x: Math.round(x), y: Math.round(y) });
+  }
+  return out;
+}
+
+export function distributeRectItems(
+  items: CanvasRectItem[],
+  axis: 'horizontal' | 'vertical'
+): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  if (items.length < 3) return out;
+
+  if (axis === 'horizontal') {
+    const sorted = [...items].sort((a, b) => a.x - b.x);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const totalSpan = last.x + last.width - first.x;
+    const totalWidth = sorted.reduce((acc, i) => acc + i.width, 0);
+    const gap = (totalSpan - totalWidth) / (sorted.length - 1);
+    let cursor = first.x;
+    for (const item of sorted) {
+      out.set(item.id, { x: Math.round(cursor), y: item.y });
+      cursor += item.width + gap;
+    }
+  } else {
+    const sorted = [...items].sort((a, b) => a.y - b.y);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const totalSpan = last.y + last.height - first.y;
+    const totalHeight = sorted.reduce((acc, i) => acc + i.height, 0);
+    const gap = (totalSpan - totalHeight) / (sorted.length - 1);
+    let cursor = first.y;
+    for (const item of sorted) {
+      out.set(item.id, { x: item.x, y: Math.round(cursor) });
+      cursor += item.height + gap;
+    }
+  }
+
+  return out;
+}
+
+export interface SnapGuideLine {
+  axis: 'x' | 'y';
+  pos: number;
+  from: number;
+  to: number;
+}
+
+export function computeSnapGuidelines(
+  moving: Pick<CanvasRectItem, 'x' | 'y' | 'width' | 'height'>,
+  peers: CanvasRectItem[],
+  threshold = 6
+): { x: number; y: number; guides: SnapGuideLine[] } {
+  let snappedX = moving.x;
+  let snappedY = moving.y;
+  let bestDx = threshold + 1;
+  let bestDy = threshold + 1;
+  let guideX: SnapGuideLine | null = null;
+  let guideY: SnapGuideLine | null = null;
+
+  const mEdgesX = [
+    { offset: 0, val: moving.x },
+    { offset: moving.width / 2, val: moving.x + moving.width / 2 },
+    { offset: moving.width, val: moving.x + moving.width },
+  ];
+  const mEdgesY = [
+    { offset: 0, val: moving.y },
+    { offset: moving.height / 2, val: moving.y + moving.height / 2 },
+    { offset: moving.height, val: moving.y + moving.height },
+  ];
+
+  for (const p of peers) {
+    const pValsX = [p.x, p.x + p.width / 2, p.x + p.width];
+    for (const mx of mEdgesX) {
+      for (const px of pValsX) {
+        const d = Math.abs(mx.val - px);
+        if (d <= threshold && d < bestDx) {
+          bestDx = d;
+          snappedX = Math.round(px - mx.offset);
+          guideX = {
+            axis: 'x',
+            pos: Math.round(px),
+            from: Math.min(moving.y, p.y) - 16,
+            to: Math.max(moving.y + moving.height, p.y + p.height) + 16,
+          };
+        }
+      }
+    }
+
+    const pValsY = [p.y, p.y + p.height / 2, p.y + p.height];
+    for (const my of mEdgesY) {
+      for (const py of pValsY) {
+        const d = Math.abs(my.val - py);
+        if (d <= threshold && d < bestDy) {
+          bestDy = d;
+          snappedY = Math.round(py - my.offset);
+          guideY = {
+            axis: 'y',
+            pos: Math.round(py),
+            from: Math.min(moving.x, p.x) - 16,
+            to: Math.max(moving.x + moving.width, p.x + p.width) + 16,
+          };
+        }
+      }
+    }
+  }
+
+  const guides: SnapGuideLine[] = [];
+  if (guideX) guides.push(guideX);
+  if (guideY) guides.push(guideY);
+  return { x: snappedX, y: snappedY, guides };
+}
+
+export function isRectInsideZone(
+  rect: Pick<CanvasRectItem, 'x' | 'y' | 'width' | 'height'>,
+  zone: Pick<MindMapZone, 'x' | 'y' | 'width' | 'height'>
+): boolean {
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  return (
+    cx >= zone.x &&
+    cx <= zone.x + zone.width &&
+    cy >= zone.y &&
+    cy <= zone.y + zone.height
+  );
+}
+
+export function computeZoneFitRect(
+  zone: MindMapZone,
+  candidateRects: CanvasRectItem[],
+  pad = 22
+): { x: number; y: number; width: number; height: number } | null {
+  const enclosed = candidateRects.filter((r) => isRectInsideZone(r, zone));
+  if (enclosed.length === 0) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const r of enclosed) {
+    if (r.x < minX) minX = r.x;
+    if (r.y < minY) minY = r.y;
+    if (r.x + r.width > maxX) maxX = r.x + r.width;
+    if (r.y + r.height > maxY) maxY = r.y + r.height;
+  }
+
+  const topPad = pad + 20;
+  return {
+    x: Math.round(minX - pad),
+    y: Math.round(minY - topPad),
+    width: Math.max(140, Math.round(maxX - minX + pad * 2)),
+    height: Math.max(90, Math.round(maxY - minY + topPad + pad)),
+  };
+}
+
+export function applyZoneZOrder(
+  zones: MindMapZone[],
+  zoneId: string,
+  direction: 'front' | 'back'
+): MindMapZone[] {
+  const target = zones.find((z) => z.id === zoneId);
+  if (!target) return zones;
+  const zVals = zones.map((z, idx) => z.zIndex ?? idx);
+  const nextZ =
+    direction === 'front' ? Math.max(...zVals, 0) + 1 : Math.min(...zVals, 0) - 1;
+  return zones.map((z) => (z.id === zoneId ? { ...z, zIndex: nextZ } : z));
+}

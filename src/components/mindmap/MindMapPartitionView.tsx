@@ -14,6 +14,7 @@ import {
   Check,
   RotateCcw,
   Upload,
+  LayoutTemplate,
 } from 'lucide-react';
 import {
   MindMapPartition,
@@ -38,7 +39,7 @@ const MINDMAP_HEADER_COUNT_POLICY: readonly ToolbarDensityTier<'visible' | 'hidd
   { mode: 'visible', minWidth: 520 },
 ];
 
-const MINDMAP_SEARCH_SLOT_POLICY = { reserved: 420, min: 96, max: 196 } as const;
+const MINDMAP_SEARCH_SLOT_POLICY = { reserved: 480, min: 88, max: 184 } as const;
 
 interface MindMapPartitionViewProps {
   partitions: MindMapPartition[];
@@ -57,6 +58,7 @@ interface MindMapPartitionViewProps {
   onPermanentDeleteDocument?: (id: string) => void;
   onEmptyRecycleBin?: () => void;
   onOpenImport?: () => void;
+  onOpenTemplates?: () => void;
 }
 
 // 计算单份思维导图的总节点数
@@ -211,6 +213,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
   onPermanentDeleteDocument,
   onEmptyRecycleBin,
   onOpenImport,
+  onOpenTemplates,
 }) => {
   // 搜索关键字
   const [searchQuery, setSearchQuery] = useState('');
@@ -574,6 +577,19 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                 </button>
               )}
             </div>
+
+            {!isViewingRecycleBin && onOpenTemplates && (
+              <button
+                type="button"
+                data-testid="partition-template-btn"
+                onClick={onOpenTemplates}
+                title="从模板新建导图"
+                className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default shrink-0 whitespace-nowrap"
+              >
+                <LayoutTemplate className="w-3.5 h-3.5 shrink-0" />
+                {!isCompactStageHeader && <span>模板</span>}
+              </button>
+            )}
 
             {!isViewingRecycleBin && onOpenImport && (
               <button

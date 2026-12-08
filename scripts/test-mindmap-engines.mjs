@@ -60,6 +60,18 @@ import {
   pitchPreviousStep,
   pitchSkipCurrentBranch,
 } from '../src/components/mindmap/pitchEngine.ts';
+import {
+  alignRectItems,
+  applyZoneZOrder,
+  computeSnapGuidelines,
+  computeZoneFitRect,
+  distributeRectItems,
+  isRectInsideZone,
+} from '../src/components/mindmap/canvasTools.ts';
+import {
+  MINDMAP_MARKER_CATEGORIES,
+  MINDMAP_TEMPLATES,
+} from '../src/components/mindmap/catalogs.ts';
 
 let passed = 0;
 async function test(name, fn) {
@@ -694,6 +706,59 @@ await test('pitchEngine: compiles cover/overview/branch slides and bounds naviga
   assert.equal(pitchBackParentTopic(slides, branchSlideIdx), 1);
   const skipped = pitchSkipCurrentBranch(slides, branchSlideIdx);
   assert.ok(skipped > branchSlideIdx);
+});
+
+// === Wave 5 Tests: Alignment, Distribution, Snap Guidelines, Zone Superpowers, Catalogs ===
+
+await test('canvasTools: alignRectItems & distributeRectItems preserve dimensions and reject undersized sets', async () => {
+  const rects = [
+    { id: 'a', x: 100, y: 50, width: 80, height: 30 },
+    { id: 'b', x: 240, y: 120, width: 100, height: 40 },
+    { id: 'c', x: 460, y: 20, width: 60, height: 30 },
+  ];
+
+  assert.equal(alignRectItems([rects[0]], 'left').size, 0, 'Align with < 2 items must no-op');
+  assert.equal(distributeRectItems(rects.slice(0, 2), 'horizontal').size, 0, 'Distribute with < 3 items must no-op');
+
+  const alignedLeft = alignRectItems(rects, 'left');
+  assert.equal(alignedLeft.get('b').x, 100);
+  assert.equal(alignedLeft.get('c').x, 100);
+
+  const distH = distributeRectItems(rects, 'horizontal');
+  // totalSpan = (460 + 60) - 100 = 420; totalWidth = 80+100+60 = 240; gap = 90 -> b.x = 100 + 80 + 90 = 270
+  assert.equal(distH.get('a').x, 100);
+  assert.equal(distH.get('b').x, 270);
+  assert.equal(distH.get('c').x, 460);
+});
+
+await test('canvasTools: computeSnapGuidelines snaps within threshold and zone fit/z-order work cleanly', async () => {
+  const peer = { id: 'p1', x: 200, y: 100, width: 100, height: 40 };
+  const snapHit = computeSnapGuidelines({ x: 204, y: 180, width: 100, height: 40 }, [peer], 6);
+  assert.equal(snapHit.x, 200);
+  assert.equal(snapHit.guides.length, 1);
+  assert.equal(snapHit.guides[0].axis, 'x');
+
+  const zone = { id: 'z1', x: 0, y: 0, width: 500, height: 400 };
+  assert.equal(isRectInsideZone(peer, zone), true);
+  const fitted = computeZoneFitRect(zone, [peer], 20);
+  assert.ok(fitted !== null && fitted.width < 500 && fitted.x === 180);
+  assert.equal(computeZoneFitRect(zone, [], 20), null);
+
+  const reordered = applyZoneZOrder(
+    [{ id: 'z1', x: 0, y: 0, width: 100, height: 100, zIndex: 1 }, { id: 'z2', x: 0, y: 0, width: 100, height: 100, zIndex: 5 }],
+    'z1',
+    'front'
+  );
+  assert.ok(reordered[0].zIndex > reordered[1].zIndex);
+});
+
+await test('L1 catalogs: 8 marker categories (including legacy IDs) and 8 templates are structurally valid', async () => {
+  assert.equal(MINDMAP_MARKER_CATEGORIES.length, 8);
+  assert.equal(MINDMAP_TEMPLATES.length, 8);
+  for (const tpl of MINDMAP_TEMPLATES) {
+    const lay = calculateFullDocumentLayout({ root: tpl.root, layout: tpl.structure, rainbowBranch: tpl.rainbowBranch });
+    assert.ok(lay.layouts.length >= 4, `Template ${tpl.id} must lay out cleanly`);
+  }
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);
