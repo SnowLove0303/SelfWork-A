@@ -103,12 +103,30 @@ code, pre, kbd, samp, .font-mono {
 
 /* Global Keyboard Focus-Visible Ring (WCAG 2.2 AA) */
 button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
+input:not(.vk-inline-editor):focus-visible,
+textarea:not(.vk-inline-editor):focus-visible,
 select:focus-visible,
 a:focus-visible {
   outline: 2px solid rgba(82, 166, 245, 0.72);
   outline-offset: 1px;
+}
+
+/* Seamless Embedded Inline Text Editor (Xmind-style Zero Inner Box) */
+.vk-inline-editor,
+.vk-inline-editor:focus,
+.vk-inline-editor:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+  border: none !important;
+  background: transparent !important;
+  caret-color: #69b8ff;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.vk-inline-editor::-webkit-scrollbar {
+  display: none;
 }
 
 /* ==========================================================================

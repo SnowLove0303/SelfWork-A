@@ -75,7 +75,7 @@ export const MindMapSheetTabs: React.FC<MindMapSheetTabsProps> = ({
                   if (e.key === 'Enter') commitRename();
                   if (e.key === 'Escape') setEditingId(null);
                 }}
-                className="w-20 bg-transparent text-[11.5px] text-fg-primary outline-none select-text"
+                className="vk-inline-editor w-20 text-[11.5px] text-fg-primary select-text cursor-text"
               />
             ) : (
               <span className="truncate">{sheet.title || '画布'}</span>

@@ -64,6 +64,7 @@ export interface MindMapDimensionContext {
   numberingMap?: Map<string, string>;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
+  liveTextOverrides?: ReadonlyMap<string, string>;
 }
 
 export interface MindMapLayoutOptions {
@@ -74,6 +75,7 @@ export interface MindMapLayoutOptions {
   taperedBranch?: boolean;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
+  liveTextOverrides?: ReadonlyMap<string, string>;
 }
 
 export interface MindMapLayoutResult {
@@ -202,10 +204,14 @@ export function getNodeDimensions(
   node?: MindMapNode,
   dimCtx?: MindMapDimensionContext
 ): { width: number; height: number } {
+  const effectiveTitle =
+    node && dimCtx?.liveTextOverrides?.has(node.id)
+      ? dimCtx.liveTextOverrides.get(node.id)!
+      : title;
   const defaultFontSize = depth === 0 ? 15 : depth === 1 ? 13 : 12;
   const fontSize = node?.style?.fontSize ?? defaultFontSize;
   const isBold = node?.style?.bold ?? depth <= 1;
-  const textW = estimateTextWidth(title, fontSize, isBold);
+  const textW = estimateTextWidth(effectiveTitle, fontSize, isBold);
 
   const markerCount = node?.markers?.length ?? 0;
   const hasTodo = Boolean(node?.todo);
@@ -246,11 +252,21 @@ export function getNodeDimensions(
   const shapeExtraH =
     shape === 'diamond' ? 14 : shape === 'database' || shape === 'cloud' ? 8 : 0;
 
-  const lines = (title || ' ').split('\n');
+  const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
+  const padW = (depth === 0 ? 48 : depth === 1 ? 38 : 32) + shapeExtraW;
+  const maxCardW = 480;
+  const maxInnerTextW = Math.max(80, maxCardW - padW - leftExtraW - rightExtraW);
+
+  const lines = (effectiveTitle || ' ').split('\n');
   const longestLineW = Math.max(
     ...lines.map((ln) => estimateTextWidth(ln, fontSize, isBold))
   );
-  const multiLineExtraH = Math.max(0, lines.length - 1) * Math.round(fontSize * 1.4);
+  let visualLines = 0;
+  for (const ln of lines) {
+    const lw = estimateTextWidth(ln, fontSize, isBold);
+    visualLines += Math.max(1, Math.ceil(lw / maxInnerTextW));
+  }
+  const multiLineExtraH = Math.max(0, visualLines - 1) * Math.round(fontSize * 1.42);
 
   const imageW = node?.image ? Math.min(200, Math.max(60, node.image.width)) : 0;
   const imageH = node?.image ? Math.min(130, Math.max(36, node.image.height)) + 8 : 0;
@@ -265,13 +281,11 @@ export function getNodeDimensions(
   const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH + multiLineExtraH;
   const totalH = titleRowH + imageH + eqH + labelsH + taskRowH + expandedNoteH;
 
-  const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
-  const padW = (depth === 0 ? 48 : depth === 1 ? 38 : 32) + shapeExtraW;
   const contentW = Math.max(longestLineW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
   void textW;
 
   return {
-    width: Math.min(480, Math.max(minBaseW, contentW)),
+    width: Math.min(maxCardW, Math.max(minBaseW, contentW)),
     height: totalH,
   };
 }
@@ -801,6 +815,7 @@ export function calculateMindMapLayout(
     numberingMap: computeNodeNumberingMap(root),
     showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
     expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
+    liveTextOverrides: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.liveTextOverrides : undefined,
   };
   const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch, dimCtx };
 
@@ -841,6 +856,7 @@ export function calculateBothLayout(
     numberingMap: computeNodeNumberingMap(root),
     showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
     expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
+    liveTextOverrides: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.liveTextOverrides : undefined,
   };
   const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch, dimCtx };
 
@@ -990,6 +1006,7 @@ export function calculateFullDocumentLayout(
   > & {
     showTopicCount?: boolean;
     expandAllNotes?: boolean;
+    liveTextOverrides?: ReadonlyMap<string, string>;
   }
 ): MindMapLayoutResult {
   const opts: MindMapLayoutOptions = {
@@ -1000,6 +1017,7 @@ export function calculateFullDocumentLayout(
     taperedBranch: doc.taperedBranch,
     showTopicCount: doc.showTopicCount,
     expandAllNotes: doc.expandAllNotes,
+    liveTextOverrides: doc.liveTextOverrides,
   };
   const { palette, branchStyle, levelGap, siblingGap, taperedBranch } =
     resolveLayoutOptions(opts);
@@ -1007,6 +1025,7 @@ export function calculateFullDocumentLayout(
     numberingMap: computeNodeNumberingMap(doc.root),
     showTopicCount: doc.showTopicCount,
     expandAllNotes: doc.expandAllNotes,
+    liveTextOverrides: doc.liveTextOverrides,
   };
   const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch, dimCtx };
 

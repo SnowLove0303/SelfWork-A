@@ -292,6 +292,16 @@ async function runProbes() {
     })()`);
     assert(Boolean(targetOutlinerInput), 'Outliner must render editable input for 核心产出物');
     await setInputValue(cdp, `[data-outliner-input="${targetOutlinerInput}"]`, '大纲实时同步改名');
+    const outlinerOutline = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-outliner-input="${targetOutlinerInput}"]');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return { outlineStyle: cs.outlineStyle, borderTopWidth: cs.borderTopWidth, boxShadow: cs.boxShadow };
+    })()`);
+    assert(
+      outlinerOutline && outlinerOutline.outlineStyle === 'none' && outlinerOutline.borderTopWidth === '0px',
+      `Outliner inline input must have zero inner focus box (${JSON.stringify(outlinerOutline)})`
+    );
     await saveShot(cdp, '04-outliner');
     await clickSelector(cdp, '[data-view-mode="map"]', 'Return to Map view');
     const syncedBackToMap = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-node-title="true"]')).some((el) => (el.textContent || '').includes('大纲实时同步改名'))`);
@@ -410,14 +420,109 @@ async function runProbes() {
     assert(zoneFolded, 'Zone fold toggle must collapse zone to folded state');
     passed.push('Probe 11: 8-category markers, Data Masking, Map Shot, and Zone folding verified');
 
-    // PROBE 12: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 12: Xmind-Grade Borderless Inline Editing (Zero Inner Box, Live Auto-Grow, Zero-Jump, Direct Type-to-Edit)
+    await clickSelector(cdp, `[data-node-id="${rootNodeId}"]`, 'Select central root for borderless edit');
+    await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
+    await cdp.waitLayoutSettle(160);
+    const editCheck = await cdp.evalJson(`(() => {
+      const ed = document.querySelector('[data-node-inline-editor="true"]');
+      const card = ed?.closest('.mindmap-node-card');
+      if (!ed || !card) return null;
+      const cs = getComputedStyle(ed);
+      const r = card.getBoundingClientRect();
+      return {
+        focused: document.activeElement === ed,
+        outlineStyle: cs.outlineStyle,
+        borderTopWidth: cs.borderTopWidth,
+        boxShadow: cs.boxShadow,
+        bg: cs.backgroundColor,
+        cardW: r.width,
+        cardH: r.height,
+      };
+    })()`);
+    assert(
+      editCheck &&
+        editCheck.focused &&
+        editCheck.outlineStyle === 'none' &&
+        editCheck.borderTopWidth === '0px' &&
+        editCheck.boxShadow === 'none',
+      `Central inline editor must be focused with zero inner box (${JSON.stringify(editCheck)})`
+    );
+    await saveShot(cdp, '10-borderless-central-edit');
+
+    // Live auto-grow while typing long multiline text (before committing!)
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '无框中框实时自适应撑大卡片标题测试\n第二行实时延展');
+    await cdp.waitLayoutSettle(160);
+    const liveGrowCheck = await cdp.evalJson(`(() => {
+      const ed = document.querySelector('[data-node-inline-editor="true"]');
+      const card = ed?.closest('.mindmap-node-card');
+      if (!ed || !card) return null;
+      const r = card.getBoundingClientRect();
+      const er = ed.getBoundingClientRect();
+      return {
+        cardW: r.width,
+        cardH: r.height,
+        topPad: Math.round(er.top - r.top),
+        bottomPad: Math.round(r.bottom - er.bottom),
+        scrollW: ed.scrollWidth,
+        clientW: ed.clientWidth,
+        scrollH: ed.scrollHeight,
+        clientH: ed.clientHeight,
+      };
+    })()`);
+    assert(
+      liveGrowCheck &&
+        liveGrowCheck.cardW > editCheck.cardW + 40 &&
+        liveGrowCheck.cardH > editCheck.cardH + 10 &&
+        liveGrowCheck.topPad >= 4 &&
+        liveGrowCheck.bottomPad >= 4 &&
+        liveGrowCheck.scrollW <= liveGrowCheck.clientW + 2 &&
+        liveGrowCheck.scrollH <= liveGrowCheck.clientH + 2,
+      `Live editing must expand card width/height with clean top/bottom breathing room and zero clipping/scroll (${JSON.stringify(liveGrowCheck)} vs ${JSON.stringify(editCheck)})`
+    );
+    await saveShot(cdp, '11-borderless-live-autogrow');
+
+    // Escape cancels cleanly and restores original central title without mutating
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(150);
+    const rootAfterEsc = await cdp.evalJson(`document.querySelector('[data-node-id="${rootNodeId}"] [data-node-title="true"]')?.textContent || ''`);
+    assert(rootAfterEsc === '项目规划', `Escape must restore original root title, got "${rootAfterEsc}"`);
+
+    // Zero-jump numbering continuity + Decision 1A Direct Type-to-Edit on numbered branch node
+    await clickSelector(cdp, `[data-node-id="${goalBranchId}"]`, 'Select numbered branch for direct typing');
+    await cdp.pressKey('X', { code: 'KeyX', keyCode: 88, text: 'X' });
+    await cdp.waitLayoutSettle(160);
+    const directTypeCheck = await cdp.evalJson(`(() => {
+      const ed = document.querySelector('[data-node-id="${goalBranchId}"] [data-node-inline-editor="true"]');
+      const num = document.querySelector('[data-node-id="${goalBranchId}"] [data-numbering]');
+      return {
+        active: Boolean(ed && document.activeElement === ed),
+        value: ed?.value || '',
+        numberingPreserved: Boolean(num),
+        outlineStyle: ed ? getComputedStyle(ed).outlineStyle : null,
+      };
+    })()`);
+    assert(
+      directTypeCheck.active &&
+        directTypeCheck.value === 'X' &&
+        directTypeCheck.numberingPreserved &&
+        directTypeCheck.outlineStyle === 'none',
+      `Direct type-to-edit must open borderless editor seeded with "X" while preserving numbering (${JSON.stringify(directTypeCheck)})`
+    );
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(140);
+    const branchAfterEsc = await cdp.evalJson(`document.querySelector('[data-node-id="${goalBranchId}"] [data-node-title="true"]')?.textContent || ''`);
+    assert(branchAfterEsc === '目标与范围', `Escape after direct typing must restore "目标与范围", got "${branchAfterEsc}"`);
+    passed.push('Probe 12: Xmind-grade borderless inline edit, live auto-grow, zero-jump numbering, and direct type-to-edit verified');
+
+    // PROBE 13: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 12: Zero uncaught browser/runtime exceptions across all 11 user journeys');
+    passed.push('Probe 13: Zero uncaught browser/runtime exceptions across all 12 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/12)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/13)`);
 }
 
 runProbes().catch((err) => {

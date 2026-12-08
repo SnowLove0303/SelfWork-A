@@ -261,6 +261,7 @@ export const MindMapView: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
   const [isKeyAssistOpen, setIsKeyAssistOpen] = useState(false);
+  const [editingSeed, setEditingSeed] = useState<{ nodeId: string; text: string; seq: number } | null>(null);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isMapShotMode, setIsMapShotMode] = useState(false);
   const [lightboxNodeId, setLightboxNodeId] = useState<string | null>(null);
@@ -1042,9 +1043,15 @@ export const MindMapView: React.FC = () => {
         };
       });
       setEditingId(null);
+      setEditingSeed(null);
     },
     [activeDocument]
   );
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingId(null);
+    setEditingSeed(null);
+  }, []);
 
   const handleToggleCollapse = useCallback(
     (nodeId: string) => {
@@ -2877,10 +2884,13 @@ export const MindMapView: React.FC = () => {
         }
       } else if (e.key === 'F2') {
         e.preventDefault();
-        if (selectedId) setEditingId(selectedId);
+        if (selectedId) {
+          setEditingSeed(null);
+          setEditingId(selectedId);
+        }
       } else if (e.key === 'Escape') {
         if (relationshipCreation) setRelationshipCreation(null);
-        else if (editingId) setEditingId(null);
+        else if (editingId) handleCancelEdit();
         else if (isSearchOpen) setIsSearchOpen(false);
       } else if (e.key === '/') {
         e.preventDefault();
@@ -2888,6 +2898,23 @@ export const MindMapView: React.FC = () => {
       } else if (e.key === '?') {
         e.preventDefault();
         handleExpandAll();
+      } else if (
+        selectedId &&
+        selectedIds.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !isSearchOpen &&
+        !isKeyAssistOpen &&
+        !isTemplateModalOpen &&
+        !ioModal.open &&
+        !lightboxNodeId &&
+        e.key.length === 1
+      ) {
+        e.preventDefault();
+        setEditingSeed({ nodeId: selectedId, text: e.key, seq: Date.now() });
+        setEditingId(selectedId);
+        setContextMenuTarget(null);
       }
     };
 
@@ -2931,6 +2958,11 @@ export const MindMapView: React.FC = () => {
     handleInsertTopicBefore,
     handleFoldToLevel,
     viewMode,
+    isKeyAssistOpen,
+    isTemplateModalOpen,
+    ioModal.open,
+    lightboxNodeId,
+    handleCancelEdit,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -3477,10 +3509,13 @@ export const MindMapView: React.FC = () => {
             onMoveFloatingTopic={handleMoveFloatingTopic}
             onStartEdit={(id) => {
               selectOnlyNodes([id]);
+              setEditingSeed(null);
               setEditingId(id);
               setContextMenuTarget(null);
             }}
+            editingSeed={editingSeed}
             onUpdateTitle={handleUpdateTitle}
+            onCancelEdit={handleCancelEdit}
             pan={pan}
             onPanChange={setPan}
             zoom={zoom}

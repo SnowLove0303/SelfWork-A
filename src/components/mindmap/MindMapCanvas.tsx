@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import {
@@ -150,11 +150,13 @@ interface MindMapCanvasProps {
   selectedId: string | null;
   selectedIds?: string[];
   editingId: string | null;
+  editingSeed?: { nodeId: string; text: string; seq: number } | null;
   onSelectNode: (id: string) => void;
   onSelectNodes?: (ids: string[], opts?: { toggle?: boolean }) => void;
   onClearSelection?: () => void;
   onStartEdit: (id: string) => void;
   onUpdateTitle: (id: string, newTitle: string) => void;
+  onCancelEdit?: () => void;
   pan: { x: number; y: number };
   onPanChange: (newPan: { x: number; y: number }) => void;
   zoom?: number;
@@ -274,11 +276,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   selectedId,
   selectedIds,
   editingId,
+  editingSeed,
   onSelectNode,
   onSelectNodes,
   onClearSelection,
   onStartEdit,
   onUpdateTitle,
+  onCancelEdit,
   pan,
   onPanChange,
   zoom = 1,
@@ -365,6 +369,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return selectedId ? new Set([selectedId]) : new Set<string>();
   }, [selectedIds, selectedId]);
 
+  const [liveEditDraft, setLiveEditDraft] = useState<{ nodeId: string; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!editingId) {
+      setLiveEditDraft(null);
+    } else if (liveEditDraft && liveEditDraft.nodeId !== editingId) {
+      setLiveEditDraft(null);
+    }
+  }, [editingId, liveEditDraft]);
+
+  const liveTextOverrides = useMemo<ReadonlyMap<string, string> | undefined>(() => {
+    if (!editingId || !liveEditDraft || liveEditDraft.nodeId !== editingId) return undefined;
+    return new Map([[liveEditDraft.nodeId, liveEditDraft.text]]);
+  }, [editingId, liveEditDraft]);
+
   const layoutResult = useMemo<MindMapLayoutResult>(() => {
     return calculateFullDocumentLayout({
       root,
@@ -377,6 +396,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       taperedBranch,
       showTopicCount,
       expandAllNotes,
+      liveTextOverrides,
     });
   }, [
     root,
@@ -389,6 +409,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     taperedBranch,
     showTopicCount,
     expandAllNotes,
+    liveTextOverrides,
   ]);
 
   useEffect(() => {
@@ -1493,26 +1514,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             />
 
             {isBEdit ? (
-              <input
-                autoFocus
-                value={boundaryDraft}
+              <div
                 onMouseDown={(e) => e.stopPropagation()}
-                onChange={(e) => setBoundaryDraft(e.target.value)}
-                onBlur={() => {
-                  onUpdateBoundaryTitle?.(b.hostNodeId, b.id, boundaryDraft.trim() || undefined);
-                  setEditingBoundaryKey(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 min-w-[76px] max-w-[200px] px-2 py-0.5 rounded-md bg-slate-900/95 border z-30 shadow-sm flex items-center"
+                style={{ borderColor: borderColor }}
+              >
+                <input
+                  autoFocus
+                  value={boundaryDraft}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onChange={(e) => setBoundaryDraft(e.target.value)}
+                  onBlur={() => {
                     onUpdateBoundaryTitle?.(b.hostNodeId, b.id, boundaryDraft.trim() || undefined);
                     setEditingBoundaryKey(null);
-                  } else if (e.key === 'Escape') {
-                    setEditingBoundaryKey(null);
-                  }
-                }}
-                placeholder="外框标题"
-                className="mindmap-interactive pointer-events-auto absolute -top-3 left-3 w-32 px-2 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-slate-100 outline-none select-text z-30 shadow-md"
-              />
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      onUpdateBoundaryTitle?.(b.hostNodeId, b.id, boundaryDraft.trim() || undefined);
+                      setEditingBoundaryKey(null);
+                    } else if (e.key === 'Escape') {
+                      setEditingBoundaryKey(null);
+                    }
+                  }}
+                  placeholder="外框标题"
+                  style={{
+                    color: b.boundary.titleColor || borderColor,
+                    fontSize: `${b.boundary.titleFontSize ?? 10}px`,
+                  }}
+                  className="vk-inline-editor w-28 font-medium select-text cursor-text"
+                />
+              </div>
             ) : b.boundary.title ? (
               <span
                 onMouseDown={(e) => e.stopPropagation()}
@@ -1754,6 +1785,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               relDragPreview?.hoverTargetNodeId === layout.node.id
             }
             isEditing={editingId === layout.node.id}
+            editingSeed={editingSeed?.nodeId === layout.node.id ? editingSeed : null}
+            onLiveDraftChange={(draftText) =>
+              setLiveEditDraft(draftText === null ? null : { nodeId: layout.node.id, text: draftText })
+            }
+            onCancelEdit={onCancelEdit}
             isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
             isActiveSearch={activeSearchId === layout.node.id}
             numberingLabel={numberingMap?.get(layout.node.id)}
@@ -1969,7 +2005,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   }
                 }}
                 placeholder="输入标注"
-                className="w-full bg-transparent border-none text-center text-[11px] outline-none select-text cursor-text"
+                className="vk-inline-editor w-full text-center text-[11px] text-inherit select-text cursor-text"
               />
             ) : (
               <span className="truncate">{cal.callout.title}</span>
@@ -2176,7 +2212,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         setEditingZoneId(null);
                       }
                     }}
-                    className="w-24 bg-black/50 border border-sky-400/50 rounded px-1 py-0.2 text-[11px] text-slate-100 outline-none select-text cursor-text"
+                    className="vk-inline-editor w-24 text-[11px] text-slate-100 select-text cursor-text"
                   />
                 ) : (
                   <span className="truncate max-w-[140px]">{z.title || '分区'}</span>
@@ -2600,29 +2636,38 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   >
                     <div className="flex items-center justify-center">
                       {editingRelId === rawRel.id ? (
-                        <input
-                          autoFocus
-                          value={relLabelDraft}
-                          onChange={(e) => setRelLabelDraft(e.target.value)}
-                          onBlur={() => {
-                            onUpdateRelationship?.(rawRel.id, {
-                              label: relLabelDraft.trim() || undefined,
-                            });
-                            setEditingRelId(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
+                        <div
+                          className="px-1.5 py-0.5 rounded bg-slate-900/95 border flex items-center justify-center"
+                          style={{ borderColor: rel.color || '#38BDF8' }}
+                        >
+                          <input
+                            autoFocus
+                            value={relLabelDraft}
+                            onChange={(e) => setRelLabelDraft(e.target.value)}
+                            onBlur={() => {
                               onUpdateRelationship?.(rawRel.id, {
                                 label: relLabelDraft.trim() || undefined,
                               });
                               setEditingRelId(null);
-                            } else if (e.key === 'Escape') {
-                              setEditingRelId(null);
-                            }
-                          }}
-                          placeholder="说明文字"
-                          className="w-24 px-1.5 py-0.5 rounded bg-slate-900 border border-sky-400 text-[10px] text-center text-slate-100 outline-none select-text"
-                        />
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                onUpdateRelationship?.(rawRel.id, {
+                                  label: relLabelDraft.trim() || undefined,
+                                });
+                                setEditingRelId(null);
+                              } else if (e.key === 'Escape') {
+                                setEditingRelId(null);
+                              }
+                            }}
+                            placeholder="说明文字"
+                            style={{
+                              fontSize: `${rel.fontSize ?? 10}px`,
+                              color: rel.color || '#FDE68A',
+                            }}
+                            className="vk-inline-editor w-24 text-center select-text cursor-text"
+                          />
+                        </div>
                       ) : (
                         <span
                           onClick={(e) => {
@@ -2782,6 +2827,9 @@ interface NodeCardItemProps {
   docBranchColor?: string;
   isSelected: boolean;
   isEditing: boolean;
+  editingSeed?: { nodeId: string; text: string; seq: number } | null;
+  onLiveDraftChange?: (text: string | null) => void;
+  onCancelEdit?: () => void;
   isSearchMatch: boolean;
   isActiveSearch: boolean;
   isLeftBranch: boolean;
@@ -2827,6 +2875,9 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   docBranchColor,
   isSelected,
   isEditing,
+  editingSeed,
+  onLiveDraftChange,
+  onCancelEdit,
   isSearchMatch,
   isActiveSearch,
   isLeftBranch,
@@ -2856,33 +2907,77 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   const { node, x, y, width, height, depth, isSummaryTopic, isFloatingRoot } = layout;
   const [editText, setEditText] = useState(node.title);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const isComposingRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const committedRef = useRef(false);
   const [imgSizePreview, setImgSizePreview] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
-    setEditText(node.title);
-  }, [node.title]);
+    if (!isEditing) {
+      setEditText(node.title);
+    }
+  }, [node.title, isEditing]);
 
   useEffect(() => {
-    if (isEditing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [isEditing]);
+    if (!isEditing) return;
+    cancelledRef.current = false;
+    committedRef.current = false;
+    isComposingRef.current = false;
+
+    const initialVal = editingSeed ? editingSeed.text : node.title;
+    setEditText(initialVal);
+    onLiveDraftChange?.(initialVal);
+
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      if (editingSeed) {
+        const len = initialVal.length;
+        el.setSelectionRange(len, len);
+      } else {
+        el.select();
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditing, editingSeed?.seq]);
+
+  useLayoutEffect(() => {
+    if (!isEditing) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = '0px';
+    el.style.height = `${Math.max(18, el.scrollHeight)}px`;
+  }, [isEditing, editText, width]);
 
   const handleCommitEdit = () => {
+    if (cancelledRef.current || committedRef.current) return;
+    committedRef.current = true;
+    onLiveDraftChange?.(null);
     const trimmed = editText.trim();
     onUpdateTitle(trimmed || node.title);
   };
 
+  const handleCancelEdit = () => {
+    cancelledRef.current = true;
+    onLiveDraftChange?.(null);
+    setEditText(node.title);
+    if (onCancelEdit) onCancelEdit();
+    else onUpdateTitle(node.title);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       handleCommitEdit();
     } else if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
-      setEditText(node.title);
-      onUpdateTitle(node.title);
+      handleCancelEdit();
     }
   };
 
@@ -2958,6 +3053,8 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   const highlightClass =
     dropZone === 'inside'
       ? 'ring-2 ring-[#52aa6f] border-[#52aa6f] bg-[#2f9952]/15 z-20'
+      : isEditing
+      ? 'ring-2 ring-brand-primary border-brand-primary shadow-[0_0_0_3px_rgba(59,149,235,0.20)] z-30'
       : isSelected
       ? 'ring-2 ring-brand-primary border-brand-primary z-20'
       : isActiveSearch
@@ -3038,7 +3135,9 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         e.stopPropagation();
         onContextMenu(e.clientX, e.clientY);
       }}
-      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col items-center justify-center gap-1 transition-all duration-150 cursor-pointer ${shapeClass} ${highlightClass} ${
+      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col items-center justify-center gap-1 ${
+        isEditing ? 'transition-none' : 'transition-all duration-150'
+      } cursor-pointer ${shapeClass} ${highlightClass} ${
         isDragged ? 'opacity-40' : isSpotlightDimmed ? 'opacity-20' : ''
       }`}
     >
@@ -3151,7 +3250,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </span>
         )}
 
-        {numberingLabel && !isEditing && (
+        {numberingLabel && (
           <span
             data-numbering={numberingLabel}
             className="text-[10.5px] font-mono font-semibold text-sky-300/90 tabular-nums shrink-0"
@@ -3160,7 +3259,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </span>
         )}
 
-        {markers.length > 0 && !isEditing && (
+        {markers.length > 0 && (
           <div className="flex items-center gap-1 shrink-0">
             {markers.map((m) =>
               m.progress !== undefined ? (
@@ -3202,12 +3301,27 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         {isEditing ? (
           <textarea
             ref={inputRef}
-            rows={Math.max(1, editText.split('\n').length)}
+            data-node-inline-editor="true"
+            rows={1}
             value={editText}
-            onChange={(e) => setEditText(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setEditText(val);
+              onLiveDraftChange?.(val);
+            }}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              isComposingRef.current = false;
+              const val = e.currentTarget.value;
+              setEditText(val);
+              onLiveDraftChange?.(val);
+            }}
             onKeyDown={handleKeyDown}
             onBlur={handleCommitEdit}
-            className="w-full bg-transparent border-none text-center outline-none ring-0 p-0 text-inherit font-inherit leading-tight resize-none select-text cursor-text"
+            style={{ textAlign: resolved.textAlign }}
+            className="vk-inline-editor flex-1 min-w-0 w-full p-0 m-0 text-inherit font-inherit leading-tight resize-none overflow-hidden select-text cursor-text"
           />
         ) : (
           <span
@@ -3229,17 +3343,17 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </span>
         )}
 
-        {showTopicCount && totalDescendantCount > 0 && !node.collapsed && !isEditing && (
+        {showTopicCount && totalDescendantCount > 0 && !node.collapsed && (
           <span
             data-topic-count={totalDescendantCount}
             title={`下含 ${totalDescendantCount} 个子主题`}
-            className="px-1 py-0.5 rounded-full bg-white/10 text-[9px] font-mono tabular-nums text-fg-secondary leading-none shrink-0"
+            className={`px-1 py-0.5 rounded-full bg-white/10 text-[9px] font-mono tabular-nums text-fg-secondary leading-none shrink-0 ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           >
             {totalDescendantCount}
           </span>
         )}
 
-        {hasNote && !isEditing && (
+        {hasNote && (
           <button
             type="button"
             title={node.note}
@@ -3247,13 +3361,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
               e.stopPropagation();
               onOpenPopover?.('note');
             }}
-            className="p-0.5 rounded text-amber-300/85 hover:text-amber-200 hover:bg-white/10 shrink-0"
+            className={`p-0.5 rounded text-amber-300/85 hover:text-amber-200 hover:bg-white/10 shrink-0 ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           >
             <StickyNote className="w-3 h-3" />
           </button>
         )}
 
-        {hasTopicLink && node.topicLinkId && !isEditing && (
+        {hasTopicLink && node.topicLinkId && (
           <button
             type="button"
             title="跳转内链节点"
@@ -3261,13 +3375,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
               e.stopPropagation();
               onJumpTopicLink?.(node.topicLinkId!);
             }}
-            className="p-0.5 rounded text-cyan-300/85 hover:text-cyan-200 hover:bg-white/10 shrink-0"
+            className={`p-0.5 rounded text-cyan-300/85 hover:text-cyan-200 hover:bg-white/10 shrink-0 ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           >
             <Link2 className="w-3 h-3" />
           </button>
         )}
 
-        {cleanLink && !isEditing && (
+        {cleanLink && (
           <button
             type="button"
             title={cleanLink}
@@ -3279,13 +3393,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
                 window.open(cleanLink, '_blank', 'noopener,noreferrer');
               }
             }}
-            className="p-0.5 rounded text-sky-300/80 hover:text-sky-200 hover:bg-white/10 transition-colors shrink-0"
+            className={`p-0.5 rounded text-sky-300/80 hover:text-sky-200 hover:bg-white/10 transition-colors shrink-0 ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           >
             <ExternalLink className="w-3 h-3" />
           </button>
         )}
 
-        {hasAttachments && !isEditing && (
+        {hasAttachments && (
           <button
             type="button"
             title={`${node.attachments!.length} 附件`}
@@ -3298,7 +3412,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
                 onOpenPopover?.('attachment');
               }
             }}
-            className="p-0.5 rounded text-emerald-300/85 hover:text-emerald-200 hover:bg-white/10 shrink-0"
+            className={`p-0.5 rounded text-emerald-300/85 hover:text-emerald-200 hover:bg-white/10 shrink-0 ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           >
             <Paperclip className="w-3 h-3" />
           </button>
@@ -3306,35 +3420,34 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       </div>
 
       {/* 展开全部备注预览槽 */}
-      {expandAllNotes && hasNote && !isEditing && (
+      {expandAllNotes && hasNote && (
         <div
           data-expanded-note="true"
           onClick={(e) => {
             e.stopPropagation();
             onOpenPopover?.('note');
           }}
-          className="w-full px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-400/25 text-[10px] text-amber-100/90 text-left line-clamp-2 leading-snug"
+          className={`w-full px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-400/25 text-[10px] text-amber-100/90 text-left line-clamp-2 leading-snug ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
         >
           {node.note}
         </div>
       )}
 
       {/* KaTeX 公式槽 */}
-      {equationHtml && !isEditing && (
+      {equationHtml && (
         <div
           onClick={(e) => {
             e.stopPropagation();
             onOpenPopover?.('equation');
           }}
-          className="text-[11px] leading-none max-w-full overflow-hidden"
+          className={`text-[11px] leading-none max-w-full overflow-hidden ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           dangerouslySetInnerHTML={{ __html: equationHtml }}
         />
       )}
 
       {/* 标签与任务摘要底行（彻底无 #，完整显示且支持悬停直接 × 删除） */}
-      {(hasLabels || (node.task && (node.task.endDate || node.task.progress !== undefined)) || todoRollup) &&
-        !isEditing && (
-          <div className="flex flex-wrap items-center justify-center gap-1 max-w-full">
+      {(hasLabels || (node.task && (node.task.endDate || node.task.progress !== undefined)) || todoRollup) && (
+          <div className={`flex flex-wrap items-center justify-center gap-1 max-w-full ${isEditing ? 'pointer-events-none opacity-80' : ''}`}>
             {(node.labels ?? []).map((lbl) => (
               <span
                 key={lbl}

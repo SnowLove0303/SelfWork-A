@@ -226,7 +226,7 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
                       if (created) setPendingFocusId(created);
                     }
                   }}
-                  className={`flex-1 min-w-0 bg-transparent border-none outline-none select-text ${
+                  className={`vk-inline-editor flex-1 min-w-0 select-text cursor-text ${
                     depth === 0
                       ? 'text-[15px] font-semibold text-fg-primary'
                       : depth === 1

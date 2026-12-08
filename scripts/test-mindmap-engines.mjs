@@ -761,4 +761,37 @@ await test('L1 catalogs: 8 marker categories (including legacy IDs) and 8 templa
   }
 });
 
+await test('layout: liveTextOverrides expands dimensions live and matches committed geometry 1:1', async () => {
+  const baseRoot = {
+    id: 'r-live',
+    title: '短题',
+    isRoot: true,
+    children: [{ id: 'c-live', title: '子分支' }],
+  };
+  const liveTitle = '实时输入自动撑大卡片并且支持多行\n第二行测试内容';
+  const committedRoot = {
+    ...baseRoot,
+    children: [{ id: 'c-live', title: liveTitle }],
+  };
+
+  for (const struct of ['both', 'org-down', 'timeline-h']) {
+    const baseLay = calculateFullDocumentLayout({ root: baseRoot, layout: struct });
+    const liveLay = calculateFullDocumentLayout({
+      root: baseRoot,
+      layout: struct,
+      liveTextOverrides: new Map([['c-live', liveTitle]]),
+    });
+    const commitLay = calculateFullDocumentLayout({ root: committedRoot, layout: struct });
+
+    const baseNode = baseLay.layouts.find((l) => l.node.id === 'c-live');
+    const liveNode = liveLay.layouts.find((l) => l.node.id === 'c-live');
+    const commitNode = commitLay.layouts.find((l) => l.node.id === 'c-live');
+
+    assert.ok(liveNode.width > baseNode.width, `${struct}: liveTextOverrides must widen node`);
+    assert.ok(liveNode.height > baseNode.height, `${struct}: liveTextOverrides must grow height for multiline`);
+    assert.equal(liveNode.width, commitNode.width, `${struct}: zero-jump width equality on commit`);
+    assert.equal(liveNode.height, commitNode.height, `${struct}: zero-jump height equality on commit`);
+  }
+});
+
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);
