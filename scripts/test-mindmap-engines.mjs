@@ -39,6 +39,7 @@ import {
   applyOutlinerAddNext,
   applyOutlinerIndent,
   applyOutlinerOutdent,
+  buildDocumentOutlineGroups,
   flattenTreeForOutliner,
 } from '../src/components/mindmap/outlinerOps.ts';
 import {
@@ -792,6 +793,56 @@ await test('layout: liveTextOverrides expands dimensions live and matches commit
     assert.equal(liveNode.width, commitNode.width, `${struct}: zero-jump width equality on commit`);
     assert.equal(liveNode.height, commitNode.height, `${struct}: zero-jump height equality on commit`);
   }
+});
+
+await test('outlinerOps: buildDocumentOutlineGroups places floating topics at peer depth=0 grouped by enclosing Zone and supports floating Enter sibling', async () => {
+  const root = { id: 'c0', title: '中心主题', isRoot: true, children: [{ id: 'c1', title: '主分支' }] };
+  const floatingTopics = [
+    {
+      id: 'flt-z',
+      x: 120,
+      y: 120,
+      node: { id: 'fn-z', title: '分区内自由主题', children: [{ id: 'fn-z-1', title: '自由子项' }] },
+    },
+    {
+      id: 'flt-u',
+      x: 800,
+      y: 800,
+      node: { id: 'fn-u', title: '独立自由主题', children: [] },
+    },
+  ];
+  const zones = [{ id: 'z1', title: '灵感区', x: 50, y: 50, width: 320, height: 240, color: '#38BDF8' }];
+
+  const groups = buildDocumentOutlineGroups({ root, floatingTopics, zones });
+  assert.equal(groups.length, 3, 'Expected main + zone + floating groups');
+  assert.equal(groups[0].kind, 'main');
+  assert.equal(groups[0].rows[0].depth, 0);
+  assert.equal(groups[1].kind, 'zone');
+  assert.equal(groups[1].label, '灵感区');
+  assert.equal(groups[1].rows[0].node.id, 'fn-z');
+  assert.equal(groups[1].rows[0].depth, 0, 'Zone-enclosed floating root must be peer depth=0');
+  assert.equal(groups[1].rows[1].node.id, 'fn-z-1');
+  assert.equal(groups[1].rows[1].depth, 1);
+  assert.equal(groups[2].kind, 'floating');
+  assert.equal(groups[2].rows[0].node.id, 'fn-u');
+  assert.equal(groups[2].rows[0].depth, 0, 'Standalone floating root must be peer depth=0');
+
+  // Search filters across both main and floating trees and omits non-matching empty groups
+  const filtered = buildDocumentOutlineGroups({ root, floatingTopics, zones, searchQuery: '自由子项' });
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].kind, 'zone');
+  assert.equal(filtered[0].rows.map((r) => r.node.id).join(','), 'fn-z,fn-z-1');
+
+  // Empty floating topics emits only main group (zero empty-section clutter)
+  const noFloat = buildDocumentOutlineGroups({ root, floatingTopics: [], zones });
+  assert.equal(noFloat.length, 1);
+  assert.equal(noFloat[0].kind, 'main');
+
+  // Pressing Enter on floating topic root creates a peer floating topic
+  const snap = { root, floatingTopics, relationships: [], zones };
+  const addPeer = applyOutlinerAddNext(snap, 'fn-u');
+  assert.equal(addPeer.ok, true);
+  assert.equal(addPeer.value.snapshot.floatingTopics.length, 3);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import {
@@ -2942,14 +2942,6 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, editingSeed?.seq]);
 
-  useLayoutEffect(() => {
-    if (!isEditing) return;
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = '0px';
-    el.style.height = `${Math.max(18, el.scrollHeight)}px`;
-  }, [isEditing, editText, width]);
-
   const handleCommitEdit = () => {
     if (cancelledRef.current || committedRef.current) return;
     committedRef.current = true;
@@ -3014,6 +3006,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     resolved.handDrawn,
     resolved.fillPattern
   );
+  const exactLineHeight = Math.round(resolved.fontSize * 1.3);
   const isUnderlineShape = resolved.shape === 'underline' && !resolved.handDrawn;
   const isNoBorderShape = resolved.shape === 'none';
 
@@ -3299,35 +3292,51 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         )}
 
         {isEditing ? (
-          <textarea
-            ref={inputRef}
-            data-node-inline-editor="true"
-            rows={1}
-            value={editText}
-            onChange={(e) => {
-              const val = e.target.value;
-              setEditText(val);
-              onLiveDraftChange?.(val);
-            }}
-            onCompositionStart={() => {
-              isComposingRef.current = true;
-            }}
-            onCompositionEnd={(e) => {
-              isComposingRef.current = false;
-              const val = e.currentTarget.value;
-              setEditText(val);
-              onLiveDraftChange?.(val);
-            }}
-            onKeyDown={handleKeyDown}
-            onBlur={handleCommitEdit}
-            style={{ textAlign: resolved.textAlign }}
-            className="vk-inline-editor flex-1 min-w-0 w-full p-0 m-0 text-inherit font-inherit leading-tight resize-none overflow-hidden select-text cursor-text"
-          />
+          <div className="flex-1 min-w-0 grid">
+            <span
+              aria-hidden="true"
+              style={{
+                textAlign: resolved.textAlign,
+                lineHeight: `${exactLineHeight}px`,
+              }}
+              className="col-start-1 row-start-1 invisible whitespace-pre-wrap break-words pointer-events-none select-none"
+            >
+              {(editText || ' ') + (editText.endsWith('\n') ? '\u200b' : '')}
+            </span>
+            <textarea
+              ref={inputRef}
+              data-node-inline-editor="true"
+              rows={1}
+              value={editText}
+              onChange={(e) => {
+                const val = e.target.value;
+                setEditText(val);
+                onLiveDraftChange?.(val);
+              }}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                isComposingRef.current = false;
+                const val = e.currentTarget.value;
+                setEditText(val);
+                onLiveDraftChange?.(val);
+              }}
+              onKeyDown={handleKeyDown}
+              onBlur={handleCommitEdit}
+              style={{
+                textAlign: resolved.textAlign,
+                lineHeight: `${exactLineHeight}px`,
+              }}
+              className="vk-inline-editor col-start-1 row-start-1 w-full h-full p-0 m-0 text-inherit resize-none overflow-hidden whitespace-pre-wrap break-words select-text cursor-text"
+            />
+          </div>
         ) : (
           <span
             data-node-title="true"
             style={{
               textAlign: resolved.textAlign,
+              lineHeight: `${exactLineHeight}px`,
               textDecoration: [
                 resolved.strikethrough || node.todo?.checked ? 'line-through' : '',
                 resolved.underline ? 'underline' : '',
@@ -3335,7 +3344,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
                 .filter(Boolean)
                 .join(' ') || undefined,
             }}
-            className={`${node.title.includes('\n') ? 'whitespace-pre-line' : 'truncate'} flex-1 leading-tight ${
+            className={`${node.title.includes('\n') ? 'whitespace-pre-wrap break-words' : 'truncate'} flex-1 min-w-0 ${
               node.todo?.checked || resolved.strikethrough ? 'opacity-65' : ''
             } ${dataMasking || node.masked ? 'blur-[4px] select-none' : ''}`}
           >

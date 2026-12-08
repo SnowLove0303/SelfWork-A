@@ -420,7 +420,44 @@ async function runProbes() {
     assert(zoneFolded, 'Zone fold toggle must collapse zone to folded state');
     passed.push('Probe 11: 8-category markers, Data Masking, Map Shot, and Zone folding verified');
 
-    // PROBE 12: Xmind-Grade Borderless Inline Editing (Zero Inner Box, Live Auto-Grow, Zero-Jump, Direct Type-to-Edit)
+    // PROBE 12: Xmind-Grade Borderless Inline Editing (Zero Inner Box, Sub-Pixel 0px Zero-Jump, Live Auto-Grow, Direct Type-to-Edit)
+    // Verify 0px vertical jump across Central (15px), Main (13px), and Sub (12px) nodes!
+    const subNodeId = await cdp.evalJson(`(() => {
+      const el = Array.from(document.querySelectorAll('.mindmap-node-card')).find((n) => (n.textContent || '').includes('边界与非目标'));
+      return el?.getAttribute('data-node-id') || null;
+    })()`);
+    assert(Boolean(subNodeId), 'Sub-node 边界与非目标 must exist for zero-jump check');
+    for (const [label, targetId] of [
+      ['central-15px', rootNodeId],
+      ['main-13px', goalBranchId],
+      ['sub-12px', subNodeId],
+    ]) {
+      const spanBefore = await cdp.evalJson(`(() => {
+        const sp = document.querySelector('[data-node-id="${targetId}"] [data-node-title="true"]');
+        if (!sp) return null;
+        const r = sp.getBoundingClientRect();
+        return { top: r.top, height: r.height };
+      })()`);
+      assert(Boolean(spanBefore), `${label}: static title span must exist`);
+      await clickSelector(cdp, `[data-node-id="${targetId}"]`, `Select ${label}`);
+      await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
+      await cdp.waitLayoutSettle(140);
+      const taDuring = await cdp.evalJson(`(() => {
+        const ed = document.querySelector('[data-node-id="${targetId}"] [data-node-inline-editor="true"]');
+        if (!ed) return null;
+        const r = ed.getBoundingClientRect();
+        return { top: r.top, height: r.height };
+      })()`);
+      assert(
+        taDuring &&
+          Math.abs(taDuring.top - spanBefore.top) <= 0.6 &&
+          Math.abs(taDuring.height - spanBefore.height) <= 0.6,
+        `${label}: edit text must not jump vertically (before=${JSON.stringify(spanBefore)} during=${JSON.stringify(taDuring)})`
+      );
+      await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+      await cdp.waitLayoutSettle(100);
+    }
+
     await clickSelector(cdp, `[data-node-id="${rootNodeId}"]`, 'Select central root for borderless edit');
     await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
     await cdp.waitLayoutSettle(160);
@@ -513,16 +550,79 @@ async function runProbes() {
     await cdp.waitLayoutSettle(140);
     const branchAfterEsc = await cdp.evalJson(`document.querySelector('[data-node-id="${goalBranchId}"] [data-node-title="true"]')?.textContent || ''`);
     assert(branchAfterEsc === '目标与范围', `Escape after direct typing must restore "目标与范围", got "${branchAfterEsc}"`);
-    passed.push('Probe 12: Xmind-grade borderless inline edit, live auto-grow, zero-jump numbering, and direct type-to-edit verified');
+    passed.push('Probe 12: Xmind-grade borderless inline edit, <=0.6px zero-jump, live auto-grow, and direct type-to-edit verified');
 
-    // PROBE 13: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 13: Peer-Level Floating Topic Outline Navigation (Left Sidebar + Full Outliner View)
+    await clickSelector(cdp, 'button[title*="大纲导航"]', 'Open docked Outline Navigation sidebar');
+    await clickSelector(cdp, '[data-testid="outline-sidebar-add-floating-btn"]', 'Create floating topic from Outline sidebar');
+    await cdp.waitLayoutSettle(160);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '自由灵感根主题');
+    await cdp.pressEnter();
+    await cdp.waitLayoutSettle(150);
+    await cdp.pressKey('Tab', { code: 'Tab', keyCode: 9 });
+    await cdp.waitLayoutSettle(150);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '自由子分支');
+    await cdp.pressEnter();
+    await cdp.waitLayoutSettle(150);
+
+    const sidebarFloatCheck = await cdp.evalJson(`(() => {
+      const items = Array.from(document.querySelectorAll('[data-outline-nav-node]')).map((el) => ({
+        id: el.getAttribute('data-outline-nav-node'),
+        depth: el.getAttribute('data-outline-nav-depth'),
+        kind: el.getAttribute('data-outline-nav-kind'),
+        text: (el.textContent || '').trim(),
+      }));
+      const fltRoot = items.find((i) => i.text.includes('自由灵感根主题'));
+      const fltChild = items.find((i) => i.text.includes('自由子分支'));
+      const hasGroupHeader = Boolean(document.querySelector('[data-outline-nav-group="floating"], [data-outline-nav-group="zone"]'));
+      return { fltRoot, fltChild, hasGroupHeader };
+    })()`);
+    assert(
+      sidebarFloatCheck.hasGroupHeader &&
+        sidebarFloatCheck.fltRoot?.depth === '0' &&
+        sidebarFloatCheck.fltRoot?.kind === 'floating' &&
+        sidebarFloatCheck.fltChild?.depth === '1' &&
+        sidebarFloatCheck.fltChild?.kind === 'floating',
+      `Left outline sidebar must show floating topic at peer depth=0 and child at depth=1 (${JSON.stringify(sidebarFloatCheck)})`
+    );
+    await saveShot(cdp, '12-outline-sidebar-floating');
+
+    // Clicking floating root in left outline selects it on canvas
+    await clickSelector(cdp, `[data-outline-nav-node="${sidebarFloatCheck.fltRoot.id}"]`, 'Jump to floating topic via outline');
+    await cdp.waitLayoutSettle(150);
+
+    // Switch to full Outliner view and verify peer depth=0 floating topic + bidirectional live edit
+    await clickSelector(cdp, '[data-view-mode="outliner"]', 'Open full Outliner view for floating topic');
+    const outlinerFloatCheck = await cdp.evalJson(`(() => {
+      const row = document.querySelector('[data-outliner-node="${sidebarFloatCheck.fltRoot.id}"]');
+      const childRow = document.querySelector('[data-outliner-node="${sidebarFloatCheck.fltChild.id}"]');
+      return {
+        rootDepth: row?.getAttribute('data-outliner-depth'),
+        rootKind: row?.getAttribute('data-outliner-tree-kind'),
+        childDepth: childRow?.getAttribute('data-outliner-depth'),
+      };
+    })()`);
+    assert(
+      outlinerFloatCheck.rootDepth === '0' &&
+        outlinerFloatCheck.rootKind === 'floating' &&
+        outlinerFloatCheck.childDepth === '1',
+      `Full Outliner must display floating root at depth=0 peer to central topic (${JSON.stringify(outlinerFloatCheck)})`
+    );
+    await setInputValue(cdp, `[data-outliner-input="${sidebarFloatCheck.fltRoot.id}"]`, '自由灵感大纲改名');
+    await saveShot(cdp, '13-outliner-floating');
+    await clickSelector(cdp, '[data-view-mode="map"]', 'Return to Map view');
+    const floatSyncedToCanvas = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-node-title="true"]')).some((el) => (el.textContent || '').includes('自由灵感大纲改名'))`);
+    assert(floatSyncedToCanvas, 'Floating topic renamed in Outliner must sync immediately onto Map canvas');
+    passed.push('Probe 13: Peer-level floating topics (depth=0) verified in both Left Outline Nav and Full Outliner View');
+
+    // PROBE 14: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 13: Zero uncaught browser/runtime exceptions across all 12 user journeys');
+    passed.push('Probe 14: Zero uncaught browser/runtime exceptions across all 13 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/13)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/14)`);
 }
 
 runProbes().catch((err) => {

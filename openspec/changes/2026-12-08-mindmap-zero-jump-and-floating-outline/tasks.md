@@ -1,0 +1,7 @@
+# Tasks: Zero-Jump Inline Editing & Peer-Level Floating Topic Outline
+
+- [x] 1.1 Replace `<textarea>` `Math.max(18, scrollHeight)` clamp in `src/components/mindmap/MindMapCanvas.tsx` with exact integer `lineHeight` + CSS Grid mirror sizer so entering/exiting edit mode achieves sub-pixel (`< 0.6px`) vertical stability across all font sizes.
+- [x] 1.2 Extend L2 `src/components/mindmap/outlinerOps.ts` with `DocumentOutlineGroup`, `buildDocumentOutlineGroups` (peer `depth=0` floating topics grouped by enclosing Zone / standalone `自由主题`), and floating-root sibling creation in `applyOutlinerAddNext`; add unit tests in `scripts/test-mindmap-engines.mjs`.
+- [x] 1.3 Upgrade `src/components/mindmap/MindMapOutlinerView.tsx` and docked left「大纲导航」in `src/components/MindMapView.tsx` to consume `buildDocumentOutlineGroups`, display Zone /「自由主题」peer sections (`depth=0`), support `+ 自由主题`, and auto-unfold folded zones / exit conflicting branch-focus when navigating via `focusNodeInViewport`.
+- [x] 1.4 Extend `scripts/verify-mindmap.mjs` with sub-pixel (`<= 0.6px`) double-click jump assertions across Central/Main/Sub nodes AND peer-level floating topic + Zone outline navigation & Outliner sync probes; visually inspect rendered screenshots via `read_file`.
+- [x] 1.5 Run full L2 gates (`openspec validate 2026-12-08-mindmap-zero-jump-and-floating-outline --strict`, `pnpm run check`, `pnpm build`, `pnpm run verify:geometry`, `pnpm run verify:memo`, `pnpm run verify:mindmap`), run static guards, and commit locally.

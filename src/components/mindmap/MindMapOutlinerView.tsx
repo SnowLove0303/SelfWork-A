@@ -12,12 +12,14 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-react';
-import type { MindMapNode } from '../../types/mindmap.ts';
+import type { MindMapFloatingNode, MindMapNode, MindMapZone } from '../../types/mindmap.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
-import { flattenTreeForOutliner } from './outlinerOps.ts';
+import { buildDocumentOutlineGroups } from './outlinerOps.ts';
 
 interface MindMapOutlinerViewProps {
   root: MindMapNode;
+  floatingTopics?: MindMapFloatingNode[];
+  zones?: MindMapZone[];
   selectedId: string | null;
   numberingMap?: ReadonlyMap<string, string>;
   dataMasking?: boolean;
@@ -30,12 +32,15 @@ interface MindMapOutlinerViewProps {
   onOutdent: (id: string) => void;
   onAddNext: (id: string) => string | null;
   onAddChild: (id: string) => string | null;
+  onAddFloatingTopic?: () => string | null;
   onDeleteNode: (id: string) => void;
   onOpenPopover: (kind: 'note' | 'task' | 'label', nodeId: string) => void;
 }
 
 export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
   root,
+  floatingTopics = [],
+  zones = [],
   selectedId,
   numberingMap,
   dataMasking = false,
@@ -48,6 +53,7 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
   onOutdent,
   onAddNext,
   onAddChild,
+  onAddFloatingTopic,
   onDeleteNode,
   onOpenPopover,
 }) => {
@@ -55,7 +61,15 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
-  const rows = useMemo(() => flattenTreeForOutliner(root, query), [root, query]);
+  const groups = useMemo(
+    () => buildDocumentOutlineGroups({ root, floatingTopics, zones, searchQuery: query }),
+    [root, floatingTopics, zones, query]
+  );
+  const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
+  const selectedRow = useMemo(
+    () => rows.find((r) => r.node.id === selectedId) ?? null,
+    [rows, selectedId]
+  );
 
   useEffect(() => {
     if (!pendingFocusId) return;
@@ -89,7 +103,7 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
             <button
               type="button"
               data-testid="outliner-indent-btn"
-              disabled={!selectedId || selectedId === root.id}
+              disabled={!selectedRow || selectedRow.depth === 0}
               onClick={() => selectedId && onIndent(selectedId)}
               title="缩进 (Tab)"
               className="h-7 px-2 rounded-[6px] text-xs vk-btn-ghost border border-border-default flex items-center gap-1 disabled:opacity-35"
@@ -100,7 +114,7 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
             <button
               type="button"
               data-testid="outliner-outdent-btn"
-              disabled={!selectedId || selectedId === root.id}
+              disabled={!selectedRow || selectedRow.depth <= 1}
               onClick={() => selectedId && onOutdent(selectedId)}
               title="升级 (Shift+Tab)"
               className="h-7 px-2 rounded-[6px] text-xs vk-btn-ghost border border-border-default flex items-center gap-1 disabled:opacity-35"
@@ -108,6 +122,20 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
               <IndentDecrease className="w-3.5 h-3.5" />
               <span>升级</span>
             </button>
+            {onAddFloatingTopic && (
+              <button
+                type="button"
+                data-testid="outliner-add-floating-btn"
+                onClick={() => {
+                  const created = onAddFloatingTopic();
+                  if (created) setPendingFocusId(created);
+                }}
+                className="h-7 px-2 rounded-[6px] text-xs vk-btn-ghost border border-border-default flex items-center gap-1 text-violet-300 hover:text-violet-200"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>自由主题</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="outliner-add-btn"
@@ -124,205 +152,239 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
           </div>
         </div>
 
-        {/* Editable Outline Tree Rows */}
+        {/* Editable Outline Tree Rows (Central Tree + Peer-Level Zone / Floating Topic Trees) */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-1">
-          {rows.map((row) => {
-            const { node, depth, hasChildren, collapsed } = row;
-            const isSelected = selectedId === node.id;
-            const numLabel = numberingMap?.get(node.id);
-            const markers = (node.markers ?? [])
-              .map((id) => MARKER_BY_ID.get(id))
-              .filter((m): m is NonNullable<typeof m> => Boolean(m));
-
-            return (
-              <div
-                key={node.id}
-                data-outliner-node={node.id}
-                data-outliner-depth={depth}
-                style={{ paddingLeft: `${depth * 22 + 8}px` }}
-                onClick={() => onSelectNode(node.id)}
-                className={`group flex items-center gap-2 pr-2 py-1.5 rounded-[7px] transition-colors ${
-                  isSelected
-                    ? 'bg-brand-subtle/80 border border-brand-border/60'
-                    : 'hover:bg-mist-hover border border-transparent'
-                }`}
-              >
-                {/* Collapse Toggle */}
-                <button
-                  type="button"
-                  disabled={!hasChildren}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleCollapse(node.id);
-                  }}
-                  className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
-                    hasChildren
-                      ? 'text-fg-muted hover:text-fg-primary hover:bg-white/10'
-                      : 'opacity-0 pointer-events-none'
-                  }`}
+          {groups.map((group) => (
+            <React.Fragment key={group.id}>
+              {group.kind !== 'main' && (
+                <div
+                  data-outliner-group={group.kind}
+                  data-outliner-zone-id={group.zoneId}
+                  className="pt-3 pb-1 mt-2 border-t border-border-subtle flex items-center gap-2 px-2"
                 >
-                  {collapsed ? (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </button>
-
-                {/* Bullet or Todo Checkbox */}
-                {node.todo ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleTodo(node.id);
-                    }}
-                    className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 ${
-                      node.todo.checked
-                        ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                        : 'border-white/40 hover:border-sky-400'
-                    }`}
-                  >
-                    {node.todo.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                  </button>
-                ) : (
                   <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      depth === 0
-                        ? 'bg-brand-primary'
-                        : depth === 1
-                        ? 'bg-sky-400'
-                        : 'bg-fg-subtle'
+                    className={`w-2 h-2 shrink-0 ${
+                      group.kind === 'zone' ? 'rounded-[2px]' : 'rotate-45 rounded-[1px]'
                     }`}
-                  />
-                )}
-
-                {numLabel && (
-                  <span className="text-[11px] font-mono tabular-nums text-sky-300/90 shrink-0">
-                    {numLabel}
-                  </span>
-                )}
-
-                {/* Inline Editable Title Input */}
-                <input
-                  ref={(el) => {
-                    if (el) inputRefs.current.set(node.id, el);
-                    else inputRefs.current.delete(node.id);
-                  }}
-                  data-outliner-input={node.id}
-                  type="text"
-                  value={node.title}
-                  onFocus={() => onSelectNode(node.id)}
-                  onChange={(e) => onUpdateTitle(node.id, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Tab') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      if (e.shiftKey) onOutdent(node.id);
-                      else onIndent(node.id);
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const created = e.shiftKey ? onAddChild(node.id) : onAddNext(node.id);
-                      if (created) setPendingFocusId(created);
-                    }
-                  }}
-                  className={`vk-inline-editor flex-1 min-w-0 select-text cursor-text ${
-                    depth === 0
-                      ? 'text-[15px] font-semibold text-fg-primary'
-                      : depth === 1
-                      ? 'text-[13.5px] font-medium text-fg-primary'
-                      : 'text-[12.5px] text-fg-secondary'
-                  } ${node.todo?.checked ? 'line-through opacity-60' : ''} ${
-                    dataMasking || node.masked ? 'blur-[4px]' : ''
-                  }`}
-                />
-
-                {/* Inline Badges */}
-                {markers.slice(0, 3).map((m) => (
-                  <span
-                    key={m.id}
-                    className="px-1 py-0.5 rounded text-[9.5px] font-semibold border shrink-0"
                     style={{
-                      color: m.color,
-                      borderColor: `${m.color}55`,
-                      backgroundColor: `${m.color}20`,
+                      backgroundColor:
+                        group.kind === 'zone' ? group.zoneColor || '#38BDF8' : '#A78BFA',
                     }}
-                  >
-                    {m.symbol || m.label}
+                  />
+                  <span className="text-[11px] font-medium text-fg-muted tracking-wide">
+                    {group.kind === 'zone' ? `分区 · ${group.label}` : group.label}
                   </span>
-                ))}
-                {node.task && (
-                  <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-200 text-[10px] font-mono tabular-nums shrink-0">
-                    {node.task.progress ?? 0}%
-                  </span>
-                )}
-                {node.note && (
-                  <button
-                    type="button"
-                    title={node.note}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenPopover('note', node.id);
-                    }}
-                    className="p-1 rounded text-amber-300/80 hover:bg-white/10 shrink-0"
-                  >
-                    <StickyNote className="w-3 h-3" />
-                  </button>
-                )}
+                </div>
+              )}
+              {group.rows.map((row) => {
+                const { node, depth, hasChildren, collapsed, treeKind } = row;
+                const isFloatingRoot = treeKind === 'floating' && depth === 0;
+                const isSelected = selectedId === node.id;
+                const numLabel = numberingMap?.get(node.id);
+                const markers = (node.markers ?? [])
+                  .map((id) => MARKER_BY_ID.get(id))
+                  .filter((m): m is NonNullable<typeof m> => Boolean(m));
 
-                {/* Hover Quick Row Actions */}
-                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
-                  <button
-                    type="button"
-                    title="添加子主题"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const created = onAddChild(node.id);
-                      if (created) setPendingFocusId(created);
-                    }}
-                    className="p-1 rounded text-fg-muted hover:text-fg-primary hover:bg-white/10"
+                return (
+                  <div
+                    key={node.id}
+                    data-outliner-node={node.id}
+                    data-outliner-depth={depth}
+                    data-outliner-tree-kind={treeKind ?? 'main'}
+                    style={{ paddingLeft: `${depth * 22 + 8}px` }}
+                    onClick={() => onSelectNode(node.id)}
+                    className={`group flex items-center gap-2 pr-2 py-1.5 rounded-[7px] transition-colors ${
+                      isSelected
+                        ? 'bg-brand-subtle/80 border border-brand-border/60'
+                        : 'hover:bg-mist-hover border border-transparent'
+                    }`}
                   >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    title="切换待办"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleTodoPresence(node.id);
-                    }}
-                    className="p-1 rounded text-fg-muted hover:text-emerald-300 hover:bg-white/10"
-                  >
-                    <CheckSquare className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    title="任务排期"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenPopover('task', node.id);
-                    }}
-                    className="p-1 rounded text-fg-muted hover:text-violet-300 hover:bg-white/10"
-                  >
-                    <CalendarClock className="w-3 h-3" />
-                  </button>
-                  {depth > 0 && (
+                    {/* Collapse Toggle */}
                     <button
                       type="button"
-                      title="删除"
+                      disabled={!hasChildren}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onDeleteNode(node.id);
+                        onToggleCollapse(node.id);
                       }}
-                      className="p-1 rounded text-fg-muted hover:text-rose-300 hover:bg-rose-500/15"
+                      className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
+                        hasChildren
+                          ? 'text-fg-muted hover:text-fg-primary hover:bg-white/10'
+                          : 'opacity-0 pointer-events-none'
+                      }`}
                     >
-                      <Trash2 className="w-3 h-3" />
+                      {collapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
                     </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+
+                    {/* Bullet or Todo Checkbox */}
+                    {node.todo ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleTodo(node.id);
+                        }}
+                        className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 ${
+                          node.todo.checked
+                            ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                            : 'border-white/40 hover:border-sky-400'
+                        }`}
+                      >
+                        {node.todo.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </button>
+                    ) : isFloatingRoot ? (
+                      <span className="w-1.5 h-1.5 rotate-45 rounded-[1px] bg-violet-400 shrink-0" />
+                    ) : (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          depth === 0
+                            ? 'bg-brand-primary'
+                            : depth === 1
+                            ? 'bg-sky-400'
+                            : 'bg-fg-subtle'
+                        }`}
+                      />
+                    )}
+
+                    {numLabel && (
+                      <span className="text-[11px] font-mono tabular-nums text-sky-300/90 shrink-0">
+                        {numLabel}
+                      </span>
+                    )}
+
+                    {/* Inline Editable Title Input */}
+                    <input
+                      ref={(el) => {
+                        if (el) inputRefs.current.set(node.id, el);
+                        else inputRefs.current.delete(node.id);
+                      }}
+                      data-outliner-input={node.id}
+                      type="text"
+                      value={node.title}
+                      onFocus={() => onSelectNode(node.id)}
+                      onChange={(e) => onUpdateTitle(node.id, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (e.shiftKey) onOutdent(node.id);
+                          else onIndent(node.id);
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const created = e.shiftKey ? onAddChild(node.id) : onAddNext(node.id);
+                          if (created) setPendingFocusId(created);
+                        }
+                      }}
+                      className={`vk-inline-editor flex-1 min-w-0 select-text cursor-text ${
+                        depth === 0
+                          ? 'text-[15px] font-semibold text-fg-primary'
+                          : depth === 1
+                          ? 'text-[13.5px] font-medium text-fg-primary'
+                          : 'text-[12.5px] text-fg-secondary'
+                      } ${node.todo?.checked ? 'line-through opacity-60' : ''} ${
+                        dataMasking || node.masked ? 'blur-[4px]' : ''
+                      }`}
+                    />
+
+                    {isFloatingRoot && (
+                      <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-[9.5px] text-violet-200 shrink-0">
+                        自由
+                      </span>
+                    )}
+
+                    {/* Inline Badges */}
+                    {markers.slice(0, 3).map((m) => (
+                      <span
+                        key={m.id}
+                        className="px-1 py-0.5 rounded text-[9.5px] font-semibold border shrink-0"
+                        style={{
+                          color: m.color,
+                          borderColor: `${m.color}55`,
+                          backgroundColor: `${m.color}20`,
+                        }}
+                      >
+                        {m.symbol || m.label}
+                      </span>
+                    ))}
+                    {node.task && (
+                      <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-200 text-[10px] font-mono tabular-nums shrink-0">
+                        {node.task.progress ?? 0}%
+                      </span>
+                    )}
+                    {node.note && (
+                      <button
+                        type="button"
+                        title={node.note}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenPopover('note', node.id);
+                        }}
+                        className="p-1 rounded text-amber-300/80 hover:bg-white/10 shrink-0"
+                      >
+                        <StickyNote className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {/* Hover Quick Row Actions */}
+                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                      <button
+                        type="button"
+                        title="添加子主题"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const created = onAddChild(node.id);
+                          if (created) setPendingFocusId(created);
+                        }}
+                        className="p-1 rounded text-fg-muted hover:text-fg-primary hover:bg-white/10"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="切换待办"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleTodoPresence(node.id);
+                        }}
+                        className="p-1 rounded text-fg-muted hover:text-emerald-300 hover:bg-white/10"
+                      >
+                        <CheckSquare className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="任务排期"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenPopover('task', node.id);
+                        }}
+                        className="p-1 rounded text-fg-muted hover:text-violet-300 hover:bg-white/10"
+                      >
+                        <CalendarClock className="w-3 h-3" />
+                      </button>
+                      {(depth > 0 || treeKind === 'floating') && (
+                        <button
+                          type="button"
+                          title="删除"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteNode(node.id);
+                          }}
+                          className="p-1 rounded text-fg-muted hover:text-rose-300 hover:bg-rose-500/15"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
         </div>
       </div>
     </div>

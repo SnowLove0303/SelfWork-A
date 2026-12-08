@@ -89,6 +89,7 @@ import {
   applyOutlinerAddNext,
   applyOutlinerIndent,
   applyOutlinerOutdent,
+  buildDocumentOutlineGroups,
 } from './mindmap/outlinerOps.ts';
 import {
   syncMindMapPullFromDb,
@@ -1287,9 +1288,17 @@ export const MindMapView: React.FC = () => {
           ? Math.round((viewportSize.height / 2 - pan.y) / zoom)
           : 260);
 
-      // 无指定坐标连续插入时自动阶梯错开，防止完全重叠堆叠
+      // 无指定坐标连续插入时自动阶梯错开，并避开已折叠分区框，防止新建自由主题被重叠或吞没隐藏
       if (canvasX === undefined && canvasY === undefined && activeSnapshot) {
-        for (let step = 0; step < 12; step++) {
+        const foldedZones = activeSnapshot.zones.filter((z) => z.folded);
+        for (let step = 0; step < 16; step++) {
+          const hitFolded = foldedZones.find((z) =>
+            isRectInsideZone({ x: targetX, y: targetY, width: 120, height: 36 }, z)
+          );
+          if (hitFolded) {
+            targetY = Math.round(hitFolded.y + hitFolded.height + 28);
+            continue;
+          }
           const occupied = activeSnapshot.floatingTopics.some(
             (f) => Math.abs(f.x - targetX) < 32 && Math.abs(f.y - targetY) < 26
           );
@@ -1310,6 +1319,7 @@ export const MindMapView: React.FC = () => {
       });
       selectOnlyNodes([newNodeId]);
       setEditingId(newNodeId);
+      return newNodeId;
     },
     [activeSnapshot, viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
   );
@@ -2574,36 +2584,67 @@ export const MindMapView: React.FC = () => {
   const focusNodeInViewport = useCallback(
     (targetId: string) => {
       if (!activeDocument || !activeSnapshot) return;
+      const targetHit = findNodeInSnapshot(activeSnapshot, targetId);
       const ancestors = findAncestorIdsInSnapshot(activeSnapshot, targetId);
-      let expandedAny = false;
+      let needsLayoutRefresh = false;
+
+      // 若处于「仅显示当前分支」且目标位于当前分支之外（例如点击自由主题），自动退出聚焦态
+      if (branchFocusId && targetId !== branchFocusId && !(ancestors ?? []).includes(branchFocusId)) {
+        setBranchFocusId(null);
+        needsLayoutRefresh = true;
+      }
+
+      const nextSnap = createSnapshotFromDoc(activeDocument);
+      let mutatedSnap = false;
       if (ancestors && ancestors.length > 0) {
-        const nextSnap = createSnapshotFromDoc(activeDocument);
         for (const aid of ancestors) {
           const hit = findNodeInSnapshot(nextSnap, aid);
           if (hit && hit.node.collapsed) {
             hit.node.collapsed = false;
-            expandedAny = true;
+            mutatedSnap = true;
           }
         }
-        if (expandedAny) {
-          pendingFocusNodeIdRef.current = targetId;
-          setStorage((prev) => ({
-            ...prev,
-            documents: prev.documents.map((d) => {
-              if (d.id !== activeDocument.id) return d;
-              const norm = normalizeDocumentSheets(d);
-              const curSheet = getActiveSheet(norm);
-              const nextSheet: MindMapSheet = {
-                ...curSheet,
-                root: nextSnap.root,
-                floatingTopics: nextSnap.floatingTopics,
-              };
-              return syncActiveSheetToDocFields(norm, nextSheet);
-            }),
-          }));
-          selectOnlyNodes([targetId]);
-          return;
+      }
+
+      // 若目标属于折叠态分区框内的自由主题，自动展开该分区框以便画布定位可见
+      if (targetHit?.scope === 'floating' && targetHit.containerId) {
+        const ft = nextSnap.floatingTopics.find((f) => f.id === targetHit.containerId);
+        if (ft) {
+          const ftRect = { x: ft.x, y: ft.y, width: 120, height: 36 };
+          for (const z of nextSnap.zones) {
+            if (z.folded && isRectInsideZone(ftRect, z)) {
+              z.folded = false;
+              mutatedSnap = true;
+            }
+          }
         }
+      }
+
+      if (mutatedSnap) {
+        pendingFocusNodeIdRef.current = targetId;
+        setStorage((prev) => ({
+          ...prev,
+          documents: prev.documents.map((d) => {
+            if (d.id !== activeDocument.id) return d;
+            const norm = normalizeDocumentSheets(d);
+            const curSheet = getActiveSheet(norm);
+            const nextSheet: MindMapSheet = {
+              ...curSheet,
+              root: nextSnap.root,
+              floatingTopics: nextSnap.floatingTopics,
+              zones: nextSnap.zones,
+            };
+            return syncActiveSheetToDocFields(norm, nextSheet);
+          }),
+        }));
+        selectOnlyNodes([targetId]);
+        return;
+      }
+
+      if (needsLayoutRefresh) {
+        pendingFocusNodeIdRef.current = targetId;
+        selectOnlyNodes([targetId]);
+        return;
       }
 
       selectOnlyNodes([targetId]);
@@ -2617,7 +2658,7 @@ export const MindMapView: React.FC = () => {
         });
       }
     },
-    [activeDocument, activeSnapshot, viewportSize, zoom, selectOnlyNodes]
+    [activeDocument, activeSnapshot, branchFocusId, viewportSize, zoom, selectOnlyNodes]
   );
 
   const handleStepSearch = useCallback(
@@ -3069,23 +3110,67 @@ export const MindMapView: React.FC = () => {
             >
               <div className="h-[49px] px-3.5 vk-header-bar border-b border-border-subtle flex items-center justify-between shrink-0">
                 <span className="text-[12.5px] font-semibold text-fg-primary">大纲导航</span>
-                <button
-                  type="button"
-                  onClick={() => setIsOutlineOpen(false)}
-                  title="收起大纲导航"
-                  className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    data-testid="outline-sidebar-add-floating-btn"
+                    onClick={() => handleCreateFloatingTopic()}
+                    title="新建自由主题"
+                    className="p-1 rounded-[5px] text-fg-muted hover:text-violet-300 hover:bg-mist-hover"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsOutlineOpen(false)}
+                    title="收起大纲导航"
+                    className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-                {(() => {
-                  const renderOutlineTree = (node: MindMapNode, depth: number): React.ReactNode => {
-                    const isCur = selectedIds.includes(node.id);
-                    return (
-                      <div key={node.id}>
+              <div
+                data-testid="mindmap-outline-sidebar"
+                className="flex-1 overflow-y-auto p-2 space-y-0.5"
+              >
+                {buildDocumentOutlineGroups({
+                  root: activeSnapshot.root,
+                  floatingTopics: activeSnapshot.floatingTopics,
+                  zones: activeSnapshot.zones,
+                }).map((group) => (
+                  <React.Fragment key={group.id}>
+                    {group.kind !== 'main' && (
+                      <div
+                        data-outline-nav-group={group.kind}
+                        data-outline-nav-zone-id={group.zoneId}
+                        className="mt-2.5 pt-2 pb-1 px-2 border-t border-border-subtle flex items-center gap-1.5"
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 shrink-0 ${
+                            group.kind === 'zone' ? 'rounded-[2px]' : 'rotate-45 rounded-[1px]'
+                          }`}
+                          style={{
+                            backgroundColor:
+                              group.kind === 'zone' ? group.zoneColor || '#38BDF8' : '#A78BFA',
+                          }}
+                        />
+                        <span className="text-[10.5px] font-medium text-fg-muted truncate">
+                          {group.kind === 'zone' ? `分区 · ${group.label}` : group.label}
+                        </span>
+                      </div>
+                    )}
+                    {group.rows.map((row) => {
+                      const { node, depth, treeKind } = row;
+                      const isCur = selectedIds.includes(node.id);
+                      const isFloatingRoot = treeKind === 'floating' && depth === 0;
+                      return (
                         <button
+                          key={node.id}
                           type="button"
+                          data-outline-nav-node={node.id}
+                          data-outline-nav-depth={depth}
+                          data-outline-nav-kind={treeKind ?? 'main'}
                           onClick={() => focusNodeInViewport(node.id)}
                           style={{ paddingLeft: `${8 + depth * 14}px` }}
                           className={`w-full text-left pr-2 py-1 rounded-[5px] text-[12px] truncate transition-colors flex items-center gap-1.5 ${
@@ -3097,23 +3182,32 @@ export const MindMapView: React.FC = () => {
                           }`}
                           title={node.title}
                         >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              isCur ? 'bg-brand-primary' : depth === 0 ? 'bg-fg-secondary' : 'bg-fg-subtle'
-                            }`}
-                          />
-                          <span className="truncate">{node.title || '未命名主题'}</span>
+                          {isFloatingRoot ? (
+                            <span
+                              className={`w-1.5 h-1.5 rotate-45 rounded-[1px] shrink-0 ${
+                                isCur ? 'bg-brand-primary' : 'bg-violet-400'
+                              }`}
+                            />
+                          ) : (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                isCur
+                                  ? 'bg-brand-primary'
+                                  : depth === 0
+                                  ? 'bg-fg-secondary'
+                                  : 'bg-fg-subtle'
+                              }`}
+                            />
+                          )}
+                          <span className="truncate flex-1">{node.title || '未命名主题'}</span>
+                          {isFloatingRoot && (
+                            <span className="text-[9px] text-violet-300/80 shrink-0">自由</span>
+                          )}
                         </button>
-                        {node.children && node.children.length > 0 && (
-                          <div className="ml-2.5 border-l border-dashed border-border-default">
-                            {node.children.map((child) => renderOutlineTree(child, depth + 1))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  };
-                  return renderOutlineTree(activeSnapshot.root, 0);
-                })()}
+                      );
+                    })}
+                  </React.Fragment>
+                ))}
               </div>
             </div>
             <PanelResizeHandle
@@ -3362,6 +3456,8 @@ export const MindMapView: React.FC = () => {
           {viewMode === 'outliner' ? (
             <MindMapOutlinerView
               root={activeSnapshot.root}
+              floatingTopics={activeSnapshot.floatingTopics}
+              zones={activeSnapshot.zones}
               selectedId={selectedId}
               numberingMap={numberingMap}
               dataMasking={dataMasking}
@@ -3374,6 +3470,7 @@ export const MindMapView: React.FC = () => {
               onOutdent={handleOutlinerOutdent}
               onAddNext={handleOutlinerAddNext}
               onAddChild={handleOutlinerAddChild}
+              onAddFloatingTopic={() => handleCreateFloatingTopic() ?? null}
               onDeleteNode={handleOutlinerDeleteNode}
               onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
             />

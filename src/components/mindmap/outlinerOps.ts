@@ -3,7 +3,13 @@
  * Operates directly on MindMapHistorySnapshot so Outliner and Map share 1:1 state and undo stack.
  */
 
-import type { MindMapHistorySnapshot, MindMapNode } from '../../types/mindmap.ts';
+import type {
+  MindMapFloatingNode,
+  MindMapHistorySnapshot,
+  MindMapNode,
+  MindMapZone,
+} from '../../types/mindmap.ts';
+import { isRectInsideZone } from './canvasTools.ts';
 import { cloneValue, findNodeInSnapshot, type TreeOpResult, uid } from './treeOps.ts';
 
 export interface OutlinerRow {
@@ -14,6 +20,19 @@ export interface OutlinerRow {
   siblingCount: number;
   hasChildren: boolean;
   collapsed: boolean;
+  treeKind?: 'main' | 'floating';
+  floatingId?: string;
+  zoneId?: string;
+  zoneTitle?: string;
+}
+
+export interface DocumentOutlineGroup {
+  id: string;
+  kind: 'main' | 'zone' | 'floating';
+  label: string;
+  zoneId?: string;
+  zoneColor?: string;
+  rows: OutlinerRow[];
 }
 
 export function flattenTreeForOutliner(
@@ -57,6 +76,108 @@ export function flattenTreeForOutliner(
 
   walk(root, 0, null, 0, 1);
   return rows;
+}
+
+/**
+ * 构建全画布统一大纲分组：
+ * - 主导图中心主题位于 depth = 0
+ * - 每个自由主题及其分支以 depth = 0 平级呈现：
+ *   - 若几何中心位于某分区框内，归入该分区组（kind = 'zone'）
+ *   - 其余未归属分区的自由主题归入独立「自由主题」组（kind = 'floating'）
+ * - 空分组自动隐藏，避免界面冗余噪音
+ */
+export function buildDocumentOutlineGroups(params: {
+  root: MindMapNode;
+  floatingTopics?: MindMapFloatingNode[];
+  zones?: MindMapZone[];
+  searchQuery?: string;
+  resolveFloatingRect?: (ft: MindMapFloatingNode) => {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+}): DocumentOutlineGroup[] {
+  const { root, floatingTopics = [], zones = [], searchQuery = '', resolveFloatingRect } = params;
+  const groups: DocumentOutlineGroup[] = [];
+
+  const mainRows = flattenTreeForOutliner(root, searchQuery).map((r) => ({
+    ...r,
+    treeKind: 'main' as const,
+  }));
+  if (mainRows.length > 0 || !searchQuery.trim()) {
+    groups.push({
+      id: 'outline-group-main',
+      kind: 'main',
+      label: '中心主题',
+      rows: mainRows,
+    });
+  }
+
+  if (floatingTopics.length === 0) return groups;
+
+  const zoneBuckets = new Map<string, OutlinerRow[]>();
+  const unzonedRows: OutlinerRow[] = [];
+
+  const findEnclosingZone = (ft: MindMapFloatingNode): MindMapZone | null => {
+    if (zones.length === 0) return null;
+    const rect = resolveFloatingRect
+      ? resolveFloatingRect(ft)
+      : { x: ft.x, y: ft.y, width: 120, height: 36 };
+    const hits = zones.filter((z) => isRectInsideZone(rect, z));
+    if (hits.length === 0) return null;
+    // Prefer innermost (smallest area) zone, tie-break by highest zIndex
+    hits.sort((a, b) => {
+      const areaDiff = a.width * a.height - b.width * b.height;
+      if (Math.abs(areaDiff) > 1) return areaDiff;
+      return (b.zIndex ?? 0) - (a.zIndex ?? 0);
+    });
+    return hits[0];
+  };
+
+  for (const ft of floatingTopics) {
+    const enclosing = findEnclosingZone(ft);
+    const ftRows = flattenTreeForOutliner(ft.node, searchQuery).map((r) => ({
+      ...r,
+      treeKind: 'floating' as const,
+      floatingId: ft.id,
+      zoneId: enclosing?.id,
+      zoneTitle: enclosing?.title || (enclosing ? '分区' : undefined),
+    }));
+    if (ftRows.length === 0) continue;
+    if (enclosing) {
+      const list = zoneBuckets.get(enclosing.id) ?? [];
+      list.push(...ftRows);
+      zoneBuckets.set(enclosing.id, list);
+    } else {
+      unzonedRows.push(...ftRows);
+    }
+  }
+
+  for (const z of zones) {
+    const zRows = zoneBuckets.get(z.id);
+    if (zRows && zRows.length > 0) {
+      groups.push({
+        id: `outline-group-zone-${z.id}`,
+        kind: 'zone',
+        label: z.title?.trim() || '分区',
+        zoneId: z.id,
+        zoneColor: z.color,
+        rows: zRows,
+      });
+    }
+  }
+
+  if (unzonedRows.length > 0) {
+    groups.push({
+      id: 'outline-group-floating',
+      kind: 'floating',
+      label: '自由主题',
+      rows: unzonedRows,
+    });
+  }
+
+  return groups;
 }
 
 export function applyOutlinerIndent(
@@ -117,7 +238,18 @@ export function applyOutlinerAddNext(
   if (!hit) return { ok: false, reason: 'NODE_NOT_FOUND' };
 
   const newNode: MindMapNode = { id: uid('node'), title };
-  if (hit.isTreeRoot || !hit.parent) {
+  if (hit.scope === 'floating' && hit.containerId && hit.isTreeRoot) {
+    const fIdx = next.floatingTopics.findIndex((f) => f.id === hit.containerId);
+    const src = fIdx >= 0 ? next.floatingTopics[fIdx] : null;
+    const peerFloat: MindMapFloatingNode = {
+      id: uid('flt'),
+      x: src ? src.x : 420,
+      y: src ? src.y + 72 : 260,
+      node: { id: newNode.id, title: title === '新主题' ? '自由主题' : title, children: [] },
+    };
+    if (fIdx >= 0) next.floatingTopics.splice(fIdx + 1, 0, peerFloat);
+    else next.floatingTopics.push(peerFloat);
+  } else if (hit.isTreeRoot || !hit.parent) {
     if (!hit.node.children) hit.node.children = [];
     hit.node.collapsed = false;
     hit.node.children.unshift(newNode);
