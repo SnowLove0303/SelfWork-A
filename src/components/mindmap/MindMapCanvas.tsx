@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -31,7 +31,13 @@ import {
 } from '../../types/mindmap.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
 import { countTotalDescendants } from './focusAndFilter.ts';
-import { isRectInsideZone, type PopoverAnchorRect } from './canvasTools.ts';
+import {
+  computeContinuousDragDelta,
+  computeSnapGuidelines,
+  isRectInsideZone,
+  type PopoverAnchorRect,
+  type SnapGuideLine,
+} from './canvasTools.ts';
 import {
   BoundaryLayout,
   buildCloudBoundaryPath,
@@ -291,6 +297,7 @@ interface MindMapCanvasProps {
   dataMasking?: boolean;
   isMapShotMode?: boolean;
   isHandMode?: boolean;
+  onCanvasPanActivity?: () => void;
   onCompleteMapShot?: (cropRect: { x: number; y: number; width: number; height: number }) => void;
   onCancelMapShot?: () => void;
   onPreviewImage?: (nodeId: string) => void;
@@ -381,11 +388,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   dataMasking = false,
   isMapShotMode = false,
   isHandMode = false,
+  onCanvasPanActivity,
   onCompleteMapShot,
   onCancelMapShot,
   onPreviewImage,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewportTransformRef = useRef<HTMLDivElement>(null);
+  const bgTextureRef = useRef<HTMLDivElement>(null);
+  const mainRigidGroupRef = useRef<HTMLDivElement | null>(null);
+  const floatingRigidGroupRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pendingCommitTransformRef = useRef<{
+    kind: 'main' | 'floating';
+    floatingId?: string;
+  } | null>(null);
+  const dragRafIdRef = useRef<number | null>(null);
+  const activeBodyCursorPrevRef = useRef<string | null>(null);
+  const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([]);
+  const snapGuidesKeyRef = useRef('');
   const [mapShotDraft, setMapShotDraft] = useState<{
     startX: number;
     startY: number;
@@ -469,11 +489,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const layoutResultRef = useRef(layoutResult);
   const rootRef = useRef(root);
   const floatingRef = useRef(floatingTopics);
+  const relationshipsRef = useRef(relationships);
+  const onCanvasPanActivityRef = useRef(onCanvasPanActivity);
   panRef.current = pan;
   zoomRef.current = zoom;
   layoutResultRef.current = layoutResult;
   rootRef.current = root;
   floatingRef.current = floatingTopics;
+  relationshipsRef.current = relationships;
+  onCanvasPanActivityRef.current = onCanvasPanActivity;
 
   // 指针锚定滚轮缩放
   useEffect(() => {
@@ -538,9 +562,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     startX: number;
     startY: number;
     active: boolean;
+    dragAnchor?: { x: number; y: number } | null;
     floatingId?: string;
     origFloatX?: number;
     origFloatY?: number;
+    origFloatLayout?: { x: number; y: number; width: number; height: number };
     isMainRootDrag?: boolean;
     origRootOffset?: { x: number; y: number };
     lastDelta?: { dx: number; dy: number };
@@ -702,7 +728,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return hits;
   }, [marqueeBox, layoutResult]);
 
-  // 画布平移（右键拖拽 / 中键拖拽 / Alt + 左键拖拽）
+  // 画布平移（右键拖拽 / 中键拖拽 / Alt + 左键拖拽 / 手型工具 / 按住空格）
   const [isPanning, setIsPanning] = useState(false);
   const panDragRef = useRef<{
     button: number;
@@ -711,11 +737,279 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     origPanX: number;
     origPanY: number;
     active: boolean;
+    dragAnchor: { x: number; y: number } | null;
+    lastPan: { x: number; y: number } | null;
+    notifiedActivity: boolean;
   } | null>(null);
   const didRightPanRef = useRef(false);
 
+  // 当新布局坐标同步提交到 DOM 后、浏览器绘制前清除刚体 transform，彻底杜绝松手闪回
+  useLayoutEffect(() => {
+    const pending = pendingCommitTransformRef.current;
+    if (!pending) return;
+    pendingCommitTransformRef.current = null;
+    if (pending.kind === 'main' && mainRigidGroupRef.current) {
+      mainRigidGroupRef.current.style.transform = '';
+      mainRigidGroupRef.current.style.willChange = '';
+    } else if (pending.kind === 'floating' && pending.floatingId) {
+      const el = floatingRigidGroupRefs.current.get(pending.floatingId);
+      if (el) {
+        el.style.transform = '';
+        el.style.willChange = '';
+      }
+    }
+    setMainDragDelta(null);
+    setFloatingDragDelta(null);
+  }, [layoutResult]);
+
   useEffect(() => {
+    const setGrabbingBodyCursor = (active: boolean) => {
+      if (typeof document === 'undefined') return;
+      if (active) {
+        if (activeBodyCursorPrevRef.current === null) {
+          activeBodyCursorPrevRef.current = document.body.style.cursor;
+          document.body.style.cursor = 'grabbing';
+        }
+      } else if (activeBodyCursorPrevRef.current !== null) {
+        document.body.style.cursor = activeBodyCursorPrevRef.current;
+        activeBodyCursorPrevRef.current = null;
+      }
+    };
+
+    const clearSnapGuides = () => {
+      if (snapGuidesKeyRef.current !== '') {
+        snapGuidesKeyRef.current = '';
+        setSnapGuides([]);
+      }
+    };
+
+    const cancelPendingRaf = () => {
+      if (dragRafIdRef.current !== null) {
+        cancelAnimationFrame(dragRafIdRef.current);
+        dragRafIdRef.current = null;
+      }
+    };
+
+    const scheduleRaf = (fn: () => void) => {
+      cancelPendingRaf();
+      dragRafIdRef.current = requestAnimationFrame(() => {
+        dragRafIdRef.current = null;
+        fn();
+      });
+    };
+
+    const finishActiveGestures = (e?: MouseEvent) => {
+      cancelPendingRaf();
+      setGrabbingBodyCursor(false);
+      clearSnapGuides();
+
+      if (relDragRef.current) {
+        const drag = relDragRef.current;
+        relDragRef.current = null;
+        setRelDragPreview(null);
+        if (drag.lastPatch && onUpdateRelRef.current) {
+          onUpdateRelRef.current(drag.relId, drag.lastPatch);
+        }
+      }
+      if (zoneDragRef.current) {
+        const zd = zoneDragRef.current;
+        zoneDragRef.current = null;
+        setZoneDragPreview(null);
+        if (zd.mode === 'move' && (zd.lastDx !== 0 || zd.lastDy !== 0)) {
+          if (onMoveZoneEnclosedRef.current) {
+            onMoveZoneEnclosedRef.current(
+              zd.zoneId,
+              zd.lastDx,
+              zd.lastDy,
+              !(e?.ctrlKey || e?.shiftKey)
+            );
+          } else {
+            onUpdateZoneRef.current?.(zd.zoneId, {
+              x: zd.origX + zd.lastDx,
+              y: zd.origY + zd.lastDy,
+            });
+          }
+        } else if (zd.mode !== 'move' && zd.lastBox) {
+          onUpdateZoneRef.current?.(zd.zoneId, zd.lastBox);
+        }
+      }
+      if (calloutDragRef.current) {
+        const cd = calloutDragRef.current;
+        calloutDragRef.current = null;
+        setCalloutDragPreview(null);
+        if (cd.active && (cd.lastDx !== 0 || cd.lastDy !== 0)) {
+          onUpdateCalloutRef.current?.(cd.hostNodeId, cd.calloutId, {
+            offsetX: cd.origOffX + cd.lastDx,
+            offsetY: cd.origOffY + cd.lastDy,
+          });
+        }
+        if (didCalloutDragRef.current) {
+          setTimeout(() => {
+            didCalloutDragRef.current = false;
+          }, 0);
+        }
+      }
+      if (boundaryRangeDragRef.current) {
+        const br = boundaryRangeDragRef.current;
+        boundaryRangeDragRef.current = null;
+        setBoundaryRangePreview(null);
+        if (
+          (br.nextStart !== br.origStart || br.nextEnd !== br.origEnd) &&
+          onUpdateBoundaryRef.current
+        ) {
+          onUpdateBoundaryRef.current(br.hostNodeId, br.boundaryId, {
+            rangeStart: br.nextStart,
+            rangeEnd: br.nextEnd,
+          });
+        }
+      }
+
+      if (marqueeRef.current) {
+        const m = marqueeRef.current;
+        const x1 = Math.min(m.startX, m.curX);
+        const y1 = Math.min(m.startY, m.curY);
+        const x2 = Math.max(m.startX, m.curX);
+        const y2 = Math.max(m.startY, m.curY);
+        const dist = Math.hypot(x2 - x1, y2 - y1);
+        marqueeRef.current = null;
+        setMarqueeBox(null);
+
+        if (dist > 5 && onSelectNodesRef.current) {
+          const hits = layoutResultRef.current.layouts
+            .filter(
+              (l) =>
+                l.x < x2 &&
+                l.x + l.width > x1 &&
+                l.y < y2 &&
+                l.y + l.height > y1
+            )
+            .map((l) => l.node.id);
+          if (m.additive) {
+            const merged = new Set(m.baseSelectedIds);
+            for (const id of hits) {
+              if (merged.has(id) && merged.size > 1) merged.delete(id);
+              else merged.add(id);
+            }
+            if (merged.size > 0) {
+              onSelectNodesRef.current(Array.from(merged), { toggle: true });
+            }
+          } else if (hits.length > 0) {
+            onSelectNodesRef.current(hits);
+          } else {
+            onClearSelectionRef.current?.();
+          }
+        } else if (dist <= 5 && !m.additive) {
+          onClearSelectionRef.current?.();
+        }
+      }
+
+      const cand = nodeDragCandidateRef.current;
+      const curDrag = dragVisualRef.current;
+      let deferredTransformHandoff = false;
+      if (cand?.active && cand.isMainRootDrag && cand.origRootOffset) {
+        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
+        const nextX = Math.round(cand.origRootOffset.x + delta.dx);
+        const nextY = Math.round(cand.origRootOffset.y + delta.dy);
+        if (nextX !== cand.origRootOffset.x || nextY !== cand.origRootOffset.y) {
+          if (mainRigidGroupRef.current) {
+            mainRigidGroupRef.current.style.transform = `translate3d(${nextX - cand.origRootOffset.x}px, ${nextY - cand.origRootOffset.y}px, 0)`;
+          }
+          pendingCommitTransformRef.current = { kind: 'main' };
+          deferredTransformHandoff = true;
+          onMoveMainTreeRef.current?.({ x: nextX, y: nextY }, cand.origRootOffset);
+        } else if (mainRigidGroupRef.current) {
+          mainRigidGroupRef.current.style.transform = '';
+          mainRigidGroupRef.current.style.willChange = '';
+        }
+        onSelectNodeRef.current(cand.nodeId);
+      } else if (
+        cand?.active &&
+        cand.floatingId &&
+        cand.origFloatX !== undefined &&
+        cand.origFloatY !== undefined
+      ) {
+        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
+        const nextX = Math.round(cand.origFloatX + delta.dx);
+        const nextY = Math.round(cand.origFloatY + delta.dy);
+        const floatEl = floatingRigidGroupRefs.current.get(cand.floatingId);
+        if (nextX !== cand.origFloatX || nextY !== cand.origFloatY) {
+          if (floatEl) {
+            floatEl.style.transform = `translate3d(${nextX - cand.origFloatX}px, ${nextY - cand.origFloatY}px, 0)`;
+          }
+          pendingCommitTransformRef.current = {
+            kind: 'floating',
+            floatingId: cand.floatingId,
+          };
+          deferredTransformHandoff = true;
+          onMoveFloatingRef.current?.(cand.floatingId, nextX, nextY, {
+            x: cand.origFloatX,
+            y: cand.origFloatY,
+          });
+        } else if (floatEl) {
+          floatEl.style.transform = '';
+          floatEl.style.willChange = '';
+        }
+        onSelectNodeRef.current(cand.nodeId);
+      } else if (
+        cand?.active &&
+        !cand.floatingId &&
+        curDrag?.targetId &&
+        curDrag.zone &&
+        onDropNodeRef.current
+      ) {
+        onDropNodeRef.current(curDrag.draggedId, curDrag.targetId, curDrag.zone);
+      }
+      nodeDragCandidateRef.current = null;
+      setDragVisual(null);
+      if (!deferredTransformHandoff) {
+        setMainDragDelta(null);
+        setFloatingDragDelta(null);
+      }
+      if (panDragRef.current) {
+        const pDrag = panDragRef.current;
+        const wasRightPan = pDrag.button === 2 && pDrag.active;
+        const finalPan = pDrag.lastPan;
+        panDragRef.current = null;
+        setIsPanning(false);
+        if (viewportTransformRef.current) {
+          viewportTransformRef.current.style.willChange = '';
+        }
+        if (finalPan) {
+          onPanChange({
+            x: Math.round(finalPan.x),
+            y: Math.round(finalPan.y),
+          });
+        }
+        if (wasRightPan) {
+          setTimeout(() => {
+            didRightPanRef.current = false;
+          }, 120);
+        }
+      }
+
+      if (didNodeDragRef.current) {
+        setTimeout(() => {
+          didNodeDragRef.current = false;
+        }, 0);
+      }
+    };
+
     const handlePointerMove = (e: MouseEvent) => {
+      // 外部窗口松手兜底：若任一拖拽进行中但鼠标键已释放（buttons === 0），立即安全收尾防止粘手
+      const hasAnyActiveDrag = Boolean(
+        relDragRef.current ||
+          zoneDragRef.current ||
+          calloutDragRef.current ||
+          boundaryRangeDragRef.current ||
+          marqueeRef.current ||
+          nodeDragCandidateRef.current ||
+          panDragRef.current
+      );
+      if (hasAnyActiveDrag && e.buttons === 0) {
+        finishActiveGestures(e);
+        return;
+      }
+
       // 1. 关联线控制柄与端点锚点拖动（纯局部预览，零高延迟）
       if (relDragRef.current && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
@@ -877,7 +1171,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return;
       }
 
-      // 3. Shift 框选矩形
+      // 3. 空白框选矩形
       if (marqueeRef.current && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
@@ -892,28 +1186,96 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return;
       }
 
-      // 4. 节点拖拽（主图本体平移 / 自由主题平移 / 树节点重组）
+      // 4. 节点拖拽（主图本体平移 / 自由主题平移+磁吸 / 树节点重组）
       const cand = nodeDragCandidateRef.current;
       if (cand) {
-        const dist = Math.hypot(e.clientX - cand.startX, e.clientY - cand.startY);
-        if (!cand.active && dist < 6) return;
+        const deltaRes = computeContinuousDragDelta({
+          startX: cand.startX,
+          startY: cand.startY,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          zoom: zoomRef.current,
+          deadzonePx: 5,
+          anchor: cand.dragAnchor,
+        });
+        if (!deltaRes.active) return;
 
+        cand.dragAnchor = deltaRes.anchor;
         cand.active = true;
         didNodeDragRef.current = true;
 
         if (cand.isMainRootDrag && cand.origRootOffset) {
-          const dx = Math.round((e.clientX - cand.startX) / zoomRef.current);
-          const dy = Math.round((e.clientY - cand.startY) / zoomRef.current);
+          const dx = deltaRes.dx;
+          const dy = deltaRes.dy;
           cand.lastDelta = { dx, dy };
-          setMainDragDelta({ dx, dy });
+          setGrabbingBodyCursor(true);
+          const hasCrossLinks = (relationshipsRef.current?.length ?? 0) > 0;
+          scheduleRaf(() => {
+            if (mainRigidGroupRef.current) {
+              mainRigidGroupRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+              mainRigidGroupRef.current.style.willChange = 'transform';
+            }
+            if (hasCrossLinks) {
+              setMainDragDelta({ dx, dy });
+            }
+          });
           return;
         }
 
         if (cand.floatingId && cand.origFloatX !== undefined && cand.origFloatY !== undefined) {
-          const dx = Math.round((e.clientX - cand.startX) / zoomRef.current);
-          const dy = Math.round((e.clientY - cand.startY) / zoomRef.current);
+          let dx = deltaRes.dx;
+          let dy = deltaRes.dy;
+          let guides: SnapGuideLine[] = [];
+
+          if (!e.altKey && cand.origFloatLayout) {
+            const peers = layoutResultRef.current.layouts
+              .filter(
+                (l) =>
+                  (l.depth === 0 && !l.isFloatingRoot) ||
+                  (l.isFloatingRoot && l.floatingId !== cand.floatingId)
+              )
+              .map((l) => ({
+                id: l.node.id,
+                x: l.x,
+                y: l.y,
+                width: l.width,
+                height: l.height,
+              }));
+            const threshold = Math.max(4, Math.min(12, 6 / Math.max(0.25, zoomRef.current)));
+            const snapped = computeSnapGuidelines(
+              {
+                x: cand.origFloatLayout.x + dx,
+                y: cand.origFloatLayout.y + dy,
+                width: cand.origFloatLayout.width,
+                height: cand.origFloatLayout.height,
+              },
+              peers,
+              threshold
+            );
+            dx = snapped.x - cand.origFloatLayout.x;
+            dy = snapped.y - cand.origFloatLayout.y;
+            guides = snapped.guides;
+          }
+
           cand.lastDelta = { dx, dy };
-          setFloatingDragDelta({ floatingId: cand.floatingId, dx, dy });
+          setGrabbingBodyCursor(true);
+          const fid = cand.floatingId;
+          const hasCrossLinks = (relationshipsRef.current?.length ?? 0) > 0;
+          const guidesKey = guides.map((g) => `${g.axis}:${g.pos}:${Math.round(g.from)}:${Math.round(g.to)}`).join('|');
+          scheduleRaf(() => {
+            const floatEl = floatingRigidGroupRefs.current.get(fid);
+            if (floatEl) {
+              floatEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+              floatEl.style.willChange = 'transform';
+            }
+            if (snapGuidesKeyRef.current !== guidesKey) {
+              snapGuidesKeyRef.current = guidesKey;
+              setSnapGuides(guides);
+            }
+            if (hasCrossLinks) {
+              setFloatingDragDelta({ floatingId: fid, dx, dy });
+            }
+          });
           return;
         }
 
@@ -964,195 +1326,76 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return;
       }
 
-      // 5. 画布平移（右键拖拽 / 中键拖拽 / Alt + 左键拖拽）
+      // 5. 画布平移（右键 / 中键 / Alt + 左键 / 手型工具 / 按住空格：rAF GPU 直写，零 React 重渲染）
       const pDrag = panDragRef.current;
       if (pDrag) {
-        const dx = e.clientX - pDrag.startX;
-        const dy = e.clientY - pDrag.startY;
+        const panRes = computeContinuousDragDelta({
+          startX: pDrag.startX,
+          startY: pDrag.startY,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          zoom: 1,
+          deadzonePx: pDrag.active ? 0 : 5,
+          anchor: pDrag.dragAnchor,
+        });
+        if (!panRes.active) return;
+
+        pDrag.dragAnchor = panRes.anchor;
         if (!pDrag.active) {
-          if (Math.hypot(dx, dy) <= 5) return;
           pDrag.active = true;
           if (pDrag.button === 2) {
             didRightPanRef.current = true;
           }
           setIsPanning(true);
         }
-        onPanChange({
-          x: pDrag.origPanX + dx,
-          y: pDrag.origPanY + dy,
+        setGrabbingBodyCursor(true);
+
+        if (!pDrag.notifiedActivity && Math.hypot(panRes.dx, panRes.dy) > 2) {
+          pDrag.notifiedActivity = true;
+          onCanvasPanActivityRef.current?.();
+        }
+
+        const nx = pDrag.origPanX + panRes.dx;
+        const ny = pDrag.origPanY + panRes.dy;
+        pDrag.lastPan = { x: nx, y: ny };
+        panRef.current = { x: nx, y: ny };
+        scheduleRaf(() => {
+          if (viewportTransformRef.current) {
+            viewportTransformRef.current.style.transform = `translate3d(${nx}px, ${ny}px, 0) scale(${zoomRef.current})`;
+            viewportTransformRef.current.style.willChange = 'transform';
+          }
+          if (bgTextureRef.current) {
+            bgTextureRef.current.style.backgroundPosition = `${nx}px ${ny}px`;
+          }
         });
       }
     };
 
     const handlePointerUp = (e: MouseEvent) => {
-      if (relDragRef.current) {
-        const drag = relDragRef.current;
-        relDragRef.current = null;
-        setRelDragPreview(null);
-        if (drag.lastPatch && onUpdateRelRef.current) {
-          onUpdateRelRef.current(drag.relId, drag.lastPatch);
-        }
-      }
-      if (zoneDragRef.current) {
-        const zd = zoneDragRef.current;
-        zoneDragRef.current = null;
-        setZoneDragPreview(null);
-        if (zd.mode === 'move' && (zd.lastDx !== 0 || zd.lastDy !== 0)) {
-          if (onMoveZoneEnclosedRef.current) {
-            onMoveZoneEnclosedRef.current(
-              zd.zoneId,
-              zd.lastDx,
-              zd.lastDy,
-              !e.ctrlKey && !e.shiftKey
-            );
-          } else {
-            onUpdateZoneRef.current?.(zd.zoneId, {
-              x: zd.origX + zd.lastDx,
-              y: zd.origY + zd.lastDy,
-            });
-          }
-        } else if (zd.mode !== 'move' && zd.lastBox) {
-          onUpdateZoneRef.current?.(zd.zoneId, zd.lastBox);
-        }
-      }
-      if (calloutDragRef.current) {
-        const cd = calloutDragRef.current;
-        calloutDragRef.current = null;
-        setCalloutDragPreview(null);
-        if (cd.active && (cd.lastDx !== 0 || cd.lastDy !== 0)) {
-          onUpdateCalloutRef.current?.(cd.hostNodeId, cd.calloutId, {
-            offsetX: cd.origOffX + cd.lastDx,
-            offsetY: cd.origOffY + cd.lastDy,
-          });
-        }
-        if (didCalloutDragRef.current) {
-          setTimeout(() => {
-            didCalloutDragRef.current = false;
-          }, 0);
-        }
-      }
-      if (boundaryRangeDragRef.current) {
-        const br = boundaryRangeDragRef.current;
-        boundaryRangeDragRef.current = null;
-        setBoundaryRangePreview(null);
-        if (
-          (br.nextStart !== br.origStart || br.nextEnd !== br.origEnd) &&
-          onUpdateBoundaryRef.current
-        ) {
-          onUpdateBoundaryRef.current(br.hostNodeId, br.boundaryId, {
-            rangeStart: br.nextStart,
-            rangeEnd: br.nextEnd,
-          });
-        }
-      }
+      finishActiveGestures(e);
+    };
 
-      if (marqueeRef.current) {
-        const m = marqueeRef.current;
-        const x1 = Math.min(m.startX, m.curX);
-        const y1 = Math.min(m.startY, m.curY);
-        const x2 = Math.max(m.startX, m.curX);
-        const y2 = Math.max(m.startY, m.curY);
-        const dist = Math.hypot(x2 - x1, y2 - y1);
-        marqueeRef.current = null;
-        setMarqueeBox(null);
+    const handleWindowBlur = () => {
+      finishActiveGestures();
+    };
 
-        if (dist > 5 && onSelectNodesRef.current) {
-          const hits = layoutResultRef.current.layouts
-            .filter(
-              (l) =>
-                l.x < x2 &&
-                l.x + l.width > x1 &&
-                l.y < y2 &&
-                l.y + l.height > y1
-            )
-            .map((l) => l.node.id);
-          if (m.additive) {
-            const merged = new Set(m.baseSelectedIds);
-            for (const id of hits) {
-              if (merged.has(id) && merged.size > 1) merged.delete(id);
-              else merged.add(id);
-            }
-            if (merged.size > 0) {
-              onSelectNodesRef.current(Array.from(merged), { toggle: true });
-            }
-          } else if (hits.length > 0) {
-            onSelectNodesRef.current(hits);
-          } else {
-            onClearSelectionRef.current?.();
-          }
-        } else if (dist <= 5 && !m.additive) {
-          onClearSelectionRef.current?.();
-        }
-      }
-
-      const cand = nodeDragCandidateRef.current;
-      const curDrag = dragVisualRef.current;
-      if (cand?.active && cand.isMainRootDrag && cand.origRootOffset) {
-        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
-        setMainDragDelta(null);
-        if (delta.dx !== 0 || delta.dy !== 0) {
-          onMoveMainTreeRef.current?.(
-            {
-              x: cand.origRootOffset.x + delta.dx,
-              y: cand.origRootOffset.y + delta.dy,
-            },
-            cand.origRootOffset
-          );
-        }
-        onSelectNodeRef.current(cand.nodeId);
-      } else if (
-        cand?.active &&
-        cand.floatingId &&
-        cand.origFloatX !== undefined &&
-        cand.origFloatY !== undefined
-      ) {
-        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
-        setFloatingDragDelta(null);
-        if (delta.dx !== 0 || delta.dy !== 0) {
-          onMoveFloatingRef.current?.(
-            cand.floatingId,
-            cand.origFloatX + delta.dx,
-            cand.origFloatY + delta.dy,
-            { x: cand.origFloatX, y: cand.origFloatY }
-          );
-        }
-        onSelectNodeRef.current(cand.nodeId);
-      } else if (
-        cand?.active &&
-        !cand.floatingId &&
-        curDrag?.targetId &&
-        curDrag.zone &&
-        onDropNodeRef.current
-      ) {
-        onDropNodeRef.current(curDrag.draggedId, curDrag.targetId, curDrag.zone);
-      }
-      nodeDragCandidateRef.current = null;
-      setDragVisual(null);
-      setMainDragDelta(null);
-      setFloatingDragDelta(null);
-      if (panDragRef.current) {
-        const wasRightPan = panDragRef.current.button === 2 && panDragRef.current.active;
-        panDragRef.current = null;
-        setIsPanning(false);
-        if (wasRightPan) {
-          setTimeout(() => {
-            didRightPanRef.current = false;
-          }, 120);
-        }
-      }
-
-      if (didNodeDragRef.current) {
-        setTimeout(() => {
-          didNodeDragRef.current = false;
-        }, 0);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        finishActiveGestures();
       }
     };
 
     window.addEventListener('mousemove', handlePointerMove);
     window.addEventListener('mouseup', handlePointerUp);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      cancelPendingRaf();
+      setGrabbingBodyCursor(false);
       window.removeEventListener('mousemove', handlePointerMove);
       window.removeEventListener('mouseup', handlePointerUp);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [onPanChange]);
 
@@ -1175,9 +1418,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       button: 0,
       startX: e.clientX,
       startY: e.clientY,
-      origPanX: pan.x,
-      origPanY: pan.y,
+      origPanX: panRef.current.x,
+      origPanY: panRef.current.y,
       active: true,
+      dragAnchor: { x: e.clientX, y: e.clientY },
+      lastPan: null,
+      notifiedActivity: false,
     };
     setIsPanning(true);
   };
@@ -1193,9 +1439,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         button: e.button,
         startX: e.clientX,
         startY: e.clientY,
-        origPanX: pan.x,
-        origPanY: pan.y,
+        origPanX: panRef.current.x,
+        origPanY: panRef.current.y,
         active: immediatePan,
+        dragAnchor: immediatePan ? { x: e.clientX, y: e.clientY } : null,
+        lastPan: null,
+        notifiedActivity: false,
       };
       if (immediatePan) setIsPanning(true);
       return;
@@ -1331,7 +1580,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       else main.callouts.push(cal);
     }
     return { main, floating };
-  }, [layoutResult, layoutById]);
+  }, [layoutResult, layoutById, foldedZoneHiddenFloatingIds]);
 
   const getEffectiveNodeRect = (l: NodeLayout) => {
     if (!l.floatingId && mainDragDelta) {
@@ -1407,10 +1656,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const renderRigidTreeGroup = (
     groupKey: string,
     delta: { dx: number; dy: number } | null,
-    group: typeof groupedTreeLayers.main
+    group: typeof groupedTreeLayers.main,
+    groupRef?: (el: HTMLDivElement | null) => void
   ) => (
     <div
       key={groupKey}
+      ref={groupRef}
       style={
         delta
           ? {
@@ -1885,18 +2136,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 layout.x + layout.width / 2 < rootCenterX)
             }
             isDragged={dragVisual?.draggedId === layout.node.id}
+            canMoveWholeTree={canDragMainRoot || canDragFloatingRoot}
             dropZone={
               dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
             }
             onStartNodeDrag={
               canDragMainRoot
                 ? (clientX, clientY) => {
+                    pendingCommitTransformRef.current = null;
                     nodeDragCandidateRef.current = {
                       nodeId: layout.node.id,
                       title: layout.node.title,
                       startX: clientX,
                       startY: clientY,
                       active: false,
+                      dragAnchor: null,
                       isMainRootDrag: true,
                       origRootOffset: {
                         x: rootOffsetRef.current?.x ?? 0,
@@ -1906,15 +2160,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   }
                 : canDragFloatingRoot && ftWrap
                 ? (clientX, clientY) => {
+                    pendingCommitTransformRef.current = null;
                     nodeDragCandidateRef.current = {
                       nodeId: layout.node.id,
                       title: layout.node.title,
                       startX: clientX,
                       startY: clientY,
                       active: false,
+                      dragAnchor: null,
                       floatingId: ftWrap.id,
                       origFloatX: ftWrap.x,
                       origFloatY: ftWrap.y,
+                      origFloatLayout: {
+                        x: layout.x,
+                        y: layout.y,
+                        width: layout.width,
+                        height: layout.height,
+                      },
                     };
                   }
                 : canDragTreeNode
@@ -1925,6 +2187,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       startX: clientX,
                       startY: clientY,
                       active: false,
+                      dragAnchor: null,
                     };
                   }
                 : undefined
@@ -2139,8 +2402,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       } ${
         relationshipCreation
           ? 'cursor-crosshair'
-          : isPanning || Boolean(mainDragDelta) || Boolean(floatingDragDelta)
-          ? 'cursor-grabbing [&_*]:!cursor-grabbing'
+          : isPanning
+          ? 'cursor-grabbing'
           : isHandMode
           ? 'cursor-grab [&_*]:!cursor-grab'
           : 'cursor-default'
@@ -2149,6 +2412,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       {/* 坐标纹理背景 */}
       {canvasBg !== 'plain' && (
         <div
+          ref={bgTextureRef}
           data-canvas-texture={canvasBg}
           className="absolute inset-0 pointer-events-none opacity-40"
           style={bgStyle}
@@ -2157,8 +2421,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
       {/* 视口变换主容器 */}
       <div
+        ref={viewportTransformRef}
         style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           transformOrigin: '0 0',
         }}
         className="absolute inset-0 pointer-events-none"
@@ -2342,7 +2607,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         })}
 
         {/* 2. 主树刚体分组层（边界/连线/概要/卡片/标注随容器整块 GPU 平移） */}
-        {renderRigidTreeGroup('main-tree-rigid', mainDragDelta, groupedTreeLayers.main)}
+        {renderRigidTreeGroup('main-tree-rigid', mainDragDelta, groupedTreeLayers.main, (el) => {
+          mainRigidGroupRef.current = el;
+        })}
 
         {/* 3. 各自由主题子树刚体分组层 */}
         {Array.from(groupedTreeLayers.floating.entries()).map(([fid, group]) =>
@@ -2351,7 +2618,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             floatingDragDelta?.floatingId === fid
               ? { dx: floatingDragDelta.dx, dy: floatingDragDelta.dy }
               : null,
-            group
+            group,
+            (el) => {
+              if (el) floatingRigidGroupRefs.current.set(fid, el);
+              else floatingRigidGroupRefs.current.delete(fid);
+            }
           )
         )}
 
@@ -2841,6 +3112,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               />
             );
           })()}
+          {/* 自由主题拖拽磁吸对齐参考线 */}
+          {snapGuides.map((g, idx) =>
+            g.axis === 'x' ? (
+              <line
+                key={`snap-x-${idx}`}
+                data-snap-guide-axis="x"
+                x1={g.pos}
+                y1={g.from}
+                x2={g.pos}
+                y2={g.to}
+                stroke="#38BDF8"
+                strokeWidth={1.25}
+                strokeDasharray="4 3"
+                strokeOpacity={0.85}
+              />
+            ) : (
+              <line
+                key={`snap-y-${idx}`}
+                data-snap-guide-axis="y"
+                x1={g.from}
+                y1={g.pos}
+                x2={g.to}
+                y2={g.pos}
+                stroke="#38BDF8"
+                strokeWidth={1.25}
+                strokeDasharray="4 3"
+                strokeOpacity={0.85}
+              />
+            )
+          )}
         </svg>
 
         {/* 6. Shift 框选矩形 */}
@@ -2961,6 +3262,7 @@ interface NodeCardItemProps {
   isActiveSearch: boolean;
   isLeftBranch: boolean;
   isDragged: boolean;
+  canMoveWholeTree?: boolean;
   dropZone: NodeDropPosition | null;
   onStartNodeDrag?: (clientX: number, clientY: number) => void;
   onSelect: (shiftOrCtrl: boolean) => void;
@@ -3013,6 +3315,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   isActiveSearch,
   isLeftBranch,
   isDragged,
+  canMoveWholeTree = false,
   dropZone,
   onStartNodeDrag,
   onSelect,
@@ -3277,8 +3580,10 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         onContextMenu(e.clientX, e.clientY, toAnchorRect(e.currentTarget));
       }}
       className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col ${alignItemsClass} justify-center gap-1 ${
-        isEditing ? 'transition-none' : 'transition-all duration-150'
-      } cursor-pointer ${shapeClass} ${highlightClass} ${
+        isEditing
+          ? 'transition-none'
+          : 'transition-[color,background-color,border-color,box-shadow,opacity] duration-150'
+      } ${canMoveWholeTree ? 'cursor-grab' : 'cursor-pointer'} ${shapeClass} ${highlightClass} ${
         isDragged ? 'opacity-40' : isSpotlightDimmed ? 'opacity-20' : ''
       }`}
     >

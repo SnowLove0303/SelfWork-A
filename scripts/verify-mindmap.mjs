@@ -1046,14 +1046,250 @@ async function runProbes() {
     );
     passed.push('Probe 15: Body-portaled IO export (.xmind/PNG/MD) + full WYSIWYG style matrix (CJK italic/align/live border/SVG diamond+handDrawn+shadow/QuickStyle reset/3A branch cascade/Emerald theme/conditional floating-align) verified');
 
-    // PROBE 16: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 16: Smooth MindMap Body Drag Physics (Zero-Tear Drop, Deadzone Smooth Launch, Blur Recovery, Floating Snap Guides, Hold-Space Hand Pan)
+    await clickSelector(cdp, 'button[title="重置 100% 并居中"]', 'Reset zoom to 100% and center mindmap');
+    await cdp.waitLayoutSettle(180);
+
+    // 16A. Verify central root has grab cursor & non-geometric transition only, smooth deadzone launch, and 0px bounce at 0/45/180ms after drop
+    const rootDragMeta = await cdp.evalJson(`(() => {
+      const rootEl = document.querySelector('[data-node-id="${rootNodeId}"]');
+      if (!rootEl) return null;
+      const r = rootEl.getBoundingClientRect();
+      const cs = getComputedStyle(rootEl);
+      return {
+        cx: Math.round(r.left + r.width / 2),
+        cy: Math.round(r.top + r.height / 2),
+        left: r.left,
+        top: r.top,
+        cursor: cs.cursor,
+        transitionProp: cs.transitionProperty,
+      };
+    })()`);
+    assert(
+      Boolean(rootDragMeta) &&
+        rootDragMeta.cursor === 'grab' &&
+        !/\b(all|left|top)\b/.test(rootDragMeta.transitionProp),
+      `Central root must show grab cursor and never transition left/top/all (${JSON.stringify(rootDragMeta)})`
+    );
+
+    // Slow launch across 5px deadzone: moving +6px must move <= 2.5px (zero 6px teleport)
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rootDragMeta.cx, y: rootDragMeta.cy, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rootDragMeta.cx, y: rootDragMeta.cy, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rootDragMeta.cx + 6, y: rootDragMeta.cy, button: 'left', buttons: 1 });
+    await sleep(36);
+    const launchLeft = await cdp.evalJson(`document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect().left ?? 0`);
+    const launchStep = Math.abs(launchLeft - rootDragMeta.left);
+    assert(
+      launchStep > 0.2 && launchStep <= 2.5,
+      `Crossing 5px deadzone at +6px must launch smoothly (~1px), got ${launchStep.toFixed(2)}px`
+    );
+
+    // Smooth multi-step drag of main mindmap body by (+140, +60)
+    const bodyDragDx = 140;
+    const bodyDragDy = 60;
+    for (let s = 1; s <= 6; s++) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: Math.round(rootDragMeta.cx + 6 + ((bodyDragDx - 6) * s) / 6),
+        y: Math.round(rootDragMeta.cy + (bodyDragDy * s) / 6),
+        button: 'left',
+        buttons: 1,
+      });
+      await sleep(22);
+    }
+    await sleep(36);
+    const beforeDropRect = await cdp.evalJson(`(() => {
+      const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect();
+      return r ? { left: r.left, top: r.top } : null;
+    })()`);
+    assert(
+      beforeDropRect &&
+        Math.abs(beforeDropRect.left - rootDragMeta.left - (bodyDragDx - 5)) <= 4 &&
+        Math.abs(beforeDropRect.top - rootDragMeta.top - bodyDragDy) <= 4,
+      `Live body drag must track cursor 1:1 (${JSON.stringify({ start: rootDragMeta, beforeDropRect })})`
+    );
+
+    // Release and sample immediately (0ms), mid-window (45ms), and post-150ms (180ms) -> ZERO reverse bounce!
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: rootDragMeta.cx + bodyDragDx,
+      y: rootDragMeta.cy + bodyDragDy,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
+    const sample0 = await cdp.evalJson(`(() => { const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
+    await sleep(45);
+    const sample45 = await cdp.evalJson(`(() => { const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
+    await sleep(140);
+    const sample180 = await cdp.evalJson(`(() => { const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
+    for (const [label, pt] of [['0ms', sample0], ['45ms', sample45], ['180ms', sample180]]) {
+      assert(
+        Math.abs(pt.left - beforeDropRect.left) <= 2 && Math.abs(pt.top - beforeDropRect.top) <= 2,
+        `Post-drop ${label} must stay locked at drop point with ZERO rubber-band bounce (expected ${JSON.stringify(beforeDropRect)}, got ${JSON.stringify(pt)})`
+      );
+    }
+
+    // 16B. Window blur mid-drag must cleanly terminate sticky drag state
+    const blurStart = await cdp.evalJson(`(() => {
+      const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect();
+      return { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2), left: r.left };
+    })()`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: blurStart.cx, y: blurStart.cy, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: blurStart.cx, y: blurStart.cy, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: blurStart.cx + 30, y: blurStart.cy, button: 'left', buttons: 1 });
+    await sleep(36);
+    await cdp.evalJson(`window.dispatchEvent(new Event('blur'))`);
+    await sleep(60);
+    const afterBlurLeft = await cdp.evalJson(`document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect().left ?? 0`);
+    // Moving cursor with buttons=0 after blur must NOT drag the tree any further
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: blurStart.cx + 120, y: blurStart.cy + 40, button: 'none', buttons: 0 });
+    await sleep(40);
+    const afterPostBlurMove = await cdp.evalJson(`document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect().left ?? 0`);
+    assert(
+      Math.abs(afterPostBlurMove - afterBlurLeft) <= 1,
+      `Window blur must release active drag so cursor no longer sticks (afterBlur=${afterBlurLeft}, afterMove=${afterPostBlurMove})`
+    );
+
+    // 16C. Decision 2A: Floating topic drag snaps to main root's Y axis with visible guide line; holding Alt disables snap
+    const snapSetup = await cdp.evalJson(`(() => {
+      const rootEl = document.querySelector('[data-node-id="${rootNodeId}"]');
+      const floatEl = document.querySelector('[data-node-id="${sidebarFloatCheck.fltRoot.id}"]');
+      if (!rootEl || !floatEl) return null;
+      const rr = rootEl.getBoundingClientRect();
+      const fr = floatEl.getBoundingClientRect();
+      return {
+        rootTop: rr.top,
+        rootLeft: rr.left,
+        fltCx: Math.round(fr.left + fr.width / 2),
+        fltCy: Math.round(fr.top + fr.height / 2),
+        fltTop: fr.top,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      };
+    })()`);
+    // Ensure floating topic is on screen (fit map if needed)
+    if (!snapSetup || snapSetup.fltCx < 200 || snapSetup.fltCx > 1050 || snapSetup.fltCy < 80 || snapSetup.fltCy > 780) {
+      await clickSelector(cdp, 'button[title="适应画布 (Fit Map)"]', 'Fit map so root and floating topic are both visible');
+      await cdp.waitLayoutSettle(180);
+    }
+    const snapPts = await cdp.evalJson(`(() => {
+      const rootEl = document.querySelector('[data-node-id="${rootNodeId}"]');
+      const floatEl = document.querySelector('[data-node-id="${sidebarFloatCheck.fltRoot.id}"]');
+      if (!rootEl || !floatEl) return null;
+      const rr = rootEl.getBoundingClientRect();
+      const fr = floatEl.getBoundingClientRect();
+      return {
+        fltCx: Math.round(fr.left + fr.width / 2),
+        fltCy: Math.round(fr.top + fr.height / 2),
+        targetDy: Math.round(rr.top - fr.top),
+      };
+    })()`);
+    assert(Boolean(snapPts), 'Both central root and floating topic root must be visible for snap guide check');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: snapPts.fltCx, y: snapPts.fltCy, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: snapPts.fltCx, y: snapPts.fltCy, button: 'left', buttons: 1, clickCount: 1 });
+    // First move slightly past deadzone vertically, then land within 2px of rootTop
+    const signY = snapPts.targetDy >= 0 ? 1 : -1;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: snapPts.fltCx, y: snapPts.fltCy + signY * 8, button: 'left', buttons: 1 });
+    await sleep(25);
+    const snapTargetY = snapPts.fltCy + snapPts.targetDy + signY * 5 + 1;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: snapPts.fltCx, y: snapTargetY, button: 'left', buttons: 1 });
+    await sleep(50);
+    const snapGuideCount = await cdp.evalJson(`document.querySelectorAll('[data-snap-guide-axis]').length`);
+    assert(snapGuideCount >= 1, `Floating topic dragged near main root Y must show snap guide line, got count=${snapGuideCount}`);
+    await saveShot(cdp, '19-drag-snap-guides');
+
+    // Holding Alt (modifiers=1) bypasses snap and hides guides
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: snapPts.fltCx + 2, y: snapTargetY, button: 'left', buttons: 1, modifiers: 1 });
+    await sleep(50);
+    const altGuideCount = await cdp.evalJson(`document.querySelectorAll('[data-snap-guide-axis]').length`);
+    assert(altGuideCount === 0, `Holding Alt during floating drag must disable snap guides, got ${altGuideCount}`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: snapPts.fltCx + 2, y: snapTargetY, button: 'left', buttons: 0, clickCount: 1 });
+    await cdp.waitLayoutSettle(140);
+
+    // 16D. Decision 1A: Hold-Space temporary Hand Pan pans whole canvas without collapsing; short-tap Space still collapses
+    await clickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Select branch node with children for Space pan vs collapse test');
+    await cdp.waitLayoutSettle(120);
+    const beforeSpacePan = await cdp.evalJson(`(() => {
+      const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect();
+      const b = document.querySelector('[data-node-id="${styledTarget.nodeId}"]')?.getBoundingClientRect();
+      return {
+        rootLeft: r.left,
+        rootTop: r.top,
+        bx: Math.round(b.left + b.width / 2),
+        by: Math.round(b.top + b.height / 2),
+        childVisible: Boolean(document.querySelector('[data-node-id="${styledTarget.childNodeId}"]')),
+      };
+    })()`);
+    assert(beforeSpacePan.childVisible, 'Branch child must be visible before Space hold-pan check');
+
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await cdp.waitLayoutSettle(60);
+    const spaceHandOn = await cdp.evalJson(`Boolean(document.querySelector('[data-hand-mode="true"]'))`);
+    assert(spaceHandOn, 'Holding Space must activate temporary hand mode');
+
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: beforeSpacePan.bx, y: beforeSpacePan.by, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: beforeSpacePan.bx, y: beforeSpacePan.by, button: 'left', buttons: 1, clickCount: 1 });
+    for (let s = 1; s <= 4; s++) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: Math.round(beforeSpacePan.bx + (90 * s) / 4),
+        y: Math.round(beforeSpacePan.by + (40 * s) / 4),
+        button: 'left',
+        buttons: 1,
+      });
+      await sleep(20);
+    }
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: beforeSpacePan.bx + 90,
+      y: beforeSpacePan.by + 40,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await cdp.waitLayoutSettle(140);
+
+    const afterSpacePan = await cdp.evalJson(`(() => {
+      const r = document.querySelector('[data-node-id="${rootNodeId}"]')?.getBoundingClientRect();
+      return {
+        dx: Math.round(r.left - ${beforeSpacePan.rootLeft}),
+        dy: Math.round(r.top - ${beforeSpacePan.rootTop}),
+        handStillOn: Boolean(document.querySelector('[data-hand-mode="true"]')),
+        childStillVisible: Boolean(document.querySelector('[data-node-id="${styledTarget.childNodeId}"]')),
+      };
+    })()`);
+    assert(
+      !afterSpacePan.handStillOn &&
+        afterSpacePan.childStillVisible &&
+        Math.abs(afterSpacePan.dx - 90) <= 6 &&
+        Math.abs(afterSpacePan.dy - 40) <= 6,
+      `Hold-Space left-drag must pan viewport (~90, ~40), exit hand mode on keyup, and NOT collapse selected node (${JSON.stringify(afterSpacePan)})`
+    );
+
+    // Short-tap Space (< 350ms, no pan) must still toggle collapse cleanly!
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await sleep(50);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await cdp.waitLayoutSettle(150);
+    const childHiddenAfterTap = await cdp.evalJson(`!document.querySelector('[data-node-id="${styledTarget.childNodeId}"]')`);
+    assert(childHiddenAfterTap, 'Short-tap Space without pan must still collapse selected branch node');
+    // Tap again to expand back
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await sleep(50);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+    await cdp.waitLayoutSettle(150);
+    passed.push(`Probe 16: Smooth drag physics verified (launch=${launchStep.toFixed(1)}px, 0/45/180ms drop bounce=0px, blur recovery, floating snap+Alt bypass, Hold-Space pan dx=${afterSpacePan.dx}/dy=${afterSpacePan.dy} + short-tap collapse)`);
+
+    // PROBE 17: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 16: Zero uncaught browser/runtime exceptions across all 15 user journeys');
+    passed.push('Probe 17: Zero uncaught browser/runtime exceptions across all 16 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/16)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/17)`);
 }
 
 runProbes().catch((err) => {

@@ -309,3 +309,61 @@ export function computePopoverPosition(
     side,
   };
 }
+
+export interface ContinuousDragDeltaInput {
+  startX: number;
+  startY: number;
+  clientX: number;
+  clientY: number;
+  zoom: number;
+  deadzonePx?: number;
+  anchor?: { x: number; y: number } | null;
+}
+
+export interface ContinuousDragDeltaResult {
+  active: boolean;
+  anchor: { x: number; y: number } | null;
+  dx: number;
+  dy: number;
+}
+
+/**
+ * Pure 2D deadzone-reanchored drag delta primitive:
+ * - Remains inactive (0, 0) while pointer displacement stays inside `deadzonePx`.
+ * - Upon crossing `deadzonePx`, locks a radial anchor on the deadzone circle along the
+ *   motion vector so slow drags launch smoothly from ~0px (zero teleport jump) while
+ *   single-frame fast flicks preserve `dist - deadzonePx`.
+ * - Scales by clamped positive `zoom` with sub-pixel floating precision.
+ */
+export function computeContinuousDragDelta(
+  input: ContinuousDragDeltaInput
+): ContinuousDragDeltaResult {
+  const safeZoom = Number.isFinite(input.zoom) && input.zoom > 0 ? input.zoom : 1;
+  const deadzone = Math.max(0, Number.isFinite(input.deadzonePx) ? input.deadzonePx! : 5);
+
+  let anchor = input.anchor ?? null;
+  if (!anchor) {
+    const rawDx = input.clientX - input.startX;
+    const rawDy = input.clientY - input.startY;
+    const dist = Math.hypot(rawDx, rawDy);
+    if (dist < deadzone) {
+      return { active: false, anchor: null, dx: 0, dy: 0 };
+    }
+    if (deadzone === 0 || dist === 0) {
+      anchor = { x: input.startX, y: input.startY };
+    } else {
+      const ratio = deadzone / dist;
+      anchor = {
+        x: input.startX + rawDx * ratio,
+        y: input.startY + rawDy * ratio,
+      };
+    }
+  }
+
+  return {
+    active: true,
+    anchor,
+    dx: (input.clientX - anchor.x) / safeZoom,
+    dy: (input.clientY - anchor.y) / safeZoom,
+  };
+}

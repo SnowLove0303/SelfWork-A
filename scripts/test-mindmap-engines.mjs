@@ -64,6 +64,7 @@ import {
 import {
   alignRectItems,
   applyZoneZOrder,
+  computeContinuousDragDelta,
   computePopoverPosition,
   computeSnapGuidelines,
   computeZoneFitRect,
@@ -1188,6 +1189,90 @@ await test('layout & structureLayout: zero rainbow leak when off, subtree branch
     assert.notEqual(pElbow, pStraight, `${struct}: elbow vs straight paths must differ`);
     assert.notEqual(pCurve, pStraight, `${struct}: curve vs straight paths must differ`);
   }
+});
+
+await test('canvasTools: computeContinuousDragDelta launches smoothly without deadzone jump, preserves fast flicks, and scales sub-pixel with zoom', async () => {
+  // 1. Inside 5px deadzone -> inactive (0, 0)
+  const inside = computeContinuousDragDelta({
+    startX: 100,
+    startY: 100,
+    clientX: 104,
+    clientY: 101,
+    zoom: 1,
+    deadzonePx: 5,
+    anchor: null,
+  });
+  assert.equal(inside.active, false);
+  assert.equal(inside.anchor, null);
+  assert.equal(inside.dx, 0);
+  assert.equal(inside.dy, 0);
+
+  // 2. Slow drag crossing 5px deadzone at +6px -> launches smoothly by 1px (zero 6px teleport!)
+  const launch = computeContinuousDragDelta({
+    startX: 100,
+    startY: 100,
+    clientX: 106,
+    clientY: 100,
+    zoom: 1,
+    deadzonePx: 5,
+    anchor: null,
+  });
+  assert.equal(launch.active, true);
+  assert.ok(Math.abs(launch.dx - 1) < 1e-6, `Expected smooth 1px launch, got ${launch.dx}`);
+  assert.equal(launch.dy, 0);
+
+  // 3. Reversing across start with locked anchor stays continuous without stall
+  const reversed = computeContinuousDragDelta({
+    startX: 100,
+    startY: 100,
+    clientX: 95,
+    clientY: 100,
+    zoom: 1,
+    deadzonePx: 5,
+    anchor: launch.anchor,
+  });
+  assert.equal(reversed.active, true);
+  assert.ok(Math.abs(reversed.dx - -10) < 1e-6);
+
+  // 4. Single-frame fast flick (40px) preserves 35px (does not swallow motion)
+  const flick = computeContinuousDragDelta({
+    startX: 100,
+    startY: 100,
+    clientX: 140,
+    clientY: 100,
+    zoom: 1,
+    deadzonePx: 5,
+    anchor: null,
+  });
+  assert.equal(flick.active, true);
+  assert.ok(Math.abs(flick.dx - 35) < 1e-6);
+
+  // 5. High zoom (1.8x) keeps exact sub-pixel float precision (no integer stepping)
+  const zoomed = computeContinuousDragDelta({
+    startX: 100,
+    startY: 100,
+    clientX: 107,
+    clientY: 100,
+    zoom: 1.8,
+    deadzonePx: 5,
+    anchor: null,
+  });
+  assert.ok(Math.abs(zoomed.dx - 2 / 1.8) < 1e-6, `Expected sub-pixel float ${2 / 1.8}, got ${zoomed.dx}`);
+  assert.notEqual(zoomed.dx, Math.round(zoomed.dx), 'Live drag delta must preserve sub-pixel precision');
+
+  // 6. Negative/defensive: invalid zoom (0 / NaN) and deadzone=0 remain finite and safe
+  const safeBadZoom = computeContinuousDragDelta({
+    startX: 10,
+    startY: 20,
+    clientX: 30,
+    clientY: 20,
+    zoom: 0,
+    deadzonePx: 0,
+    anchor: null,
+  });
+  assert.equal(safeBadZoom.active, true);
+  assert.equal(safeBadZoom.dx, 20);
+  assert.equal(safeBadZoom.dy, 0);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

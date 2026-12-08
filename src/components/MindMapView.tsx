@@ -270,6 +270,17 @@ export const MindMapView: React.FC = () => {
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isMapShotMode, setIsMapShotMode] = useState(false);
   const [isHandMode, setIsHandMode] = useState(false);
+  const [isSpacePanHeld, setIsSpacePanHeld] = useState(false);
+  const spaceHoldRef = useRef<{ down: boolean; didPan: boolean; downAt: number }>({
+    down: false,
+    didPan: false,
+    downAt: 0,
+  });
+  const handleCanvasPanActivity = useCallback(() => {
+    if (spaceHoldRef.current.down) {
+      spaceHoldRef.current.didPan = true;
+    }
+  }, []);
   const [ioNotice, setIoNotice] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -279,7 +290,11 @@ export const MindMapView: React.FC = () => {
   const [viewMode, setViewMode] = useState<MindMapViewMode>('map');
 
   useEffect(() => {
-    if (viewMode !== 'map') setIsHandMode(false);
+    if (viewMode !== 'map') {
+      setIsHandMode(false);
+      setIsSpacePanHeld(false);
+      spaceHoldRef.current = { down: false, didPan: false, downAt: 0 };
+    }
   }, [viewMode]);
   const [branchFocusId, setBranchFocusId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<MindMapFilterCriteria>({});
@@ -2991,13 +3006,19 @@ export const MindMapView: React.FC = () => {
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         handleDeleteSelection();
-      } else if (e.key === ' ') {
+      } else if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
-        if (selectedBoundaryRef && !selectedId) {
-          setAutoEditBoundaryKey({ id: selectedBoundaryRef.boundaryId, seq: Date.now() });
-        } else if (selectedId) {
-          handleToggleCollapse(selectedId);
+        if (e.repeat) return;
+        if (
+          isKeyAssistOpen ||
+          isTemplateModalOpen ||
+          ioModal.open ||
+          Boolean(lightboxNodeId)
+        ) {
+          return;
         }
+        spaceHoldRef.current = { down: true, didPan: false, downAt: Date.now() };
+        setIsSpacePanHeld(true);
       } else if (e.key === 'F2') {
         e.preventDefault();
         if (selectedId) {
@@ -3020,6 +3041,7 @@ export const MindMapView: React.FC = () => {
         selectedId &&
         selectedIds.length === 1 &&
         !isHandMode &&
+        !isSpacePanHeld &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
@@ -3037,8 +3059,36 @@ export const MindMapView: React.FC = () => {
       }
     };
 
+    const handleGlobalKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ' && e.code !== 'Space') return;
+      if (!spaceHoldRef.current.down) return;
+      const { didPan, downAt } = spaceHoldRef.current;
+      spaceHoldRef.current = { down: false, didPan: false, downAt: 0 };
+      setIsSpacePanHeld(false);
+      if (!didPan && Date.now() - downAt < 350) {
+        if (selectedBoundaryRef && !selectedId) {
+          setAutoEditBoundaryKey({ id: selectedBoundaryRef.boundaryId, seq: Date.now() });
+        } else if (selectedId) {
+          handleToggleCollapse(selectedId);
+        }
+      }
+    };
+
+    const handleGlobalBlur = () => {
+      if (spaceHoldRef.current.down) {
+        spaceHoldRef.current = { down: false, didPan: false, downAt: 0 };
+        setIsSpacePanHeld(false);
+      }
+    };
+
     window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('keyup', handleGlobalKeyUp);
+    window.addEventListener('blur', handleGlobalBlur);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      window.removeEventListener('keyup', handleGlobalKeyUp);
+      window.removeEventListener('blur', handleGlobalBlur);
+    };
   }, [
     currentView,
     selectedId,
@@ -3047,6 +3097,7 @@ export const MindMapView: React.FC = () => {
     isSearchOpen,
     contextMenuTarget,
     isHandMode,
+    isSpacePanHeld,
     popover,
     relationshipCreation,
     handleAddChild,
@@ -3786,7 +3837,8 @@ export const MindMapView: React.FC = () => {
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
             isMapShotMode={isMapShotMode}
-            isHandMode={isHandMode}
+            isHandMode={isHandMode || isSpacePanHeld}
+            onCanvasPanActivity={handleCanvasPanActivity}
             onCompleteMapShot={(r) => void handleCompleteMapShot(r)}
             onCancelMapShot={() => setIsMapShotMode(false)}
             onPreviewImage={(nid) => setLightboxNodeId(nid)}
@@ -3927,7 +3979,11 @@ export const MindMapView: React.FC = () => {
                 setRelationshipCreation(null);
                 setIsHandMode((v) => !v);
               }}
-              title={isHandMode ? '退出画布拖曳手型工具 (Esc)' : '画布拖曳手型工具 (左键拖曳平移画布)'}
+              title={
+                isHandMode
+                  ? '退出画布拖曳手型工具 (Esc)'
+                  : '画布拖曳手型工具 (左键拖曳平移，亦可按住空格临时拖曳)'
+              }
               className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
                 isHandMode
                   ? 'bg-brand-subtle text-[#69aeee]'
