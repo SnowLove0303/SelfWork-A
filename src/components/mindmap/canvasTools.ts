@@ -205,3 +205,107 @@ export function applyZoneZOrder(
     direction === 'front' ? Math.max(...zVals, 0) + 1 : Math.min(...zVals, 0) - 1;
   return zones.map((z) => (z.id === zoneId ? { ...z, zIndex: nextZ } : z));
 }
+
+export interface PopoverAnchorRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export interface PopoverPlacementInput {
+  pointX: number;
+  pointY: number;
+  anchorRect?: PopoverAnchorRect;
+  menuWidth: number;
+  menuHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  gap?: number;
+  margin?: number;
+}
+
+export interface PopoverPlacementResult {
+  left: number;
+  top: number;
+  maxHeight: number;
+  side: 'right' | 'left' | 'pointer';
+}
+
+function clampFinite(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.max(min, Math.min(value, max));
+}
+
+/**
+ * Computes viewport-safe popover coordinates anchored preferentially to the right of
+ * an object's bounding rect (flipping left when right space is insufficient), or beside
+ * the pointer when no anchor rect is supplied.
+ */
+export function computePopoverPosition(
+  input: PopoverPlacementInput
+): PopoverPlacementResult {
+  const safeMargin = Math.max(0, input.margin ?? 10);
+  const safeGap = Math.max(0, input.gap ?? 8);
+  const safeW = Math.max(1, input.menuWidth);
+  const safeH = Math.max(1, input.menuHeight);
+  const vpW = Math.max(1, input.viewportWidth);
+  const vpH = Math.max(1, input.viewportHeight);
+
+  const maxHeight = Math.max(1, Math.floor(vpH - safeMargin * 2));
+  const effectiveH = Math.min(safeH, maxHeight);
+  const maxLeft = Math.max(safeMargin, vpW - safeW - safeMargin);
+  const maxTop = Math.max(safeMargin, vpH - effectiveH - safeMargin);
+
+  let left: number;
+  let top: number;
+  let side: 'right' | 'left' | 'pointer';
+
+  if (input.anchorRect) {
+    const anchor = input.anchorRect;
+    const rightCandidate = anchor.right + safeGap;
+    const leftCandidate = anchor.left - safeGap - safeW;
+
+    if (rightCandidate + safeW <= vpW - safeMargin) {
+      side = 'right';
+      left = clampFinite(rightCandidate, safeMargin, maxLeft);
+    } else if (leftCandidate >= safeMargin) {
+      side = 'left';
+      left = clampFinite(leftCandidate, safeMargin, maxLeft);
+    } else {
+      const rightRoom = vpW - safeMargin - rightCandidate;
+      const leftRoom = anchor.left - safeGap - safeMargin;
+      side = rightRoom >= leftRoom ? 'right' : 'left';
+      left = clampFinite(
+        side === 'right' ? rightCandidate : leftCandidate,
+        safeMargin,
+        maxLeft
+      );
+    }
+
+    const rawTop =
+      input.pointY - anchor.top > effectiveH / 2
+        ? Math.min(anchor.bottom, input.pointY) - effectiveH / 2
+        : anchor.top;
+    top = clampFinite(rawTop, safeMargin, maxTop);
+  } else {
+    side = 'pointer';
+    const pointerOffset = Math.round(safeGap / 2);
+    const rightCandidate = input.pointX + pointerOffset;
+    const leftCandidate = input.pointX - pointerOffset - safeW;
+    left =
+      rightCandidate + safeW <= vpW - safeMargin
+        ? clampFinite(rightCandidate, safeMargin, maxLeft)
+        : clampFinite(leftCandidate, safeMargin, maxLeft);
+    top = clampFinite(input.pointY + pointerOffset, safeMargin, maxTop);
+  }
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    maxHeight,
+    side,
+  };
+}

@@ -615,14 +615,160 @@ async function runProbes() {
     assert(floatSyncedToCanvas, 'Floating topic renamed in Outliner must sync immediately onto Map canvas');
     passed.push('Probe 13: Peer-level floating topics (depth=0) verified in both Left Outline Nav and Full Outliner View');
 
-    // PROBE 14: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 14: Context Menu right-of-node smart anchoring (zero drift, zero bottom clipping) & Canvas Hand Pan Tool
+    // Recenter view so nodes sit comfortably in the middle of the viewport
+    await clickButtonByText(cdp, '%', 'body');
+    await cdp.waitLayoutSettle(180);
+
+    const targetNodeId = await cdp.evalJson(`(() => {
+      const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
+      const pick = cards.find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left > 240 && r.right < 950 && r.top > 120 && r.bottom < 700;
+      }) || cards[0];
+      return pick?.getAttribute('data-node-id') || null;
+    })()`);
+    assert(Boolean(targetNodeId), 'Must find a visible node card for context menu anchor probe');
+
+    await rightClickSelector(cdp, `[data-node-id="${targetNodeId}"]`, 'Right-click node card for anchored context menu');
+    await cdp.waitLayoutSettle(120);
+
+    const ctxMetrics = await cdp.evalJson(`(() => {
+      const nodeEl = document.querySelector('[data-node-id="${targetNodeId}"]');
+      const menuEl = document.querySelector('[data-testid="mindmap-context-menu"]');
+      if (!nodeEl || !menuEl) return { ok: false, hasNode: Boolean(nodeEl), hasMenu: Boolean(menuEl) };
+      const nr = nodeEl.getBoundingClientRect();
+      const mr = menuEl.getBoundingClientRect();
+      const delBtn = Array.from(menuEl.querySelectorAll('button')).find((b) => (b.textContent || '').includes('删除'));
+      const dr = delBtn ? delBtn.getBoundingClientRect() : null;
+      return {
+        ok: true,
+        portaledToBody: menuEl.parentElement === document.body,
+        side: menuEl.getAttribute('data-menu-side'),
+        nodeRight: Math.round(nr.right),
+        nodeLeft: Math.round(nr.left),
+        menuLeft: Math.round(mr.left),
+        menuRight: Math.round(mr.right),
+        menuTop: Math.round(mr.top),
+        menuBottom: Math.round(mr.bottom),
+        delBottom: dr ? Math.round(dr.bottom) : null,
+        delTop: dr ? Math.round(dr.top) : null,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      };
+    })()`);
+    assert(
+      ctxMetrics.ok &&
+        ctxMetrics.portaledToBody &&
+        ctxMetrics.side === 'right' &&
+        ctxMetrics.menuLeft >= ctxMetrics.nodeRight + 4 &&
+        ctxMetrics.menuLeft <= ctxMetrics.nodeRight + 16 &&
+        ctxMetrics.menuTop >= 8 &&
+        ctxMetrics.menuBottom <= ctxMetrics.vh - 8 &&
+        ctxMetrics.menuRight <= ctxMetrics.vw - 8 &&
+        ctxMetrics.delBottom !== null &&
+        ctxMetrics.delBottom <= ctxMetrics.vh - 8,
+      `Context menu must portal to body, anchor ~8px right of selected node with zero drift and zero bottom clipping (${JSON.stringify(ctxMetrics)})`
+    );
+    await saveShot(cdp, '14-context-menu-anchored');
+
+    // Escape closes context menu cleanly
+    await cdp.pressKey('Escape');
+    await cdp.waitLayoutSettle(100);
+    const menuClosed = await cdp.evalJson(`!document.querySelector('[data-testid="mindmap-context-menu"]')`);
+    assert(menuClosed, 'Escape must dismiss open context menu');
+
+    // Toggle Canvas Hand Tool on and verify left-drag directly on a node pans canvas without editing/selecting
+    await clickSelector(cdp, '[data-testid="mindmap-hand-tool-btn"]', 'Enable Hand pan tool');
+    const handActiveState = await cdp.evalJson(`(() => {
+      const btn = document.querySelector('[data-testid="mindmap-hand-tool-btn"]');
+      const stage = document.querySelector('[data-hand-mode="true"]');
+      return {
+        pressed: btn?.getAttribute('aria-pressed'),
+        hasStage: Boolean(stage),
+        cursor: stage ? getComputedStyle(stage).cursor : null,
+      };
+    })()`);
+    assert(
+      handActiveState.pressed === 'true' && handActiveState.hasStage && handActiveState.cursor === 'grab',
+      `Hand mode must activate aria-pressed + grab cursor (${JSON.stringify(handActiveState)})`
+    );
+
+    const beforePanNode = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-node-id="${targetNodeId}"]');
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        top: r.top,
+        cx: Math.round(r.left + r.width / 2),
+        cy: Math.round(r.top + r.height / 2),
+        count: document.querySelectorAll('.mindmap-node-card').length,
+      };
+    })()`);
+
+    const dragDx = 110;
+    const dragDy = 55;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: beforePanNode.cx, y: beforePanNode.cy, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: beforePanNode.cx, y: beforePanNode.cy, button: 'left', buttons: 1, clickCount: 1 });
+    for (let step = 1; step <= 5; step++) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: Math.round(beforePanNode.cx + (dragDx * step) / 5),
+        y: Math.round(beforePanNode.cy + (dragDy * step) / 5),
+        button: 'left',
+        buttons: 1,
+      });
+      await sleep(20);
+    }
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: beforePanNode.cx + dragDx,
+      y: beforePanNode.cy + dragDy,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
+    await cdp.waitLayoutSettle(150);
+
+    const afterPanNode = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-node-id="${targetNodeId}"]');
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        top: r.top,
+        hasEditor: Boolean(document.querySelector('[data-node-inline-editor="true"]')),
+        count: document.querySelectorAll('.mindmap-node-card').length,
+      };
+    })()`);
+    const actualDx = Math.round(afterPanNode.left - beforePanNode.left);
+    const actualDy = Math.round(afterPanNode.top - beforePanNode.top);
+    assert(
+      Math.abs(actualDx - dragDx) <= 6 &&
+        Math.abs(actualDy - dragDy) <= 6 &&
+        !afterPanNode.hasEditor &&
+        afterPanNode.count === beforePanNode.count,
+      `Hand mode left-drag over node must pan canvas by (~${dragDx}, ~${dragDy}) without editing/creating nodes (actual dx=${actualDx}, dy=${actualDy}, state=${JSON.stringify(afterPanNode)})`
+    );
+    await saveShot(cdp, '15-hand-tool-active');
+
+    // Escape exits Hand mode cleanly
+    await cdp.pressKey('Escape');
+    await cdp.waitLayoutSettle(100);
+    const handExited = await cdp.evalJson(`(() => {
+      const btn = document.querySelector('[data-testid="mindmap-hand-tool-btn"]');
+      return btn?.getAttribute('aria-pressed') === 'false' && !document.querySelector('[data-hand-mode="true"]');
+    })()`);
+    assert(handExited, 'Escape must exit Hand pan tool cleanly');
+    passed.push(`Probe 14: Context menu portaled right of node (gap=${ctxMetrics.menuLeft - ctxMetrics.nodeRight}px, bottom=${ctxMetrics.menuBottom}/${ctxMetrics.vh}px) + Hand tool left-drag pan (dx=${actualDx}, dy=${actualDy}) & Esc exit verified`);
+
+    // PROBE 15: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 14: Zero uncaught browser/runtime exceptions across all 13 user journeys');
+    passed.push('Probe 15: Zero uncaught browser/runtime exceptions across all 14 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/14)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/15)`);
 }
 
 runProbes().catch((err) => {

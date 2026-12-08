@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import {
@@ -30,7 +31,7 @@ import {
 } from '../../types/mindmap.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
 import { countTotalDescendants } from './focusAndFilter.ts';
-import { isRectInsideZone } from './canvasTools.ts';
+import { isRectInsideZone, type PopoverAnchorRect } from './canvasTools.ts';
 import {
   BoundaryLayout,
   buildCloudBoundaryPath,
@@ -44,6 +45,20 @@ import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
 import { countDescendantTodos, isDescendantNode } from './treeOps.ts';
 
 export type NodeDropPosition = 'before' | 'inside' | 'after';
+
+function toAnchorRect(el: Element | null): PopoverAnchorRect | undefined {
+  if (!el) return undefined;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 && r.height <= 0) return undefined;
+  return {
+    left: r.left,
+    top: r.top,
+    right: r.right,
+    bottom: r.bottom,
+    width: r.width,
+    height: r.height,
+  };
+}
 
 function findNodeRecursive(cur: MindMapNode, targetId: string): MindMapNode | null {
   if (cur.id === targetId) return cur;
@@ -172,7 +187,12 @@ interface MindMapCanvasProps {
   branchColor?: string;
   onToggleCollapse?: (id: string) => void;
   onLayoutResultChange?: (result: MindMapLayoutResult) => void;
-  onNodeContextMenu?: (nodeId: string, clientX: number, clientY: number) => void;
+  onNodeContextMenu?: (
+    nodeId: string,
+    clientX: number,
+    clientY: number,
+    anchorRect?: PopoverAnchorRect
+  ) => void;
   onCanvasContextMenu?: (
     clientX: number,
     clientY: number,
@@ -215,13 +235,19 @@ interface MindMapCanvasProps {
     hostNodeId: string,
     boundaryId: string,
     clientX: number,
-    clientY: number
+    clientY: number,
+    anchorRect?: PopoverAnchorRect
   ) => void;
   onSelectZone?: (id: string | null) => void;
   onUpdateZone?: (id: string, patch: Partial<MindMapZone>) => void;
   onMoveZoneWithEnclosed?: (id: string, dx: number, dy: number, moveEnclosed: boolean) => void;
   onDeleteZone?: (id: string) => void;
-  onZoneContextMenu?: (zoneId: string, clientX: number, clientY: number) => void;
+  onZoneContextMenu?: (
+    zoneId: string,
+    clientX: number,
+    clientY: number,
+    anchorRect?: PopoverAnchorRect
+  ) => void;
   onRelationshipContextMenu?: (relId: string, clientX: number, clientY: number) => void;
   onSelectCallout?: (hostNodeId: string, calloutId: string) => void;
   onUpdateCallout?: (hostNodeId: string, calloutId: string, patch: Partial<MindMapCallout>) => void;
@@ -229,7 +255,8 @@ interface MindMapCanvasProps {
     hostNodeId: string,
     calloutId: string,
     clientX: number,
-    clientY: number
+    clientY: number,
+    anchorRect?: PopoverAnchorRect
   ) => void;
   autoEditCalloutKey?: { id: string; seq: number } | null;
   onDoubleClickCanvas?: (canvasX: number, canvasY: number) => void;
@@ -263,6 +290,7 @@ interface MindMapCanvasProps {
   expandAllNotes?: boolean;
   dataMasking?: boolean;
   isMapShotMode?: boolean;
+  isHandMode?: boolean;
   onCompleteMapShot?: (cropRect: { x: number; y: number; width: number; height: number }) => void;
   onCancelMapShot?: () => void;
   onPreviewImage?: (nodeId: string) => void;
@@ -352,6 +380,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   expandAllNotes = false,
   dataMasking = false,
   isMapShotMode = false,
+  isHandMode = false,
   onCompleteMapShot,
   onCancelMapShot,
   onPreviewImage,
@@ -1136,6 +1165,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   };
 
+  const handleMouseDownCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isHandMode || isMapShotMode) return;
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('input, textarea')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    panDragRef.current = {
+      button: 0,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: pan.x,
+      origPanY: pan.y,
+      active: true,
+    };
+    setIsPanning(true);
+  };
+
   const handleMouseDownOnCanvas = (e: React.MouseEvent<HTMLDivElement>) => {
     // 1. 中键拖拽 / 右键拖拽 / Alt + 左键拖拽 -> 画布平移
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
@@ -1408,7 +1454,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           e.preventDefault();
           e.stopPropagation();
           onSelectBoundary?.(b.hostNodeId, b.id);
-          onBoundaryContextMenu(b.hostNodeId, b.id, e.clientX, e.clientY);
+          onBoundaryContextMenu(
+            b.hostNodeId,
+            b.id,
+            e.clientX,
+            e.clientY,
+            toAnchorRect(e.currentTarget)
+          );
         };
         const isBEdit = editingBoundaryKey === b.id;
         const cloudPath = shape === 'cloud' ? buildCloudBoundaryPath(effW, effH) : '';
@@ -1881,7 +1933,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             }
             onContextMenu={
               onNodeContextMenu
-                ? (cx, cy) => onNodeContextMenu(layout.node.id, cx, cy)
+                ? (cx, cy, anchorRect) =>
+                    onNodeContextMenu(layout.node.id, cx, cy, anchorRect)
                 : undefined
             }
             onOpenLink={onOpenLink}
@@ -1977,7 +2030,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               e.preventDefault();
               e.stopPropagation();
               onSelectCallout?.(cal.hostNodeId, cal.id);
-              onCalloutContextMenu(cal.hostNodeId, cal.id, e.clientX, e.clientY);
+              onCalloutContextMenu(
+                cal.hostNodeId,
+                cal.id,
+                e.clientX,
+                e.clientY,
+                toAnchorRect(e.currentTarget)
+              );
             }}
             className={`mindmap-interactive pointer-events-auto absolute ${calShapeClass} px-2 flex items-center justify-center cursor-move shadow-md ${
               isCSel ? 'ring-2 ring-sky-400' : ''
@@ -2019,8 +2078,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   return (
     <div
       ref={containerRef}
+      data-hand-mode={isHandMode ? 'true' : undefined}
+      onMouseDownCapture={handleMouseDownCapture}
+      onClickCapture={(e) => {
+        if (!isHandMode || isMapShotMode) return;
+        if ((e.target as HTMLElement).closest('input, textarea')) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDoubleClickCapture={(e) => {
+        if (!isHandMode || isMapShotMode) return;
+        if ((e.target as HTMLElement).closest('input, textarea')) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onMouseDown={handleMouseDownOnCanvas}
       onDoubleClick={(e) => {
+        if (isHandMode) return;
         if ((e.target as HTMLElement).closest('.mindmap-node-card, .mindmap-interactive')) return;
         if (!onDoubleClickCanvas) return;
         const pt = toCanvasCoords(e.clientX, e.clientY);
@@ -2047,7 +2121,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         relationshipCreation
           ? 'cursor-crosshair'
           : isPanning || Boolean(mainDragDelta) || Boolean(floatingDragDelta)
-          ? 'cursor-grabbing'
+          ? 'cursor-grabbing [&_*]:!cursor-grabbing'
+          : isHandMode
+          ? 'cursor-grab [&_*]:!cursor-grab'
           : 'cursor-default'
       }`}
     >
@@ -2102,7 +2178,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             e.preventDefault();
             e.stopPropagation();
             onSelectZone?.(z.id);
-            onZoneContextMenu(z.id, e.clientX, e.clientY);
+            onZoneContextMenu(z.id, e.clientX, e.clientY, toAnchorRect(e.currentTarget));
           };
 
           const resizeHandles: Array<{
@@ -2805,18 +2881,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         </div>
       )}
 
-      {/* 拖拽预览浮标 */}
-      {dragVisual && !dragVisual.isFloatingDrag && (
-        <div
-          style={{
-            left: `${dragVisual.clientX + 12}px`,
-            top: `${dragVisual.clientY + 12}px`,
-          }}
-          className="fixed z-50 pointer-events-none px-2.5 py-1 rounded-md bg-sky-500/25 border border-sky-400/70 text-xs text-sky-100 backdrop-blur-md shadow-xl max-w-[180px] truncate"
-        >
-          {dragVisual.title}
-        </div>
-      )}
+      {/* 拖拽预览浮标（Portal 至 document.body 防止祖先 transform 偏移 fixed 原点） */}
+      {dragVisual &&
+        !dragVisual.isFloatingDrag &&
+        (() => {
+          const badge = (
+            <div
+              style={{
+                left: `${dragVisual.clientX + 12}px`,
+                top: `${dragVisual.clientY + 12}px`,
+              }}
+              className="fixed z-[120] pointer-events-none px-2.5 py-1 rounded-md bg-sky-500/25 border border-sky-400/70 text-xs text-sky-100 backdrop-blur-md shadow-xl max-w-[180px] truncate"
+            >
+              {dragVisual.title}
+            </div>
+          );
+          return typeof document !== 'undefined' ? createPortal(badge, document.body) : badge;
+        })()}
     </div>
   );
 };
@@ -2840,7 +2921,11 @@ interface NodeCardItemProps {
   onStartEdit: () => void;
   onUpdateTitle: (title: string) => void;
   onToggleCollapse?: () => void;
-  onContextMenu?: (clientX: number, clientY: number) => void;
+  onContextMenu?: (
+    clientX: number,
+    clientY: number,
+    anchorRect?: PopoverAnchorRect
+  ) => void;
   onOpenLink?: (link: string) => void;
   onToggleTodo?: () => void;
   onOpenPopover?: (
@@ -3126,7 +3211,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         if (!onContextMenu) return;
         e.preventDefault();
         e.stopPropagation();
-        onContextMenu(e.clientX, e.clientY);
+        onContextMenu(e.clientX, e.clientY, toAnchorRect(e.currentTarget));
       }}
       className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col items-center justify-center gap-1 ${
         isEditing ? 'transition-none' : 'transition-all duration-150'

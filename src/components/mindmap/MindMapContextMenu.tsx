@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CornerDownRight,
   Plus,
@@ -38,12 +39,18 @@ import type {
   MindMapRelationship,
   MindMapZone,
 } from '../../types/mindmap.ts';
+import {
+  computePopoverPosition,
+  type PopoverAnchorRect,
+  type PopoverPlacementResult,
+} from './canvasTools.ts';
 
 export type ContextMenuTarget =
   | {
       kind: 'node';
       x: number;
       y: number;
+      anchorRect?: PopoverAnchorRect;
       node: MindMapNode;
       isTreeRoot: boolean;
       isSummaryTopic: boolean;
@@ -55,6 +62,7 @@ export type ContextMenuTarget =
       kind: 'canvas';
       x: number;
       y: number;
+      anchorRect?: PopoverAnchorRect;
       canvasX: number;
       canvasY: number;
     }
@@ -62,18 +70,21 @@ export type ContextMenuTarget =
       kind: 'relationship';
       x: number;
       y: number;
+      anchorRect?: PopoverAnchorRect;
       relationship: MindMapRelationship;
     }
   | {
       kind: 'zone';
       x: number;
       y: number;
+      anchorRect?: PopoverAnchorRect;
       zone: MindMapZone;
     }
   | {
       kind: 'boundary';
       x: number;
       y: number;
+      anchorRect?: PopoverAnchorRect;
       hostNodeId: string;
       boundaryId: string;
     }
@@ -81,6 +92,7 @@ export type ContextMenuTarget =
       kind: 'callout';
       x: number;
       y: number;
+      anchorRect?: PopoverAnchorRect;
       hostNodeId: string;
       calloutId: string;
     };
@@ -260,6 +272,53 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const computeEstimatedPos = (t: ContextMenuTarget): PopoverPlacementResult =>
+    computePopoverPosition({
+      pointX: t.x,
+      pointY: t.y,
+      anchorRect: t.anchorRect,
+      menuWidth: t.kind === 'node' ? 224 : 176,
+      menuHeight: t.kind === 'node' ? 580 : 220,
+      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 800,
+    });
+
+  const [pos, setPos] = useState<PopoverPlacementResult>(() => computeEstimatedPos(target));
+
+  useLayoutEffect(() => {
+    const syncPosition = () => {
+      const el = menuRef.current;
+      const rect = el?.getBoundingClientRect();
+      const measuredW = rect && rect.width > 0 ? rect.width : target.kind === 'node' ? 224 : 176;
+      const measuredH = el
+        ? Math.max(rect?.height ?? 0, el.scrollHeight)
+        : target.kind === 'node'
+        ? 580
+        : 220;
+      const next = computePopoverPosition({
+        pointX: target.x,
+        pointY: target.y,
+        anchorRect: target.anchorRect,
+        menuWidth: measuredW,
+        menuHeight: measuredH,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      });
+      setPos((prev) =>
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.maxHeight === next.maxHeight &&
+        prev.side === next.side
+          ? prev
+          : next
+      );
+    };
+
+    syncPosition();
+    window.addEventListener('resize', syncPosition);
+    return () => window.removeEventListener('resize', syncPosition);
+  }, [target]);
+
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -282,16 +341,32 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
     onClose();
   };
 
-  if (target.kind === 'canvas') {
-    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
-    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 210));
-    return (
+  const renderPortal = (content: React.ReactNode, wide = false) => {
+    const el = (
       <div
         ref={menuRef}
-        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+        data-testid="mindmap-context-menu"
+        data-menu-kind={target.kind}
+        data-menu-side={pos.side}
+        style={{
+          left: `${pos.left}px`,
+          top: `${pos.top}px`,
+          maxHeight: `${pos.maxHeight}px`,
+        }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
+        className={`fixed z-[120] ${
+          wide ? 'w-56 p-1.5 rounded-[10px]' : 'w-44 p-1 rounded-[8px]'
+        } overflow-y-auto vk-surface-popover select-none`}
       >
+        {content}
+      </div>
+    );
+    return typeof document !== 'undefined' ? createPortal(el, document.body) : el;
+  };
+
+  if (target.kind === 'canvas') {
+    return renderPortal(
+      <>
         <MenuItem
           icon={<Sparkles className="w-3.5 h-3.5 text-violet-400" />}
           label="自由主题"
@@ -339,21 +414,14 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
             </div>
           </div>
         )}
-      </div>
+      </>
     );
   }
 
   if (target.kind === 'relationship') {
-    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
-    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 180));
     const rel = target.relationship;
-    return (
-      <div
-        ref={menuRef}
-        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
-        onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
-      >
+    return renderPortal(
+      <>
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
           label="编辑说明"
@@ -377,20 +445,13 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           danger
           onClick={() => run(() => onDeleteRel?.(rel.id))}
         />
-      </div>
+      </>
     );
   }
 
   if (target.kind === 'zone') {
-    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
-    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 130));
-    return (
-      <div
-        ref={menuRef}
-        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
-        onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
-      >
+    return renderPortal(
+      <>
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
           label="重命名分区"
@@ -431,20 +492,13 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           danger
           onClick={() => run(() => onDeleteZone?.(target.zone.id))}
         />
-      </div>
+      </>
     );
   }
 
   if (target.kind === 'boundary') {
-    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
-    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 130));
-    return (
-      <div
-        ref={menuRef}
-        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
-        onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
-      >
+    return renderPortal(
+      <>
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-sky-400" />}
           label="编辑外框标题"
@@ -457,20 +511,13 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           danger
           onClick={() => run(() => onDeleteBoundary?.(target.hostNodeId, target.boundaryId))}
         />
-      </div>
+      </>
     );
   }
 
   if (target.kind === 'callout') {
-    const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 196));
-    const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 150));
-    return (
-      <div
-        ref={menuRef}
-        style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
-        onContextMenu={(e) => e.preventDefault()}
-        className="fixed z-50 w-44 p-1 rounded-[8px] vk-surface-popover select-none"
-      >
+    return renderPortal(
+      <>
         <MenuItem
           icon={<Edit3 className="w-3.5 h-3.5 text-amber-300" />}
           label="编辑标注"
@@ -488,7 +535,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           danger
           onClick={() => run(() => onDeleteCallout?.(target.hostNodeId, target.calloutId))}
         />
-      </div>
+      </>
     );
   }
 
@@ -498,16 +545,8 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   const hasChildren = Boolean(node.children && node.children.length > 0);
   const disableSiblingAndOrder = isTreeRoot || isSummaryTopic;
 
-  const clampedX = Math.max(8, Math.min(target.x, window.innerWidth - 236));
-  const clampedY = Math.max(8, Math.min(target.y, window.innerHeight - 430));
-
-  return (
-    <div
-      ref={menuRef}
-      style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
-      onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 w-56 p-1.5 rounded-[10px] vk-surface-popover select-none"
-    >
+  return renderPortal(
+    <>
       <MenuItem
         icon={<CornerDownRight className="w-3.5 h-3.5 text-sky-400" />}
         label="子分支"
@@ -716,6 +755,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         danger
         onClick={() => run(onDelete)}
       />
-    </div>
+    </>,
+    true
   );
 };

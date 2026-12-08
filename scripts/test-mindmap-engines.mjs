@@ -64,6 +64,7 @@ import {
 import {
   alignRectItems,
   applyZoneZOrder,
+  computePopoverPosition,
   computeSnapGuidelines,
   computeZoneFitRect,
   distributeRectItems,
@@ -843,6 +844,75 @@ await test('outlinerOps: buildDocumentOutlineGroups places floating topics at pe
   const addPeer = applyOutlinerAddNext(snap, 'fn-u');
   assert.equal(addPeer.ok, true);
   assert.equal(addPeer.value.snapshot.floatingTopics.length, 3);
+});
+
+await test('canvasTools: computePopoverPosition anchors right of object, flips left near right edge, clamps tall menus, and falls back to pointer', async () => {
+  // 1. Positive: centered node anchors 8px to the right and clamps bottom inside viewport
+  const rightPos = computePopoverPosition({
+    pointX: 710,
+    pointY: 358,
+    anchorRect: { left: 660, top: 340, right: 760, bottom: 376, width: 100, height: 36 },
+    menuWidth: 224,
+    menuHeight: 580,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  });
+  assert.equal(rightPos.side, 'right');
+  assert.equal(rightPos.left, 768);
+  assert.equal(rightPos.top, 310);
+  assert.ok(rightPos.top + 580 <= 890, 'menu bottom must never clip viewport');
+
+  // 2. Counter-example (right edge): flips cleanly to left of object
+  const leftFlip = computePopoverPosition({
+    pointX: 1150,
+    pointY: 218,
+    anchorRect: { left: 1080, top: 200, right: 1200, bottom: 236, width: 120, height: 36 },
+    menuWidth: 224,
+    menuHeight: 580,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+  });
+  assert.equal(leftFlip.side, 'left');
+  assert.equal(leftFlip.left, 848);
+  assert.ok(leftFlip.left + 224 <= 1080 - 8, 'flipped menu must not cover target node');
+
+  // 3. Counter-example (short viewport): enforces maxHeight and keeps top >= margin
+  const shortVp = computePopoverPosition({
+    pointX: 300,
+    pointY: 250,
+    anchorRect: { left: 200, top: 230, right: 320, bottom: 266, width: 120, height: 36 },
+    menuWidth: 224,
+    menuHeight: 620,
+    viewportWidth: 1280,
+    viewportHeight: 500,
+  });
+  assert.equal(shortVp.top, 10);
+  assert.equal(shortVp.maxHeight, 480);
+
+  // 4. Orthogonal (no anchorRect): blank canvas pointer fallback + bottom-right edge clamp
+  const pointerPos = computePopoverPosition({
+    pointX: 500,
+    pointY: 300,
+    menuWidth: 176,
+    menuHeight: 210,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  });
+  assert.equal(pointerPos.side, 'pointer');
+  assert.equal(pointerPos.left, 504);
+  assert.equal(pointerPos.top, 304);
+
+  const pointerCorner = computePopoverPosition({
+    pointX: 1400,
+    pointY: 860,
+    menuWidth: 176,
+    menuHeight: 210,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  });
+  assert.equal(pointerCorner.side, 'pointer');
+  assert.ok(pointerCorner.left + 176 <= 1430);
+  assert.ok(pointerCorner.top + 210 <= 890);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

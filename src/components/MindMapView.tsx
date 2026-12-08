@@ -21,6 +21,7 @@ import {
   GanttChart,
   Presentation,
   Camera,
+  Hand,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -265,8 +266,13 @@ export const MindMapView: React.FC = () => {
   const [editingSeed, setEditingSeed] = useState<{ nodeId: string; text: string; seq: number } | null>(null);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isMapShotMode, setIsMapShotMode] = useState(false);
+  const [isHandMode, setIsHandMode] = useState(false);
   const [lightboxNodeId, setLightboxNodeId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<MindMapViewMode>('map');
+
+  useEffect(() => {
+    if (viewMode !== 'map') setIsHandMode(false);
+  }, [viewMode]);
   const [branchFocusId, setBranchFocusId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<MindMapFilterCriteria>({});
   const [isOutlineOpen, setIsOutlineOpen] = useState(false);
@@ -2930,8 +2936,10 @@ export const MindMapView: React.FC = () => {
           setEditingId(selectedId);
         }
       } else if (e.key === 'Escape') {
-        if (relationshipCreation) setRelationshipCreation(null);
+        if (contextMenuTarget) setContextMenuTarget(null);
+        else if (relationshipCreation) setRelationshipCreation(null);
         else if (editingId) handleCancelEdit();
+        else if (isHandMode) setIsHandMode(false);
         else if (isSearchOpen) setIsSearchOpen(false);
       } else if (e.key === '/') {
         e.preventDefault();
@@ -2942,6 +2950,7 @@ export const MindMapView: React.FC = () => {
       } else if (
         selectedId &&
         selectedIds.length === 1 &&
+        !isHandMode &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
@@ -2967,6 +2976,8 @@ export const MindMapView: React.FC = () => {
     selectedBoundaryRef,
     editingId,
     isSearchOpen,
+    contextMenuTarget,
+    isHandMode,
     popover,
     relationshipCreation,
     handleAddChild,
@@ -3548,11 +3559,12 @@ export const MindMapView: React.FC = () => {
               setSelectedBoundaryRef(null);
             }}
             autoEditBoundaryKey={autoEditBoundaryKey}
-            onBoundaryContextMenu={(hostNodeId, boundaryId, cx, cy) =>
+            onBoundaryContextMenu={(hostNodeId, boundaryId, cx, cy, anchorRect) =>
               setContextMenuTarget({
                 kind: 'boundary',
                 x: cx,
                 y: cy,
+                anchorRect,
                 hostNodeId,
                 boundaryId,
               })
@@ -3571,9 +3583,9 @@ export const MindMapView: React.FC = () => {
               }));
               setSelectedZoneId(null);
             }}
-            onZoneContextMenu={(zoneId, cx, cy) => {
+            onZoneContextMenu={(zoneId, cx, cy, anchorRect) => {
               const zone = activeSnapshot.zones.find((z) => z.id === zoneId);
-              if (zone) setContextMenuTarget({ kind: 'zone', x: cx, y: cy, zone });
+              if (zone) setContextMenuTarget({ kind: 'zone', x: cx, y: cy, anchorRect, zone });
             }}
             onRelationshipContextMenu={(relId, cx, cy) => {
               const rel = activeSnapshot.relationships.find((r) => r.id === relId);
@@ -3592,11 +3604,12 @@ export const MindMapView: React.FC = () => {
               setSelectedCalloutRef({ hostNodeId, calloutId });
             }}
             onUpdateCallout={handleUpdateCallout}
-            onCalloutContextMenu={(hostNodeId, calloutId, cx, cy) =>
+            onCalloutContextMenu={(hostNodeId, calloutId, cx, cy, anchorRect) =>
               setContextMenuTarget({
                 kind: 'callout',
                 x: cx,
                 y: cy,
+                anchorRect,
                 hostNodeId,
                 calloutId,
               })
@@ -3628,7 +3641,7 @@ export const MindMapView: React.FC = () => {
             branchColor={branchColor}
             onToggleCollapse={handleToggleCollapse}
             onLayoutResultChange={handleLayoutResultChange}
-            onNodeContextMenu={(nodeId, cx, cy) => {
+            onNodeContextMenu={(nodeId, cx, cy, anchorRect) => {
               const hit = findNodeInSnapshot(activeSnapshot, nodeId);
               if (!hit) return;
               const siblings = hit.parent?.children ?? [];
@@ -3641,6 +3654,7 @@ export const MindMapView: React.FC = () => {
                 kind: 'node',
                 x: cx,
                 y: cy,
+                anchorRect,
                 node: hit.node,
                 isTreeRoot: hit.isTreeRoot,
                 isSummaryTopic: hit.isSummaryTopic,
@@ -3672,6 +3686,7 @@ export const MindMapView: React.FC = () => {
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
             isMapShotMode={isMapShotMode}
+            isHandMode={isHandMode}
             onCompleteMapShot={(r) => void handleCompleteMapShot(r)}
             onCancelMapShot={() => setIsMapShotMode(false)}
             onPreviewImage={(nid) => setLightboxNodeId(nid)}
@@ -3755,6 +3770,7 @@ export const MindMapView: React.FC = () => {
               aria-pressed={isMapShotMode}
               onClick={() => {
                 setViewMode('map');
+                setIsHandMode(false);
                 setIsMapShotMode((v) => !v);
               }}
               title="区域截图 (Map Shot)"
@@ -3801,6 +3817,25 @@ export const MindMapView: React.FC = () => {
               <Plus className="w-3 h-3" />
             </button>
             <div className="w-px h-3.5 bg-border-default mx-0.5" />
+            <button
+              type="button"
+              data-testid="mindmap-hand-tool-btn"
+              aria-pressed={isHandMode}
+              onClick={() => {
+                setViewMode('map');
+                setIsMapShotMode(false);
+                setRelationshipCreation(null);
+                setIsHandMode((v) => !v);
+              }}
+              title={isHandMode ? '退出画布拖曳手型工具 (Esc)' : '画布拖曳手型工具 (左键拖曳平移画布)'}
+              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+                isHandMode
+                  ? 'bg-brand-subtle text-[#69aeee]'
+                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+              }`}
+            >
+              <Hand className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={handleFitToCanvas}
