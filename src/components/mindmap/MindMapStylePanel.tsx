@@ -26,6 +26,7 @@ import {
   MindMapNodeImage,
   MindMapNodeLineStyle,
   MindMapNodeStyle,
+  MindMapNumberingConfig,
   MindMapRelationship,
   MindMapStructureType,
   MindMapSummary,
@@ -232,6 +233,13 @@ interface MindMapStylePanelProps {
   customThemes?: MindMapColorThemePreset[];
   onUpdateNodeStyle: (nodeId: string, style: Partial<MindMapNodeStyle>) => void;
   onUpdateNodeStructure?: (nodeId: string, structure?: MindMapStructureType) => void;
+  onUpdateNodeNumbering?: (nodeId: string, numbering?: MindMapNumberingConfig) => void;
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
+  dataMasking?: boolean;
+  onShowTopicCountChange?: (val: boolean) => void;
+  onExpandAllNotesChange?: (val: boolean) => void;
+  onDataMaskingChange?: (val: boolean) => void;
   onBatchUpdateNodeStyle?: (
     nodeIds: string[],
     style: Partial<MindMapNodeStyle>,
@@ -630,6 +638,13 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   customThemes = [],
   onUpdateNodeStyle,
   onUpdateNodeStructure,
+  onUpdateNodeNumbering,
+  showTopicCount = false,
+  expandAllNotes = false,
+  dataMasking = false,
+  onShowTopicCountChange,
+  onExpandAllNotesChange,
+  onDataMaskingChange,
   onBatchUpdateNodeStyle,
   onCopyStyle,
   onPasteStyle,
@@ -860,6 +875,21 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           {onTaperedBranchChange && (
             <PanelField label="分支渐细" inline>
               <Toggle checked={taperedBranch} onChange={onTaperedBranchChange} />
+            </PanelField>
+          )}
+          {onShowTopicCountChange && (
+            <PanelField label="主题计数" inline>
+              <Toggle checked={showTopicCount} onChange={onShowTopicCountChange} />
+            </PanelField>
+          )}
+          {onExpandAllNotesChange && (
+            <PanelField label="展开备注" inline>
+              <Toggle checked={expandAllNotes} onChange={onExpandAllNotesChange} />
+            </PanelField>
+          )}
+          {onDataMaskingChange && (
+            <PanelField label="隐私打码" inline>
+              <Toggle checked={dataMasking} onChange={onDataMaskingChange} />
             </PanelField>
           )}
         </SectionCollapse>
@@ -2119,6 +2149,68 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               e.target.value = '';
             }}
           />
+
+          {onUpdateNodeNumbering && (
+            <>
+              <DividerLine />
+              <SectionCollapse title="子主题编号">
+                <XmindFieldRow label="格式">
+                  <SelectDropdown
+                    id="topic-numbering-pattern"
+                    title="子主题编号格式"
+                    value={selectedNode.numbering?.pattern ?? 'none'}
+                    options={[
+                      { value: 'none', label: '无编号' },
+                      { value: 'arabic', label: '1, 2, 3' },
+                      { value: 'upper-alpha', label: 'A, B, C' },
+                      { value: 'lower-alpha', label: 'a, b, c' },
+                      { value: 'roman', label: 'I, II, III' },
+                    ]}
+                    widthClass="w-[110px]"
+                    popoverWidth={148}
+                    onChange={(pattern) =>
+                      onUpdateNodeNumbering(
+                        nodeId,
+                        pattern === 'none'
+                          ? undefined
+                          : {
+                              ...(selectedNode.numbering ?? {}),
+                              pattern,
+                              tiered: selectedNode.numbering?.tiered ?? true,
+                            }
+                      )
+                    }
+                  />
+                </XmindFieldRow>
+                {selectedNode.numbering && selectedNode.numbering.pattern !== 'none' && (
+                  <>
+                    <PanelField label="分级递增 (1.1)" inline>
+                      <Toggle
+                        checked={Boolean(selectedNode.numbering.tiered)}
+                        onChange={(tiered) =>
+                          onUpdateNodeNumbering(nodeId, {
+                            ...selectedNode.numbering!,
+                            tiered,
+                          })
+                        }
+                      />
+                    </PanelField>
+                    <PanelField label="从此处起算" inline>
+                      <Toggle
+                        checked={Boolean(selectedNode.numbering.startsHere)}
+                        onChange={(startsHere) =>
+                          onUpdateNodeNumbering(nodeId, {
+                            ...selectedNode.numbering!,
+                            startsHere,
+                          })
+                        }
+                      />
+                    </PanelField>
+                  </>
+                )}
+              </SectionCollapse>
+            </>
+          )}
 
           <UpdateStylePopover
             id="topic-update-style"

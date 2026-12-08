@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
-  ChevronUp,
-  ChevronDown,
   X,
   Search,
   SmilePlus,
@@ -14,6 +12,10 @@ import {
   Focus,
   Download,
   Upload,
+  Keyboard,
+  Crosshair,
+  ChevronRight,
+  EyeOff,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -23,11 +25,13 @@ import {
   MindMapCanvasBg,
   MindMapColorThemePreset,
   MindMapDocument,
+  MindMapFilterCriteria,
   MindMapFontFamily,
   MindMapHistorySnapshot,
   MindMapNode,
   MindMapNodeImage,
   MindMapNodeStyle,
+  MindMapNumberingConfig,
   MindMapRelationship,
   MindMapSheet,
   MindMapStorageData,
@@ -58,6 +62,15 @@ import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextM
 import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
 import { MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
 import { MindMapSheetTabs } from './mindmap/MindMapSheetTabs.tsx';
+import { MindMapFilterBar } from './mindmap/MindMapFilterBar.tsx';
+import { MindMapKeyAssistModal } from './mindmap/MindMapKeyAssistModal.tsx';
+import {
+  computeNodeNumberingMap,
+  evaluateFilterSpotlight,
+  findAndReplaceInSnapshot,
+  foldTreeToLevel,
+  resolveBranchFocusSubtree,
+} from './mindmap/focusAndFilter.ts';
 import {
   getActiveSheet,
   normalizeDocumentSheets,
@@ -75,7 +88,10 @@ import {
   applyCreateRelationship,
   applyDeleteNodes,
   applyInsertBoundary,
+  applyInsertParentTopic,
   applyInsertSummary,
+  applyInsertTopicBefore,
+  applyKeepTextOnly,
   applyReparentOrReorder,
   cloneValue,
   createSnapshotFromDoc,
@@ -117,7 +133,8 @@ function collectMatchingNodeIds(
   const walk = (cur: MindMapNode) => {
     const labelHit = (cur.labels ?? []).some((l) => l.toLowerCase().includes(needle));
     const titleHit = !tagOnly && cur.title.toLowerCase().includes(needle);
-    if (labelHit || titleHit) {
+    const noteHit = !tagOnly && Boolean(cur.note && cur.note.toLowerCase().includes(needle));
+    if (labelHit || titleHit || noteHit) {
       res.push(cur.id);
     }
     cur.children?.forEach(walk);
@@ -212,6 +229,10 @@ export const MindMapView: React.FC = () => {
     seq: number;
   } | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isReplaceOpen, setIsReplaceOpen] = useState(false);
+  const [isKeyAssistOpen, setIsKeyAssistOpen] = useState(false);
+  const [branchFocusId, setBranchFocusId] = useState<string | null>(null);
+  const [filterCriteria, setFilterCriteria] = useState<MindMapFilterCriteria>({});
   const [isOutlineOpen, setIsOutlineOpen] = useState(false);
   const [isZenMode, setIsZenMode] = useState(false);
   const [ioModal, setIoModal] = useState<{ open: boolean; mode: 'import' | 'export' }>({
@@ -294,6 +315,33 @@ export const MindMapView: React.FC = () => {
   const compactLayout: boolean = activeSheet?.compactLayout ?? false;
   const taperedBranch: boolean = activeSheet?.taperedBranch ?? false;
   const globalFontFamily: MindMapFontFamily = activeSheet?.globalFontFamily ?? 'system';
+  const showTopicCount: boolean = activeSheet?.showTopicCount ?? false;
+  const expandAllNotes: boolean = activeSheet?.expandAllNotes ?? false;
+  const dataMasking: boolean = activeSheet?.dataMasking ?? false;
+
+  const branchFocus = useMemo(
+    () =>
+      activeSnapshot
+        ? resolveBranchFocusSubtree(activeSnapshot.root, branchFocusId)
+        : null,
+    [activeSnapshot, branchFocusId]
+  );
+
+  const numberingMap = useMemo(
+    () =>
+      activeSnapshot
+        ? computeNodeNumberingMap(activeSnapshot.root, activeSnapshot.floatingTopics)
+        : new Map<string, string>(),
+    [activeSnapshot]
+  );
+
+  const filterSpotlight = useMemo(
+    () =>
+      activeSnapshot
+        ? evaluateFilterSpotlight(activeSnapshot, filterCriteria)
+        : { active: false, matchedIds: new Set<string>(), visiblePathIds: new Set<string>() },
+    [activeSnapshot, filterCriteria]
+  );
 
   const updateActiveDocConfig = useCallback(
     (
@@ -1695,6 +1743,7 @@ export const MindMapView: React.FC = () => {
       const targetSheet = activeDocument?.sheets?.find((s) => s.id === sheetId);
       if (targetSheet) selectOnlyNodes([targetSheet.root.id]);
       setEditingId(null);
+      setBranchFocusId(null);
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
@@ -1945,6 +1994,52 @@ export const MindMapView: React.FC = () => {
     [handleImportPayload]
   );
 
+  // ==================== Wave 3: 结构增强 / 分级折展 / 替换 / 编号 ====================
+
+  const handleInsertTopicBefore = useCallback(() => {
+    if (!selectedId || !activeSnapshot) return;
+    const res = applyInsertTopicBefore(activeSnapshot, selectedId);
+    if (!res.ok) return;
+    commitSnapshot(() => res.value.snapshot);
+    selectOnlyNodes([res.value.createdNodeId]);
+    setEditingId(res.value.createdNodeId);
+  }, [selectedId, activeSnapshot, commitSnapshot, selectOnlyNodes]);
+
+  const handleInsertParentTopic = useCallback(() => {
+    if (selectedIds.length === 0 || !activeSnapshot) return;
+    const res = applyInsertParentTopic(activeSnapshot, selectedIds);
+    if (!res.ok) return;
+    commitSnapshot(() => res.value.snapshot);
+    selectOnlyNodes([res.value.createdNodeId]);
+    setEditingId(res.value.createdNodeId);
+  }, [selectedIds, activeSnapshot, commitSnapshot, selectOnlyNodes]);
+
+  const handleKeepTextOnly = useCallback(() => {
+    if (selectedIds.length === 0 || !activeSnapshot) return;
+    const res = applyKeepTextOnly(activeSnapshot, selectedIds);
+    if (!res.ok) return;
+    commitSnapshot(() => res.value);
+  }, [selectedIds, activeSnapshot, commitSnapshot]);
+
+  const handleFoldToLevel = useCallback(
+    (level: number) => {
+      commitSnapshot((snap) => ({
+        ...snap,
+        root: foldTreeToLevel(snap.root, level),
+      }));
+    },
+    [commitSnapshot]
+  );
+
+  const handleUpdateNodeNumbering = useCallback(
+    (nodeId: string, numbering?: MindMapNumberingConfig) => {
+      mutateNode(nodeId, (n) => {
+        n.numbering = numbering;
+      });
+    },
+    [mutateNode]
+  );
+
   const handleDropNode = useCallback(
     (draggedId: string, targetId: string, position: NodeDropPosition) => {
       if (!activeDocument) return;
@@ -2067,6 +2162,35 @@ export const MindMapView: React.FC = () => {
       ? searchMatchIds[searchMatchIdx % searchMatchIds.length]
       : null;
 
+  const handleReplaceOne = useCallback(
+    (replacement: string) => {
+      if (!activeSnapshot || !searchQuery.trim()) return;
+      const targetId = activeSearchId ?? undefined;
+      const res = findAndReplaceInSnapshot(activeSnapshot, searchQuery, replacement, {
+        replaceAll: false,
+        targetNodeId: targetId,
+      });
+      if (res.replacedCount > 0) {
+        commitSnapshot(() => res.snapshot);
+      }
+    },
+    [activeSnapshot, searchQuery, activeSearchId, commitSnapshot]
+  );
+
+  const handleReplaceAll = useCallback(
+    (replacement: string) => {
+      if (!activeSnapshot || !searchQuery.trim()) return;
+      const res = findAndReplaceInSnapshot(activeSnapshot, searchQuery, replacement, {
+        replaceAll: true,
+        includeNotes: true,
+      });
+      if (res.replacedCount > 0) {
+        commitSnapshot(() => res.snapshot);
+      }
+    },
+    [activeSnapshot, searchQuery, commitSnapshot]
+  );
+
   const focusNodeInViewport = useCallback(
     (targetId: string) => {
       if (!activeDocument || !activeSnapshot) return;
@@ -2178,6 +2302,29 @@ export const MindMapView: React.FC = () => {
         return;
       }
 
+      if (keyLower === 'h' && mod && !e.shiftKey) {
+        e.preventDefault();
+        setIsSearchOpen(true);
+        setIsReplaceOpen(true);
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
+        return;
+      }
+
+      if (e.key === '/' && mod) {
+        e.preventDefault();
+        setIsKeyAssistOpen((v) => !v);
+        return;
+      }
+
+      if (mod && e.altKey && /^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleFoldToLevel(Number(e.key));
+        return;
+      }
+
       if (e.key === '0' && mod) {
         e.preventDefault();
         handleResetViewAndRecenter();
@@ -2240,6 +2387,11 @@ export const MindMapView: React.FC = () => {
       if (keyLower === 'c' && e.altKey && !mod) {
         e.preventDefault();
         handleAddCallout();
+        return;
+      }
+      if (keyLower === 'p' && mod && e.shiftKey && selectedIds.length > 0) {
+        e.preventDefault();
+        handleInsertParentTopic();
         return;
       }
       if (keyLower === 'f' && mod && e.shiftKey) {
@@ -2324,6 +2476,9 @@ export const MindMapView: React.FC = () => {
       } else if (e.key === 'Tab') {
         e.preventDefault();
         handleAddChild();
+      } else if (e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault();
+        handleInsertTopicBefore();
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (selectedBoundaryRef && !selectedId) {
@@ -2393,6 +2548,9 @@ export const MindMapView: React.FC = () => {
     handleSetPriority,
     activeDocument,
     handleSelectSheet,
+    handleInsertParentTopic,
+    handleInsertTopicBefore,
+    handleFoldToLevel,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -2699,6 +2857,42 @@ export const MindMapView: React.FC = () => {
             </div>
           )}
 
+          {/* 仅显示当前分支面包屑栏 (Branch-Only Focus Bar) */}
+          {branchFocus?.isFocused && (
+            <div
+              data-testid="branch-focus-bar"
+              className="absolute top-14 left-3.5 z-40 h-8 px-2.5 rounded-[10px] vk-surface-popover border-brand-border flex items-center gap-1 text-[11.5px] max-w-[65%] overflow-x-auto"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-[#69aeee] shrink-0" />
+              {branchFocus.breadcrumbs.map((crumb, idx) => (
+                <React.Fragment key={crumb.id}>
+                  {idx > 0 && <ChevronRight className="w-3 h-3 text-fg-subtle shrink-0" />}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBranchFocusId(idx === 0 ? null : crumb.id)
+                    }
+                    className={`px-1.5 py-0.5 rounded-[5px] truncate max-w-[120px] transition-colors ${
+                      idx === branchFocus.breadcrumbs.length - 1
+                        ? 'text-fg-primary font-medium'
+                        : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                    }`}
+                  >
+                    {crumb.title}
+                  </button>
+                </React.Fragment>
+              ))}
+              <button
+                type="button"
+                data-testid="exit-branch-focus-btn"
+                onClick={() => setBranchFocusId(null)}
+                className="ml-1 px-1.5 py-0.5 rounded-[5px] text-[11px] text-[#99c7f2] hover:bg-brand-subtle shrink-0"
+              >
+                全图
+              </button>
+            </div>
+          )}
+
           {/* 关联线交互态极简取消胶囊 */}
           {relationshipCreation && (
             <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full vk-surface-popover border-brand-border text-[11.5px] text-[#99c7f2]">
@@ -2714,10 +2908,10 @@ export const MindMapView: React.FC = () => {
           )}
 
           <MindMapCanvas
-            root={activeSnapshot.root}
-            floatingTopics={activeSnapshot.floatingTopics}
-            relationships={activeSnapshot.relationships}
-            zones={activeSnapshot.zones}
+            root={branchFocus?.displayRoot ?? activeSnapshot.root}
+            floatingTopics={branchFocus?.isFocused ? [] : activeSnapshot.floatingTopics}
+            relationships={branchFocus?.isFocused ? [] : activeSnapshot.relationships}
+            zones={branchFocus?.isFocused ? [] : activeSnapshot.zones}
             rootOffset={activeDocument.rootOffset}
             onMoveMainTree={handleMoveMainTree}
             selectedId={selectedId}
@@ -2886,64 +3080,38 @@ export const MindMapView: React.FC = () => {
             }}
             searchMatchIds={searchMatchIds}
             activeSearchId={activeSearchId}
+            numberingMap={numberingMap}
+            spotlightActive={filterSpotlight.active}
+            spotlightMatchedIds={filterSpotlight.matchedIds}
+            spotlightVisiblePathIds={filterSpotlight.visiblePathIds}
+            showTopicCount={showTopicCount}
+            expandAllNotes={expandAllNotes}
+            dataMasking={dataMasking}
             onViewportSizeChange={setViewportSize}
             onDropNode={handleDropNode}
           />
 
-          {/* 节点搜索定位浮层 (Ctrl+F) */}
-          {isSearchOpen && (
-            <div className="absolute top-14 right-3.5 z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] vk-surface-popover">
-              <Search className="w-3.5 h-3.5 text-fg-muted shrink-0" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleStepSearch(e.shiftKey ? -1 : 1);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setIsSearchOpen(false);
-                  }
-                }}
-                placeholder="搜索节点或标签"
-                className="w-40 bg-transparent border-none text-xs text-fg-primary placeholder:text-fg-muted focus:outline-none select-text"
-              />
-              <span className="text-[10.5px] tabular-nums text-fg-muted min-w-[34px] text-center">
-                {searchMatchIds.length > 0
-                  ? `${(searchMatchIdx % searchMatchIds.length) + 1}/${searchMatchIds.length}`
-                  : '0/0'}
-              </span>
-              <button
-                type="button"
-                disabled={searchMatchIds.length === 0}
-                onClick={() => handleStepSearch(-1)}
-                title="上一个"
-                className="p-0.5 rounded-[4px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover disabled:opacity-30"
-              >
-                <ChevronUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={searchMatchIds.length === 0}
-                onClick={() => handleStepSearch(1)}
-                title="下一个"
-                className="p-0.5 rounded-[4px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover disabled:opacity-30"
-              >
-                <ChevronDown className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsSearchOpen(false)}
-                title="关闭 (Esc)"
-                className="p-0.5 rounded-[4px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+          {/* 查找 / 替换 / 属性过滤高亮浮层 (Ctrl+F / Ctrl+H) */}
+          <MindMapFilterBar
+            isOpen={isSearchOpen}
+            initialReplaceOpen={isReplaceOpen}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            matchCount={searchMatchIds.length}
+            activeMatchIdx={searchMatchIdx}
+            onStepSearch={handleStepSearch}
+            onReplaceOne={handleReplaceOne}
+            onReplaceAll={handleReplaceAll}
+            filterCriteria={filterCriteria}
+            onFilterChange={setFilterCriteria}
+            filterMatchCount={filterSpotlight.matchedIds.size}
+            allLabels={allDocLabels}
+            searchInputRef={searchInputRef}
+            onClose={() => {
+              setIsSearchOpen(false);
+              setIsReplaceOpen(false);
+            }}
+          />
 
           {/* 左下角多画布标签栏 (Multi-Sheet Tabs) */}
           {!isZenMode && activeDocument.sheets && activeDocument.activeSheetId && (
@@ -2958,9 +3126,49 @@ export const MindMapView: React.FC = () => {
             />
           )}
 
-          {/* 右下角 Xmind 风格计数、缩放步进、适应画布与专注模式 HUD */}
+          {/* 右下角 Xmind 风格计数、检索、打码、快捷键、缩放步进、适应画布与专注模式 HUD */}
           <div className="absolute bottom-3.5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
             <span className="px-1 text-fg-muted">主题 {allNodeOptions.length}</span>
+            <div className="w-px h-3.5 bg-border-default mx-0.5" />
+            <button
+              type="button"
+              data-testid="mindmap-search-trigger-btn"
+              onClick={() => {
+                setIsSearchOpen((v) => !v);
+                requestAnimationFrame(() => searchInputRef.current?.focus());
+              }}
+              title="查找 / 替换 / 筛选 (Ctrl+F)"
+              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+                isSearchOpen || filterSpotlight.active
+                  ? 'bg-brand-subtle text-[#69aeee]'
+                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-masking-btn"
+              aria-pressed={dataMasking}
+              onClick={() => updateActiveDocConfig({ dataMasking: !dataMasking })}
+              title={dataMasking ? '关闭隐私打码' : '隐私打码 (投屏脱敏)'}
+              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+                dataMasking
+                  ? 'bg-brand-subtle text-[#69aeee]'
+                  : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-keyassist-btn"
+              onClick={() => setIsKeyAssistOpen(true)}
+              title="快捷键速查 (Ctrl+/)"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+            </button>
             <div className="w-px h-3.5 bg-border-default mx-0.5" />
             <button
               type="button"
@@ -3041,6 +3249,13 @@ export const MindMapView: React.FC = () => {
                 n.structure = structure;
               })
             }
+            onUpdateNodeNumbering={handleUpdateNodeNumbering}
+            showTopicCount={showTopicCount}
+            expandAllNotes={expandAllNotes}
+            dataMasking={dataMasking}
+            onShowTopicCountChange={(v) => updateActiveDocConfig({ showTopicCount: v })}
+            onExpandAllNotesChange={(v) => updateActiveDocConfig({ expandAllNotes: v })}
+            onDataMaskingChange={(v) => updateActiveDocConfig({ dataMasking: v })}
             onBatchUpdateNodeStyle={handleBatchUpdateNodeStyle}
             onCopyStyle={handleCopyStyle}
             onPasteStyle={handlePasteStyle}
@@ -3116,6 +3331,16 @@ export const MindMapView: React.FC = () => {
           target={contextMenuTarget}
           onAddChild={handleAddChild}
           onAddSibling={handleAddSibling}
+          onAddSiblingBefore={handleInsertTopicBefore}
+          onInsertParentTopic={handleInsertParentTopic}
+          onShowBranchOnly={() => {
+            if (contextMenuTarget.kind === 'node' && !contextMenuTarget.node.isRoot) {
+              setBranchFocusId(contextMenuTarget.node.id);
+              selectOnlyNodes([contextMenuTarget.node.id]);
+            }
+          }}
+          onKeepTextOnly={handleKeepTextOnly}
+          onFoldToLevel={handleFoldToLevel}
           onDuplicate={handleDuplicateNode}
           onRename={() => {
             if (contextMenuTarget.kind === 'node') {
@@ -3224,8 +3449,16 @@ export const MindMapView: React.FC = () => {
         mode={ioModal.mode}
         document={activeDocument}
         activeSheet={activeSheet}
+        numberingMap={numberingMap}
+        dataMasking={dataMasking}
         onClose={() => setIoModal((s) => ({ ...s, open: false }))}
         onImportPayload={handleImportPayload}
+      />
+
+      {/* 快捷键速查表 */}
+      <MindMapKeyAssistModal
+        isOpen={isKeyAssistOpen}
+        onClose={() => setIsKeyAssistOpen(false)}
       />
 
       {/* 笔记 / 标签 / 内链 / 网页链接 / 公式 / 任务 / 附件 就地浮层编辑器 */}

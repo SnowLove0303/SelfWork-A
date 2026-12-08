@@ -29,6 +29,9 @@ import {
   Maximize2,
   ChevronsUpDown,
   FilePlus2,
+  FolderTree,
+  Crosshair,
+  Eraser,
 } from 'lucide-react';
 import type {
   MindMapNode,
@@ -86,6 +89,11 @@ interface MindMapContextMenuProps {
   target: ContextMenuTarget;
   onAddChild: () => void;
   onAddSibling: () => void;
+  onAddSiblingBefore?: () => void;
+  onInsertParentTopic?: () => void;
+  onShowBranchOnly?: () => void;
+  onKeepTextOnly?: () => void;
+  onFoldToLevel?: (level: number) => void;
   onDuplicate: () => void;
   onRename: () => void;
   onMoveUp: () => void;
@@ -199,6 +207,11 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   target,
   onAddChild,
   onAddSibling,
+  onAddSiblingBefore,
+  onInsertParentTopic,
+  onShowBranchOnly,
+  onKeepTextOnly,
+  onFoldToLevel,
   onDuplicate,
   onRename,
   onMoveUp,
@@ -301,6 +314,23 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           shortcut="/"
           onClick={() => run(onCollapseAll)}
         />
+        {onFoldToLevel && (
+          <div className="pt-1 mt-1 border-t border-white/10 px-1 flex items-center justify-between gap-1">
+            <span className="text-[10px] text-slate-400">按级</span>
+            <div className="flex items-center gap-0.5">
+              {[1, 2, 3, 4].map((lv) => (
+                <button
+                  key={lv}
+                  type="button"
+                  onClick={() => run(() => onFoldToLevel(lv))}
+                  className="px-1.5 py-0.5 rounded text-[10px] font-mono text-slate-300 hover:bg-white/10"
+                >
+                  L{lv}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -455,12 +485,38 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         disabled={disableSiblingAndOrder}
         onClick={() => run(onAddSibling)}
       />
+      {onAddSiblingBefore && (
+        <MenuItem
+          icon={<Plus className="w-3.5 h-3.5 text-emerald-400" />}
+          label="上方同级"
+          shortcut="Shift+Enter"
+          disabled={disableSiblingAndOrder}
+          onClick={() => run(onAddSiblingBefore)}
+        />
+      )}
+      {onInsertParentTopic && (
+        <MenuItem
+          icon={<FolderTree className="w-3.5 h-3.5 text-indigo-300" />}
+          label="插入父主题"
+          shortcut="Ctrl+Shift+P"
+          disabled={disableSiblingAndOrder}
+          onClick={() => run(onInsertParentTopic)}
+        />
+      )}
       <MenuItem
         icon={<Edit3 className="w-3.5 h-3.5" />}
         label="重命名"
         shortcut="F2"
         onClick={() => run(onRename)}
       />
+      {onShowBranchOnly && (
+        <MenuItem
+          icon={<Crosshair className="w-3.5 h-3.5 text-sky-400" />}
+          label="仅显示当前分支"
+          disabled={isMainRoot}
+          onClick={() => run(onShowBranchOnly)}
+        />
+      )}
       <MenuItem
         icon={<Copy className="w-3.5 h-3.5" />}
         label="复制分支"
@@ -609,6 +665,13 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         label="重置样式"
         onClick={() => run(onResetStyle)}
       />
+      {onKeepTextOnly && (
+        <MenuItem
+          icon={<Eraser className="w-3.5 h-3.5 text-slate-300" />}
+          label="仅保留纯文本"
+          onClick={() => run(onKeepTextOnly)}
+        />
+      )}
       <MenuItem
         icon={<Trash2 className="w-3.5 h-3.5" />}
         label="删除"

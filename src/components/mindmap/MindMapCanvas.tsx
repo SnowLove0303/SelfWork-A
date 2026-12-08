@@ -24,19 +24,17 @@ import {
   MindMapRelationship,
   MindMapStructureType,
   MindMapZone,
-  MINDMAP_MARKER_PRESETS,
   NodeLayout,
 } from '../../types/mindmap.ts';
+import { MARKER_BY_ID } from './catalogs.ts';
+import { countTotalDescendants } from './focusAndFilter.ts';
 import {
   BoundaryLayout,
   buildCloudBoundaryPath,
-  calculateBothLayout,
   calculateFullDocumentLayout,
-  calculateMindMapLayout,
   CalloutLayout,
   getBranchAnchorY,
   MindMapLayoutResult,
-  RAINBOW_COLORS,
 } from './layout.ts';
 import { getFontCss, resolveEffectiveNodeStyle } from './styleEngine.ts';
 import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
@@ -252,6 +250,13 @@ interface MindMapCanvasProps {
   onFilterLabel?: (label: string) => void;
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
+  numberingMap?: ReadonlyMap<string, string>;
+  spotlightActive?: boolean;
+  spotlightMatchedIds?: ReadonlySet<string>;
+  spotlightVisiblePathIds?: ReadonlySet<string>;
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
+  dataMasking?: boolean;
 }
 
 const MIN_ZOOM = 0.35;
@@ -328,6 +333,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onOpenPopover,
   onJumpTopicLink,
   onFilterLabel,
+  numberingMap,
+  spotlightActive = false,
+  spotlightMatchedIds,
+  spotlightVisiblePathIds,
+  showTopicCount = false,
+  expandAllNotes = false,
+  dataMasking = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -337,28 +349,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   }, [selectedIds, selectedId]);
 
   const layoutResult = useMemo<MindMapLayoutResult>(() => {
-    if (floatingTopics && floatingTopics.length > 0) {
-      return calculateFullDocumentLayout({
-        root,
-        floatingTopics,
-        layout: layoutDirection,
-        branchStyle,
-        rainbowBranch,
-        rootOffset,
-        compactLayout,
-        taperedBranch,
-      });
-    }
-    const opts = {
-      rainbowColors: rainbowBranch ? RAINBOW_COLORS : undefined,
+    return calculateFullDocumentLayout({
+      root,
+      floatingTopics,
+      layout: layoutDirection,
       branchStyle,
+      rainbowBranch,
       rootOffset,
       compactLayout,
       taperedBranch,
-    };
-    return layoutDirection === 'both'
-      ? calculateBothLayout(root, opts)
-      : calculateMindMapLayout(root, opts);
+    });
   }, [
     root,
     floatingTopics,
@@ -1718,6 +1718,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             isEditing={editingId === layout.node.id}
             isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
             isActiveSearch={activeSearchId === layout.node.id}
+            numberingLabel={numberingMap?.get(layout.node.id)}
+            isSpotlightDimmed={
+              spotlightActive && !spotlightVisiblePathIds?.has(layout.node.id)
+            }
+            isSpotlightMatched={
+              spotlightActive && Boolean(spotlightMatchedIds?.has(layout.node.id))
+            }
+            showTopicCount={showTopicCount}
+            expandAllNotes={expandAllNotes}
+            dataMasking={dataMasking}
             isLeftBranch={
               layout.side === 'left' ||
               (layout.depth > 0 &&
@@ -2661,6 +2671,12 @@ interface NodeCardItemProps {
   onFilterLabel?: (label: string) => void;
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
+  numberingLabel?: string;
+  isSpotlightDimmed?: boolean;
+  isSpotlightMatched?: boolean;
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
+  dataMasking?: boolean;
 }
 
 const PRIORITY_COLORS = [
@@ -2697,10 +2713,16 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   onFilterLabel,
   onRemoveLabel,
   onResizeImage,
+  numberingLabel,
+  isSpotlightDimmed = false,
+  isSpotlightMatched = false,
+  showTopicCount = false,
+  expandAllNotes = false,
+  dataMasking = false,
 }) => {
   const { node, x, y, width, height, depth, isSummaryTopic, isFloatingRoot } = layout;
   const [editText, setEditText] = useState(node.title);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [imgSizePreview, setImgSizePreview] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
@@ -2719,8 +2741,9 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     onUpdateTitle(trimmed || node.title);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
       e.stopPropagation();
       handleCommitEdit();
     } else if (e.key === 'Escape') {
@@ -2785,8 +2808,12 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         return total;
       })(node)
     : 0;
+  const totalDescendantCount = useMemo(
+    () => (showTopicCount && hasChildren ? countTotalDescendants(node) : 0),
+    [showTopicCount, hasChildren, node]
+  );
   const markers = (node.markers ?? [])
-    .map((id) => MINDMAP_MARKER_PRESETS.find((m) => m.id === id))
+    .map((id) => MARKER_BY_ID.get(id))
     .filter((m): m is NonNullable<typeof m> => Boolean(m));
   const cleanLink = node.link?.trim();
   const hasNote = Boolean(node.note && node.note.trim().length > 0);
@@ -2802,6 +2829,8 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       ? 'ring-2 ring-brand-primary border-brand-primary z-20'
       : isActiveSearch
       ? 'ring-2 ring-[#f4913a] border-[#f4913a] z-20'
+      : isSpotlightMatched
+      ? 'ring-2 ring-cyan-400 border-cyan-400 z-20'
       : isSearchMatch
       ? 'ring-1 ring-[#f4913a]/65 border-[#f4913a]/65 z-10'
       : 'z-10';
@@ -2854,10 +2883,11 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   return (
     <div
       data-node-id={node.id}
+      data-spotlight-dimmed={isSpotlightDimmed ? 'true' : undefined}
       style={cardStyle}
       onMouseDown={(e) => {
         if (e.button !== 0 || isEditing) return;
-        if ((e.target as HTMLElement).closest('button, input')) return;
+        if ((e.target as HTMLElement).closest('button, input, textarea')) return;
         e.stopPropagation();
         onStartNodeDrag?.(e.clientX, e.clientY);
       }}
@@ -2875,8 +2905,8 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         e.stopPropagation();
         onContextMenu(e.clientX, e.clientY);
       }}
-      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${shapeClass} ${highlightClass} ${
-        isDragged ? 'opacity-40' : ''
+      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col items-center justify-center gap-1 transition-all duration-150 cursor-pointer ${shapeClass} ${highlightClass} ${
+        isDragged ? 'opacity-40' : isSpotlightDimmed ? 'opacity-20' : ''
       }`}
     >
       {isSvgPolygonShape && (
@@ -2981,36 +3011,67 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </span>
         )}
 
+        {numberingLabel && !isEditing && (
+          <span
+            data-numbering={numberingLabel}
+            className="text-[10.5px] font-mono font-semibold text-sky-300/90 tabular-nums shrink-0"
+          >
+            {numberingLabel}
+          </span>
+        )}
+
         {markers.length > 0 && !isEditing && (
           <div className="flex items-center gap-1 shrink-0">
-            {markers.map((m) => (
-              <span
-                key={m.id}
-                className="px-1 py-0.5 rounded text-[9px] font-semibold leading-none border"
-                style={{
-                  color: m.color,
-                  borderColor: `${m.color}55`,
-                  backgroundColor: `${m.color}22`,
-                }}
-              >
-                {m.label}
-              </span>
-            ))}
+            {markers.map((m) =>
+              m.progress !== undefined ? (
+                <span
+                  key={m.id}
+                  title={m.label}
+                  className="inline-flex items-center justify-center w-3.5 h-3.5 shrink-0"
+                >
+                  <svg viewBox="0 0 16 16" className="w-3.5 h-3.5">
+                    <circle cx="8" cy="8" r="6.5" fill="none" stroke={m.color} strokeWidth="1.6" strokeOpacity="0.4" />
+                    {m.progress >= 100 ? (
+                      <circle cx="8" cy="8" r="5" fill={m.color} />
+                    ) : m.progress > 0 ? (
+                      <path
+                        d={`M 8 8 L 8 2.5 A 5.5 5.5 0 ${m.progress > 50 ? 1 : 0} 1 ${(8 + 5.5 * Math.sin((m.progress / 100) * Math.PI * 2)).toFixed(2)} ${(8 - 5.5 * Math.cos((m.progress / 100) * Math.PI * 2)).toFixed(2)} Z`}
+                        fill={m.color}
+                      />
+                    ) : null}
+                  </svg>
+                </span>
+              ) : (
+                <span
+                  key={m.id}
+                  title={m.label}
+                  className="px-1 py-0.5 rounded text-[9px] font-semibold leading-none border"
+                  style={{
+                    color: m.color,
+                    borderColor: `${m.color}55`,
+                    backgroundColor: `${m.color}22`,
+                  }}
+                >
+                  {m.symbol || m.label}
+                </span>
+              )
+            )}
           </div>
         )}
 
         {isEditing ? (
-          <input
+          <textarea
             ref={inputRef}
-            type="text"
+            rows={Math.max(1, editText.split('\n').length)}
             value={editText}
             onChange={(e) => setEditText(e.target.value)}
             onKeyDown={handleKeyDown}
             onBlur={handleCommitEdit}
-            className="w-full bg-transparent border-none text-center outline-none ring-0 p-0 text-inherit font-inherit select-text cursor-text"
+            className="w-full bg-transparent border-none text-center outline-none ring-0 p-0 text-inherit font-inherit leading-tight resize-none select-text cursor-text"
           />
         ) : (
           <span
+            data-node-title="true"
             style={{
               textAlign: resolved.textAlign,
               textDecoration: [
@@ -3020,11 +3081,21 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
                 .filter(Boolean)
                 .join(' ') || undefined,
             }}
-            className={`truncate flex-1 leading-tight ${
+            className={`${node.title.includes('\n') ? 'whitespace-pre-line' : 'truncate'} flex-1 leading-tight ${
               node.todo?.checked || resolved.strikethrough ? 'opacity-65' : ''
-            }`}
+            } ${dataMasking || node.masked ? 'blur-[4px] select-none' : ''}`}
           >
             {node.title}
+          </span>
+        )}
+
+        {showTopicCount && totalDescendantCount > 0 && !node.collapsed && !isEditing && (
+          <span
+            data-topic-count={totalDescendantCount}
+            title={`下含 ${totalDescendantCount} 个子主题`}
+            className="px-1 py-0.5 rounded-full bg-white/10 text-[9px] font-mono tabular-nums text-fg-secondary leading-none shrink-0"
+          >
+            {totalDescendantCount}
           </span>
         )}
 
@@ -3093,6 +3164,20 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </button>
         )}
       </div>
+
+      {/* 展开全部备注预览槽 */}
+      {expandAllNotes && hasNote && !isEditing && (
+        <div
+          data-expanded-note="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenPopover?.('note');
+          }}
+          className="w-full px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-400/25 text-[10px] text-amber-100/90 text-left line-clamp-2 leading-snug"
+        >
+          {node.note}
+        </div>
+      )}
 
       {/* KaTeX 公式槽 */}
       {equationHtml && !isEditing && (

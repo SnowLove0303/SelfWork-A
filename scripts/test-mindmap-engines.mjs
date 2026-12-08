@@ -22,6 +22,19 @@ import {
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
 import { calculateFullDocumentLayout } from '../src/components/mindmap/layout.ts';
+import {
+  computeNodeNumberingMap,
+  evaluateFilterSpotlight,
+  findAndReplaceInSnapshot,
+  foldTreeToLevel,
+  resolveBranchFocusSubtree,
+} from '../src/components/mindmap/focusAndFilter.ts';
+import {
+  applyInsertParentTopic,
+  applyInsertTopicBefore,
+  applyKeepTextOnly,
+  applyTopicTextTransform,
+} from '../src/components/mindmap/treeOps.ts';
 
 let passed = 0;
 async function test(name, fn) {
@@ -398,6 +411,154 @@ await test('structureLayout composes per-branch mixed structures (both + timelin
       assert.ok(!(overlapX && overlapY), `mixed overlap between ${u.node.id} and ${v.node.id}`);
     }
   }
+});
+
+// === Wave 3 Tests: Focus, Folding, Filter Spotlight, Find & Replace, Structural Edits, Numbering ===
+
+await test('focusAndFilter: foldTreeToLevel 1..9 and resolveBranchFocusSubtree with fallback on missing id', async () => {
+  const tree = {
+    id: 'r',
+    title: 'Root',
+    isRoot: true,
+    children: [
+      {
+        id: 'l1',
+        title: 'L1',
+        children: [
+          { id: 'l2', title: 'L2', children: [{ id: 'l3', title: 'L3' }] },
+        ],
+      },
+    ],
+  };
+
+  const folded1 = foldTreeToLevel(tree, 1);
+  assert.equal(folded1.collapsed, false);
+  assert.equal(folded1.children[0].collapsed, true);
+
+  const folded2 = foldTreeToLevel(tree, 2);
+  assert.equal(folded2.children[0].collapsed, false);
+  assert.equal(folded2.children[0].children[0].collapsed, true);
+
+  const focused = resolveBranchFocusSubtree(tree, 'l2');
+  assert.equal(focused.isFocused, true);
+  assert.equal(focused.displayRoot.id, 'l2');
+  assert.deepEqual(focused.breadcrumbs.map((b) => b.id), ['r', 'l1', 'l2']);
+
+  const missing = resolveBranchFocusSubtree(tree, 'deleted-id');
+  assert.equal(missing.isFocused, false);
+  assert.equal(missing.displayRoot.id, 'r');
+});
+
+await test('focusAndFilter: multi-dimensional filter spotlight and Find & Replace', async () => {
+  const doc = makeRichDocument();
+  const snap = {
+    root: doc.root,
+    relationships: doc.relationships,
+    floatingTopics: doc.floatingTopics,
+    zones: doc.zones,
+  };
+
+  const spot = evaluateFilterSpotlight(snap, { markers: ['p0'], taskStatus: ['doing'] }, '2026-12-08');
+  assert.equal(spot.active, true);
+  assert.equal(spot.matchedIds.has('b-1'), true);
+  assert.equal(spot.matchedIds.has('b-2'), false);
+  assert.equal(spot.visiblePathIds.has('root-1'), true);
+
+  const overdueSpot = evaluateFilterSpotlight(snap, { taskStatus: ['overdue'] }, '2026-12-25');
+  assert.equal(overdueSpot.matchedIds.has('b-1'), true);
+
+  const rep = findAndReplaceInSnapshot(snap, '核心', '底层', { replaceAll: true });
+  assert.equal(rep.replacedCount, 1);
+  assert.equal(rep.snapshot.root.children[0].title, '底层引擎');
+  assert.equal(snap.root.children[0].title, '核心引擎', 'Source snapshot must remain immutable');
+});
+
+await test('focusAndFilter: computeNodeNumberingMap supports arabic tiered, alpha, roman, and startsHere', async () => {
+  const tree = {
+    id: 'r',
+    title: 'Root',
+    isRoot: true,
+    numbering: { pattern: 'arabic', tiered: true },
+    children: [
+      {
+        id: 'a',
+        title: 'A',
+        children: [
+          { id: 'a1', title: 'A1' },
+          { id: 'a2', title: 'A2' },
+        ],
+      },
+      {
+        id: 'b',
+        title: 'B',
+        numbering: { pattern: 'roman', tiered: false, startsHere: true },
+        children: [
+          { id: 'b1', title: 'B1' },
+          { id: 'b2', title: 'B2' },
+          { id: 'b3', title: 'B3' },
+          { id: 'b4', title: 'B4' },
+        ],
+      },
+    ],
+  };
+
+  const map = computeNodeNumberingMap(tree);
+  assert.equal(map.get('a'), '1.');
+  assert.equal(map.get('a1'), '1.1');
+  assert.equal(map.get('a2'), '1.2');
+  assert.equal(map.get('b'), '2.');
+  assert.equal(map.get('b1'), 'I.');
+  assert.equal(map.get('b4'), 'IV.');
+  assert.equal(tree.children[0].title, 'A', 'Numbering must not mutate node.title');
+});
+
+await test('treeOps Wave 3: applyInsertParentTopic, applyInsertTopicBefore, applyKeepTextOnly, case transform + negative root rejections', async () => {
+  const doc = makeRichDocument();
+  const snap = {
+    root: doc.root,
+    relationships: doc.relationships,
+    floatingTopics: doc.floatingTopics,
+    zones: doc.zones,
+  };
+
+  // Negative: cannot insert before root or wrap root
+  assert.equal(applyInsertTopicBefore(snap, 'root-1').ok, false);
+  assert.equal(applyInsertParentTopic(snap, ['root-1']).ok, false);
+
+  // Positive: insert before c-2 shifts boundary range
+  const insBefore = applyInsertTopicBefore(snap, 'c-2', '新增前置');
+  assert.equal(insBefore.ok, true);
+  if (!insBefore.ok) return;
+  assert.equal(insBefore.value.snapshot.root.children[0].children[1].title, '新增前置');
+  assert.equal(insBefore.value.snapshot.root.children[0].boundaries[0].rangeEnd, 2);
+
+  // Positive: wrap c-1 and c-2 under a new parent topic
+  const wrapped = applyInsertParentTopic(snap, ['c-1', 'c-2'], '引擎包');
+  assert.equal(wrapped.ok, true);
+  if (!wrapped.ok) return;
+  const b1Kids = wrapped.value.snapshot.root.children[0].children;
+  assert.equal(b1Kids.length, 1);
+  assert.equal(b1Kids[0].title, '引擎包');
+  assert.equal(b1Kids[0].children.length, 2);
+
+  // Positive: keepTextOnly strips attachments/markers/notes while preserving title
+  const stripped = applyKeepTextOnly(snap, ['b-1']);
+  assert.equal(stripped.ok, true);
+  if (!stripped.ok) return;
+  const strippedB1 = stripped.value.root.children[0];
+  assert.equal(strippedB1.title, '核心引擎');
+  assert.equal(strippedB1.markers, undefined);
+  assert.equal(strippedB1.note, undefined);
+  assert.equal(strippedB1.task, undefined);
+
+  // Positive: case transform
+  const upperSnap = applyTopicTextTransform(
+    { ...snap, root: { id: 'r', title: 'hello world', isRoot: true } },
+    ['r'],
+    'capitalize'
+  );
+  assert.equal(upperSnap.ok, true);
+  if (upperSnap.ok) assert.equal(upperSnap.value.root.title, 'Hello World');
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

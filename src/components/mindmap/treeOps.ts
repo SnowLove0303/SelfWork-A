@@ -639,3 +639,154 @@ export function applyDeleteNodes(
     },
   };
 }
+
+/**
+ * 在选中节点的上方插入同级主题 (Shift+Enter)
+ * 自动平移受影响的 children-type boundaries 与 summaries 区间
+ */
+export function applyInsertTopicBefore(
+  snapshot: MindMapHistorySnapshot,
+  nodeId: string,
+  title = '分支主题'
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; createdNodeId: string }> {
+  const next = cloneValue(snapshot);
+  const hit = findNodeInSnapshot(next, nodeId);
+  if (!hit || !hit.parent || hit.isTreeRoot || hit.isSummaryTopic) {
+    return { ok: false, reason: 'CANNOT_INSERT_SIBLING_BEFORE_ROOT' };
+  }
+  const siblings = hit.parent.children ?? [];
+  const idx = siblings.findIndex((c) => c.id === nodeId);
+  if (idx < 0) return { ok: false, reason: 'NODE_NOT_IN_PARENT_CHILDREN' };
+
+  const newNode: MindMapNode = { id: uid('node'), title };
+  siblings.splice(idx, 0, newNode);
+  hit.parent.children = siblings;
+
+  for (const s of hit.parent.summaries ?? []) {
+    if (s.rangeStart >= idx) s.rangeStart += 1;
+    if (s.rangeEnd >= idx) s.rangeEnd += 1;
+  }
+  for (const b of hit.parent.boundaries ?? []) {
+    if (b.rangeType === 'children') {
+      if (b.rangeStart >= idx) b.rangeStart += 1;
+      if (b.rangeEnd >= idx) b.rangeEnd += 1;
+    }
+  }
+
+  return { ok: true, value: { snapshot: next, createdNodeId: newNode.id } };
+}
+
+/**
+ * 插入父主题 (Ctrl+Shift+P)：将单个节点或同父连续同级节点包入新建父主题下
+ */
+export function applyInsertParentTopic(
+  snapshot: MindMapHistorySnapshot,
+  nodeIds: string[],
+  title = '父主题'
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; createdNodeId: string }> {
+  if (!nodeIds || nodeIds.length === 0) {
+    return { ok: false, reason: 'EMPTY_SELECTION' };
+  }
+  const ranges = groupContiguousSiblingRanges(snapshot, nodeIds);
+  if (ranges.length !== 1) {
+    return { ok: false, reason: 'REQUIRES_SINGLE_CONTIGUOUS_SIBLING_RANGE' };
+  }
+  const range = ranges[0];
+  const next = cloneValue(snapshot);
+  const parentHit = findNodeInSnapshot(next, range.parentId);
+  if (!parentHit || !parentHit.node.children) {
+    return { ok: false, reason: 'PARENT_NOT_FOUND' };
+  }
+
+  const siblings = parentHit.node.children;
+  const spanCount = range.rangeEnd - range.rangeStart + 1;
+  const wrapped = siblings.slice(range.rangeStart, range.rangeEnd + 1);
+  if (wrapped.some((n) => n.isRoot)) {
+    return { ok: false, reason: 'CANNOT_WRAP_ROOT' };
+  }
+
+  const wrapper: MindMapNode = {
+    id: uid('node'),
+    title,
+    children: wrapped,
+  };
+  siblings.splice(range.rangeStart, spanCount, wrapper);
+
+  const delta = spanCount - 1;
+  if (delta > 0) {
+    for (const s of parentHit.node.summaries ?? []) {
+      if (s.rangeStart > range.rangeEnd) s.rangeStart -= delta;
+      else if (s.rangeStart >= range.rangeStart) s.rangeStart = range.rangeStart;
+      if (s.rangeEnd > range.rangeEnd) s.rangeEnd -= delta;
+      else if (s.rangeEnd >= range.rangeStart) s.rangeEnd = range.rangeStart;
+    }
+    for (const b of parentHit.node.boundaries ?? []) {
+      if (b.rangeType === 'children') {
+        if (b.rangeStart > range.rangeEnd) b.rangeStart -= delta;
+        else if (b.rangeStart >= range.rangeStart) b.rangeStart = range.rangeStart;
+        if (b.rangeEnd > range.rangeEnd) b.rangeEnd -= delta;
+        else if (b.rangeEnd >= range.rangeStart) b.rangeEnd = range.rangeStart;
+      }
+    }
+  }
+
+  return { ok: true, value: { snapshot: next, createdNodeId: wrapper.id } };
+}
+
+/**
+ * 仅保留纯文本：清除节点的样式、标记、标签、备注、待办、任务、图片、公式与附件
+ */
+export function applyKeepTextOnly(
+  snapshot: MindMapHistorySnapshot,
+  nodeIds: string[]
+): TreeOpResult<MindMapHistorySnapshot> {
+  if (!nodeIds || nodeIds.length === 0) {
+    return { ok: false, reason: 'EMPTY_SELECTION' };
+  }
+  const next = cloneValue(snapshot);
+  let touched = 0;
+  for (const id of nodeIds) {
+    const hit = findNodeInSnapshot(next, id);
+    if (!hit) continue;
+    hit.node.style = undefined;
+    hit.node.markers = undefined;
+    hit.node.labels = undefined;
+    hit.node.note = undefined;
+    hit.node.todo = undefined;
+    hit.node.task = undefined;
+    hit.node.image = undefined;
+    hit.node.equation = undefined;
+    hit.node.attachments = undefined;
+    hit.node.link = undefined;
+    hit.node.topicLinkId = undefined;
+    touched += 1;
+  }
+  if (touched === 0) return { ok: false, reason: 'NO_MATCHING_NODES' };
+  return { ok: true, value: next };
+}
+
+/**
+ * 文本大小写转换 (upper / lower / capitalize)
+ */
+export function applyTopicTextTransform(
+  snapshot: MindMapHistorySnapshot,
+  nodeIds: string[],
+  mode: 'upper' | 'lower' | 'capitalize'
+): TreeOpResult<MindMapHistorySnapshot> {
+  if (!nodeIds || nodeIds.length === 0) {
+    return { ok: false, reason: 'EMPTY_SELECTION' };
+  }
+  const next = cloneValue(snapshot);
+  let touched = 0;
+  for (const id of nodeIds) {
+    const hit = findNodeInSnapshot(next, id);
+    if (!hit) continue;
+    const raw = hit.node.title;
+    if (mode === 'upper') hit.node.title = raw.toUpperCase();
+    else if (mode === 'lower') hit.node.title = raw.toLowerCase();
+    else hit.node.title = raw.replace(/\b([a-z])/g, (m) => m.toUpperCase());
+    touched += 1;
+  }
+  if (touched === 0) return { ok: false, reason: 'NO_MATCHING_NODES' };
+  return { ok: true, value: next };
+}

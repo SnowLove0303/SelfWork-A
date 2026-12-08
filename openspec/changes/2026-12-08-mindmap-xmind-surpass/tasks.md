@@ -10,11 +10,11 @@
 - [x] 2.2 Render all 16 shapes, hand-drawn stroke style, and structure-specific connectors/spines/braces/grids in `MindMapCanvas.tsx` and `xmindCodec.ts`, and add Central + Local Branch Structure picker in `MindMapStylePanel.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 3: Focus, Level Folding, Multi-Filter, Find & Replace, Structural Edits, Numbering, Key Assist (REQ-04, REQ-05)
-- [-] 3.1 Implement L2 `src/components/mindmap/focusAndFilter.ts` (branch-only resolver, foldToLevel 1..9, multi-filter spotlight, find & replace, hierarchical numbering) and extend `treeOps.ts` (`applyInsertParentTopic`, `applyInsertTopicBefore`, `applyKeepTextOnly`, `applyTopicTextTransform`). Verify: `node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs` (exit 0).
-- [ ] 3.2 Build L4 `MindMapFilterBar.tsx` and `MindMapKeyAssistModal.tsx`; wire Branch-Only breadcrumb, level folding, topic count badges, expanded notes display, multiline node editing (`Shift+Enter`), numbering badges & panel controls, and updated context menus/shortcuts in `MindMapView.tsx`, `MindMapCanvas.tsx`, `MindMapStylePanel.tsx`, `MindMapContextMenu.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
+- [x] 3.1 Implement L2 `src/components/mindmap/focusAndFilter.ts` (branch-only resolver, foldToLevel 1..9, multi-filter spotlight, find & replace, hierarchical numbering) and extend `treeOps.ts` (`applyInsertParentTopic`, `applyInsertTopicBefore`, `applyKeepTextOnly`, `applyTopicTextTransform`). Verify: `node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs` (exit 0).
+- [x] 3.2 Build L4 `MindMapFilterBar.tsx` and `MindMapKeyAssistModal.tsx`; wire Branch-Only breadcrumb, level folding, topic count badges, expanded notes display, multiline node editing (`Shift+Enter`), numbering badges & panel controls, and updated context menus/shortcuts in `MindMapView.tsx`, `MindMapCanvas.tsx`, `MindMapStylePanel.tsx`, `MindMapContextMenu.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 4: Editable Outliner, Gantt + Tasks Bidirectional Sync, Pitch Presentation Mode (REQ-06, REQ-07, REQ-08)
-- [ ] 4.1 Implement L2 `outlinerOps.ts`, `ganttEngine.ts`, `pitchEngine.ts` and L3 `src/services/mindmapTaskSync.ts`. Verify: `node scripts/test-mindmap-engines.mjs` (exit 0).
+- [-] 4.1 Implement L2 `outlinerOps.ts`, `ganttEngine.ts`, `pitchEngine.ts` and L3 `src/services/mindmapTaskSync.ts`. Verify: `node scripts/test-mindmap-engines.mjs` (exit 0).
 - [ ] 4.2 Build L4 `MindMapOutlinerView.tsx`, `MindMapGanttView.tsx`, `MindMapPitchOverlay.tsx` and wire 4-mode switcher (`导图 | 大纲 | 甘特 | 演说`) cleanly into `MindMapView.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 5: Alignment/Guidelines, Zone Superpowers, Expanded Markers, Image Tools, Map Shot, Data Masking, Templates (REQ-09, REQ-10)
