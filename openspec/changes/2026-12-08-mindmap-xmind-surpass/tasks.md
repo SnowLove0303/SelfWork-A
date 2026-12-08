@@ -6,11 +6,11 @@
 - [x] 1.3 Upgrade & mount `MindMapIOModal.tsx`, add `MindMapSheetTabs.tsx`, wire drag-and-drop file import & `newSheetFromTopic` in `MindMapView.tsx` and `MindMapPartitionView.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 2: Multi-Structure Layout Engine & Per-Branch Mixed Structures (REQ-03)
-- [-] 2.1 Implement L2 `src/components/mindmap/structureLayout.ts` (15 structures + composable per-branch mixed structure layout + zero-overlap bounds) and wire into `layout.ts`. Verify: `node scripts/test-mindmap-engines.mjs && node scripts/mindmap-treeOps.test.mjs` (exit 0).
-- [ ] 2.2 Render all 16 shapes, hand-drawn stroke style, and structure-specific connectors/spines/braces/grids in `MindMapCanvas.tsx` and `xmindCodec.ts`, and add Central + Local Branch Structure picker in `MindMapStylePanel.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
+- [x] 2.1 Implement L2 `src/components/mindmap/structureLayout.ts` (15 structures + composable per-branch mixed structure layout + zero-overlap bounds) and wire into `layout.ts`. Verify: `node scripts/test-mindmap-engines.mjs && node scripts/mindmap-treeOps.test.mjs` (exit 0).
+- [x] 2.2 Render all 16 shapes, hand-drawn stroke style, and structure-specific connectors/spines/braces/grids in `MindMapCanvas.tsx` and `xmindCodec.ts`, and add Central + Local Branch Structure picker in `MindMapStylePanel.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 3: Focus, Level Folding, Multi-Filter, Find & Replace, Structural Edits, Numbering, Key Assist (REQ-04, REQ-05)
-- [ ] 3.1 Implement L2 `src/components/mindmap/focusAndFilter.ts` (branch-only resolver, foldToLevel 1..9, multi-filter spotlight, find & replace, hierarchical numbering) and extend `treeOps.ts` (`applyInsertParentTopic`, `applyInsertTopicBefore`, `applyKeepTextOnly`, `applyTopicTextTransform`). Verify: `node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs` (exit 0).
+- [-] 3.1 Implement L2 `src/components/mindmap/focusAndFilter.ts` (branch-only resolver, foldToLevel 1..9, multi-filter spotlight, find & replace, hierarchical numbering) and extend `treeOps.ts` (`applyInsertParentTopic`, `applyInsertTopicBefore`, `applyKeepTextOnly`, `applyTopicTextTransform`). Verify: `node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs` (exit 0).
 - [ ] 3.2 Build L4 `MindMapFilterBar.tsx` and `MindMapKeyAssistModal.tsx`; wire Branch-Only breadcrumb, level folding, topic count badges, expanded notes display, multiline node editing (`Shift+Enter`), numbering badges & panel controls, and updated context menus/shortcuts in `MindMapView.tsx`, `MindMapCanvas.tsx`, `MindMapStylePanel.tsx`, `MindMapContextMenu.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 4: Editable Outliner, Gantt + Tasks Bidirectional Sync, Pitch Presentation Mode (REQ-06, REQ-07, REQ-08)

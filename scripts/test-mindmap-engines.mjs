@@ -17,9 +17,11 @@ import {
 } from '../src/components/mindmap/xmindCodec.ts';
 import {
   getActiveSheet,
+  MINDMAP_STRUCTURE_SPECS,
   normalizeDocumentSheets,
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
+import { calculateFullDocumentLayout } from '../src/components/mindmap/layout.ts';
 
 let passed = 0;
 async function test(name, fn) {
@@ -291,6 +293,111 @@ await test('Multi-sheet normalization hydrates legacy single-sheet MindMapDocume
   assert.equal(norm.sheets?.length, 1);
   assert.equal(norm.activeSheetId, 'sheet-1');
   assert.equal(norm.sheets?.[0].relationships?.length, 1);
+});
+
+// === Wave 2 Tests: All 15 Structures + Per-Branch Mixed Structures ===
+
+await test('structureLayout computes finite non-overlapping geometry for all 15 Xmind structures', async () => {
+  const sampleRoot = {
+    id: 'r',
+    title: 'Root',
+    isRoot: true,
+    children: [
+      { id: 'a', title: 'Branch A', children: [{ id: 'a1', title: 'Sub A1' }, { id: 'a2', title: 'Sub A2' }] },
+      { id: 'b', title: 'Branch B', children: [{ id: 'b1', title: 'Sub B1' }] },
+      { id: 'c', title: 'Branch C' },
+      { id: 'd', title: 'Branch D' },
+    ],
+  };
+
+  for (const spec of MINDMAP_STRUCTURE_SPECS) {
+    const res = calculateFullDocumentLayout({
+      root: sampleRoot,
+      layout: spec.id,
+      branchStyle: 'curve',
+      rainbowBranch: true,
+    });
+    assert.equal(res.layouts.length, 8, `${spec.id}: all 8 nodes laid out`);
+    for (const l of res.layouts) {
+      assert.ok(
+        Number.isFinite(l.x) && Number.isFinite(l.y) && l.width > 0 && l.height > 0,
+        `${spec.id}: finite coords for ${l.node.id}`
+      );
+    }
+    assert.ok(res.connections.length >= 1, `${spec.id}: connections emitted`);
+    // Pairwise non-overlap invariant across all placed nodes
+    for (let i = 0; i < res.layouts.length; i++) {
+      for (let j = i + 1; j < res.layouts.length; j++) {
+        const u = res.layouts[i];
+        const v = res.layouts[j];
+        const overlapX = u.x < v.x + v.width - 1 && v.x < u.x + u.width - 1;
+        const overlapY = u.y < v.y + v.height - 1 && v.y < u.y + u.height - 1;
+        assert.ok(!(overlapX && overlapY), `${spec.id}: overlap between ${u.node.id} and ${v.node.id}`);
+      }
+    }
+  }
+});
+
+await test('structureLayout composes per-branch mixed structures (both + timeline-h + org-down + fishbone-l) with zero overlap', async () => {
+  const mixedRoot = {
+    id: 'mx-root',
+    title: '混排总图',
+    isRoot: true,
+    children: [
+      {
+        id: 'mx-tl',
+        title: '里程碑',
+        structure: 'timeline-h',
+        children: [
+          { id: 'mx-tl-1', title: 'Q1 启动' },
+          { id: 'mx-tl-2', title: 'Q2 交付' },
+          { id: 'mx-tl-3', title: 'Q3 迭代' },
+        ],
+      },
+      {
+        id: 'mx-org',
+        title: '组织架构',
+        structure: 'org-down',
+        children: [
+          { id: 'mx-org-1', title: '引擎组' },
+          { id: 'mx-org-2', title: '体验组' },
+        ],
+      },
+      {
+        id: 'mx-fb',
+        title: '根因分析',
+        structure: 'fishbone-l',
+        children: [
+          { id: 'mx-fb-1', title: '人' },
+          { id: 'mx-fb-2', title: '法' },
+        ],
+      },
+    ],
+  };
+
+  const res = calculateFullDocumentLayout({
+    root: mixedRoot,
+    layout: 'both',
+    branchStyle: 'curve',
+    rainbowBranch: true,
+  });
+  assert.equal(res.layouts.length, 11);
+  const byId = new Map(res.layouts.map((l) => [l.node.id, l]));
+  assert.equal(byId.get('mx-tl').effectiveStructure, 'timeline-h');
+  assert.equal(byId.get('mx-org').effectiveStructure, 'org-down');
+  assert.equal(byId.get('mx-fb').effectiveStructure, 'fishbone-l');
+  // Org children must be placed BELOW mx-org
+  assert.ok(byId.get('mx-org-1').y > byId.get('mx-org').y + byId.get('mx-org').height);
+  // Zero overlaps across entire mixed layout
+  for (let i = 0; i < res.layouts.length; i++) {
+    for (let j = i + 1; j < res.layouts.length; j++) {
+      const u = res.layouts[i];
+      const v = res.layouts[j];
+      const overlapX = u.x < v.x + v.width - 1 && v.x < u.x + u.width - 1;
+      const overlapY = u.y < v.y + v.height - 1 && v.y < u.y + u.height - 1;
+      assert.ok(!(overlapX && overlapY), `mixed overlap between ${u.node.id} and ${v.node.id}`);
+    }
+  }
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

@@ -231,6 +231,7 @@ interface MindMapStylePanelProps {
   branchColor: string;
   customThemes?: MindMapColorThemePreset[];
   onUpdateNodeStyle: (nodeId: string, style: Partial<MindMapNodeStyle>) => void;
+  onUpdateNodeStructure?: (nodeId: string, structure?: MindMapStructureType) => void;
   onBatchUpdateNodeStyle?: (
     nodeIds: string[],
     style: Partial<MindMapNodeStyle>,
@@ -461,6 +462,36 @@ const TopicVisualSections: React.FC<{
             onChange={(val) => onPatchStyle({ shadow: val === 'on' })}
           />
         </div>
+
+        <div className="flex items-center gap-2">
+          <SelectDropdown
+            id="topic-fill-pattern"
+            title="填充纹理"
+            value={resolved.fillPattern ?? 'solid'}
+            options={[
+              { value: 'solid', label: '纯色填充' },
+              { value: 'diagonal', label: '斜线纹理' },
+              { value: 'hand-drawn', label: '手绘排线' },
+            ]}
+            widthClass="flex-1 min-w-0"
+            popoverWidth={148}
+            onChange={(fillPattern) => onPatchStyle({ fillPattern })}
+          />
+          <button
+            type="button"
+            data-testid="toggle-handdrawn-btn"
+            aria-pressed={Boolean(resolved.handDrawn)}
+            onClick={() => onPatchStyle({ handDrawn: !resolved.handDrawn })}
+            title="手绘风边框"
+            className={`h-7 px-2 rounded-md text-[11px] border transition-colors shrink-0 ${
+              resolved.handDrawn
+                ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            手绘
+          </button>
+        </div>
       </SectionCollapse>
 
       <DividerLine />
@@ -598,6 +629,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   branchColor,
   customThemes = [],
   onUpdateNodeStyle,
+  onUpdateNodeStructure,
   onBatchUpdateNodeStyle,
   onCopyStyle,
   onPasteStyle,
@@ -1940,6 +1972,27 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                     onChange={(val) => patch({ branchColor: val })}
                   />
                 </div>
+                {onUpdateNodeStructure && (
+                  <XmindFieldRow label="分支结构">
+                    <SelectDropdown
+                      id="topic-local-structure"
+                      title="局部混排结构"
+                      value={(selectedNode.structure ?? 'inherit') as 'inherit' | MindMapStructureType}
+                      options={[
+                        { value: 'inherit', label: '跟随上级' },
+                        ...MINDMAP_STRUCTURE_SPECS.filter((s) => s.allowOnBranch).map((s) => ({
+                          value: s.id,
+                          label: s.label,
+                        })),
+                      ]}
+                      widthClass="w-[118px]"
+                      popoverWidth={164}
+                      onChange={(val) =>
+                        onUpdateNodeStructure(nodeId, val === 'inherit' ? undefined : val)
+                      }
+                    />
+                  </XmindFieldRow>
+                )}
               </SectionCollapse>
             </>
           )}

@@ -5,10 +5,12 @@ import type {
   MindMapDocument,
   MindMapNode,
   MindMapNodeLineStyle,
+  MindMapStructureType,
   MindMapSummary,
   MindMapSummaryShape,
   NodeLayout,
 } from '../../types/mindmap.ts';
+import { layoutTreeWithStructure } from './structureLayout.ts';
 
 export interface TreeConnection {
   id: string;
@@ -201,8 +203,22 @@ export function getNodeDimensions(
   const leftExtraW = (hasTodo ? 22 : 0) + (hasPriority ? 26 : 0) + (markerCount > 0 ? markerCount * 30 + 6 : 0);
   const rightExtraW = (hasNote ? 20 : 0) + (hasLink ? 20 : 0) + (hasAttachments ? 20 : 0);
   const shape = node?.style?.shape ?? 'rounded';
-  const shapeExtraW = shape === 'diamond' ? 32 : shape === 'parallelogram' ? 20 : 0;
-  const shapeExtraH = shape === 'diamond' ? 12 : 0;
+  const shapeExtraW =
+    shape === 'diamond'
+      ? 36
+      : shape === 'parallelogram' || shape === 'hexagon' || shape === 'arrow-right' || shape === 'trapezoid'
+      ? 24
+      : shape === 'ellipse' || shape === 'cloud'
+      ? 22
+      : 0;
+  const shapeExtraH =
+    shape === 'diamond' ? 14 : shape === 'database' || shape === 'cloud' ? 8 : 0;
+
+  const lines = (title || ' ').split('\n');
+  const longestLineW = Math.max(
+    ...lines.map((ln) => estimateTextWidth(ln, fontSize, isBold))
+  );
+  const multiLineExtraH = Math.max(0, lines.length - 1) * Math.round(fontSize * 1.4);
 
   const imageW = node?.image ? Math.min(200, Math.max(60, node.image.width)) : 0;
   const imageH = node?.image ? Math.min(130, Math.max(36, node.image.height)) + 8 : 0;
@@ -213,12 +229,13 @@ export function getNodeDimensions(
   const taskRowH = hasTaskInfo ? 16 : 0;
 
   const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
-  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH;
+  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH + multiLineExtraH;
   const totalH = titleRowH + imageH + eqH + labelsH + taskRowH;
 
   const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
   const padW = (depth === 0 ? 44 : depth === 1 ? 34 : 28) + shapeExtraW;
-  const contentW = Math.max(textW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
+  const contentW = Math.max(longestLineW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
+  void textW;
 
   return {
     width: Math.min(440, Math.max(minBaseW, contentW)),
@@ -934,10 +951,44 @@ export function calculateFullDocumentLayout(
     resolveLayoutOptions(opts);
   const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
 
-  const mainRes =
-    doc.layout === 'both'
-      ? calculateBothLayout(doc.root, opts)
-      : calculateMindMapLayout(doc.root, opts);
+  const structure: MindMapStructureType = doc.layout ?? 'right';
+  const hasLocalMixedStructure = (function checkMixed(n: MindMapNode): boolean {
+    if (!n.isRoot && n.structure) return true;
+    return (n.children ?? []).some(checkMixed);
+  })(doc.root);
+
+  let mainRes: MindMapLayoutResult;
+  if (!hasLocalMixedStructure && structure === 'both') {
+    mainRes = calculateBothLayout(doc.root, opts);
+  } else if (!hasLocalMixedStructure && structure === 'right') {
+    mainRes = calculateMindMapLayout(doc.root, opts);
+  } else {
+    const structRes = layoutTreeWithStructure(
+      doc.root,
+      structure,
+      (structure === 'both' ? 320 : 80) + (doc.rootOffset?.x ?? 0),
+      80 + (doc.rootOffset?.y ?? 0),
+      {
+        levelGap,
+        siblingGap,
+        taperedBranch,
+        branchStyle,
+        palette,
+        getNodeDim: getNodeDimensions,
+        getAnchorY: getBranchAnchorY,
+        buildHorizontalBranchPath: buildBranchPath,
+      }
+    );
+    const overlays = decorateTreesWithOverlays(
+      [{ node: doc.root, defaultSide: structure === 'left' ? 'left' : 'right' }],
+      structRes.layouts,
+      structRes.connections,
+      branchStyle,
+      palette,
+      params
+    );
+    mainRes = buildBounds(structRes.layouts, structRes.connections, overlays);
+  }
 
   const floatingTopics = doc.floatingTopics ?? [];
   if (floatingTopics.length === 0) {

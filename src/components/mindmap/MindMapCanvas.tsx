@@ -39,6 +39,7 @@ import {
   RAINBOW_COLORS,
 } from './layout.ts';
 import { getFontCss, resolveEffectiveNodeStyle } from './styleEngine.ts';
+import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
 import { countDescendantTodos, isDescendantNode } from './treeOps.ts';
 
 export type NodeDropPosition = 'before' | 'inside' | 'after';
@@ -1563,7 +1564,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const activeW =
             conn.lineWidth ?? (isRelatedToSelected ? Math.max(2.5, depthDefaultW + 0.4) : depthDefaultW);
 
-          if (conn.tapered && conn.isDepthOne && (conn.to.node.style?.branchLineStyle ?? branchStyle) === 'curve') {
+          if (
+            conn.tapered &&
+            conn.isDepthOne &&
+            (conn.to.side === 'left' || conn.to.side === 'right') &&
+            (conn.to.node.style?.branchLineStyle ?? branchStyle) === 'curve' &&
+            conn.from.node.id !== conn.to.node.id
+          ) {
             const isLeft = conn.to.side === 'left';
             const sx = isLeft ? conn.from.x : conn.from.x + conn.from.width;
             const sy = getBranchAnchorY(conn.from);
@@ -2751,9 +2758,12 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     branchColor: docBranchColor,
   });
 
-  const isSvgPolygonShape =
-    resolved.shape === 'parallelogram' || resolved.shape === 'diamond';
-  const isUnderlineShape = resolved.shape === 'underline';
+  const isSvgPolygonShape = usesSvgNodeShell(
+    resolved.shape,
+    resolved.handDrawn,
+    resolved.fillPattern
+  );
+  const isUnderlineShape = resolved.shape === 'underline' && !resolved.handDrawn;
   const isNoBorderShape = resolved.shape === 'none';
 
   const shapeClass =
@@ -2843,6 +2853,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
 
   return (
     <div
+      data-node-id={node.id}
       style={cardStyle}
       onMouseDown={(e) => {
         if (e.button !== 0 || isEditing) return;
@@ -2869,27 +2880,18 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       }`}
     >
       {isSvgPolygonShape && (
-        <svg
-          className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
-          viewBox={`0 0 ${width} ${height}`}
-        >
-          <polygon
-            points={
-              resolved.shape === 'diamond'
-                ? `${width / 2},0 ${width},${height / 2} ${width / 2},${height} 0,${height / 2}`
-                : `12,0 ${width},0 ${Math.max(12, width - 12)},${height} 0,${height}`
-            }
-            fill={
-              resolved.background === 'transparent'
-                ? 'rgba(15,23,42,0.6)'
-                : resolved.background
-            }
-            stroke={effBorderColor === 'transparent' ? 'rgba(255,255,255,0.2)' : effBorderColor}
-            strokeWidth={resolved.borderWidth}
-            strokeDasharray={polyDash}
-            strokeLinejoin="round"
-          />
-        </svg>
+        <NodeShapeSvg
+          nodeId={node.id}
+          shape={resolved.shape}
+          width={width}
+          height={height}
+          fill={resolved.background}
+          stroke={effBorderColor}
+          strokeWidth={resolved.borderWidth}
+          dash={polyDash}
+          handDrawn={resolved.handDrawn}
+          fillPattern={resolved.fillPattern}
+        />
       )}
       {dropZone === 'before' && (
         <div className="absolute -top-1.5 left-0 right-0 h-0.5 rounded-full bg-brand-primary pointer-events-none" />

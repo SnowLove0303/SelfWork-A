@@ -1,5 +1,6 @@
 import type {
   MindMapBranchStyle,
+  MindMapFillPattern,
   MindMapFontFamily,
   MindMapHistorySnapshot,
   MindMapNode,
@@ -9,6 +10,7 @@ import type {
   MindMapQuickStyleId,
   MindMapTextAlign,
 } from '../../types/mindmap.ts';
+import { EXPANDED_NODE_SHAPES } from './catalogs.ts';
 import { cloneValue, findNodeInSnapshot } from './treeOps.ts';
 
 export type MindMapNodeRole = 'central' | 'main' | 'sub' | 'floating' | 'summary';
@@ -42,6 +44,8 @@ export interface ResolvedNodeStyle {
   branchLineStyle?: MindMapBranchStyle;
   branchLineWidth?: number;
   quickStyleId?: MindMapQuickStyleId;
+  handDrawn?: boolean;
+  fillPattern?: MindMapFillPattern;
   hasLocalOverride: boolean;
 }
 
@@ -61,15 +65,7 @@ export const XMIND_NODE_SHAPES: Array<{
   v: MindMapNodeShape;
   label: string;
   symbol: string;
-}> = [
-  { v: 'rounded', label: '圆角', symbol: '⌐' },
-  { v: 'rect', label: '直角', symbol: '□' },
-  { v: 'pill', label: '胶囊', symbol: '( )' },
-  { v: 'underline', label: '下划线', symbol: 'A_' },
-  { v: 'none', label: '无边框', symbol: 'Aa' },
-  { v: 'parallelogram', label: '平行', symbol: '▱' },
-  { v: 'diamond', label: '菱形', symbol: '◇' },
-];
+}> = [...EXPANDED_NODE_SHAPES];
 
 export interface QuickStylePreset {
   id: MindMapQuickStyleId;
@@ -324,6 +320,8 @@ export function resolveEffectiveNodeStyle(
     branchLineStyle: local.branchLineStyle,
     branchLineWidth: local.branchLineWidth,
     quickStyleId: local.quickStyleId,
+    handDrawn: local.handDrawn ?? false,
+    fillPattern: local.fillPattern ?? 'solid',
     hasLocalOverride: definedKeys.length > 0,
   };
 }
@@ -352,6 +350,8 @@ export function pickVisualStyle(
     'branchLineStyle',
     'branchLineWidth',
     'quickStyleId',
+    'handDrawn',
+    'fillPattern',
   ];
   const out: Record<string, unknown> = {};
   for (const k of keys) {

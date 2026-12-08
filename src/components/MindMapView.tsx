@@ -3036,6 +3036,11 @@ export const MindMapView: React.FC = () => {
             branchColor={branchColor}
             customThemes={storage.customThemes}
             onUpdateNodeStyle={handleUpdateNodeStyle}
+            onUpdateNodeStructure={(nodeId, structure) =>
+              mutateNode(nodeId, (n) => {
+                n.structure = structure;
+              })
+            }
             onBatchUpdateNodeStyle={handleBatchUpdateNodeStyle}
             onCopyStyle={handleCopyStyle}
             onPasteStyle={handlePasteStyle}
