@@ -755,7 +755,11 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                               className="vk-input rounded-[4px] px-1.5 py-0.5 text-xs w-full"
                             />
                           ) : (
-                            <h3 className="text-[12.5px] font-medium text-fg-primary truncate">
+                            <h3
+                              title={doc.title}
+                              data-mindmap-card-title={doc.title}
+                              className="text-[12.5px] font-medium text-fg-primary truncate"
+                            >
                               {doc.title}
                             </h3>
                           )}

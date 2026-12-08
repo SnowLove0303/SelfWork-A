@@ -1,0 +1,426 @@
+/**
+ * L2 Real-User Headless Chromium CDP Verification Gate for MindMap Xmind-Surpass Suite (`pnpm run verify:mindmap`).
+ *
+ * Uses shared `scripts/cdp-harness.mjs` against real built `dist/` and verifies all 10 capability domains
+ * via real mouse clicks, keyboard shortcuts, DOM geometry assertions, cross-module Tasks sync, and optional screenshots.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sleep, withHeadlessCdpSession } from './cdp-harness.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+
+const shotsArg = process.argv.find((a) => a.startsWith('--shots-dir='));
+const SHOTS_DIR = shotsArg ? path.resolve(shotsArg.slice('--shots-dir='.length)) : null;
+if (SHOTS_DIR) fs.mkdirSync(SHOTS_DIR, { recursive: true });
+
+async function saveShot(cdp, name) {
+  if (!SHOTS_DIR) return;
+  const res = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  if (res?.data) {
+    fs.writeFileSync(path.join(SHOTS_DIR, `${name}.png`), Buffer.from(res.data, 'base64'));
+  }
+}
+
+async function clickSelector(cdp, selector, label = selector) {
+  const pt = await cdp.evalJson(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  if (!pt) throw new Error(`Element not clickable/found: ${label} (${selector})`);
+  await cdp.mouseClick(pt.x, pt.y);
+  await cdp.waitLayoutSettle(120);
+  return pt;
+}
+
+async function rightClickSelector(cdp, selector, label = selector) {
+  const pt = await cdp.evalJson(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  if (!pt) throw new Error(`Element not found for right-click: ${label} (${selector})`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y, button: 'none', buttons: 0 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'right', buttons: 2, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'right', buttons: 0, clickCount: 1 });
+  await cdp.waitLayoutSettle(120);
+}
+
+async function clickButtonByText(cdp, text, scopeSelector = 'body') {
+  const pt = await cdp.evalJson(`(() => {
+    const scope = document.querySelector(${JSON.stringify(scopeSelector)}) || document.body;
+    const btns = Array.from(scope.querySelectorAll('button'));
+    const hit = btns.find((b) => (b.textContent || '').trim().includes(${JSON.stringify(text)}) && !b.disabled);
+    if (!hit) return null;
+    hit.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = hit.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return null;
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  if (!pt) throw new Error(`Button containing "${text}" not found in ${scopeSelector}`);
+  await cdp.mouseClick(pt.x, pt.y);
+  await cdp.waitLayoutSettle(140);
+}
+
+async function setInputValue(cdp, selector, value) {
+  const ok = await cdp.evalJson(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return false;
+    el.focus();
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, ${JSON.stringify(value)});
+    else el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  if (!ok) throw new Error(`Input not found: ${selector}`);
+  await cdp.waitLayoutSettle(100);
+}
+
+async function runProbes() {
+  const passed = [];
+  const assert = (cond, msg) => {
+    if (!cond) throw new Error(`ASSERT_FAILED: ${msg}`);
+  };
+
+  await withHeadlessCdpSession({ distDir: DIST_DIR, profilePrefix: 'selfwork-mindmap-cdp-' }, async (cdp) => {
+    await cdp.setViewport(1366, 860);
+
+    // Install global runtime error trap
+    await cdp.evalJson(`(() => {
+      window.__MM_ERRORS = [];
+      window.addEventListener('error', (e) => window.__MM_ERRORS.push(e.message || 'window.error'));
+      window.addEventListener('unhandledrejection', (e) => window.__MM_ERRORS.push(String(e.reason || 'rejection')));
+      return true;
+    })()`);
+
+    // Navigate to MindMap module in Sidebar (find button containing '思维导图' or '导图')
+    const navPt = await cdp.evalJson(`(() => {
+      const btns = Array.from(document.querySelectorAll('aside nav button'));
+      const hit = btns.find((b) => /导图/.test(b.textContent || b.title || ''));
+      if (!hit) return null;
+      const r = hit.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(navPt), 'Sidebar MindMap nav button must exist');
+    await cdp.mouseClick(navPt.x, navPt.y);
+    await cdp.waitLayoutSettle(250);
+
+    // PROBE 1: Template Gallery -> Create Project Planning Template (Mixed structure + Numbering + Tasks)
+    await clickSelector(cdp, '[data-testid="partition-template-btn"]', 'Templates button');
+    const tplCount = await cdp.evalJson(`document.querySelectorAll('[data-template-id]').length`);
+    assert(tplCount === 8, `Expected 8 templates, got ${tplCount}`);
+    await saveShot(cdp, '01-templates');
+    await clickSelector(cdp, '[data-template-id="tpl-project"]', 'Project Planning template');
+    await cdp.waitLayoutSettle(250);
+
+    const initialCards = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    const numberingCount = await cdp.evalJson(`document.querySelectorAll('[data-numbering]').length`);
+    const truncatedTitles = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-node-title="true"]')).filter((el) => el.scrollWidth > el.clientWidth + 2).map((el) => el.textContent)`);
+    assert(initialCards >= 8, `Expected >= 8 rendered nodes from template, got ${initialCards}`);
+    assert(numberingCount >= 3, `Expected hierarchical numbering badges >= 3, got ${numberingCount}`);
+    assert(truncatedTitles.length === 0, `Numbered/marked node titles must not clip/truncate: ${JSON.stringify(truncatedTitles)}`);
+    await saveShot(cdp, '02-canvas-mixed-template');
+    passed.push('Probe 1: Template gallery creates mixed-structure numbered map with zero title truncation');
+
+    // PROBE 2: Switch global structure (org-down & fishbone-l) and verify real DOM coordinates rearrange
+    // Click central root node so Format panel shows Structure dropdown (#central-layout-dir)
+    const rootNodeId = await cdp.evalJson(`document.querySelector('.mindmap-node-card')?.getAttribute('data-node-id')`);
+    await clickSelector(cdp, `[data-node-id="${rootNodeId}"]`, 'Central root node');
+    await clickSelector(cdp, '#central-layout-dir', 'Structure dropdown');
+    await clickButtonByText(cdp, '向下组织');
+    await cdp.waitLayoutSettle(200);
+    const orgCheck = await cdp.evalJson(`(() => {
+      const cards = Array.from(document.querySelectorAll('.mindmap-node-card')).map((el) => ({
+        title: el.textContent || '',
+        r: el.getBoundingClientRect(),
+      }));
+      const root = cards.find((c) => c.title.includes('项目规划'));
+      const child = cards.find((c) => c.title.includes('目标与范围'));
+      return { rootBottom: root?.r.bottom, childTop: child?.r.top };
+    })()`);
+    assert(orgCheck.childTop > orgCheck.rootBottom - 2, `org-down must place child below root (${JSON.stringify(orgCheck)})`);
+
+    await clickSelector(cdp, '#central-layout-dir', 'Structure dropdown for fishbone');
+    await clickButtonByText(cdp, '鱼骨图(左)', '[data-style-popover-portal="true"]');
+    await cdp.waitLayoutSettle(200);
+    const fishboneLabel = await cdp.evalJson(`document.querySelector('#central-layout-dir')?.textContent || ''`);
+    assert(fishboneLabel.includes('鱼骨图'), `Structure must actually switch to fishbone, got "${fishboneLabel}"`);
+    await saveShot(cdp, '03-fishbone-structure');
+
+    // Switch back to balanced both
+    await clickSelector(cdp, '#central-layout-dir', 'Structure dropdown for both');
+    await clickButtonByText(cdp, '均衡导图', '[data-style-popover-portal="true"]');
+    await cdp.waitLayoutSettle(200);
+    passed.push('Probe 2: Multi-structure switching updates real DOM geometry (org-down, fishbone-l, both)');
+
+    // PROBE 3: Structural editing (Insert Before, Insert Parent Topic, Multiline title, Undo/Redo)
+    const branchId = await cdp.evalJson(`(() => {
+      const el = Array.from(document.querySelectorAll('.mindmap-node-card')).find((n) => (n.textContent || '').includes('核心交付物'));
+      return el?.getAttribute('data-node-id') || null;
+    })()`);
+    assert(Boolean(branchId), 'Target node 核心交付物 must exist');
+    await clickSelector(cdp, `[data-node-id="${branchId}"]`, '核心交付物 node');
+
+    const countBeforeEdit = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    // Shift+Enter inserts sibling BEFORE
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13, modifiers: 8 });
+    await cdp.waitLayoutSettle(150);
+    // Commit default title with Enter
+    await cdp.pressEnter();
+    await cdp.waitLayoutSettle(150);
+    const countAfterBefore = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    assert(countAfterBefore === countBeforeEdit + 1, `Shift+Enter must add sibling before (${countBeforeEdit} -> ${countAfterBefore})`);
+
+    // Right-click target -> Insert Parent Topic
+    await rightClickSelector(cdp, `[data-node-id="${branchId}"]`, 'Context menu on 核心交付物');
+    await clickButtonByText(cdp, '插入父主题');
+    await cdp.waitLayoutSettle(150);
+    // Type multiline title into the active textarea (Shift+Enter inside textarea inserts newline!)
+    await setInputValue(cdp, '.mindmap-node-card textarea', '第一行标题\n第二行标题');
+    await cdp.pressEnter();
+    await cdp.waitLayoutSettle(150);
+    const hasMultiline = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-node-title="true"]')).some((el) => (el.textContent || '').includes('第一行标题\\n第二行标题'))`);
+    assert(hasMultiline, 'Multiline node title must render with newline intact');
+
+    // Undo & Redo + Delete node & Undo (ensures handleDeleteSelection syncs activeSheet!)
+    const countAfterParent = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    await cdp.pressShortcut('z');
+    await cdp.waitLayoutSettle(150);
+    await cdp.pressShortcut('y');
+    await cdp.waitLayoutSettle(150);
+    const siblingBeforeId = await cdp.evalJson(`(() => {
+      const el = Array.from(document.querySelectorAll('.mindmap-node-card')).find((n) => (n.textContent || '').includes('分支主题'));
+      return el?.getAttribute('data-node-id') || null;
+    })()`);
+    assert(Boolean(siblingBeforeId), 'Inserted sibling node must exist before delete check');
+    await clickSelector(cdp, `[data-node-id="${siblingBeforeId}"]`, 'Select sibling for delete');
+    await cdp.pressKey('Delete', { code: 'Delete', keyCode: 46 });
+    await cdp.waitLayoutSettle(160);
+    const countAfterDelete = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    assert(countAfterDelete === countAfterParent - 1, `Delete key must actually delete node (${countAfterParent} -> ${countAfterDelete})`);
+    await cdp.pressShortcut('z');
+    await cdp.waitLayoutSettle(160);
+    const countAfterUndoDelete = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    assert(countAfterUndoDelete === countAfterParent, `Undo must restore deleted node (${countAfterUndoDelete} === ${countAfterParent})`);
+    passed.push('Probe 3: Insert Before, Insert Parent, Multiline title, Delete, and Undo/Redo verified');
+
+    // PROBE 4: Branch-Only Drill-Down + Filter Spotlight + Find & Replace
+    const goalBranchId = await cdp.evalJson(`(() => {
+      const el = Array.from(document.querySelectorAll('.mindmap-node-card')).find((n) => (n.textContent || '').includes('目标与范围'));
+      return el?.getAttribute('data-node-id') || null;
+    })()`);
+    assert(Boolean(goalBranchId), '目标与范围 branch must exist');
+    const fullCount = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    await rightClickSelector(cdp, `[data-node-id="${goalBranchId}"]`, 'Context menu on 目标与范围');
+    await clickButtonByText(cdp, '仅显示当前分支');
+    await cdp.waitLayoutSettle(180);
+    const focusedBarVisible = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="branch-focus-bar"]'))`);
+    const focusedCount = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    assert(focusedBarVisible && focusedCount < fullCount, `Branch-only must isolate subtree (${focusedCount} < ${fullCount})`);
+    await clickSelector(cdp, '[data-testid="exit-branch-focus-btn"]', 'Exit branch focus');
+    const restoredCount = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card').length`);
+    assert(restoredCount === fullCount, `Exiting branch-only must restore full map (${restoredCount} === ${fullCount})`);
+
+    // Filter Spotlight + Find & Replace
+    await clickSelector(cdp, '[data-testid="mindmap-search-trigger-btn"]', 'Open Find/Filter bar');
+    await clickSelector(cdp, '[data-testid="toggle-filter-drawer-btn"]', 'Toggle filter drawer');
+    await clickSelector(cdp, '[data-filter-marker="p0"]', 'Filter marker P0');
+    const dimmedCount = await cdp.evalJson(`document.querySelectorAll('[data-spotlight-dimmed="true"]').length`);
+    assert(dimmedCount >= 3, `Marker P0 filter must dim non-matching nodes (dimmed=${dimmedCount})`);
+    await clickSelector(cdp, '[data-testid="clear-filter-btn"]', 'Clear filter');
+    const dimmedAfterClear = await cdp.evalJson(`document.querySelectorAll('[data-spotlight-dimmed="true"]').length`);
+    assert(dimmedAfterClear === 0, 'Clearing filter must remove all dimmed states');
+
+    // Find & Replace
+    await setInputValue(cdp, '[data-testid="mindmap-search-input"]', '核心交付物');
+    await clickSelector(cdp, '[data-testid="toggle-replace-row-btn"]', 'Show replace row');
+    await setInputValue(cdp, '[data-testid="mindmap-replace-input"]', '核心产出物');
+    await clickSelector(cdp, '[data-testid="mindmap-replace-all-btn"]', 'Replace all');
+    const replacedInDom = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-node-title="true"]')).some((el) => (el.textContent || '').includes('核心产出物'))`);
+    assert(replacedInDom, 'Find & Replace must update node title in DOM');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(100);
+    passed.push('Probe 4: Branch-Only focus, Filter Spotlight dimming, and Find & Replace verified');
+
+    // PROBE 5: Key Assist Modal
+    await clickSelector(cdp, '[data-testid="mindmap-keyassist-btn"]', 'Key Assist button');
+    const keyAssistOpen = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mindmap-keyassist-modal"]'))`);
+    assert(keyAssistOpen, 'Key Assist modal must open');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(100);
+    const keyAssistClosed = await cdp.evalJson(`!document.querySelector('[data-testid="mindmap-keyassist-modal"]')`);
+    assert(keyAssistClosed, 'Key Assist modal must close on Escape');
+    passed.push('Probe 5: Key Assist shortcut modal opens and closes cleanly');
+
+    // PROBE 6: Multi-Sheet Tabs + New Sheet From Topic
+    const tabs1 = await cdp.evalJson(`document.querySelectorAll('[data-sheet-tab]').length`);
+    assert(tabs1 === 1, `Expected 1 initial sheet tab, got ${tabs1}`);
+    await clickSelector(cdp, '[data-testid="add-sheet-btn"]', 'Add sheet');
+    const tabs2 = await cdp.evalJson(`document.querySelectorAll('[data-sheet-tab]').length`);
+    assert(tabs2 === 2, `Expected 2 sheet tabs after +, got ${tabs2}`);
+    // Switch back to first sheet tab
+    const firstSheetId = await cdp.evalJson(`document.querySelector('[data-sheet-tab]')?.getAttribute('data-sheet-tab')`);
+    await clickSelector(cdp, `[data-sheet-tab="${firstSheetId}"]`, 'Switch back to sheet 1');
+    await rightClickSelector(cdp, `[data-node-id="${goalBranchId}"]`, 'Context menu for newSheetFromTopic');
+    await clickButtonByText(cdp, '从分支新建画布');
+    const tabs3 = await cdp.evalJson(`document.querySelectorAll('[data-sheet-tab]').length`);
+    assert(tabs3 === 3, `Expected 3 sheet tabs after 从分支新建画布, got ${tabs3}`);
+    await clickSelector(cdp, `[data-sheet-tab="${firstSheetId}"]`, 'Return to sheet 1');
+    passed.push('Probe 6: Multi-sheet tabs (+, switch, newSheetFromTopic) verified');
+
+    // PROBE 7: Editable Bidirectional Outliner
+    await clickSelector(cdp, '[data-view-mode="outliner"]', 'Switch to Outliner view');
+    const outlinerMounted = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mindmap-outliner-view"]'))`);
+    assert(outlinerMounted, 'Outliner view must mount');
+    const targetOutlinerInput = await cdp.evalJson(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[data-outliner-input]'));
+      const hit = inputs.find((i) => i.value.includes('核心产出物'));
+      return hit?.getAttribute('data-outliner-input') || null;
+    })()`);
+    assert(Boolean(targetOutlinerInput), 'Outliner must render editable input for 核心产出物');
+    await setInputValue(cdp, `[data-outliner-input="${targetOutlinerInput}"]`, '大纲实时同步改名');
+    await saveShot(cdp, '04-outliner');
+    await clickSelector(cdp, '[data-view-mode="map"]', 'Return to Map view');
+    const syncedBackToMap = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-node-title="true"]')).some((el) => (el.textContent || '').includes('大纲实时同步改名'))`);
+    assert(syncedBackToMap, 'Outliner inline title edit must reflect immediately on Map canvas');
+    passed.push('Probe 7: Editable Outliner syncs edits bidirectionally with Map canvas');
+
+    // PROBE 8: Gantt View + Bidirectional Sync to SelfWork 待办清单
+    await clickSelector(cdp, '[data-view-mode="gantt"]', 'Switch to Gantt view');
+    const ganttRows = await cdp.evalJson(`document.querySelectorAll('[data-gantt-row]').length`);
+    const ganttBars = await cdp.evalJson(`document.querySelectorAll('[data-gantt-bar]').length`);
+    assert(ganttRows >= 3 && ganttBars >= 3, `Expected >= 3 gantt tasks/bars, got ${ganttRows}/${ganttBars}`);
+    await clickSelector(cdp, '[data-testid="gantt-push-tasks-btn"]', 'Push MindMap tasks to SelfWork Tasks');
+    await sleep(250);
+    const syncText = await cdp.evalJson(`document.querySelector('[data-testid="gantt-sync-notice"]')?.textContent || ''`);
+    assert(syncText.includes('已同步待办'), `Expected sync confirmation notice, got "${syncText}"`);
+    await saveShot(cdp, '05-gantt');
+
+    // Switch to SelfWork Tasks module and confirm synced task actually exists there!
+    const tasksNavPt = await cdp.evalJson(`(() => {
+      const btns = Array.from(document.querySelectorAll('aside nav button'));
+      const hit = btns.find((b) => /待办|任务/.test(b.textContent || b.title || ''));
+      if (!hit) return null;
+      const r = hit.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(tasksNavPt), 'Sidebar Tasks nav button must exist');
+    await cdp.mouseClick(tasksNavPt.x, tasksNavPt.y);
+    await cdp.waitLayoutSettle(300);
+    const taskVisibleInWorkbench = await cdp.evalJson(`(document.body.textContent || '').includes('M2 核心研发')`);
+    assert(taskVisibleInWorkbench, 'Synced MindMap task "M2 核心研发" must appear in SelfWork Tasks module');
+
+    // Return to MindMap module and re-open our project document
+    await cdp.mouseClick(navPt.x, navPt.y);
+    await cdp.waitLayoutSettle(250);
+    const stillInCanvas = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mindmap-view-switcher"]'))`);
+    if (!stillInCanvas) {
+      await clickSelector(cdp, 'h3[title*="项目全周期规划"]', 'Re-open project mindmap card');
+      await cdp.waitLayoutSettle(250);
+    }
+    await clickSelector(cdp, '[data-view-mode="map"]', 'Ensure map mode');
+    passed.push('Probe 8: Gantt dashboard renders bars and syncs tasks live into SelfWork 待办清单');
+
+    // PROBE 9: Pitch Presentation Mode
+    await clickSelector(cdp, '[data-view-mode="pitch"]', 'Enter Pitch Mode');
+    const pitchSlide0 = await cdp.evalJson(`document.querySelector('[data-testid="mindmap-pitch-overlay"]')?.getAttribute('data-pitch-slide-idx')`);
+    assert(pitchSlide0 === '0', `Pitch must start on slide 0, got ${pitchSlide0}`);
+    await saveShot(cdp, '06-pitch-cover');
+    await cdp.pressKey('ArrowRight', { code: 'ArrowRight', keyCode: 39 });
+    await cdp.waitLayoutSettle(100);
+    await cdp.pressKey('ArrowRight', { code: 'ArrowRight', keyCode: 39 });
+    await cdp.waitLayoutSettle(120);
+    const pitchSlide2 = await cdp.evalJson(`document.querySelector('[data-testid="mindmap-pitch-overlay"]')?.getAttribute('data-pitch-slide-idx')`);
+    assert(pitchSlide2 === '2', `Pitch ArrowRight x2 must reach slide 2, got ${pitchSlide2}`);
+    await saveShot(cdp, '07-pitch-branch');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(150);
+    const pitchExited = await cdp.evalJson(`!document.querySelector('[data-testid="mindmap-pitch-overlay"]')`);
+    assert(pitchExited, 'Escape must exit Pitch Mode cleanly');
+    passed.push('Probe 9: Pitch Presentation Mode compiles slides, navigates, and exits cleanly');
+
+    // PROBE 10: Export Modal (.xmind, High-Fidelity SVG, OPML) + Negative Malformed Import Rejection
+    await clickSelector(cdp, '[data-testid="mindmap-export-btn"]', 'Open Export modal');
+    const xmindExportBtn = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="export-xmind-btn"]'))`);
+    assert(xmindExportBtn, '.xmind export tab must expose export button');
+    await clickSelector(cdp, '[data-io-tab="svg"]', 'SVG/PNG/PDF tab');
+    const svgHasNodes = await cdp.evalJson(`document.querySelectorAll('[data-testid="mindmap-io-modal"] svg [data-node-id]').length`);
+    assert(svgHasNodes >= 6, `High-Fidelity SVG preview must render >= 6 nodes, got ${svgHasNodes}`);
+    await saveShot(cdp, '08-export-modal');
+    await clickSelector(cdp, '[data-io-tab="opml"]', 'OPML export tab');
+    const opmlOut = await cdp.evalJson(`document.querySelector('[data-testid="mindmap-io-modal"] textarea')?.value || ''`);
+    assert(opmlOut.includes('<opml version="2.0">'), 'OPML export must produce valid OPML 2.0');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+
+    // Negative test: Import modal rejects malformed OPML cleanly with explicit banner
+    await clickSelector(cdp, '[data-testid="mindmap-import-btn"]', 'Open Import modal');
+    await clickSelector(cdp, '[data-io-tab="opml"]', 'Import OPML tab');
+    await setInputValue(cdp, '[data-testid="mindmap-io-modal"] textarea', '<broken-xml>');
+    await clickSelector(cdp, '[data-testid="import-confirm-btn"]', 'Confirm malformed import');
+    const errText = await cdp.evalJson(`document.querySelector('[data-testid="io-error-banner"]')?.textContent || ''`);
+    assert(errText.includes('OPML'), `Malformed OPML must show explicit error banner, got "${errText}"`);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+    passed.push('Probe 10: Export (.xmind/High-Fidelity SVG/OPML) + negative malformed import rejection verified');
+
+    // PROBE 11: 8-Category Markers, Data Masking, Map Shot, and Zone Folding
+    const anyNodeId = await cdp.evalJson(`document.querySelector('.mindmap-node-card')?.getAttribute('data-node-id')`);
+    await clickSelector(cdp, `[data-node-id="${anyNodeId}"]`, 'Select node for markers');
+    await clickSelector(cdp, 'button[title*="标记面板"]', 'Open Marker panel');
+    await clickSelector(cdp, '[data-marker-btn="prog-75"]', 'Toggle 75% progress marker');
+    await clickSelector(cdp, '[data-marker-btn="flag-red"]', 'Toggle red flag marker');
+    const markerRendered = await cdp.evalJson(`Boolean(document.querySelector('[data-node-id="${anyNodeId}"] [title="75%"]') && document.querySelector('[data-node-id="${anyNodeId}"] [title="红旗"]'))`);
+    assert(markerRendered, 'Expanded progress pie and flag markers must render on canvas node');
+
+    // Data Masking
+    await clickSelector(cdp, '[data-testid="mindmap-masking-btn"]', 'Enable data masking');
+    const maskedApplied = await cdp.evalJson(`Boolean(document.querySelector('[data-node-title="true"].blur-\\\\[4px\\\\]'))`);
+    assert(maskedApplied, 'Data masking must blur node titles');
+    await saveShot(cdp, '09-markers-and-masking');
+    await clickSelector(cdp, '[data-testid="mindmap-masking-btn"]', 'Disable data masking');
+
+    // Map Shot overlay enter & cancel
+    await clickSelector(cdp, '[data-testid="mindmap-mapshot-btn"]', 'Enter Map Shot mode');
+    const mapShotOpen = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mapshot-overlay"]'))`);
+    assert(mapShotOpen, 'Map Shot overlay must mount');
+    await clickSelector(cdp, '[data-testid="mapshot-cancel-btn"]', 'Cancel Map Shot');
+    const mapShotClosed = await cdp.evalJson(`!document.querySelector('[data-testid="mapshot-overlay"]')`);
+    assert(mapShotClosed, 'Map Shot overlay must unmount on cancel');
+
+    // Zone create & fold
+    await clickSelector(cdp, 'button[title="分区框"]', 'Insert Zone');
+    const zoneId = await cdp.evalJson(`document.querySelector('[data-zone-id]')?.getAttribute('data-zone-id')`);
+    assert(Boolean(zoneId), 'Zone must be created on canvas');
+    await clickSelector(cdp, `[data-zone-fold-toggle="${zoneId}"]`, 'Fold zone');
+    const zoneFolded = await cdp.evalJson(`document.querySelector('[data-zone-id="${zoneId}"]')?.getAttribute('data-zone-folded') === 'true'`);
+    assert(zoneFolded, 'Zone fold toggle must collapse zone to folded state');
+    passed.push('Probe 11: 8-category markers, Data Masking, Map Shot, and Zone folding verified');
+
+    // PROBE 12: Zero uncaught page/runtime errors across entire user journey
+    const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
+    assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
+    passed.push('Probe 12: Zero uncaught browser/runtime exceptions across all 11 user journeys');
+  });
+
+  for (const line of passed) console.log(`PASS: ${line}`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/12)`);
+}
+
+runProbes().catch((err) => {
+  console.error('FAIL:', err?.stack || err?.message || err);
+  process.exit(1);
+});

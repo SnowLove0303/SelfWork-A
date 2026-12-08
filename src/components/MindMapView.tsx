@@ -310,13 +310,30 @@ export const MindMapView: React.FC = () => {
     };
   }, []);
 
+  const storageRef = useRef(storage);
+  storageRef.current = storage;
+  const hydratedRef = useRef(false);
+  hydratedRef.current = isHydrated;
+  const pendingSaveRef = useRef(false);
+
   useEffect(() => {
     if (!isHydrated) return;
+    pendingSaveRef.current = true;
     const timer = setTimeout(() => {
+      pendingSaveRef.current = false;
       saveMindMapStorage(storage);
     }, 300);
     return () => clearTimeout(timer);
   }, [storage, isHydrated]);
+
+  useEffect(() => {
+    return () => {
+      if (hydratedRef.current && pendingSaveRef.current) {
+        pendingSaveRef.current = false;
+        saveMindMapStorage(storageRef.current);
+      }
+    };
+  }, []);
 
   const activeDocument = useMemo(() => {
     if (!activeDocId) return null;
@@ -950,18 +967,22 @@ export const MindMapView: React.FC = () => {
     pushUndoSnapshot(activeDocument);
     setStorage((prev) => ({
       ...prev,
-      documents: prev.documents.map((d) =>
-        d.id === activeDocument.id
-          ? {
-              ...d,
-              root: res.value.snapshot.root,
-              relationships: res.value.snapshot.relationships,
-              floatingTopics: res.value.snapshot.floatingTopics,
-              zones: res.value.snapshot.zones,
-              updatedAt: Date.now(),
-            }
-          : d
-      ),
+      documents: prev.documents.map((d) => {
+        if (d.id !== activeDocument.id) return d;
+        const norm = normalizeDocumentSheets(d);
+        const curSheet = getActiveSheet(norm);
+        const nextSheet: MindMapSheet = {
+          ...curSheet,
+          root: res.value.snapshot.root,
+          relationships: res.value.snapshot.relationships,
+          floatingTopics: res.value.snapshot.floatingTopics,
+          zones: res.value.snapshot.zones,
+        };
+        return {
+          ...syncActiveSheetToDocFields(norm, nextSheet),
+          updatedAt: Date.now(),
+        };
+      }),
     }));
     selectOnlyNodes([res.value.nextSelectedId]);
     setEditingId(null);
@@ -1003,17 +1024,21 @@ export const MindMapView: React.FC = () => {
             : currentDoc.title;
         return {
           ...prev,
-          documents: prev.documents.map((d) =>
-            d.id === currentDoc.id
-              ? {
-                  ...d,
-                  root: nextSnap.root,
-                  floatingTopics: nextSnap.floatingTopics,
-                  title: updatedTitle,
-                  updatedAt: Date.now(),
-                }
-              : d
-          ),
+          documents: prev.documents.map((d) => {
+            if (d.id !== currentDoc.id) return d;
+            const norm = normalizeDocumentSheets(d);
+            const curSheet = getActiveSheet(norm);
+            const nextSheet: MindMapSheet = {
+              ...curSheet,
+              root: nextSnap.root,
+              floatingTopics: nextSnap.floatingTopics,
+            };
+            return {
+              ...syncActiveSheetToDocFields(norm, nextSheet),
+              title: updatedTitle,
+              updatedAt: Date.now(),
+            };
+          }),
         };
       });
       setEditingId(null);
@@ -1299,9 +1324,21 @@ export const MindMapView: React.FC = () => {
         }
         return {
           ...prev,
-          documents: prev.documents.map((d) =>
-            d.id === currentDoc.id ? { ...d, ...patchDoc(d), updatedAt: Date.now() } : d
-          ),
+          documents: prev.documents.map((d) => {
+            if (d.id !== currentDoc.id) return d;
+            const norm = normalizeDocumentSheets(d);
+            const curSheet = getActiveSheet(norm);
+            const patch = patchDoc(norm);
+            const nextSheet: MindMapSheet = {
+              ...curSheet,
+              ...(patch.floatingTopics !== undefined ? { floatingTopics: patch.floatingTopics } : {}),
+              ...(patch.rootOffset !== undefined ? { rootOffset: patch.rootOffset } : {}),
+            };
+            return {
+              ...syncActiveSheetToDocFields(norm, nextSheet),
+              updatedAt: Date.now(),
+            };
+          }),
         };
       });
     },
@@ -2545,11 +2582,17 @@ export const MindMapView: React.FC = () => {
           pendingFocusNodeIdRef.current = targetId;
           setStorage((prev) => ({
             ...prev,
-            documents: prev.documents.map((d) =>
-              d.id === activeDocument.id
-                ? { ...d, root: nextSnap.root, floatingTopics: nextSnap.floatingTopics }
-                : d
-            ),
+            documents: prev.documents.map((d) => {
+              if (d.id !== activeDocument.id) return d;
+              const norm = normalizeDocumentSheets(d);
+              const curSheet = getActiveSheet(norm);
+              const nextSheet: MindMapSheet = {
+                ...curSheet,
+                root: nextSnap.root,
+                floatingTopics: nextSnap.floatingTopics,
+              };
+              return syncActiveSheetToDocFields(norm, nextSheet);
+            }),
           }));
           selectOnlyNodes([targetId]);
           return;

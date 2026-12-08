@@ -267,6 +267,7 @@ export function SelectDropdown<T extends string | number | undefined>({
   return (
     <>
       <button
+        id={id}
         ref={triggerRef}
         type="button"
         disabled={disabled}
@@ -302,6 +303,7 @@ export function SelectDropdown<T extends string | number | undefined>({
                 <button
                   key={`${idx}-${String(opt.value)}`}
                   type="button"
+                  data-select-option={String(opt.value)}
                   onClick={() => {
                     onChange(opt.value);
                     close();

@@ -375,6 +375,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       rootOffset,
       compactLayout,
       taperedBranch,
+      showTopicCount,
+      expandAllNotes,
     });
   }, [
     root,
@@ -385,6 +387,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     rootOffset,
     compactLayout,
     taperedBranch,
+    showTopicCount,
+    expandAllNotes,
   ]);
 
   useEffect(() => {

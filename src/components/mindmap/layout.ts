@@ -11,6 +11,7 @@ import type {
   NodeLayout,
 } from '../../types/mindmap.ts';
 import { layoutTreeWithStructure } from './structureLayout.ts';
+import { computeNodeNumberingMap } from './focusAndFilter.ts';
 
 export interface TreeConnection {
   id: string;
@@ -59,12 +60,20 @@ export interface CalloutLayout {
   tailPath: string;
 }
 
+export interface MindMapDimensionContext {
+  numberingMap?: Map<string, string>;
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
+}
+
 export interface MindMapLayoutOptions {
   rainbowColors?: string[];
   branchStyle?: MindMapBranchStyle;
   rootOffset?: { x: number; y: number };
   compactLayout?: boolean;
   taperedBranch?: boolean;
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
 }
 
 export interface MindMapLayoutResult {
@@ -179,10 +188,19 @@ export function estimateTextWidth(title: string, fontSize: number, bold: boolean
   return Math.max(48, Math.ceil(units * fontSize * weightFactor));
 }
 
+function hasDescendantTodos(node?: MindMapNode): boolean {
+  if (!node?.children || node.children.length === 0) return false;
+  for (const ch of node.children) {
+    if (ch.todo || hasDescendantTodos(ch)) return true;
+  }
+  return false;
+}
+
 export function getNodeDimensions(
   depth: number,
   title: string,
-  node?: MindMapNode
+  node?: MindMapNode,
+  dimCtx?: MindMapDimensionContext
 ): { width: number; height: number } {
   const defaultFontSize = depth === 0 ? 15 : depth === 1 ? 13 : 12;
   const fontSize = node?.style?.fontSize ?? defaultFontSize;
@@ -192,6 +210,8 @@ export function getNodeDimensions(
   const markerCount = node?.markers?.length ?? 0;
   const hasTodo = Boolean(node?.todo);
   const hasPriority = Boolean(node?.task?.priority);
+  const numberingLabel = node ? dimCtx?.numberingMap?.get(node.id) : undefined;
+  const numberingW = numberingLabel ? Math.ceil(numberingLabel.length * 7.2 + 10) : 0;
   const hasNote = Boolean(node?.note && node.note.trim().length > 0);
   const hasLink = Boolean(
     (node?.link && node.link.trim().length > 0) ||
@@ -199,9 +219,21 @@ export function getNodeDimensions(
   );
   const hasAttachments = Boolean(node?.attachments && node.attachments.length > 0);
   const hasTaskInfo = Boolean(node?.task && (node.task.endDate || node.task.progress !== undefined));
+  const hasTodoRollup = Boolean(hasDescendantTodos(node));
+  const hasTopicCountPill = Boolean(
+    dimCtx?.showTopicCount && node && !node.collapsed && node.children && node.children.length > 0
+  );
 
-  const leftExtraW = (hasTodo ? 22 : 0) + (hasPriority ? 26 : 0) + (markerCount > 0 ? markerCount * 30 + 6 : 0);
-  const rightExtraW = (hasNote ? 20 : 0) + (hasLink ? 20 : 0) + (hasAttachments ? 20 : 0);
+  const leftExtraW =
+    (hasTodo ? 22 : 0) +
+    (hasPriority ? 26 : 0) +
+    numberingW +
+    (markerCount > 0 ? markerCount * 28 + 8 : 0);
+  const rightExtraW =
+    (hasNote ? 20 : 0) +
+    (hasLink ? 20 : 0) +
+    (hasAttachments ? 20 : 0) +
+    (hasTopicCountPill ? 24 : 0);
   const shape = node?.style?.shape ?? 'rounded';
   const shapeExtraW =
     shape === 'diamond'
@@ -226,32 +258,38 @@ export function getNodeDimensions(
   const eqW = node?.equation && node.equation.trim().length > 0 ? 150 : 0;
   const labelCount = node?.labels?.length ?? 0;
   const labelsH = labelCount > 0 ? Math.max(1, Math.ceil(labelCount / 3)) * 19 : 0;
-  const taskRowH = hasTaskInfo ? 16 : 0;
+  const taskRowH = hasTaskInfo || hasTodoRollup ? 18 : 0;
+  const expandedNoteH = dimCtx?.expandAllNotes && hasNote ? 34 : 0;
 
   const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
   const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH + multiLineExtraH;
-  const totalH = titleRowH + imageH + eqH + labelsH + taskRowH;
+  const totalH = titleRowH + imageH + eqH + labelsH + taskRowH + expandedNoteH;
 
   const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
-  const padW = (depth === 0 ? 44 : depth === 1 ? 34 : 28) + shapeExtraW;
+  const padW = (depth === 0 ? 48 : depth === 1 ? 38 : 32) + shapeExtraW;
   const contentW = Math.max(longestLineW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
   void textW;
 
   return {
-    width: Math.min(440, Math.max(minBaseW, contentW)),
+    width: Math.min(480, Math.max(minBaseW, contentW)),
     height: totalH,
   };
 }
 
-function measureSubtreeHeight(node: MindMapNode, depth: number, siblingGap: number): number {
-  const { height } = getNodeDimensions(depth, node.title, node);
+function measureSubtreeHeight(
+  node: MindMapNode,
+  depth: number,
+  siblingGap: number,
+  dimCtx?: MindMapDimensionContext
+): number {
+  const { height } = getNodeDimensions(depth, node.title, node, dimCtx);
   if (node.collapsed || !node.children || node.children.length === 0) {
     return height;
   }
 
   let childrenHeightSum = 0;
   for (let i = 0; i < node.children.length; i++) {
-    childrenHeightSum += measureSubtreeHeight(node.children[i], depth + 1, siblingGap);
+    childrenHeightSum += measureSubtreeHeight(node.children[i], depth + 1, siblingGap, dimCtx);
   }
   childrenHeightSum += (node.children.length - 1) * siblingGap;
 
@@ -340,6 +378,7 @@ interface InternalLayoutParams {
   levelGap: number;
   siblingGap: number;
   taperedBranch: boolean;
+  dimCtx?: MindMapDimensionContext;
 }
 
 interface PendingEdge {
@@ -400,7 +439,7 @@ function placeSubtreeRelative(
   parentColor?: string,
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): SubtreePlaceResult {
-  const { width, height } = getNodeDimensions(depth, node.title, node);
+  const { width, height } = getNodeDimensions(depth, node.title, node, params.dimCtx);
   const nodeX = dir === 'right' ? startX : startX - width;
   const isCollapsed = node.collapsed === true;
   const children = !isCollapsed && node.children ? node.children : [];
@@ -653,7 +692,7 @@ function decorateTreesWithOverlays(
         const lineWidth = s.lineWidth ?? 2;
         const bracketPath = buildSummaryBracketPath(bx, cMinY, cMaxY, dir, bracketShape);
 
-        const sumSubtreeH = measureSubtreeHeight(s.topic, depth + 1, params.siblingGap);
+        const sumSubtreeH = measureSubtreeHeight(s.topic, depth + 1, params.siblingGap, params.dimCtx);
         const midY = (cMinY + cMaxY) / 2;
         const topicStartY = midY - sumSubtreeH / 2;
         const topicStartX =
@@ -758,7 +797,12 @@ export function calculateMindMapLayout(
   const connections: TreeConnection[] = [];
   const { palette, branchStyle, rootOffset, levelGap, siblingGap, taperedBranch } =
     resolveLayoutOptions(rainbowOrOptions);
-  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
+  const dimCtx: MindMapDimensionContext = {
+    numberingMap: computeNodeNumberingMap(root),
+    showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
+    expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
+  };
+  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch, dimCtx };
 
   layoutTreeSubtree(
     root,
@@ -793,7 +837,12 @@ export function calculateBothLayout(
   const connections: TreeConnection[] = [];
   const { palette, branchStyle, rootOffset, levelGap, siblingGap, taperedBranch } =
     resolveLayoutOptions(rainbowOrOptions);
-  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
+  const dimCtx: MindMapDimensionContext = {
+    numberingMap: computeNodeNumberingMap(root),
+    showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
+    expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
+  };
+  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch, dimCtx };
 
   const children = root.children ?? [];
   const leftChildren: MindMapNode[] = [];
@@ -812,7 +861,7 @@ export function calculateBothLayout(
     }
   }
 
-  const rootDim = getNodeDimensions(0, root.title, root);
+  const rootDim = getNodeDimensions(0, root.title, root, params.dimCtx);
   const rootAnchorOffset = getBranchAnchorOffset(root, rootDim.height);
   const rootX = 480 + rootOffset.x;
 
@@ -938,7 +987,10 @@ export function calculateFullDocumentLayout(
     | 'rootOffset'
     | 'compactLayout'
     | 'taperedBranch'
-  >
+  > & {
+    showTopicCount?: boolean;
+    expandAllNotes?: boolean;
+  }
 ): MindMapLayoutResult {
   const opts: MindMapLayoutOptions = {
     rainbowColors: doc.rainbowBranch ? RAINBOW_COLORS : undefined,
@@ -946,10 +998,17 @@ export function calculateFullDocumentLayout(
     rootOffset: doc.rootOffset,
     compactLayout: doc.compactLayout,
     taperedBranch: doc.taperedBranch,
+    showTopicCount: doc.showTopicCount,
+    expandAllNotes: doc.expandAllNotes,
   };
   const { palette, branchStyle, levelGap, siblingGap, taperedBranch } =
     resolveLayoutOptions(opts);
-  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch };
+  const dimCtx: MindMapDimensionContext = {
+    numberingMap: computeNodeNumberingMap(doc.root),
+    showTopicCount: doc.showTopicCount,
+    expandAllNotes: doc.expandAllNotes,
+  };
+  const params: InternalLayoutParams = { levelGap, siblingGap, taperedBranch, dimCtx };
 
   const structure: MindMapStructureType = doc.layout ?? 'right';
   const hasLocalMixedStructure = (function checkMixed(n: MindMapNode): boolean {
@@ -974,7 +1033,7 @@ export function calculateFullDocumentLayout(
         taperedBranch,
         branchStyle,
         palette,
-        getNodeDim: getNodeDimensions,
+        getNodeDim: (d, t, n) => getNodeDimensions(d, t, n, dimCtx),
         getAnchorY: getBranchAnchorY,
         buildHorizontalBranchPath: buildBranchPath,
       }

@@ -327,6 +327,7 @@ function placeOrgChart(
 
   const layouts: NodeLayout[] = [rootLayout];
   const edges: StructureEdgeSpec[] = [];
+  const busY = dir === 'down' ? height + vGap * 0.45 : -vGap * 0.45;
   for (let i = 0; i < childBoxes.length; i++) {
     const box = childBoxes[i];
     const child = children[i];
@@ -343,6 +344,7 @@ function placeOrgChart(
       lineWidth: child.style?.branchLineWidth,
       tapered: false,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
+      spineY: busY,
     });
     edges.push(...box.edges);
   }
@@ -1022,14 +1024,23 @@ export function placeSubtreeByStructure(
   }
 }
 
-function buildOrgEdgePath(sx: number, sy: number, ex: number, ey: number): string {
-  const midY = (sy + ey) / 2;
+function buildOrgEdgePath(
+  sx: number,
+  sy: number,
+  ex: number,
+  ey: number,
+  busY?: number
+): string {
+  const midY = busY !== undefined ? busY : (sy + ey) / 2;
   if (Math.abs(ex - sx) < 1) {
     return `M ${sx} ${sy} L ${ex} ${ey}`;
   }
   const dirX = ex > sx ? 1 : -1;
   const dirY = ey > sy ? 1 : -1;
-  const r = Math.min(8, Math.abs(ex - sx) / 2, Math.abs(ey - sy) / 4);
+  const r = Math.min(8, Math.abs(ex - sx) / 2, Math.abs(midY - sy) / 2, Math.abs(ey - midY) / 2);
+  if (r < 1) {
+    return `M ${sx} ${sy} L ${sx} ${midY} L ${ex} ${midY} L ${ex} ${ey}`;
+  }
   return [
     `M ${sx} ${sy}`,
     `L ${sx} ${midY - dirY * r}`,
@@ -1119,7 +1130,7 @@ export function materializeStructureEdges(
         const sy = e.from.y + e.from.height;
         const ex = e.to.x + e.to.width / 2;
         const ey = e.to.y;
-        path = buildOrgEdgePath(sx, sy, ex, ey);
+        path = buildOrgEdgePath(sx, sy, ex, ey, e.spineY);
         break;
       }
       case 'org-up': {
@@ -1127,7 +1138,7 @@ export function materializeStructureEdges(
         const sy = e.from.y;
         const ex = e.to.x + e.to.width / 2;
         const ey = e.to.y + e.to.height;
-        path = buildOrgEdgePath(sx, sy, ex, ey);
+        path = buildOrgEdgePath(sx, sy, ex, ey, e.spineY);
         break;
       }
       case 'tree-right': {

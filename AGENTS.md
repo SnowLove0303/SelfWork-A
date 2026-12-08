@@ -31,6 +31,9 @@
    - **原生 W3C `beforeinput` 拦截实时触发与续行**：空格 Markdown 快捷语法（`inputType === 'insertText'`）与回车续行（`inputType === 'insertParagraph'`）必须通过原生 `el.addEventListener('beforeinput', ...)` 拦截并 `e.preventDefault()`，杜绝 IME / 自动化输入流下 `keydown.preventDefault()` 无法阻断 `&nbsp;` 或双回车空行；
    - **程序化格式防重入与聚焦态 DOM 保护**：调用 `document.execCommand` 等同步触发 `input` 的格式命令前须置位防重入锁（跳过 `onInput` 合并），离散撤回快照须标记 `sealed` 防止被后续输入覆写，且受控 `useEffect` 在编辑器聚焦期间严禁回写 `innerHTML`；
    - **真实鼠标 + 全工具 CDP 回归门禁**：凡修改便签/富文本编辑器、浮层格式条或选区逻辑，发版前须运行 `pnpm build && pnpm run verify:memo` 跑通 7 项真实无头 Chromium CDP 探针（含越界鼠标拖选、斜体计算样式、`Enter` 链接单步撤销、空便签快捷键、转清单首行守恒、5 样式局部清除与 `beforeinput` 勾选回车）。
+6. **思维导图全栈真实用户视角 CDP 回归门禁 (`verify:mindmap`)**：
+   - 常规 `pnpm check` 自动联动 `scripts/mindmap-treeOps.test.mjs` 与 `scripts/test-mindmap-engines.mjs`（覆盖 `.xmind` / OPML / Markdown / 高保真 SVG 编解码、15 种结构与分支混排零重叠几何、下钻聚焦/筛选/查找替换/编号、大纲、甘特图与待办清单双向同步、演说模式及对齐/分区工具）；
+   - 凡修改思维导图画布、布局、多视图或导入导出交互，发版前须运行 `pnpm build && pnpm run verify:mindmap` 跑通 12 项真实无头 Chromium CDP 探针，杜绝“开发完按钮无效”的伪交付。
 
 ### Layer 3: 契约立法与剧本库 (Contracts & Playbooks)
 1. **OpenSpec 增量生命周期**：
