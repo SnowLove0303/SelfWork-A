@@ -16,6 +16,10 @@ import {
   Crosshair,
   ChevronRight,
   EyeOff,
+  Network,
+  AlignLeft,
+  GanttChart,
+  Presentation,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -38,6 +42,7 @@ import {
   MindMapStructureType,
   MindMapSummary,
   MindMapTask,
+  MindMapViewMode,
   MindMapZone,
   DEFAULT_PARTITION_ID,
   RECYCLE_BIN_PARTITION_ID,
@@ -64,6 +69,18 @@ import { MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
 import { MindMapSheetTabs } from './mindmap/MindMapSheetTabs.tsx';
 import { MindMapFilterBar } from './mindmap/MindMapFilterBar.tsx';
 import { MindMapKeyAssistModal } from './mindmap/MindMapKeyAssistModal.tsx';
+import { MindMapOutlinerView } from './mindmap/MindMapOutlinerView.tsx';
+import { MindMapGanttView } from './mindmap/MindMapGanttView.tsx';
+import { MindMapPitchOverlay } from './mindmap/MindMapPitchOverlay.tsx';
+import {
+  applyOutlinerAddNext,
+  applyOutlinerIndent,
+  applyOutlinerOutdent,
+} from './mindmap/outlinerOps.ts';
+import {
+  syncMindMapPullFromDb,
+  syncMindMapPushToDb,
+} from '../services/mindmapTaskSync.ts';
 import {
   computeNodeNumberingMap,
   evaluateFilterSpotlight,
@@ -231,6 +248,7 @@ export const MindMapView: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
   const [isKeyAssistOpen, setIsKeyAssistOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<MindMapViewMode>('map');
   const [branchFocusId, setBranchFocusId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<MindMapFilterCriteria>({});
   const [isOutlineOpen, setIsOutlineOpen] = useState(false);
@@ -1744,6 +1762,7 @@ export const MindMapView: React.FC = () => {
       if (targetSheet) selectOnlyNodes([targetSheet.root.id]);
       setEditingId(null);
       setBranchFocusId(null);
+      setViewMode('map');
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
@@ -2040,6 +2059,105 @@ export const MindMapView: React.FC = () => {
     [mutateNode]
   );
 
+  // ==================== Wave 4: 大纲视图 / 甘特图与待办清单联动 ====================
+
+  const handleOutlinerIndent = useCallback(
+    (nodeId: string) => {
+      if (!activeSnapshot) return;
+      const res = applyOutlinerIndent(activeSnapshot, nodeId);
+      if (res.ok) commitSnapshot(() => res.value);
+    },
+    [activeSnapshot, commitSnapshot]
+  );
+
+  const handleOutlinerOutdent = useCallback(
+    (nodeId: string) => {
+      if (!activeSnapshot) return;
+      const res = applyOutlinerOutdent(activeSnapshot, nodeId);
+      if (res.ok) commitSnapshot(() => res.value);
+    },
+    [activeSnapshot, commitSnapshot]
+  );
+
+  const handleOutlinerAddNext = useCallback(
+    (nodeId: string): string | null => {
+      if (!activeSnapshot) return null;
+      const res = applyOutlinerAddNext(activeSnapshot, nodeId);
+      if (!res.ok) return null;
+      commitSnapshot(() => res.value.snapshot);
+      selectOnlyNodes([res.value.createdNodeId]);
+      return res.value.createdNodeId;
+    },
+    [activeSnapshot, commitSnapshot, selectOnlyNodes]
+  );
+
+  const handleOutlinerAddChild = useCallback(
+    (nodeId: string): string | null => {
+      if (!activeSnapshot) return null;
+      const newId = uid('node');
+      commitSnapshot((snap) => {
+        const hit = findNodeInSnapshot(snap, nodeId);
+        if (!hit) return null;
+        if (!hit.node.children) hit.node.children = [];
+        hit.node.collapsed = false;
+        hit.node.children.push({ id: newId, title: '子主题' });
+        return snap;
+      });
+      selectOnlyNodes([newId]);
+      return newId;
+    },
+    [activeSnapshot, commitSnapshot, selectOnlyNodes]
+  );
+
+  const handleOutlinerDeleteNode = useCallback(
+    (nodeId: string) => {
+      if (!activeSnapshot) return;
+      const res = applyDeleteNodes(activeSnapshot, [nodeId]);
+      if (res.ok) {
+        commitSnapshot(() => res.value.snapshot);
+        selectOnlyNodes([res.value.nextSelectedId]);
+      }
+    },
+    [activeSnapshot, commitSnapshot, selectOnlyNodes]
+  );
+
+  const handleGanttAddTaskNode = useCallback(() => {
+    if (!activeSnapshot) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const endDate = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const newId = uid('node');
+    commitSnapshot((snap) => {
+      if (!snap.root.children) snap.root.children = [];
+      snap.root.children.push({
+        id: newId,
+        title: '新排期任务',
+        task: { status: 'todo', priority: 2, progress: 0, startDate: today, endDate },
+      });
+      return snap;
+    });
+    selectOnlyNodes([newId]);
+  }, [activeSnapshot, commitSnapshot, selectOnlyNodes]);
+
+  const handlePushTasksToWorkbench = useCallback(async () => {
+    if (!activeDocument || !activeSnapshot) return { createdCount: 0, updatedCount: 0 };
+    const res = await syncMindMapPushToDb(
+      activeDocument.id,
+      activeDocument.title,
+      activeSnapshot.root
+    );
+    commitSnapshot((snap) => ({ ...snap, root: res.nextRoot }), false);
+    return { createdCount: res.createdCount, updatedCount: res.updatedCount };
+  }, [activeDocument, activeSnapshot, commitSnapshot]);
+
+  const handlePullTasksFromWorkbench = useCallback(async () => {
+    if (!activeDocument || !activeSnapshot) return { updatedCount: 0 };
+    const res = await syncMindMapPullFromDb(activeDocument.id, activeSnapshot.root);
+    if (res.updatedCount > 0) {
+      commitSnapshot((snap) => ({ ...snap, root: res.nextRoot }));
+    }
+    return { updatedCount: res.updatedCount };
+  }, [activeDocument, activeSnapshot, commitSnapshot]);
+
   const handleDropNode = useCallback(
     (draggedId: string, targetId: string, position: NodeDropPosition) => {
       if (!activeDocument) return;
@@ -2286,7 +2404,7 @@ export const MindMapView: React.FC = () => {
   // ==================== 全局快捷键调度器（完整无顶栏操作集） ====================
 
   useEffect(() => {
-    if (currentView !== 'canvas') return;
+    if (currentView !== 'canvas' || viewMode !== 'map') return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -2551,6 +2669,7 @@ export const MindMapView: React.FC = () => {
     handleInsertParentTopic,
     handleInsertTopicBefore,
     handleFoldToLevel,
+    viewMode,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -2756,6 +2875,38 @@ export const MindMapView: React.FC = () => {
                 >
                   <Download className="w-3.5 h-3.5" />
                 </button>
+                <div className="w-px h-4 bg-border-default shrink-0" />
+                {/* 4-Mode View Switcher: 导图 | 大纲 | 甘特 | 演说 */}
+                <div
+                  data-testid="mindmap-view-switcher"
+                  className="flex items-center gap-0.5 shrink-0"
+                >
+                  {(
+                    [
+                      { id: 'map', label: '导图', icon: <Network className="w-3.5 h-3.5" /> },
+                      { id: 'outliner', label: '大纲', icon: <AlignLeft className="w-3.5 h-3.5" /> },
+                      { id: 'gantt', label: '甘特', icon: <GanttChart className="w-3.5 h-3.5" /> },
+                      { id: 'pitch', label: '演说', icon: <Presentation className="w-3.5 h-3.5" /> },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-view-mode={m.id}
+                      aria-pressed={viewMode === m.id}
+                      onClick={() => setViewMode(m.id)}
+                      title={m.label}
+                      className={`h-7 px-1.5 rounded-[6px] flex items-center gap-1 text-[11.5px] transition-colors shrink-0 whitespace-nowrap ${
+                        viewMode === m.id
+                          ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60 font-medium'
+                          : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
+                      }`}
+                    >
+                      {m.icon}
+                      <span className="hidden xl:inline">{m.label}</span>
+                    </button>
+                  ))}
+                </div>
                 <div className="w-px h-4 bg-border-default hidden xl:block shrink-0" />
                 <div className="hidden xl:flex items-center gap-1.5 text-[12px] text-fg-muted pr-1 min-w-0">
                   <span className="truncate max-w-[84px] shrink-0">
@@ -2768,9 +2919,10 @@ export const MindMapView: React.FC = () => {
                 </div>
               </div>
 
-              {/* 顶部居中悬浮插入胶囊 */}
-              <div className="pointer-events-auto shrink-0">
-                <MindMapFloatingToolbar
+              {/* 顶部居中悬浮插入胶囊（仅导图模式展示） */}
+              {viewMode === 'map' && (
+                <div className="pointer-events-auto shrink-0">
+                  <MindMapFloatingToolbar
                   inline
                   selectedCount={selectedIds.length}
                   hasSingleNode={selectedIds.length === 1 && Boolean(selectedNode)}
@@ -2814,11 +2966,12 @@ export const MindMapView: React.FC = () => {
                   onEquation={() =>
                     selectedId && setPopover({ type: 'equation', nodeId: selectedId })
                   }
-                  onAttachment={() =>
-                    selectedId && setPopover({ type: 'attachment', nodeId: selectedId })
-                  }
-                />
-              </div>
+                    onAttachment={() =>
+                      selectedId && setPopover({ type: 'attachment', nodeId: selectedId })
+                    }
+                  />
+                </div>
+              )}
 
               {/* 右上角互斥面板切换胶囊（标记 Marker | 格式 Format，对齐 Xmind 面板机制） */}
               <div className="pointer-events-auto h-9 flex items-center gap-0.5 px-1 rounded-[10px] vk-surface-popover shrink-0">
@@ -2907,7 +3060,39 @@ export const MindMapView: React.FC = () => {
             </div>
           )}
 
-          <MindMapCanvas
+          {viewMode === 'outliner' ? (
+            <MindMapOutlinerView
+              root={activeSnapshot.root}
+              selectedId={selectedId}
+              numberingMap={numberingMap}
+              dataMasking={dataMasking}
+              onSelectNode={(id) => selectOnlyNodes([id])}
+              onUpdateTitle={handleUpdateTitle}
+              onToggleCollapse={handleToggleCollapse}
+              onToggleTodo={handleToggleTodo}
+              onToggleTodoPresence={handleToggleTodoPresence}
+              onIndent={handleOutlinerIndent}
+              onOutdent={handleOutlinerOutdent}
+              onAddNext={handleOutlinerAddNext}
+              onAddChild={handleOutlinerAddChild}
+              onDeleteNode={handleOutlinerDeleteNode}
+              onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
+            />
+          ) : viewMode === 'gantt' ? (
+            <MindMapGanttView
+              docTitle={activeDocument.title}
+              root={activeSnapshot.root}
+              onUpdateNodeTask={handleUpdateTask}
+              onAddTaskNode={handleGanttAddTaskNode}
+              onPushToWorkbenchTasks={handlePushTasksToWorkbench}
+              onPullFromWorkbenchTasks={handlePullTasksFromWorkbench}
+              onJumpToNode={(nodeId) => {
+                setViewMode('map');
+                requestAnimationFrame(() => focusNodeInViewport(nodeId));
+              }}
+            />
+          ) : (
+            <MindMapCanvas
             root={branchFocus?.displayRoot ?? activeSnapshot.root}
             floatingTopics={branchFocus?.isFocused ? [] : activeSnapshot.floatingTopics}
             relationships={branchFocus?.isFocused ? [] : activeSnapshot.relationships}
@@ -3087,9 +3272,10 @@ export const MindMapView: React.FC = () => {
             showTopicCount={showTopicCount}
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
-            onViewportSizeChange={setViewportSize}
-            onDropNode={handleDropNode}
-          />
+              onViewportSizeChange={setViewportSize}
+              onDropNode={handleDropNode}
+            />
+          )}
 
           {/* 查找 / 替换 / 属性过滤高亮浮层 (Ctrl+F / Ctrl+H) */}
           <MindMapFilterBar
@@ -3454,6 +3640,14 @@ export const MindMapView: React.FC = () => {
         onClose={() => setIoModal((s) => ({ ...s, open: false }))}
         onImportPayload={handleImportPayload}
       />
+
+      {/* 演说模式全屏覆盖层 (Pitch Mode) */}
+      {viewMode === 'pitch' && (
+        <MindMapPitchOverlay
+          root={activeSnapshot.root}
+          onExit={() => setViewMode('map')}
+        />
+      )}
 
       {/* 快捷键速查表 */}
       <MindMapKeyAssistModal

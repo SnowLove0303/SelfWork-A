@@ -14,11 +14,11 @@
 - [x] 3.2 Build L4 `MindMapFilterBar.tsx` and `MindMapKeyAssistModal.tsx`; wire Branch-Only breadcrumb, level folding, topic count badges, expanded notes display, multiline node editing (`Shift+Enter`), numbering badges & panel controls, and updated context menus/shortcuts in `MindMapView.tsx`, `MindMapCanvas.tsx`, `MindMapStylePanel.tsx`, `MindMapContextMenu.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 4: Editable Outliner, Gantt + Tasks Bidirectional Sync, Pitch Presentation Mode (REQ-06, REQ-07, REQ-08)
-- [-] 4.1 Implement L2 `outlinerOps.ts`, `ganttEngine.ts`, `pitchEngine.ts` and L3 `src/services/mindmapTaskSync.ts`. Verify: `node scripts/test-mindmap-engines.mjs` (exit 0).
-- [ ] 4.2 Build L4 `MindMapOutlinerView.tsx`, `MindMapGanttView.tsx`, `MindMapPitchOverlay.tsx` and wire 4-mode switcher (`导图 | 大纲 | 甘特 | 演说`) cleanly into `MindMapView.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
+- [x] 4.1 Implement L2 `outlinerOps.ts`, `ganttEngine.ts`, `pitchEngine.ts` and L3 `src/services/mindmapTaskSync.ts`. Verify: `node scripts/test-mindmap-engines.mjs` (exit 0).
+- [x] 4.2 Build L4 `MindMapOutlinerView.tsx`, `MindMapGanttView.tsx`, `MindMapPitchOverlay.tsx` and wire 4-mode switcher (`导图 | 大纲 | 甘特 | 演说`) cleanly into `MindMapView.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 5: Alignment/Guidelines, Zone Superpowers, Expanded Markers, Image Tools, Map Shot, Data Masking, Templates (REQ-09, REQ-10)
-- [ ] 5.1 Implement L2 `src/components/mindmap/canvasTools.ts` (align/distribute, snap guidelines, zone fold/fit/z-order/clear, data masking). Verify: `node scripts/test-mindmap-engines.mjs` (exit 0).
+- [-] 5.1 Implement L2 `src/components/mindmap/canvasTools.ts` (align/distribute, snap guidelines, zone fold/fit/z-order/clear, data masking). Verify: `node scripts/test-mindmap-engines.mjs` (exit 0).
 - [ ] 5.2 Build `MindMapTemplateModal.tsx`; integrate 8-category SVG Marker Panel, Image rotation & lightbox preview, Region Map Shot PNG capture, Data Masking blur toggle, Alignment controls & snap guides, and Zone fold/fit/z-order in `MindMapView.tsx`, `MindMapCanvas.tsx`, `MindMapStylePanel.tsx`, `MindMapContextMenu.tsx`, `MindMapPartitionView.tsx`. Verify: `pnpm run check && pnpm build` (exit 0).
 
 ## Wave 6: Real User-Perspective Headless CDP Verification, Visual Inspection & Final Audit (REQ-11)

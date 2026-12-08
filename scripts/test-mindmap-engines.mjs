@@ -35,6 +35,31 @@ import {
   applyKeepTextOnly,
   applyTopicTextTransform,
 } from '../src/components/mindmap/treeOps.ts';
+import {
+  applyOutlinerAddNext,
+  applyOutlinerIndent,
+  applyOutlinerOutdent,
+  flattenTreeForOutliner,
+} from '../src/components/mindmap/outlinerOps.ts';
+import {
+  collectGanttEntries,
+  computeGanttSummary,
+  computeGanttTimelineAxis,
+  exportGanttEntriesToIcs,
+  parseIsoDateMs,
+  shiftIsoDate,
+} from '../src/components/mindmap/ganttEngine.ts';
+import {
+  pullWorkbenchTasksToMindMapRoot,
+  pushMindMapTasksToWorkbenchData,
+} from '../src/components/mindmap/taskSyncEngine.ts';
+import {
+  buildPitchSlides,
+  pitchBackParentTopic,
+  pitchNextStep,
+  pitchPreviousStep,
+  pitchSkipCurrentBranch,
+} from '../src/components/mindmap/pitchEngine.ts';
 
 let passed = 0;
 async function test(name, fn) {
@@ -559,6 +584,116 @@ await test('treeOps Wave 3: applyInsertParentTopic, applyInsertTopicBefore, appl
   );
   assert.equal(upperSnap.ok, true);
   if (upperSnap.ok) assert.equal(upperSnap.value.root.title, 'Hello World');
+});
+
+// === Wave 4 Tests: Outliner, Gantt + ICS, MindMap<->Tasks Bidirectional Sync, Pitch ===
+
+await test('outlinerOps: indent, outdent, addNext conserve node count and reject illegal root/first-sibling ops', async () => {
+  const snap = {
+    root: {
+      id: 'r',
+      title: 'Root',
+      isRoot: true,
+      children: [
+        { id: 'n1', title: 'One' },
+        { id: 'n2', title: 'Two' },
+      ],
+    },
+    relationships: [],
+    floatingTopics: [],
+    zones: [],
+  };
+
+  // Negative: cannot indent root or first child; cannot outdent top-level branch
+  assert.equal(applyOutlinerIndent(snap, 'r').ok, false);
+  assert.equal(applyOutlinerIndent(snap, 'n1').ok, false);
+  assert.equal(applyOutlinerOutdent(snap, 'n2').ok, false);
+
+  // Positive: indent n2 under n1, then outdent back
+  const indented = applyOutlinerIndent(snap, 'n2');
+  assert.equal(indented.ok, true);
+  if (!indented.ok) return;
+  assert.equal(indented.value.root.children.length, 1);
+  assert.equal(indented.value.root.children[0].children[0].id, 'n2');
+
+  const rows = flattenTreeForOutliner(indented.value.root);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2].depth, 2);
+
+  const outdented = applyOutlinerOutdent(indented.value, 'n2');
+  assert.equal(outdented.ok, true);
+  if (!outdented.ok) return;
+  assert.equal(outdented.value.root.children.length, 2);
+  assert.equal(outdented.value.root.children[1].id, 'n2');
+
+  const added = applyOutlinerAddNext(outdented.value, 'n1', 'Inserted');
+  assert.equal(added.ok, true);
+  if (added.ok) assert.equal(added.value.snapshot.root.children[1].title, 'Inserted');
+});
+
+await test('ganttEngine: collects tasks, flags overdue, shifts dates safely, rejects invalid calendar dates, exports RFC 5545 ICS', async () => {
+  const doc = makeRichDocument();
+  const entries = collectGanttEntries(doc.root, '2026-12-25');
+  assert.equal(entries.length, 2); // b-1 (task) and c-1 (todo)
+  assert.equal(entries[0].isOverdue, true);
+  const summary = computeGanttSummary(entries);
+  assert.equal(summary.overdue, 1);
+  assert.equal(summary.done, 1);
+
+  const axis = computeGanttTimelineAxis(entries, '2026-12-25');
+  assert.ok(axis.totalDays >= 14);
+  assert.equal(parseIsoDateMs('2026-02-30'), null, 'Invalid calendar date must return null');
+  assert.equal(shiftIsoDate('2026-12-31', 1), '2027-01-01');
+
+  const ics = exportGanttEntriesToIcs(doc.title, entries);
+  assert.ok(ics.includes('BEGIN:VCALENDAR') && ics.includes('BEGIN:VEVENT') && ics.includes('核心引擎'));
+});
+
+await test('mindmapTaskSync (L3): idempotent push to Workbench TasksStorageData and bidirectional pull-back', async () => {
+  const doc = makeRichDocument();
+  const baseTasksStorage = {
+    lists: [{ id: 'list-inbox', name: '收集箱', color: 'blue', isDefault: true, createdAt: 1 }],
+    activeScope: 'smart:all',
+    tasks: [],
+  };
+
+  const push1 = pushMindMapTasksToWorkbenchData(doc.id, doc.title, doc.root, baseTasksStorage, 1000);
+  assert.equal(push1.createdCount, 2);
+  assert.equal(push1.updatedCount, 0);
+  assert.equal(push1.nextTasksStorage.tasks.length, 2);
+
+  // Re-pushing must be 100% idempotent (0 created, 2 updated, no duplicate tasks)
+  const push2 = pushMindMapTasksToWorkbenchData(doc.id, doc.title, push1.nextRoot, push1.nextTasksStorage, 2000);
+  assert.equal(push2.createdCount, 0);
+  assert.equal(push2.updatedCount, 2);
+  assert.equal(push2.nextTasksStorage.tasks.length, 2);
+
+  // Simulate user completing b-1 task in SelfWork Tasks module -> pull back into MindMap
+  const mutatedStorage = {
+    ...push2.nextTasksStorage,
+    tasks: push2.nextTasksStorage.tasks.map((t) =>
+      t.title === '核心引擎' ? { ...t, status: 'done', dueDate: '2026-12-29' } : t
+    ),
+  };
+  const pulled = pullWorkbenchTasksToMindMapRoot(doc.id, push2.nextRoot, mutatedStorage);
+  assert.equal(pulled.updatedCount, 1);
+  assert.equal(pulled.nextRoot.children[0].task.status, 'done');
+  assert.equal(pulled.nextRoot.children[0].task.progress, 100);
+  assert.equal(pulled.nextRoot.children[0].task.endDate, '2026-12-29');
+});
+
+await test('pitchEngine: compiles cover/overview/branch slides and bounds navigation state machine', async () => {
+  const doc = makeRichDocument();
+  const slides = buildPitchSlides(doc.root);
+  assert.ok(slides.length >= 4);
+  assert.equal(slides[0].kind, 'cover');
+  assert.equal(slides[1].kind, 'overview');
+  assert.equal(pitchPreviousStep(slides, 0), 0);
+  assert.equal(pitchNextStep(slides, slides.length - 1), slides.length - 1);
+  const branchSlideIdx = 2;
+  assert.equal(pitchBackParentTopic(slides, branchSlideIdx), 1);
+  const skipped = pitchSkipCurrentBranch(slides, branchSlideIdx);
+  assert.ok(skipped > branchSlideIdx);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);
