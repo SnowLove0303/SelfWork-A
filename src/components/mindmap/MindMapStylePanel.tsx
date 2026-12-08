@@ -219,6 +219,7 @@ interface MindMapStylePanelProps {
   selectedNode: MindMapNode | null;
   selectedNodes?: MindMapNode[];
   selectedNodeMeta?: SelectedNodeInspectorMeta | null;
+  selectedNodeRoleMap?: ReadonlyMap<string, MindMapNodeRole>;
   selectedSummary?: { hostNodeId: string; summary: MindMapSummary } | null;
   selectedRelationship?: MindMapRelationship | null;
   selectedBoundary?: { hostNodeId: string; boundary: MindMapBoundary } | null;
@@ -456,7 +457,7 @@ const TopicVisualSections: React.FC<{
             emptyLabel="默认边框"
             value={style.borderColor ?? resolved.borderColor}
             mixed={mixed.borderColor}
-            onChange={(val) => onPatchStyle({ borderColor: val ?? 'transparent' })}
+            onChange={(val) => onPatchStyle({ borderColor: val })}
           />
         </XmindFieldRow>
 
@@ -631,6 +632,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   selectedNode,
   selectedNodes = [],
   selectedNodeMeta,
+  selectedNodeRoleMap,
   selectedSummary,
   selectedRelationship,
   selectedBoundary,
@@ -855,7 +857,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           rainbowBranch === theme.rainbowBranch &&
           canvasBg === theme.canvasBg &&
           (theme.rainbowBranch ||
-            branchColor.toLowerCase() === theme.branchColor.toLowerCase())
+            branchColor.toLowerCase() === theme.branchColor.toLowerCase()) &&
+          (!theme.canvasBgColor ||
+            !canvasBgColor ||
+            canvasBgColor.toLowerCase() === theme.canvasBgColor.toLowerCase())
       ) ?? allThemes[0];
 
     return (
@@ -1852,10 +1857,18 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     // 6. 多选主题批量样式模式（含 mixed 混合态检出）
     if (selectedNodes.length >= 2) {
       const targetIds = selectedNodes.map((n) => n.id);
-      const summary = resolveMultiSelectionStyleSummary(selectedNodes, {
-        depth: 2,
-        globalFontFamily,
-        branchColor,
+      const resolveMultiNodeRole = (node: MindMapNode): MindMapNodeRole =>
+        selectedNodeRoleMap?.get(node.id) ?? (node.isRoot ? 'central' : 'sub');
+      const summary = resolveMultiSelectionStyleSummary(selectedNodes, (node) => {
+        const nodeRole = resolveMultiNodeRole(node);
+        return {
+          depth: nodeRole === 'central' ? 0 : nodeRole === 'main' ? 1 : 2,
+          isRoot: nodeRole === 'central',
+          isFloatingRoot: nodeRole === 'floating',
+          isSummaryTopic: nodeRole === 'summary',
+          globalFontFamily,
+          branchColor,
+        };
       });
       const mixedState: MixedState = summary
         ? {
@@ -1915,7 +1928,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
           <TopicVisualSections
             representativeNode={selectedNodes[0]}
-            role="sub"
+            role={resolveMultiNodeRole(selectedNodes[0])}
             globalFontFamily={globalFontFamily}
             branchColor={branchColor}
             mixed={mixedState}
@@ -1923,7 +1936,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           />
 
           {onAlignFloatingTopics && (
-            <>
+            <div data-testid="floating-align-section">
               <DividerLine />
               <SectionCollapse title="自由主题对齐">
                 <div className="grid grid-cols-3 gap-1">
@@ -1966,7 +1979,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   </div>
                 )}
               </SectionCollapse>
-            </>
+            </div>
           )}
 
           {canGroupSelectionAsOverlay && (

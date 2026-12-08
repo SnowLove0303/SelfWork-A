@@ -18,6 +18,7 @@ export interface TreeConnection {
   from: NodeLayout;
   to: NodeLayout;
   path: string;
+  branchStyle?: MindMapBranchStyle;
   color?: string;
   lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
@@ -69,6 +70,7 @@ export interface MindMapDimensionContext {
 
 export interface MindMapLayoutOptions {
   rainbowColors?: string[];
+  rainbowBranch?: boolean;
   branchStyle?: MindMapBranchStyle;
   rootOffset?: { x: number; y: number };
   compactLayout?: boolean;
@@ -121,8 +123,14 @@ function resolveLayoutOptions(
     };
   }
   const compact = rainbowOrOptions?.compactLayout === true;
+  const palette =
+    rainbowOrOptions?.rainbowColors !== undefined
+      ? rainbowOrOptions.rainbowColors
+      : rainbowOrOptions?.rainbowBranch === false
+      ? []
+      : RAINBOW_COLORS;
   return {
-    palette: rainbowOrOptions?.rainbowColors ?? RAINBOW_COLORS,
+    palette,
     branchStyle: rainbowOrOptions?.branchStyle ?? 'curve',
     rootOffset: rainbowOrOptions?.rootOffset ?? { x: 0, y: 0 },
     levelGap: compact ? 46 : 68,
@@ -211,7 +219,8 @@ export function getNodeDimensions(
   const defaultFontSize = depth === 0 ? 15 : depth === 1 ? 13 : 12;
   const fontSize = node?.style?.fontSize ?? defaultFontSize;
   const isBold = node?.style?.bold ?? depth <= 1;
-  const textW = estimateTextWidth(effectiveTitle, fontSize, isBold);
+  const fontFactor = node?.style?.fontFamily === 'mono' ? 1.06 : 1;
+  const textW = Math.ceil(estimateTextWidth(effectiveTitle, fontSize, isBold) * fontFactor);
 
   const markerCount = node?.markers?.length ?? 0;
   const hasTodo = Boolean(node?.todo);
@@ -259,11 +268,11 @@ export function getNodeDimensions(
 
   const lines = (effectiveTitle || ' ').split('\n');
   const longestLineW = Math.max(
-    ...lines.map((ln) => estimateTextWidth(ln, fontSize, isBold))
+    ...lines.map((ln) => Math.ceil(estimateTextWidth(ln, fontSize, isBold) * fontFactor))
   );
   let visualLines = 0;
   for (const ln of lines) {
-    const lw = estimateTextWidth(ln, fontSize, isBold);
+    const lw = Math.ceil(estimateTextWidth(ln, fontSize, isBold) * fontFactor);
     visualLines += Math.max(1, Math.ceil(lw / maxInnerTextW));
   }
   const multiLineExtraH = Math.max(0, visualLines - 1) * Math.round(fontSize * 1.42);
@@ -395,6 +404,12 @@ interface InternalLayoutParams {
   dimCtx?: MindMapDimensionContext;
 }
 
+interface InheritedBranchStyle {
+  color?: string;
+  branchStyle?: MindMapBranchStyle;
+  lineWidth?: number;
+}
+
 interface PendingEdge {
   from: NodeLayout;
   to: NodeLayout;
@@ -434,6 +449,7 @@ function finalizePendingEdges(
         edge.branchStyle,
         edge.isDepthOne
       ),
+      branchStyle: edge.branchStyle,
       color: edge.color,
       lineWidth: edge.lineWidth,
       tapered: edge.tapered,
@@ -450,7 +466,7 @@ function placeSubtreeRelative(
   branchStyle: MindMapBranchStyle,
   palette: string[],
   params: InternalLayoutParams,
-  parentColor?: string,
+  inherited: InheritedBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): SubtreePlaceResult {
   const { width, height } = getNodeDimensions(depth, node.title, node, params.dimCtx);
@@ -479,15 +495,40 @@ function placeSubtreeRelative(
     };
   }
 
+  const selfInherited: InheritedBranchStyle =
+    depth === 0
+      ? {
+          color: inherited.color ?? node.style?.branchColor,
+          branchStyle: inherited.branchStyle ?? node.style?.branchLineStyle,
+          lineWidth: inherited.lineWidth ?? node.style?.branchLineWidth,
+        }
+      : inherited;
+
   const nextStartX =
     dir === 'right' ? nodeX + width + params.levelGap : nodeX - params.levelGap;
   let cursorY = 0;
-  const childResults: SubtreePlaceResult[] = [];
+  const childResults: Array<{
+    res: SubtreePlaceResult;
+    edgeColor?: string;
+    edgeBranchStyle: MindMapBranchStyle;
+    edgeLineWidth?: number;
+  }> = [];
 
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? palette[i % palette.length] : parentColor;
+    const slotRainbowColor =
+      depth === 0 && !extraFlags?.isSummaryTopic && palette.length > 0
+        ? palette[i % palette.length]
+        : undefined;
+    const edgeColor = child.style?.branchColor ?? selfInherited.color ?? slotRainbowColor;
+    const cascadedBranchStyle = child.style?.branchLineStyle ?? selfInherited.branchStyle;
+    const edgeBranchStyle = cascadedBranchStyle ?? branchStyle;
+    const edgeLineWidth = child.style?.branchLineWidth ?? selfInherited.lineWidth;
+    const childInherited: InheritedBranchStyle = {
+      color: edgeColor,
+      branchStyle: cascadedBranchStyle,
+      lineWidth: edgeLineWidth,
+    };
     const res = placeSubtreeRelative(
       child,
       depth + 1,
@@ -496,20 +537,20 @@ function placeSubtreeRelative(
       branchStyle,
       palette,
       params,
-      childColor,
+      childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     for (const l of res.subtreeLayouts) {
       l.y += cursorY;
     }
     res.rootLayout.parentId = node.id;
-    childResults.push(res);
+    childResults.push({ res, edgeColor, edgeBranchStyle, edgeLineWidth });
     cursorY += res.subtreeHeight + params.siblingGap;
   }
 
   const childrenTotalH = cursorY - params.siblingGap;
-  const firstAnchorY = getBranchAnchorY(childResults[0].rootLayout);
-  const lastAnchorY = getBranchAnchorY(childResults[childResults.length - 1].rootLayout);
+  const firstAnchorY = getBranchAnchorY(childResults[0].res.rootLayout);
+  const lastAnchorY = getBranchAnchorY(childResults[childResults.length - 1].res.rootLayout);
   const anchorRelY = (firstAnchorY + lastAnchorY) / 2;
   const parentAnchorOffset = getBranchAnchorOffset(node, height);
   const parentRelY = anchorRelY - parentAnchorOffset;
@@ -523,10 +564,7 @@ function placeSubtreeRelative(
   const pendingEdges: PendingEdge[] = [];
 
   for (let i = 0; i < childResults.length; i++) {
-    const res = childResults[i];
-    const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? palette[i % palette.length] : parentColor;
+    const { res, edgeColor, edgeBranchStyle, edgeLineWidth } = childResults[i];
     for (const l of res.subtreeLayouts) {
       l.y += shiftFromMin;
       subtreeLayouts.push(l);
@@ -535,9 +573,9 @@ function placeSubtreeRelative(
       from: currentLayout,
       to: res.rootLayout,
       dir,
-      branchStyle: child.style?.branchLineStyle ?? branchStyle,
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth,
+      branchStyle: edgeBranchStyle,
+      color: edgeColor,
+      lineWidth: edgeLineWidth,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
     });
@@ -575,7 +613,11 @@ function layoutTreeSubtree(
     branchStyle,
     palette,
     params,
-    branchColor,
+    {
+      color: node.style?.branchColor ?? branchColor,
+      branchStyle: node.style?.branchLineStyle,
+      lineWidth: node.style?.branchLineWidth,
+    },
     extraFlags
   );
   for (const l of placed.subtreeLayouts) {
@@ -721,7 +763,7 @@ function decorateTreesWithOverlays(
           branchStyle,
           palette,
           params,
-          s.borderColor ?? '#38BDF8',
+          { color: s.borderColor ?? '#38BDF8' },
           { isSummaryTopic: true, floatingId }
         );
         const topicAnchorOffset = getBranchAnchorY(placedSum.rootLayout);
@@ -863,11 +905,11 @@ export function calculateBothLayout(
   const children = root.children ?? [];
   const leftChildren: MindMapNode[] = [];
   const rightChildren: MindMapNode[] = [];
-  const leftColors: string[] = [];
-  const rightColors: string[] = [];
+  const leftColors: Array<string | undefined> = [];
+  const rightColors: Array<string | undefined> = [];
 
   for (let i = 0; i < children.length; i++) {
-    const color = palette[i % palette.length];
+    const color = palette.length > 0 ? palette[i % palette.length] : undefined;
     if (i % 2 === 0) {
       leftChildren.push(children[i]);
       leftColors.push(color);
@@ -893,35 +935,54 @@ export function calculateBothLayout(
   layouts.push(rootLayout);
 
   if (!root.collapsed) {
+    const rootInherited: InheritedBranchStyle = {
+      color: root.style?.branchColor,
+      branchStyle: root.style?.branchLineStyle,
+      lineWidth: root.style?.branchLineWidth,
+    };
     const placeSide = (
       sideChildren: MindMapNode[],
-      sideColors: string[],
+      sideColors: Array<string | undefined>,
       dir: 'right' | 'left',
       sideStartX: number
     ) => {
-      const results: SubtreePlaceResult[] = [];
+      const results: Array<{
+        res: SubtreePlaceResult;
+        edgeColor?: string;
+        edgeBranchStyle: MindMapBranchStyle;
+        edgeLineWidth?: number;
+      }> = [];
       let cursorY = 0;
       for (let i = 0; i < sideChildren.length; i++) {
+        const child = sideChildren[i];
+        const edgeColor = child.style?.branchColor ?? rootInherited.color ?? sideColors[i];
+        const cascadedStyle = child.style?.branchLineStyle ?? rootInherited.branchStyle;
+        const edgeBranchStyle = cascadedStyle ?? branchStyle;
+        const edgeLineWidth = child.style?.branchLineWidth ?? rootInherited.lineWidth;
         const res = placeSubtreeRelative(
-          sideChildren[i],
+          child,
           1,
           sideStartX,
           dir,
           branchStyle,
           palette,
           params,
-          sideColors[i]
+          {
+            color: edgeColor,
+            branchStyle: cascadedStyle,
+            lineWidth: edgeLineWidth,
+          }
         );
         for (const l of res.subtreeLayouts) l.y += cursorY;
         res.rootLayout.parentId = root.id;
-        results.push(res);
+        results.push({ res, edgeColor, edgeBranchStyle, edgeLineWidth });
         cursorY += res.subtreeHeight + siblingGap;
       }
       const spanH = results.length > 0 ? cursorY - siblingGap : 0;
       const anchorRelY =
         results.length > 0
-          ? (getBranchAnchorY(results[0].rootLayout) +
-              getBranchAnchorY(results[results.length - 1].rootLayout)) /
+          ? (getBranchAnchorY(results[0].res.rootLayout) +
+              getBranchAnchorY(results[results.length - 1].res.rootLayout)) /
             2
           : rootAnchorOffset;
       return { results, spanH, anchorRelY };
@@ -944,16 +1005,15 @@ export function calculateBothLayout(
     rootLayout.y = topY + anchorCenterY - rootAnchorOffset;
 
     const commitSide = (
-      placed: { results: SubtreePlaceResult[]; anchorRelY: number },
+      placed: ReturnType<typeof placeSide>,
       sideChildren: MindMapNode[],
-      sideColors: string[],
       dir: 'right' | 'left'
     ) => {
       if (sideChildren.length === 0) return;
       const shiftY = topY + (anchorCenterY - placed.anchorRelY);
       const pending: PendingEdge[] = [];
       for (let i = 0; i < placed.results.length; i++) {
-        const res = placed.results[i];
+        const { res, edgeColor, edgeBranchStyle, edgeLineWidth } = placed.results[i];
         for (const l of res.subtreeLayouts) {
           l.y += shiftY;
           layouts.push(l);
@@ -962,9 +1022,9 @@ export function calculateBothLayout(
           from: rootLayout,
           to: res.rootLayout,
           dir,
-          branchStyle: sideChildren[i].style?.branchLineStyle ?? branchStyle,
-          color: sideChildren[i].style?.branchColor ?? sideColors[i],
-          lineWidth: sideChildren[i].style?.branchLineWidth,
+          branchStyle: edgeBranchStyle,
+          color: edgeColor,
+          lineWidth: edgeLineWidth,
           tapered: params.taperedBranch,
           isDepthOne: true,
         });
@@ -973,8 +1033,8 @@ export function calculateBothLayout(
       finalizePendingEdges(pending, connections);
     };
 
-    commitSide(rightPlaced, rightChildren, rightColors, 'right');
-    commitSide(leftPlaced, leftChildren, leftColors, 'left');
+    commitSide(rightPlaced, rightChildren, 'right');
+    commitSide(leftPlaced, leftChildren, 'left');
   }
 
   const overlays = decorateTreesWithOverlays(
@@ -1010,7 +1070,8 @@ export function calculateFullDocumentLayout(
   }
 ): MindMapLayoutResult {
   const opts: MindMapLayoutOptions = {
-    rainbowColors: doc.rainbowBranch ? RAINBOW_COLORS : undefined,
+    rainbowBranch: doc.rainbowBranch === true,
+    rainbowColors: doc.rainbowBranch ? RAINBOW_COLORS : [],
     branchStyle: doc.branchStyle ?? 'curve',
     rootOffset: doc.rootOffset,
     compactLayout: doc.compactLayout,

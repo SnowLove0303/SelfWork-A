@@ -954,3 +954,48 @@ a:focus-visible {
   line-height: 1.55;
   color: #e2e8f0;
 }
+
+/* MindMap nodes must allow CJK & Latin synthetic bold/italic styling */
+.mindmap-node-card {
+  font-synthesis: weight style;
+}
+
+/* Dedicated @media print isolated vector sheet for reliable WebView2 & Browser Print/PDF */
+.vk-print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 10mm;
+    size: landscape;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #0b111e !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #root {
+    display: none !important;
+  }
+
+  .vk-print-only {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 100vw;
+    min-height: 100vh;
+  }
+
+  .vk-print-only svg {
+    max-width: 100%;
+    max-height: 96vh;
+    height: auto;
+  }
+}

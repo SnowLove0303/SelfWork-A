@@ -56,11 +56,18 @@ export interface StructureTreeConnection {
   from: NodeLayout;
   to: NodeLayout;
   path: string;
+  branchStyle?: MindMapBranchStyle;
   color?: string;
   lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
   tapered?: boolean;
   isDepthOne?: boolean;
+}
+
+export interface InheritedStructureBranchStyle {
+  color?: string;
+  branchStyle?: MindMapBranchStyle;
+  lineWidth?: number;
 }
 
 export interface StructureLayoutParams {
@@ -161,13 +168,59 @@ function resolveChildStructure(
   }
 }
 
+function resolveChildBranchCascade(
+  child: MindMapNode,
+  index: number,
+  parentDepth: number,
+  params: StructureLayoutParams,
+  inherited: InheritedStructureBranchStyle,
+  isSummaryTopic?: boolean
+): {
+  edgeColor?: string;
+  edgeBranchStyle: MindMapBranchStyle;
+  edgeLineWidth?: number;
+  childInherited: InheritedStructureBranchStyle;
+} {
+  const slotRainbow =
+    parentDepth === 0 && !isSummaryTopic && params.palette.length > 0
+      ? params.palette[index % params.palette.length]
+      : undefined;
+  const edgeColor = child.style?.branchColor ?? inherited.color ?? slotRainbow;
+  const cascadedStyle = child.style?.branchLineStyle ?? inherited.branchStyle;
+  const edgeBranchStyle = cascadedStyle ?? params.branchStyle;
+  const edgeLineWidth = child.style?.branchLineWidth ?? inherited.lineWidth;
+  return {
+    edgeColor,
+    edgeBranchStyle,
+    edgeLineWidth,
+    childInherited: {
+      color: edgeColor,
+      branchStyle: cascadedStyle,
+      lineWidth: edgeLineWidth,
+    },
+  };
+}
+
+function mergeRootInherited(
+  node: MindMapNode,
+  depth: number,
+  inherited: InheritedStructureBranchStyle
+): InheritedStructureBranchStyle {
+  if (depth !== 0) return inherited;
+  return {
+    color: inherited.color ?? node.style?.branchColor,
+    branchStyle: inherited.branchStyle ?? node.style?.branchLineStyle,
+    lineWidth: inherited.lineWidth ?? node.style?.branchLineWidth,
+  };
+}
+
 function placeHorizontalSide(
   node: MindMapNode,
   depth: number,
   dir: 'right' | 'left',
   isBrace: boolean,
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -196,14 +249,25 @@ function placeHorizontalSide(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const gapX = isBrace ? params.levelGap + 18 : params.levelGap;
-  const childBoxes: PlacedBox[] = [];
+  const childPacks: Array<{
+    box: PlacedBox;
+    child: MindMapNode;
+    cascade: ReturnType<typeof resolveChildBranchCascade>;
+  }> = [];
   let cursorY = 0;
 
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = resolveChildStructure(child, effectiveStructure, dir);
     const box = placeSubtreeByStructure(
       child,
@@ -211,32 +275,29 @@ function placeHorizontalSide(
       childStruct,
       dir,
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     const childX = dir === 'right' ? width + gapX : -gapX - box.width;
     shiftPlacedBox(box, childX, cursorY);
     box.rootLayout.parentId = node.id;
     box.rootLayout.side = dir;
-    childBoxes.push(box);
+    childPacks.push({ box, child, cascade });
     cursorY += box.height + params.siblingGap;
   }
 
-  const firstAnchorY = params.getAnchorY(childBoxes[0].rootLayout);
-  const lastAnchorY = params.getAnchorY(childBoxes[childBoxes.length - 1].rootLayout);
+  const firstAnchorY = params.getAnchorY(childPacks[0].box.rootLayout);
+  const lastAnchorY = params.getAnchorY(childPacks[childPacks.length - 1].box.rootLayout);
   const midY = (firstAnchorY + lastAnchorY) / 2;
   const anchorOffset = node.style?.shape === 'underline' ? height - 1 : height / 2;
   rootLayout.y = midY - anchorOffset;
 
   const layouts: NodeLayout[] = [rootLayout];
   const edges: StructureEdgeSpec[] = [];
-  const siblingRoots = childBoxes.map((b) => b.rootLayout);
+  const siblingRoots = childPacks.map((p) => p.box.rootLayout);
 
-  for (let i = 0; i < childBoxes.length; i++) {
-    const box = childBoxes[i];
-    const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+  for (let i = 0; i < childPacks.length; i++) {
+    const { box, child, cascade } = childPacks[i];
     layouts.push(...box.layouts);
     edges.push({
       id: `conn-${node.id}-${child.id}`,
@@ -249,9 +310,9 @@ function placeHorizontalSide(
         : dir === 'left'
         ? 'horizontal-left'
         : 'horizontal-right',
-      branchStyle: child.style?.branchLineStyle ?? params.branchStyle,
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth,
       tapered: params.taperedBranch && !isBrace,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       groupSiblings: isBrace && i === 0 ? siblingRoots : undefined,
@@ -267,7 +328,7 @@ function placeOrgChart(
   depth: number,
   dir: 'down' | 'up',
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -292,15 +353,26 @@ function placeOrgChart(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const hGap = Math.max(18, params.siblingGap + 4);
   const vGap = Math.max(42, Math.round(params.levelGap * 0.72));
-  const childBoxes: PlacedBox[] = [];
+  const childPacks: Array<{
+    box: PlacedBox;
+    child: MindMapNode;
+    cascade: ReturnType<typeof resolveChildBranchCascade>;
+  }> = [];
   let cursorX = 0;
 
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = resolveChildStructure(child, effectiveStructure, 'right');
     const box = placeSubtreeByStructure(
       child,
@@ -308,41 +380,38 @@ function placeOrgChart(
       childStruct,
       'right',
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     const childY = dir === 'down' ? height + vGap : -vGap - box.height;
     shiftPlacedBox(box, cursorX, childY);
     box.rootLayout.parentId = node.id;
     box.rootLayout.side = dir === 'up' ? 'top' : 'bottom';
-    childBoxes.push(box);
+    childPacks.push({ box, child, cascade });
     cursorX += box.width + hGap;
   }
 
-  const firstCenterX = childBoxes[0].rootLayout.x + childBoxes[0].rootLayout.width / 2;
+  const firstCenterX = childPacks[0].box.rootLayout.x + childPacks[0].box.rootLayout.width / 2;
   const lastCenterX =
-    childBoxes[childBoxes.length - 1].rootLayout.x +
-    childBoxes[childBoxes.length - 1].rootLayout.width / 2;
+    childPacks[childPacks.length - 1].box.rootLayout.x +
+    childPacks[childPacks.length - 1].box.rootLayout.width / 2;
   rootLayout.x = (firstCenterX + lastCenterX) / 2 - width / 2;
 
   const layouts: NodeLayout[] = [rootLayout];
   const edges: StructureEdgeSpec[] = [];
   const busY = dir === 'down' ? height + vGap * 0.45 : -vGap * 0.45;
-  for (let i = 0; i < childBoxes.length; i++) {
-    const box = childBoxes[i];
-    const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+  for (let i = 0; i < childPacks.length; i++) {
+    const { box, child, cascade } = childPacks[i];
     layouts.push(...box.layouts);
     edges.push({
       id: `conn-${node.id}-${child.id}`,
       from: rootLayout,
       to: box.rootLayout,
       kind: dir === 'up' ? 'org-up' : 'org-down',
-      branchStyle: child.style?.branchLineStyle ?? 'elbow',
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth,
-      tapered: false,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth,
+      tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineY: busY,
     });
@@ -357,7 +426,7 @@ function placeTreeChart(
   depth: number,
   dir: 'right' | 'left',
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -382,6 +451,7 @@ function placeTreeChart(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const indentX = 32;
   const vGap = Math.max(12, Math.round(params.siblingGap * 0.75));
   let cursorY = height + vGap;
@@ -390,8 +460,14 @@ function placeTreeChart(
 
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = resolveChildStructure(child, effectiveStructure, dir);
     const box = placeSubtreeByStructure(
       child,
@@ -399,7 +475,7 @@ function placeTreeChart(
       childStruct,
       dir,
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     const childX = dir === 'right' ? indentX : width - indentX - box.width;
@@ -412,10 +488,10 @@ function placeTreeChart(
       from: rootLayout,
       to: box.rootLayout,
       kind: dir === 'left' ? 'tree-left' : 'tree-right',
-      branchStyle: 'elbow',
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth,
-      tapered: false,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth,
+      tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
     });
     edges.push(...box.edges);
@@ -429,7 +505,7 @@ function placeTimelineHorizontal(
   node: MindMapNode,
   depth: number,
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -452,6 +528,7 @@ function placeTimelineHorizontal(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const spineY = height / 2;
   const stemLen = 36;
   const hGap = 36;
@@ -463,8 +540,14 @@ function placeTimelineHorizontal(
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const isAbove = i % 2 === 0;
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = resolveChildStructure(child, 'timeline-h', 'right');
     const box = placeSubtreeByStructure(
       child,
@@ -472,7 +555,7 @@ function placeTimelineHorizontal(
       childStruct,
       'right',
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     const childY = isAbove ? spineY - stemLen - box.height : spineY + stemLen;
@@ -486,10 +569,10 @@ function placeTimelineHorizontal(
       from: rootLayout,
       to: box.rootLayout,
       kind: 'timeline-h-stem',
-      branchStyle: 'straight',
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth,
-      tapered: false,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth,
+      tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineY,
     });
@@ -503,8 +586,8 @@ function placeTimelineHorizontal(
     to: rootLayout,
     kind: 'spine',
     branchStyle: 'straight',
-    color: parentColor ?? params.palette[0],
-    lineWidth: 3,
+    color: selfInherited.color ?? (params.palette.length > 0 ? params.palette[0] : undefined),
+    lineWidth: selfInherited.lineWidth ?? 3,
     tapered: false,
     isDepthOne: true,
     spineFrom: { x: width, y: spineY },
@@ -518,7 +601,7 @@ function placeTimelineVertical(
   node: MindMapNode,
   depth: number,
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -541,6 +624,7 @@ function placeTimelineVertical(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const spineX = width / 2;
   const stemLen = 40;
   const vGap = 24;
@@ -553,8 +637,14 @@ function placeTimelineVertical(
     const child = children[i];
     const isRight = i % 2 === 0;
     const side: 'right' | 'left' = isRight ? 'right' : 'left';
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = child.structure ?? side;
     const box = placeSubtreeByStructure(
       child,
@@ -562,7 +652,7 @@ function placeTimelineVertical(
       childStruct,
       side,
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     const childX = isRight ? spineX + stemLen : spineX - stemLen - box.width;
@@ -576,10 +666,10 @@ function placeTimelineVertical(
       from: rootLayout,
       to: box.rootLayout,
       kind: 'timeline-v-stem',
-      branchStyle: 'straight',
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth,
-      tapered: false,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth,
+      tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineX,
     });
@@ -593,8 +683,8 @@ function placeTimelineVertical(
     to: rootLayout,
     kind: 'spine',
     branchStyle: 'straight',
-    color: parentColor ?? params.palette[0],
-    lineWidth: 3,
+    color: selfInherited.color ?? (params.palette.length > 0 ? params.palette[0] : undefined),
+    lineWidth: selfInherited.lineWidth ?? 3,
     tapered: false,
     isDepthOne: true,
     spineFrom: { x: spineX, y: height },
@@ -609,7 +699,7 @@ function placeFishbone(
   depth: number,
   headSide: 'left' | 'right',
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -633,6 +723,7 @@ function placeFishbone(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const spineY = height / 2;
   const boneRise = 46;
   const dirSign = headSide === 'left' ? 1 : -1;
@@ -644,8 +735,14 @@ function placeFishbone(
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const isTop = i % 2 === 0;
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const subDir: 'right' | 'left' = headSide === 'left' ? 'right' : 'left';
     const childStruct = resolveChildStructure(child, effectiveStructure, subDir);
     const box = placeSubtreeByStructure(
@@ -654,7 +751,7 @@ function placeFishbone(
       childStruct,
       subDir,
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     const boneX = headSide === 'left' ? width + cursorOffset : -cursorOffset - box.width;
@@ -668,10 +765,10 @@ function placeFishbone(
       from: rootLayout,
       to: box.rootLayout,
       kind: 'fishbone-bone',
-      branchStyle: 'straight',
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: child.style?.branchLineWidth ?? 2,
-      tapered: false,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth ?? 2,
+      tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineY,
       fishboneDir: headSide,
@@ -689,8 +786,8 @@ function placeFishbone(
     to: rootLayout,
     kind: 'spine',
     branchStyle: 'straight',
-    color: parentColor ?? params.palette[0],
-    lineWidth: 3.2,
+    color: selfInherited.color ?? (params.palette.length > 0 ? params.palette[0] : undefined),
+    lineWidth: selfInherited.lineWidth ?? 3.2,
     tapered: false,
     isDepthOne: true,
     spineFrom: { x: spineStart, y: spineY },
@@ -704,7 +801,7 @@ function placeMatrix(
   node: MindMapNode,
   depth: number,
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -728,12 +825,19 @@ function placeMatrix(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const cols = children.length <= 2 ? children.length : children.length <= 4 ? 2 : 3;
   const cellGapX = 28;
   const cellGapY = 24;
   const childBoxes = children.map((child, i) => {
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = child.structure ?? 'tree-right';
     const box = placeSubtreeByStructure(
       child,
@@ -741,11 +845,11 @@ function placeMatrix(
       childStruct,
       'right',
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     box.rootLayout.cellBorder = true;
-    return { box, child, childColor };
+    return { box, child, cascade };
   });
 
   const colWidths = new Array<number>(cols).fill(0);
@@ -771,7 +875,7 @@ function placeMatrix(
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
       if (idx >= childBoxes.length) break;
-      const { box, child, childColor } = childBoxes[idx];
+      const { box, child, cascade } = childBoxes[idx];
       shiftPlacedBox(box, colX, rowY);
       box.rootLayout.parentId = node.id;
       layouts.push(...box.layouts);
@@ -780,10 +884,10 @@ function placeMatrix(
         from: rootLayout,
         to: box.rootLayout,
         kind: 'matrix-link',
-        branchStyle: 'elbow',
-        color: child.style?.branchColor ?? childColor,
-        lineWidth: 1.5,
-        tapered: false,
+        branchStyle: cascade.edgeBranchStyle,
+        color: cascade.edgeColor,
+        lineWidth: cascade.edgeLineWidth,
+        tapered: params.taperedBranch,
         isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       });
       edges.push(...box.edges);
@@ -799,7 +903,7 @@ function placeTreeTable(
   node: MindMapNode,
   depth: number,
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -823,6 +927,7 @@ function placeTreeTable(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
+  const selfInherited = mergeRootInherited(node, depth, inherited);
   const colGap = 16;
   const rowGap = 10;
   let cursorY = 0;
@@ -831,8 +936,14 @@ function placeTreeTable(
 
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    const childColor =
-      depth === 0 && !extraFlags?.isSummaryTopic ? params.palette[i % params.palette.length] : parentColor;
+    const cascade = resolveChildBranchCascade(
+      child,
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
     const childStruct = child.structure ?? 'treetable';
     const box = placeSubtreeByStructure(
       child,
@@ -840,7 +951,7 @@ function placeTreeTable(
       childStruct,
       'right',
       params,
-      childColor,
+      cascade.childInherited,
       extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
     );
     shiftPlacedBox(box, width + colGap, cursorY);
@@ -852,10 +963,10 @@ function placeTreeTable(
       from: rootLayout,
       to: box.rootLayout,
       kind: 'treetable-link',
-      branchStyle: 'elbow',
-      color: child.style?.branchColor ?? childColor,
-      lineWidth: 1.4,
-      tapered: false,
+      branchStyle: cascade.edgeBranchStyle,
+      color: cascade.edgeColor,
+      lineWidth: cascade.edgeLineWidth,
+      tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
     });
     edges.push(...box.edges);
@@ -871,6 +982,7 @@ function placeBalancedBoth(
   node: MindMapNode,
   depth: number,
   params: StructureLayoutParams,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const { width, height } = params.getNodeDim(depth, node.title, node);
@@ -893,20 +1005,32 @@ function placeBalancedBoth(
     return { rootLayout, layouts: [rootLayout], edges: [], width, height };
   }
 
-  const leftItems: Array<{ child: MindMapNode; color: string }> = [];
-  const rightItems: Array<{ child: MindMapNode; color: string }> = [];
+  const selfInherited = mergeRootInherited(node, depth, inherited);
+  const leftItems: Array<{ child: MindMapNode; cascade: ReturnType<typeof resolveChildBranchCascade> }> = [];
+  const rightItems: Array<{ child: MindMapNode; cascade: ReturnType<typeof resolveChildBranchCascade> }> = [];
 
   for (let i = 0; i < children.length; i++) {
-    const color = params.palette[i % params.palette.length];
-    if (i % 2 === 0) leftItems.push({ child: children[i], color });
-    else rightItems.push({ child: children[i], color });
+    const cascade = resolveChildBranchCascade(
+      children[i],
+      i,
+      depth,
+      params,
+      selfInherited,
+      extraFlags?.isSummaryTopic
+    );
+    if (i % 2 === 0) leftItems.push({ child: children[i], cascade });
+    else rightItems.push({ child: children[i], cascade });
   }
 
   const placeSideList = (
-    items: Array<{ child: MindMapNode; color: string }>,
+    items: Array<{ child: MindMapNode; cascade: ReturnType<typeof resolveChildBranchCascade> }>,
     side: 'left' | 'right'
   ) => {
-    const boxes: Array<{ box: PlacedBox; child: MindMapNode; color: string }> = [];
+    const boxes: Array<{
+      box: PlacedBox;
+      child: MindMapNode;
+      cascade: ReturnType<typeof resolveChildBranchCascade>;
+    }> = [];
     let cursorY = 0;
     for (const item of items) {
       const childStruct = resolveChildStructure(item.child, 'both', side);
@@ -916,14 +1040,14 @@ function placeBalancedBoth(
         childStruct,
         side,
         params,
-        item.color,
+        item.cascade.childInherited,
         extraFlags?.floatingId ? { floatingId: extraFlags.floatingId } : undefined
       );
       const childX = side === 'right' ? width + params.levelGap : -params.levelGap - box.width;
       shiftPlacedBox(box, childX, cursorY);
       box.rootLayout.parentId = node.id;
       box.rootLayout.side = side;
-      boxes.push({ box, child: item.child, color: item.color });
+      boxes.push({ box, child: item.child, cascade: item.cascade });
       cursorY += box.height + params.siblingGap;
     }
     const anchorMidY =
@@ -954,7 +1078,7 @@ function placeBalancedBoth(
   ) => {
     if (sidePack.boxes.length === 0) return;
     const shiftY = targetAnchorY - sidePack.anchorMidY;
-    for (const { box, child, color } of sidePack.boxes) {
+    for (const { box, child, cascade } of sidePack.boxes) {
       shiftPlacedBox(box, 0, shiftY);
       layouts.push(...box.layouts);
       edges.push({
@@ -962,9 +1086,9 @@ function placeBalancedBoth(
         from: rootLayout,
         to: box.rootLayout,
         kind: side === 'left' ? 'horizontal-left' : 'horizontal-right',
-        branchStyle: child.style?.branchLineStyle ?? params.branchStyle,
-        color: child.style?.branchColor ?? color,
-        lineWidth: child.style?.branchLineWidth,
+        branchStyle: cascade.edgeBranchStyle,
+        color: cascade.edgeColor,
+        lineWidth: cascade.edgeLineWidth,
         tapered: params.taperedBranch,
         isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       });
@@ -984,43 +1108,43 @@ export function placeSubtreeByStructure(
   structure: MindMapStructureType,
   fallbackSide: 'right' | 'left',
   params: StructureLayoutParams,
-  parentColor?: string,
+  inherited: InheritedStructureBranchStyle = {},
   extraFlags?: { isSummaryTopic?: boolean; isFloatingRoot?: boolean; floatingId?: string }
 ): PlacedBox {
   const effective = node.structure ?? structure;
   switch (effective) {
     case 'both':
       return depth === 0
-        ? placeBalancedBoth(node, depth, params, extraFlags)
-        : placeHorizontalSide(node, depth, fallbackSide, false, params, parentColor, extraFlags);
+        ? placeBalancedBoth(node, depth, params, inherited, extraFlags)
+        : placeHorizontalSide(node, depth, fallbackSide, false, params, inherited, extraFlags);
     case 'left':
-      return placeHorizontalSide(node, depth, 'left', false, params, parentColor, extraFlags);
+      return placeHorizontalSide(node, depth, 'left', false, params, inherited, extraFlags);
     case 'right':
-      return placeHorizontalSide(node, depth, 'right', false, params, parentColor, extraFlags);
+      return placeHorizontalSide(node, depth, 'right', false, params, inherited, extraFlags);
     case 'brace-right':
-      return placeHorizontalSide(node, depth, 'right', true, params, parentColor, extraFlags);
+      return placeHorizontalSide(node, depth, 'right', true, params, inherited, extraFlags);
     case 'brace-left':
-      return placeHorizontalSide(node, depth, 'left', true, params, parentColor, extraFlags);
+      return placeHorizontalSide(node, depth, 'left', true, params, inherited, extraFlags);
     case 'org-down':
-      return placeOrgChart(node, depth, 'down', params, parentColor, extraFlags);
+      return placeOrgChart(node, depth, 'down', params, inherited, extraFlags);
     case 'org-up':
-      return placeOrgChart(node, depth, 'up', params, parentColor, extraFlags);
+      return placeOrgChart(node, depth, 'up', params, inherited, extraFlags);
     case 'tree-right':
-      return placeTreeChart(node, depth, 'right', params, parentColor, extraFlags);
+      return placeTreeChart(node, depth, 'right', params, inherited, extraFlags);
     case 'tree-left':
-      return placeTreeChart(node, depth, 'left', params, parentColor, extraFlags);
+      return placeTreeChart(node, depth, 'left', params, inherited, extraFlags);
     case 'timeline-h':
-      return placeTimelineHorizontal(node, depth, params, parentColor, extraFlags);
+      return placeTimelineHorizontal(node, depth, params, inherited, extraFlags);
     case 'timeline-v':
-      return placeTimelineVertical(node, depth, params, parentColor, extraFlags);
+      return placeTimelineVertical(node, depth, params, inherited, extraFlags);
     case 'fishbone-l':
-      return placeFishbone(node, depth, 'left', params, parentColor, extraFlags);
+      return placeFishbone(node, depth, 'left', params, inherited, extraFlags);
     case 'fishbone-r':
-      return placeFishbone(node, depth, 'right', params, parentColor, extraFlags);
+      return placeFishbone(node, depth, 'right', params, inherited, extraFlags);
     case 'matrix':
-      return placeMatrix(node, depth, params, parentColor, extraFlags);
+      return placeMatrix(node, depth, params, inherited, extraFlags);
     case 'treetable':
-      return placeTreeTable(node, depth, params, parentColor, extraFlags);
+      return placeTreeTable(node, depth, params, inherited, extraFlags);
   }
 }
 
@@ -1029,11 +1153,15 @@ function buildOrgEdgePath(
   sy: number,
   ex: number,
   ey: number,
+  branchStyle: MindMapBranchStyle,
   busY?: number
 ): string {
   const midY = busY !== undefined ? busY : (sy + ey) / 2;
-  if (Math.abs(ex - sx) < 1) {
+  if (branchStyle === 'straight' || Math.abs(ex - sx) < 1) {
     return `M ${sx} ${sy} L ${ex} ${ey}`;
+  }
+  if (branchStyle === 'curve') {
+    return `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`;
   }
   const dirX = ex > sx ? 1 : -1;
   const dirY = ey > sy ? 1 : -1;
@@ -1130,7 +1258,7 @@ export function materializeStructureEdges(
         const sy = e.from.y + e.from.height;
         const ex = e.to.x + e.to.width / 2;
         const ey = e.to.y;
-        path = buildOrgEdgePath(sx, sy, ex, ey, e.spineY);
+        path = buildOrgEdgePath(sx, sy, ex, ey, e.branchStyle, e.spineY);
         break;
       }
       case 'org-up': {
@@ -1138,7 +1266,7 @@ export function materializeStructureEdges(
         const sy = e.from.y;
         const ex = e.to.x + e.to.width / 2;
         const ey = e.to.y + e.to.height;
-        path = buildOrgEdgePath(sx, sy, ex, ey, e.spineY);
+        path = buildOrgEdgePath(sx, sy, ex, ey, e.branchStyle, e.spineY);
         break;
       }
       case 'tree-right': {
@@ -1146,7 +1274,13 @@ export function materializeStructureEdges(
         const sy = e.from.y + e.from.height;
         const ex = e.to.x;
         const ey = e.to.y + e.to.height / 2;
-        path = `M ${sx} ${sy} L ${sx} ${ey} L ${ex} ${ey}`;
+        if (e.branchStyle === 'straight') {
+          path = `M ${sx} ${sy} L ${ex} ${ey}`;
+        } else if (e.branchStyle === 'curve') {
+          path = `M ${sx} ${sy} C ${sx} ${ey}, ${sx} ${ey}, ${ex} ${ey}`;
+        } else {
+          path = `M ${sx} ${sy} L ${sx} ${ey} L ${ex} ${ey}`;
+        }
         break;
       }
       case 'tree-left': {
@@ -1154,7 +1288,13 @@ export function materializeStructureEdges(
         const sy = e.from.y + e.from.height;
         const ex = e.to.x + e.to.width;
         const ey = e.to.y + e.to.height / 2;
-        path = `M ${sx} ${sy} L ${sx} ${ey} L ${ex} ${ey}`;
+        if (e.branchStyle === 'straight') {
+          path = `M ${sx} ${sy} L ${ex} ${ey}`;
+        } else if (e.branchStyle === 'curve') {
+          path = `M ${sx} ${sy} C ${sx} ${ey}, ${sx} ${ey}, ${ex} ${ey}`;
+        } else {
+          path = `M ${sx} ${sy} L ${sx} ${ey} L ${ex} ${ey}`;
+        }
         break;
       }
       case 'timeline-h-stem': {
@@ -1184,8 +1324,7 @@ export function materializeStructureEdges(
         const sy = e.from.y + e.from.height;
         const ex = e.to.x + e.to.width / 2;
         const ey = e.to.y;
-        const midY = sy + 16;
-        path = `M ${sx} ${sy} L ${sx} ${midY} L ${ex} ${midY} L ${ex} ${ey}`;
+        path = buildOrgEdgePath(sx, sy, ex, ey, e.branchStyle, sy + 16);
         break;
       }
       case 'treetable-link': {
@@ -1193,8 +1332,7 @@ export function materializeStructureEdges(
         const sy = e.from.y + e.from.height / 2;
         const ex = e.to.x;
         const ey = e.to.y + e.to.height / 2;
-        const midX = (sx + ex) / 2;
-        path = `M ${sx} ${sy} L ${midX} ${sy} L ${midX} ${ey} L ${ex} ${ey}`;
+        path = params.buildHorizontalBranchPath(sx, sy, ex, ey, e.branchStyle, e.isDepthOne);
         break;
       }
     }
@@ -1205,6 +1343,7 @@ export function materializeStructureEdges(
         from: e.from,
         to: e.to,
         path,
+        branchStyle: e.branchStyle,
         color: e.color,
         lineStyle: e.lineStyle,
         lineWidth: e.lineWidth,
@@ -1231,7 +1370,7 @@ export function layoutTreeWithStructure(
     structure,
     structure === 'left' ? 'left' : 'right',
     params,
-    undefined,
+    {},
     extraFlags
   );
   shiftPlacedBox(placed, originX, originY);

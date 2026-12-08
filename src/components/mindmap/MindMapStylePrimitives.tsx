@@ -2,7 +2,24 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Pipette, RefreshCw, RotateCcw } from 'lucide-react';
 import { MindMapNodeStyle, MindMapQuickStyleId } from '../../types/mindmap.ts';
-import { QUICK_STYLE_PRESETS } from './styleEngine.ts';
+import { buildQuickStylePatch, QUICK_STYLE_PRESETS } from './styleEngine.ts';
+
+function cssColorToHex(raw?: string): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toUpperCase();
+  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  const rgba = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(trimmed);
+  if (rgba) {
+    const toHex = (n: string) =>
+      Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+    return `#${toHex(rgba[1])}${toHex(rgba[2])}${toHex(rgba[3])}`.toUpperCase();
+  }
+  return '';
+}
 
 /** Xmind 风格 9 列弹出色板墙 */
 export const XMIND_DEFAULT_COLOR_WALL: string[] = [
@@ -487,8 +504,7 @@ export const ColorWell: React.FC<{
   const isOpen = openId === id;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const isTransparent = !mixed && (!value || value === 'transparent');
-  const displayHex =
-    !mixed && value && /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7).toUpperCase() : '';
+  const displayHex = !mixed ? cssColorToHex(value) : '';
   const [hexDraft, setHexDraft] = useState(displayHex);
 
   useEffect(() => {
@@ -511,6 +527,7 @@ export const ColorWell: React.FC<{
     <>
       <button
         ref={triggerRef}
+        data-control-id={id}
         type="button"
         disabled={disabled}
         title={mixed ? `${title}（多选混合态）` : title}
@@ -646,6 +663,7 @@ export function ShapeGroupPopover<T extends string>({
     <>
       <button
         ref={triggerRef}
+        data-control-id={id}
         type="button"
         disabled={disabled}
         title={mixed ? `${title}（混合态）` : `${title}: ${current?.label ?? ''}`}
@@ -719,6 +737,7 @@ export const QuickStylePopover: React.FC<{
     <div className="px-5 pt-3 pb-1">
       <button
         ref={triggerRef}
+        data-control-id={id}
         type="button"
         onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 212, 310)}
         className={`w-full h-11 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
@@ -745,12 +764,9 @@ export const QuickStylePopover: React.FC<{
           <div className="p-2 space-y-1">
             <button
               type="button"
+              data-quick-style-option="default"
               onClick={() => {
-                onSelect({
-                  quickStyleId: undefined,
-                  strikethrough: undefined,
-                  shadow: undefined,
-                });
+                onSelect(buildQuickStylePatch(undefined));
                 close();
               }}
               className={`w-full px-2.5 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between transition-colors cursor-pointer ${
@@ -769,8 +785,9 @@ export const QuickStylePopover: React.FC<{
                 <button
                   key={qp.id}
                   type="button"
+                  data-quick-style-option={qp.id}
                   onClick={() => {
-                    onSelect(qp.style);
+                    onSelect(buildQuickStylePatch(qp.id));
                     close();
                   }}
                   className={`w-full px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-medium flex items-center justify-between transition-all cursor-pointer ${

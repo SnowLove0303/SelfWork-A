@@ -55,10 +55,26 @@ export const FONT_FAMILY_OPTIONS: Array<{
   css: string;
 }> = [
   { id: 'system', label: '默认', css: 'inherit' },
-  { id: 'sans', label: '无衬线', css: 'var(--font-sans)' },
-  { id: 'serif', label: '衬线体', css: '"Noto Serif SC", "Songti SC", Georgia, serif' },
-  { id: 'mono', label: '等宽体', css: 'var(--font-mono)' },
-  { id: 'hand', label: '手写风', css: '"KaiTi", "STKaiti", "Comic Sans MS", cursive' },
+  {
+    id: 'sans',
+    label: '无衬线',
+    css: '"DengXian", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif',
+  },
+  {
+    id: 'serif',
+    label: '衬线体',
+    css: '"SimSun", "STSong", "Noto Serif SC", "Songti SC", Georgia, serif',
+  },
+  {
+    id: 'mono',
+    label: '等宽体',
+    css: '"JetBrains Mono", "Cascadia Mono", Consolas, "FangSong", "STFangsong", monospace',
+  },
+  {
+    id: 'hand',
+    label: '手写风',
+    css: '"KaiTi", "STKaiti", "Kaiti SC", "Comic Sans MS", cursive',
+  },
 ];
 
 export const XMIND_NODE_SHAPES: Array<{
@@ -153,6 +169,52 @@ export const QUICK_STYLE_PRESETS: QuickStylePreset[] = [
     },
   },
 ];
+
+export const QUICK_STYLE_MANAGED_KEYS: ReadonlyArray<keyof MindMapNodeStyle> = [
+  'quickStyleId',
+  'background',
+  'borderColor',
+  'color',
+  'bold',
+  'shadow',
+  'lineStyle',
+  'strikethrough',
+];
+
+export function buildQuickStylePatch(
+  presetId?: MindMapQuickStyleId
+): Partial<MindMapNodeStyle> {
+  const patch: Partial<MindMapNodeStyle> = {};
+  for (const key of QUICK_STYLE_MANAGED_KEYS) {
+    patch[key] = undefined;
+  }
+  if (!presetId) {
+    return patch;
+  }
+  const preset = QUICK_STYLE_PRESETS.find((q) => q.id === presetId);
+  if (!preset) {
+    return patch;
+  }
+  return {
+    ...patch,
+    ...preset.style,
+  };
+}
+
+export function mergeNodeStylePatch(
+  existing: MindMapNodeStyle | undefined,
+  patch: Partial<MindMapNodeStyle>
+): MindMapNodeStyle {
+  const merged: MindMapNodeStyle = { ...(existing ?? {}) };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) {
+      delete merged[k as keyof MindMapNodeStyle];
+    } else {
+      (merged as Record<string, unknown>)[k] = v;
+    }
+  }
+  return merged;
+}
 
 export function getNodeRole(ctx: StyleResolutionContext): MindMapNodeRole {
   if (ctx.isFloatingRoot) return 'floating';
@@ -427,7 +489,7 @@ export function findSameDepthNodeIds(
 
   const matches: string[] = [];
   const walk = (n: MindMapNode, d: number, isSum: boolean) => {
-    if (d === targetDepth && isSum === targetHit.isSummaryTopic && Boolean(n.isRoot) === targetHit.isTreeRoot) {
+    if (d === targetDepth && isSum === targetHit.isSummaryTopic && (d === 0) === targetHit.isTreeRoot) {
       matches.push(n.id);
     }
     for (const c of n.children ?? []) walk(c, d + 1, isSum);
@@ -474,15 +536,7 @@ export function applyBatchNodeStyle(
       node.style = cloneValue(patch);
       return;
     }
-    const merged: MindMapNodeStyle = { ...(node.style ?? {}) };
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) {
-        delete merged[k as keyof MindMapNodeStyle];
-      } else {
-        (merged as Record<string, unknown>)[k] = v;
-      }
-    }
-    node.style = merged;
+    node.style = mergeNodeStylePatch(node.style, patch);
   });
 }
 

@@ -1047,6 +1047,450 @@ async fn pick_launcher_file(is_folder: Option<bool>) -> Result<Option<String>, S
     .map_err(|e| format!("执行文件选择异常: {}", e))?
 }
 
+/// 通用文件对话框过滤器定义（供原生保存/打开对话框使用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileDialogFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+/// 原生打开文件对话框返回载荷
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PickedBinaryFile {
+    pub path: String,
+    pub name: String,
+    pub base64_content: String,
+}
+
+fn encode_base64_bytes(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    if cleaned.len() % 4 != 0 {
+        return Err("Base64 内容长度无效".to_string());
+    }
+
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+        let c_pad = chunk[2] == b'=';
+        let d_pad = chunk[3] == b'=';
+        let c = if c_pad {
+            0
+        } else {
+            val(chunk[2]).ok_or_else(|| "Base64 包含非法字符".to_string())?
+        };
+        let d = if d_pad {
+            0
+        } else {
+            val(chunk[3]).ok_or_else(|| "Base64 包含非法字符".to_string())?
+        };
+
+        out.push((a << 2) | (b >> 4));
+        if !c_pad {
+            out.push(((b & 0x0f) << 4) | (c >> 2));
+        }
+        if !d_pad {
+            if c_pad {
+                return Err("Base64 填充位非法".to_string());
+            }
+            out.push(((c & 0x03) << 6) | d);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(windows)]
+fn build_win32_filter_wide(filters: &[FileDialogFilter]) -> Vec<u16> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut wide = Vec::<u16>::new();
+    let push_str = |buf: &mut Vec<u16>, s: &str| {
+        buf.extend(OsStr::new(s).encode_wide());
+        buf.push(0);
+    };
+
+    for f in filters {
+        let exts: Vec<String> = f
+            .extensions
+            .iter()
+            .map(|e| e.trim().trim_start_matches('.').to_string())
+            .filter(|e| !e.is_empty())
+            .collect();
+        if exts.is_empty() {
+            continue;
+        }
+        let pattern = exts
+            .iter()
+            .map(|e| if e == "*" { "*.*".to_string() } else { format!("*.{}", e) })
+            .collect::<Vec<_>>()
+            .join(";");
+        let label = format!("{} ({})", f.name.trim(), pattern);
+        push_str(&mut wide, &label);
+        push_str(&mut wide, &pattern);
+    }
+
+    push_str(&mut wide, "所有文件 (*.*)");
+    push_str(&mut wide, "*.*");
+    wide.push(0);
+    wide
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct OpenFileNameW {
+    l_struct_size: u32,
+    hwnd_owner: isize,
+    h_instance: isize,
+    lpstr_filter: *const u16,
+    lpstr_custom_filter: *mut u16,
+    n_max_cust_filter: u32,
+    n_filter_index: u32,
+    lpstr_file: *mut u16,
+    n_max_file: u32,
+    lpstr_file_title: *mut u16,
+    n_max_file_title: u32,
+    lpstr_initial_dir: *const u16,
+    lpstr_title: *const u16,
+    flags: u32,
+    n_file_offset: u16,
+    n_file_extension: u16,
+    lpstr_def_ext: *const u16,
+    l_cust_data: isize,
+    lpfn_hook: usize,
+    lp_template_name: *const u16,
+    pv_reserved: *mut std::ffi::c_void,
+    dw_reserved: u32,
+    flags_ex: u32,
+}
+
+#[cfg(windows)]
+#[link(name = "comdlg32")]
+extern "system" {
+    fn GetSaveFileNameW(lpofn: *mut OpenFileNameW) -> i32;
+    fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "ole32")]
+extern "system" {
+    fn CoInitializeEx(pv_reserved: *mut std::ffi::c_void, dw_co_init: u32) -> i32;
+    fn CoUninitialize();
+}
+
+#[cfg(windows)]
+fn run_win32_file_dialog(
+    is_save: bool,
+    owner_hwnd: isize,
+    title: &str,
+    default_name: Option<&str>,
+    filters: &[FileDialogFilter],
+) -> Result<Option<String>, String> {
+    let title_owned = title.to_string();
+    let default_owned = default_name.map(|s| s.to_string());
+    let filters_owned = filters.to_vec();
+
+    // 独立 STA 线程承载现代 Windows 原生文件对话框，确保始终模态置顶于主窗口
+    let handle = std::thread::spawn(move || -> Result<Option<String>, String> {
+        unsafe {
+            // COINIT_APARTMENTTHREADED (0x2) | COINIT_DISABLE_OLE1DDE (0x4)
+            let hr = CoInitializeEx(std::ptr::null_mut(), 0x6);
+            let should_uninit = hr >= 0;
+
+            let filter_wide = build_win32_filter_wide(&filters_owned);
+            let title_wide = str_to_wide_null(&title_owned);
+            let mut file_buf = vec![0u16; 4096];
+
+            if let Some(ref def_name) = default_owned {
+                let sanitized: String = def_name
+                    .chars()
+                    .map(|c| match c {
+                        '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                        _ => c,
+                    })
+                    .collect();
+                let name_wide: Vec<u16> = sanitized.encode_utf16().collect();
+                let copy_len = name_wide.len().min(file_buf.len() - 1);
+                file_buf[..copy_len].copy_from_slice(&name_wide[..copy_len]);
+            }
+
+            let def_ext_wide = filters_owned
+                .first()
+                .and_then(|f| f.extensions.first())
+                .map(|e| e.trim().trim_start_matches('.').to_string())
+                .filter(|e| !e.is_empty() && e != "*")
+                .map(|e| str_to_wide_null(&e));
+
+            // OFN_EXPLORER (0x00080000) | OFN_NOCHANGEDIR (0x00000008) | OFN_PATHMUSTEXIST (0x00000800)
+            let flags = if is_save {
+                0x0008_0000 | 0x0000_0008 | 0x0000_0800 | 0x0000_0002 // + OFN_OVERWRITEPROMPT
+            } else {
+                0x0008_0000 | 0x0000_0008 | 0x0000_0800 | 0x0000_1000 // + OFN_FILEMUSTEXIST
+            };
+
+            let mut ofn = OpenFileNameW {
+                l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+                hwnd_owner: owner_hwnd,
+                h_instance: 0,
+                lpstr_filter: filter_wide.as_ptr(),
+                lpstr_custom_filter: std::ptr::null_mut(),
+                n_max_cust_filter: 0,
+                n_filter_index: 1,
+                lpstr_file: file_buf.as_mut_ptr(),
+                n_max_file: file_buf.len() as u32,
+                lpstr_file_title: std::ptr::null_mut(),
+                n_max_file_title: 0,
+                lpstr_initial_dir: std::ptr::null(),
+                lpstr_title: title_wide.as_ptr(),
+                flags,
+                n_file_offset: 0,
+                n_file_extension: 0,
+                lpstr_def_ext: def_ext_wide
+                    .as_ref()
+                    .map_or(std::ptr::null(), |v| v.as_ptr()),
+                l_cust_data: 0,
+                lpfn_hook: 0,
+                lp_template_name: std::ptr::null(),
+                pv_reserved: std::ptr::null_mut(),
+                dw_reserved: 0,
+                flags_ex: 0,
+            };
+
+            let ok = if is_save {
+                GetSaveFileNameW(&mut ofn) != 0
+            } else {
+                GetOpenFileNameW(&mut ofn) != 0
+            };
+
+            if should_uninit {
+                CoUninitialize();
+            }
+
+            if !ok {
+                return Ok(None);
+            }
+
+            let nul_pos = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+            let selected = String::from_utf16_lossy(&file_buf[..nul_pos]).trim().to_string();
+            if selected.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(selected))
+            }
+        }
+    });
+
+    handle
+        .join()
+        .map_err(|_| "文件对话框线程异常中止".to_string())?
+}
+
+/// 桌面端原生「另存为」导出命令：弹出置顶保存对话框并写入磁盘，返回物理保存路径或 None（用户取消）
+#[tauri::command]
+async fn save_binary_file_dialog(
+    window: tauri::Window,
+    default_name: String,
+    filters: Vec<FileDialogFilter>,
+    base64_content: String,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    let bytes = decode_base64_bytes(&base64_content)?;
+    #[cfg(windows)]
+    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let _ = window;
+
+    let dialog_title = title.unwrap_or_else(|| "保存文件".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            let chosen = run_win32_file_dialog(
+                true,
+                owner_hwnd,
+                &dialog_title,
+                Some(&default_name),
+                &filters,
+            )?;
+            let Some(path_str) = chosen else {
+                return Ok(None);
+            };
+            std::fs::write(&path_str, &bytes)
+                .map_err(|e| format!("写入导出文件失败 ({}): {}", path_str, e))?;
+            Ok(Some(path_str))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (default_name, filters, dialog_title, bytes);
+            Err("当前平台暂未实现原生保存对话框".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("保存文件任务异常: {}", e))?
+}
+
+/// 桌面端原生「打开文件」导入命令：弹出置顶打开对话框并读取真实二进制内容
+#[tauri::command]
+async fn open_binary_file_dialog(
+    window: tauri::Window,
+    filters: Vec<FileDialogFilter>,
+    title: Option<String>,
+) -> Result<Option<PickedBinaryFile>, String> {
+    #[cfg(windows)]
+    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let _ = window;
+
+    let dialog_title = title.unwrap_or_else(|| "选择导入文件".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            let chosen = run_win32_file_dialog(false, owner_hwnd, &dialog_title, None, &filters)?;
+            let Some(path_str) = chosen else {
+                return Ok(None);
+            };
+            let bytes = std::fs::read(&path_str)
+                .map_err(|e| format!("读取导入文件失败 ({}): {}", path_str, e))?;
+            let file_name = Path::new(&path_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("imported")
+                .to_string();
+            Ok(Some(PickedBinaryFile {
+                path: path_str,
+                name: file_name,
+                base64_content: encode_base64_bytes(&bytes),
+            }))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (filters, dialog_title);
+            Err("当前平台暂未实现原生打开对话框".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("打开文件任务异常: {}", e))?
+}
+
+/// 在系统文件管理器中定位并高亮刚导出的文件
+#[tauri::command]
+async fn reveal_in_explorer(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = strip_outer_quotes(&path);
+        if trimmed.is_empty() {
+            return Err("文件路径不能为空".to_string());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let normalized = trimmed.replace('/', "\\");
+            let mut cmd = std::process::Command::new("explorer.exe");
+            if Path::new(&normalized).is_dir() {
+                cmd.arg(&normalized);
+            } else {
+                cmd.raw_arg(format!("/select,\"{}\"", normalized));
+            }
+            cmd.creation_flags(0x00000200 | 0x00000008);
+            cmd.spawn()
+                .map_err(|e| format!("打开文件管理器失败: {}", e))?;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = trimmed;
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|e| format!("定位文件任务异常: {}", e))?
+}
+
+#[cfg(test)]
+mod file_io_tests {
+    use super::*;
+
+    #[test]
+    fn test_base64_roundtrip_and_invalid_rejection() {
+        let payloads: &[&[u8]] = &[
+            b"",
+            b"a",
+            b"ab",
+            b"abc",
+            b"PK\x03\x04\x14\x00\x00\x08\x00\x00SelfWork\xe7\x8e\x84\xe6\x9e\xa2",
+        ];
+        for raw in payloads {
+            let enc = encode_base64_bytes(raw);
+            let dec = decode_base64_bytes(&enc).expect("valid base64 must decode");
+            assert_eq!(dec.as_slice(), *raw);
+        }
+        assert!(decode_base64_bytes("abc").is_err(), "non-multiple-of-4 length must fail");
+        assert!(decode_base64_bytes("ab!@").is_err(), "illegal characters must fail");
+        assert!(decode_base64_bytes("ab=c").is_err(), "invalid padding must fail");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_win32_openfilename_abi_and_filter_wide() {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            std::mem::size_of::<OpenFileNameW>(),
+            152,
+            "OPENFILENAMEW must match x86_64 Win32 ABI size (152 bytes)"
+        );
+
+        let filters = vec![FileDialogFilter {
+            name: "Xmind 导图".to_string(),
+            extensions: vec!["xmind".to_string()],
+        }];
+        let wide = build_win32_filter_wide(&filters);
+        assert!(wide.len() >= 4);
+        assert_eq!(wide[wide.len() - 1], 0);
+        assert_eq!(wide[wide.len() - 2], 0);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherTargetPayload {
     pub id: String,
@@ -1372,6 +1816,9 @@ pub fn run() {
             window_is_maximized,
             window_close,
             pick_launcher_file,
+            save_binary_file_dialog,
+            open_binary_file_dialog,
+            reveal_in_explorer,
             detect_launcher_processes,
             terminate_launcher_processes,
             close_launcher_windows,

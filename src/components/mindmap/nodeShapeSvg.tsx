@@ -35,17 +35,7 @@ interface NodeShapeSvgProps {
   dash?: string;
   handDrawn?: boolean;
   fillPattern?: MindMapFillPattern;
-}
-
-function buildHandDrawnRectPath(w: number, h: number, r: number): string {
-  const rr = Math.min(r, w / 4, h / 4);
-  return [
-    `M ${rr} 0.8`,
-    `Q ${w * 0.5} -0.7 ${w - rr} 1.1`,
-    `Q ${w + 0.6} ${h * 0.5} ${w - rr} ${h - 0.9}`,
-    `Q ${w * 0.5} ${h + 0.8} ${rr} ${h - 1.0}`,
-    `Q -0.7 ${h * 0.5} ${rr} 0.8 Z`,
-  ].join(' ');
+  shadow?: boolean;
 }
 
 export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
@@ -59,10 +49,17 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
   dash,
   handDrawn = false,
   fillPattern = 'solid',
+  shadow = false,
 }) => {
-  const safeFill = fill === 'transparent' ? 'rgba(15,23,42,0.55)' : fill;
-  const safeStroke = stroke === 'transparent' ? 'rgba(255,255,255,0.22)' : stroke;
-  const patId = `mm-pat-${nodeId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const safeFill = fill === 'transparent' ? 'none' : fill;
+  const safeStroke = stroke === 'transparent' ? 'none' : stroke;
+  const hatchStroke =
+    safeStroke === 'none' || safeStroke.startsWith('rgba(255,255,255,0.1')
+      ? '#94A3B8'
+      : safeStroke;
+  const safeId = nodeId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const patId = `mm-pat-${safeId}`;
+  const sketchFilterId = `mm-sketch-${safeId}`;
   const effectiveFill =
     fillPattern === 'diagonal' || fillPattern === 'hand-drawn' ? `url(#${patId})` : safeFill;
 
@@ -223,15 +220,7 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
           />
         );
       case 'pill':
-        return handDrawn ? (
-          <path
-            d={buildHandDrawnRectPath(width, height, height / 2)}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={strokeWidth}
-            strokeDasharray={dash}
-          />
-        ) : (
+        return (
           <rect
             x={0}
             y={0}
@@ -245,15 +234,7 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
           />
         );
       case 'rect':
-        return handDrawn ? (
-          <path
-            d={buildHandDrawnRectPath(width, height, 1)}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={strokeWidth}
-            strokeDasharray={dash}
-          />
-        ) : (
+        return (
           <rect
             x={0}
             y={0}
@@ -267,15 +248,7 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
           />
         );
       default:
-        return handDrawn ? (
-          <path
-            d={buildHandDrawnRectPath(width, height, 8)}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={strokeWidth}
-            strokeDasharray={dash}
-          />
-        ) : (
+        return (
           <rect
             x={0}
             y={0}
@@ -293,43 +266,74 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
 
   return (
     <svg
+      data-node-shape-svg={shape}
+      data-hand-drawn={handDrawn ? 'true' : undefined}
+      data-fill-pattern={fillPattern}
       className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
       viewBox={`0 0 ${width} ${height}`}
+      style={
+        shadow
+          ? {
+              filter:
+                'drop-shadow(0 6px 12px rgba(0,0,0,0.75)) drop-shadow(0 2px 5px rgba(56,189,248,0.22))',
+            }
+          : undefined
+      }
       aria-hidden="true"
     >
-      {(fillPattern === 'diagonal' || fillPattern === 'hand-drawn') && (
+      {(fillPattern === 'diagonal' || fillPattern === 'hand-drawn' || handDrawn) && (
         <defs>
-          <pattern
-            id={patId}
-            width={fillPattern === 'hand-drawn' ? 8 : 6}
-            height={fillPattern === 'hand-drawn' ? 8 : 6}
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(35)"
-          >
-            <rect width="100%" height="100%" fill={safeFill} />
-            <line
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="8"
-              stroke={safeStroke}
-              strokeOpacity={0.28}
-              strokeWidth={fillPattern === 'hand-drawn' ? 1.4 : 1}
-            />
-          </pattern>
+          {(fillPattern === 'diagonal' || fillPattern === 'hand-drawn') && (
+            <pattern
+              id={patId}
+              width={fillPattern === 'hand-drawn' ? 8 : 7}
+              height={fillPattern === 'hand-drawn' ? 8 : 7}
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(35)"
+            >
+              <rect width="100%" height="100%" fill={safeFill} />
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="8"
+                stroke={hatchStroke}
+                strokeOpacity={0.55}
+                strokeWidth={fillPattern === 'hand-drawn' ? 1.5 : 1.25}
+              />
+              {fillPattern === 'hand-drawn' && (
+                <path
+                  d="M 0 8 L 8 0"
+                  stroke={hatchStroke}
+                  strokeOpacity={0.35}
+                  strokeWidth={1.0}
+                />
+              )}
+            </pattern>
+          )}
+          {handDrawn && (
+            <filter id={sketchFilterId} x="-8%" y="-8%" width="116%" height="116%">
+              <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.035"
+                numOctaves="2"
+                seed="3"
+                result="noise"
+              />
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="noise"
+                scale="2.2"
+                xChannelSelector="R"
+                yChannelSelector="G"
+              />
+            </filter>
+          )}
         </defs>
       )}
-      {renderPrimaryShape()}
-      {handDrawn && shape !== 'none' && shape !== 'underline' && (
-        <path
-          d={buildHandDrawnRectPath(width, height, shape === 'pill' ? height / 2 : shape === 'rect' ? 1 : 8)}
-          fill="none"
-          stroke={safeStroke}
-          strokeOpacity={0.35}
-          strokeWidth={Math.max(1, strokeWidth * 0.7)}
-          transform="translate(1.2, 1.1)"
-        />
-      )}
+      <g filter={handDrawn && shape !== 'none' ? `url(#${sketchFilterId})` : undefined}>
+        {renderPrimaryShape()}
+      </g>
     </svg>
   );
 };

@@ -74,6 +74,12 @@ import {
   MINDMAP_MARKER_CATEGORIES,
   MINDMAP_TEMPLATES,
 } from '../src/components/mindmap/catalogs.ts';
+import {
+  buildQuickStylePatch,
+  findSameDepthNodeIds,
+  FONT_FAMILY_OPTIONS,
+  mergeNodeStylePatch,
+} from '../src/components/mindmap/styleEngine.ts';
 
 let passed = 0;
 async function test(name, fn) {
@@ -913,6 +919,275 @@ await test('canvasTools: computePopoverPosition anchors right of object, flips l
   assert.equal(pointerCorner.side, 'pointer');
   assert.ok(pointerCorner.left + 176 <= 1430);
   assert.ok(pointerCorner.top + 210 <= 890);
+});
+
+await test('xmindCodec: bidirectional Xmind style.properties interop & legacy Xmind 8 XML rejection', async () => {
+  const styledDoc = {
+    id: 'doc-style-xmind',
+    partitionId: 'p1',
+    title: '样式互通测试',
+    createdAt: 1,
+    updatedAt: 1,
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+    branchColor: '#10B981',
+    root: {
+      id: 'sx-root',
+      title: '根节点',
+      isRoot: true,
+      children: [
+        {
+          id: 'sx-c1',
+          title: '样式节点',
+          style: {
+            background: '#1E293B',
+            borderColor: '#F43F5E',
+            borderWidth: 3,
+            lineStyle: 'dashed',
+            color: '#FEF3C7',
+            fontSize: 16,
+            bold: true,
+            italic: true,
+            underline: true,
+            strikethrough: true,
+            textAlign: 'left',
+            shape: 'diamond',
+            branchColor: '#10B981',
+            branchLineStyle: 'straight',
+            branchLineWidth: 3,
+          },
+        },
+      ],
+    },
+  };
+
+  const bytes = await exportDocumentToXmindBytes(styledDoc);
+  const unzipped = await decodeZip(bytes);
+  assert.equal(unzipped.ok, true);
+  const rawSheets = JSON.parse(new TextDecoder().decode(unzipped.entries.get('content.json')));
+  const c1Props = rawSheets[0].rootTopic.children.attached[0].style?.properties;
+  assert.equal(c1Props?.['svg:fill'], '#1E293B');
+  assert.equal(c1Props?.['border-line-color'], '#F43F5E');
+  assert.equal(c1Props?.['border-line-pattern'], 'dash');
+  assert.equal(c1Props?.['fo:font-style'], 'italic');
+  assert.equal(c1Props?.['fo:text-align'], 'left');
+  assert.equal(c1Props?.['fo:text-decoration'], 'underline line-through');
+  assert.equal(c1Props?.['shape-class'], 'org.xmind.topicShape.diamond');
+  assert.equal(c1Props?.['line-color'], '#10B981');
+
+  // External Xmind file with ONLY standard style.properties (no selfwork.style extension)
+  const extXmindBytes = await encodeZip([
+    {
+      name: 'content.json',
+      data: new TextEncoder().encode(
+        JSON.stringify([
+          {
+            id: 'ext-s1',
+            class: 'sheet',
+            title: '外部Xmind',
+            rootTopic: {
+              id: 'ext-r',
+              title: '外部根',
+              children: {
+                attached: [
+                  {
+                    id: 'ext-c1',
+                    title: '外部样式子主题',
+                    style: {
+                      properties: {
+                        'svg:fill': 'none',
+                        'border-line-color': '#38BDF8',
+                        'border-line-width': '2pt',
+                        'border-line-pattern': 'dot',
+                        'fo:color': '#FFFFFF',
+                        'fo:font-size': '18pt',
+                        'fo:font-weight': 'bold',
+                        'fo:font-style': 'italic',
+                        'fo:text-align': 'right',
+                        'fo:text-decoration': 'underline',
+                        'shape-class': 'org.xmind.topicShape.hexagon',
+                        'line-color': '#F59E0B',
+                        'line-width': '3pt',
+                        'line-class': 'org.xmind.branchConnection.elbow',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ])
+      ),
+    },
+  ]);
+  const extImported = await importXmindBytesToDocument(extXmindBytes);
+  assert.equal(extImported.ok, true);
+  const extStyle = extImported.value.sheets[0].root.children[0].style;
+  assert.equal(extStyle?.background, 'transparent');
+  assert.equal(extStyle?.borderColor, '#38BDF8');
+  assert.equal(extStyle?.borderWidth, 2);
+  assert.equal(extStyle?.lineStyle, 'dotted');
+  assert.equal(extStyle?.fontSize, 18);
+  assert.equal(extStyle?.bold, true);
+  assert.equal(extStyle?.italic, true);
+  assert.equal(extStyle?.textAlign, 'right');
+  assert.equal(extStyle?.underline, true);
+  assert.equal(extStyle?.shape, 'hexagon');
+  assert.equal(extStyle?.branchColor, '#F59E0B');
+  assert.equal(extStyle?.branchLineStyle, 'elbow');
+  assert.equal(extStyle?.branchLineWidth, 3);
+
+  // Negative: legacy Xmind 8 XML archive returns dedicated error code
+  const legacyXmlZip = await encodeZip([
+    { name: 'content.xml', data: new TextEncoder().encode('<xmap-content version="2.0"></xmap-content>') },
+  ]);
+  const legacyRes = await importXmindBytesToDocument(legacyXmlZip);
+  assert.equal(legacyRes.ok, false);
+  assert.equal(legacyRes.error, 'LEGACY_XMIND_8_XML_UNSUPPORTED');
+});
+
+await test('xmindCodec: Markdown Tab/BOM normalization & high-fidelity SVG styles', async () => {
+  const md = '\uFEFF# 根主题\n## 主干\n- 二级项\n\t- 三级Tab项\n\t\t- 四级双Tab项\n';
+  const parsed = markdownToTree(md);
+  assert.equal(parsed.title, '根主题');
+  assert.equal(parsed.children?.[0]?.children?.[0]?.title, '二级项');
+  assert.equal(parsed.children?.[0]?.children?.[0]?.children?.[0]?.title, '三级Tab项');
+  assert.equal(parsed.children?.[0]?.children?.[0]?.children?.[0]?.children?.[0]?.title, '四级双Tab项');
+
+  const { svg } = buildHighFidelitySvg({
+    sheet: {
+      id: 'svg-s1',
+      title: 'SVG 保真',
+      layout: 'right',
+      branchStyle: 'curve',
+      rainbowBranch: false,
+      branchColor: '#10B981',
+      canvasBgColor: '#071E18',
+      globalFontFamily: 'serif',
+      relationships: [{ id: 'r1', sourceId: 'r', targetId: 'c1', color: '#EC4899', arrowEnd: 'arrow' }],
+      root: {
+        id: 'r',
+        title: '中心',
+        isRoot: true,
+        children: [
+          {
+            id: 'c1',
+            title: '高保真节点',
+            style: {
+              background: 'transparent',
+              borderColor: '#F43F5E',
+              shape: 'diamond',
+              fontFamily: 'hand',
+              underline: true,
+              strikethrough: true,
+              fillPattern: 'diagonal',
+              handDrawn: true,
+              shadow: true,
+              textAlign: 'left',
+            },
+          },
+        ],
+      },
+    },
+  });
+  assert.ok(svg.includes('stroke="#10B981"'), 'SVG must honor sheet.branchColor when rainbowBranch=false');
+  assert.ok(svg.includes('KaiTi'), 'SVG must emit node fontFamily');
+  assert.ok(svg.includes('text-decoration="underline line-through"'), 'SVG must emit underline + strikethrough');
+  assert.ok(svg.includes('filter="url(#mm-hand-drawn) url(#mm-node-shadow)"'), 'SVG must apply handDrawn + shadow filters');
+  assert.ok(svg.includes('id="mm-pat-'), 'SVG must emit hatch pattern defs for diagonal fill');
+  assert.ok(svg.includes('fill="#EC4899"'), 'SVG relationship arrow marker must match relationship color');
+  assert.ok(svg.includes('text-anchor="start"'), 'SVG must honor left textAlign');
+});
+
+await test('styleEngine: 5 distinct font stacks, clean QuickStyle reset, undefined key deletion, and floating same-depth sync', async () => {
+  const uniqueCss = new Set(FONT_FAMILY_OPTIONS.map((f) => f.css));
+  assert.equal(uniqueCss.size, 5, 'All 5 font family presets must have distinct CSS font stacks');
+
+  // Quick style switch & reset clears stale fields
+  const afterQuestion = mergeNodeStylePatch({}, buildQuickStylePatch('question'));
+  assert.equal(afterQuestion.lineStyle, 'dashed');
+  const afterImportant = mergeNodeStylePatch(afterQuestion, buildQuickStylePatch('important'));
+  assert.equal(afterImportant.lineStyle, undefined);
+  assert.equal('lineStyle' in afterImportant, false, 'Switching quick style must delete stale lineStyle key');
+  const afterReset = mergeNodeStylePatch(afterImportant, buildQuickStylePatch(undefined));
+  assert.equal(Object.keys(afterReset).length, 0, 'Resetting to default quick style must clear all managed keys');
+
+  // Floating topic same-depth peer detection
+  const snap = {
+    root: { id: 'main-root', title: '中心', isRoot: true, children: [{ id: 'm1', title: '主1' }] },
+    floatingTopics: [
+      { id: 'f1', x: 100, y: 100, node: { id: 'fn-1', title: '自由1', children: [{ id: 'fn-1a', title: '子1' }] } },
+      { id: 'f2', x: 300, y: 100, node: { id: 'fn-2', title: '自由2', children: [{ id: 'fn-2a', title: '子2' }] } },
+    ],
+  };
+  const sameDepthFloatRoots = findSameDepthNodeIds(snap, 'fn-1');
+  assert.deepEqual(sameDepthFloatRoots.sort(), ['fn-1', 'fn-2']);
+  const sameDepthFloatKids = findSameDepthNodeIds(snap, 'fn-1a');
+  assert.deepEqual(sameDepthFloatKids.sort(), ['fn-1a', 'fn-2a']);
+});
+
+await test('layout & structureLayout: zero rainbow leak when off, subtree branch cascade (3A), and structure branchStyle/width fidelity', async () => {
+  const cascadeTree = {
+    id: 'r',
+    title: 'Root',
+    isRoot: true,
+    children: [
+      {
+        id: 'a',
+        title: 'Branch A',
+        style: { branchColor: '#10B981', branchLineStyle: 'straight', branchLineWidth: 4 },
+        children: [
+          {
+            id: 'a1',
+            title: 'Child A1',
+            children: [
+              { id: 'a1a', title: 'Leaf A1a', style: { branchColor: '#F43F5E' } },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'b',
+        title: 'Branch B',
+        children: [{ id: 'b1', title: 'Child B1' }],
+      },
+    ],
+  };
+
+  for (const struct of ['right', 'both', 'org-down', 'tree-right', 'matrix', 'treetable']) {
+    const res = calculateFullDocumentLayout({
+      root: cascadeTree,
+      layout: struct,
+      branchStyle: 'curve',
+      rainbowBranch: false,
+    });
+    const byTo = new Map(res.connections.map((c) => [c.to.node.id, c]));
+    assert.equal(byTo.get('a')?.color, '#10B981', `${struct}: A incoming edge must use #10B981`);
+    assert.equal(byTo.get('a1')?.color, '#10B981', `${struct}: A1 must cascade #10B981 from A`);
+    assert.equal(byTo.get('a1')?.branchStyle, 'straight', `${struct}: A1 must cascade straight from A`);
+    assert.equal(byTo.get('a1')?.lineWidth, 4, `${struct}: A1 must cascade width=4 from A`);
+    assert.equal(byTo.get('a1a')?.color, '#F43F5E', `${struct}: A1a explicit color override must win`);
+    assert.equal(byTo.get('a1a')?.lineWidth, 4, `${struct}: A1a must still inherit width=4`);
+    assert.equal(byTo.get('b')?.color, undefined, `${struct}: B must have undefined color when rainbowBranch=false (zero rainbow leak)`);
+    assert.equal(byTo.get('b1')?.color, undefined, `${struct}: B1 must have undefined color when rainbowBranch=false`);
+  }
+
+  // Structure edge path must genuinely change between curve / elbow / straight on org-down and tree-right
+  const simpleTree = {
+    id: 'sr',
+    title: 'Root',
+    isRoot: true,
+    children: [{ id: 's1', title: 'Left' }, { id: 's2', title: 'Right' }],
+  };
+  for (const struct of ['org-down', 'tree-right', 'matrix', 'treetable']) {
+    const pCurve = calculateFullDocumentLayout({ root: simpleTree, layout: struct, branchStyle: 'curve', rainbowBranch: false }).connections.map((c) => c.path).join('|');
+    const pElbow = calculateFullDocumentLayout({ root: simpleTree, layout: struct, branchStyle: 'elbow', rainbowBranch: false }).connections.map((c) => c.path).join('|');
+    const pStraight = calculateFullDocumentLayout({ root: simpleTree, layout: struct, branchStyle: 'straight', rainbowBranch: false }).connections.map((c) => c.path).join('|');
+    assert.notEqual(pCurve, pElbow, `${struct}: curve vs elbow paths must differ`);
+    assert.notEqual(pElbow, pStraight, `${struct}: elbow vs straight paths must differ`);
+    assert.notEqual(pCurve, pStraight, `${struct}: curve vs straight paths must differ`);
+  }
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

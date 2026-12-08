@@ -761,14 +761,299 @@ async function runProbes() {
     assert(handExited, 'Escape must exit Hand pan tool cleanly');
     passed.push(`Probe 14: Context menu portaled right of node (gap=${ctxMetrics.menuLeft - ctxMetrics.nodeRight}px, bottom=${ctxMetrics.menuBottom}/${ctxMetrics.vh}px) + Hand tool left-drag pan (dx=${actualDx}, dy=${actualDy}) & Esc exit verified`);
 
-    // PROBE 15: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 15: Body-Portaled IO Modal Export + Exhaustive WYSIWYG Style Inspector Matrix
+    // 15A. Export modal portaling + real export pipelines (.xmind / SVG / PNG / Markdown)
+    await clickSelector(cdp, '[data-testid="mindmap-export-btn"]', 'Open Export modal');
+    const ioModalCheck = await cdp.evalJson(`(() => {
+      const m = document.querySelector('[data-testid="mindmap-io-modal"]');
+      if (!m) return { ok: false };
+      const r = m.getBoundingClientRect();
+      return {
+        ok: true,
+        portaledToBody: m.parentElement === document.body,
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      };
+    })()`);
+    assert(
+      ioModalCheck.ok &&
+        ioModalCheck.portaledToBody &&
+        Math.abs(ioModalCheck.width - ioModalCheck.vw) <= 2 &&
+        Math.abs(ioModalCheck.height - ioModalCheck.vh) <= 2,
+      `IO Modal must portal directly to document.body and span full viewport (${JSON.stringify(ioModalCheck)})`
+    );
+    await clickSelector(cdp, '[data-io-tab="xmind"]', 'Switch to Xmind tab');
+    await clickSelector(cdp, '[data-testid="export-xmind-btn"]', 'Export .xmind');
+    await cdp.waitLayoutSettle(260);
+    const xmindStatus = await cdp.evalJson(`document.querySelector('[data-testid="io-status-banner"]')?.textContent || ''`);
+    assert(xmindStatus.includes('已导出') || xmindStatus.includes('已保存'), `Xmind export must display completion status, got: ${xmindStatus}`);
+    await saveShot(cdp, '16-io-modal-export');
+
+    await clickSelector(cdp, '[data-io-tab="svg"]', 'Switch to Image/PDF tab');
+    await clickSelector(cdp, '[data-testid="export-png-btn"]', 'Export 2x PNG');
+    await cdp.waitLayoutSettle(350);
+    const pngStatus = await cdp.evalJson(`document.querySelector('[data-testid="io-status-banner"]')?.textContent || ''`);
+    assert(pngStatus.includes('已导出') || pngStatus.includes('已保存'), `PNG export must display completion status, got: ${pngStatus}`);
+
+    await clickSelector(cdp, '[data-io-tab="markdown"]', 'Switch to Markdown tab');
+    await clickSelector(cdp, '[data-testid="export-text-download-btn"]', 'Export .md');
+    await cdp.waitLayoutSettle(200);
+    const mdStatus = await cdp.evalJson(`document.querySelector('[data-testid="io-status-banner"]')?.textContent || ''`);
+    assert(mdStatus.includes('已导出') || mdStatus.includes('已保存'), `Markdown export must display completion status, got: ${mdStatus}`);
+    await cdp.pressKey('Escape');
+    await cdp.waitLayoutSettle(150);
+
+    // 15B. Exhaustive Style Inspector WYSIWYG Matrix on a selected Chinese main-branch node with children
+    const styledTarget = await cdp.evalJson(`(() => {
+      const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
+      // Pick first branch node that has outgoing connections so we can also test Decision 3A cascade!
+      const conns = Array.from(document.querySelectorAll('path[data-connection-id]')).map((p) => ({
+        id: p.getAttribute('data-connection-id') || '',
+        toId: p.getAttribute('data-to-node-id') || '',
+      }));
+      for (const c of cards) {
+        const nid = c.getAttribute('data-node-id');
+        if (!nid) continue;
+        const incoming = conns.find((x) => x.toId === nid);
+        const childConn = conns.find((x) => x.id.startsWith('conn-' + nid + '-'));
+        if (incoming && childConn) {
+          return { nodeId: nid, childNodeId: childConn.toId };
+        }
+      }
+      return null;
+    })()`);
+    assert(Boolean(styledTarget?.nodeId && styledTarget?.childNodeId), `Must find a main branch with children for style matrix (${JSON.stringify(styledTarget)})`);
+
+    // Jump to & select target branch via Outline sidebar (centers it in viewport cleanly), then close outline for spacious canvas
+    const hasOutlineRow = await cdp.evalJson(`Boolean(document.querySelector('[data-outline-nav-node="${styledTarget.nodeId}"]'))`);
+    if (hasOutlineRow) {
+      await clickSelector(cdp, `[data-outline-nav-node="${styledTarget.nodeId}"]`, 'Focus target branch node via outline');
+      await clickSelector(cdp, 'button[title="收起大纲导航"]', 'Collapse outline sidebar for clear canvas');
+    } else {
+      await clickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Select target branch node');
+    }
+    await cdp.waitLayoutSettle(160);
+
+    // Ensure Format panel is open (previous probe may have left Marker panel open or closed)
+    const openFormatBtn = await cdp.evalJson(`Boolean(document.querySelector('button[title="展开格式面板"]'))`);
+    if (openFormatBtn) {
+      await clickSelector(cdp, 'button[title="展开格式面板"]', 'Open Format inspector drawer');
+      await cdp.waitLayoutSettle(150);
+    }
+    const styleTabBtn = await cdp.evalJson(`Boolean(document.querySelector('#topic-font-family'))`);
+    if (!styleTabBtn) {
+      await clickButtonByText(cdp, '样式', 'body');
+      await cdp.waitLayoutSettle(120);
+    }
+
+    // 1) CJK Italic + Underline + Strikethrough + Font Family (hand/KaiTi) + Left Alignment
+    await clickSelector(cdp, 'button[title="斜体"]', 'Toggle Italic');
+    await clickSelector(cdp, 'button[title="下划线"]', 'Toggle Underline');
+    await clickSelector(cdp, 'button[title="删除线"]', 'Toggle Strikethrough');
+    await clickSelector(cdp, '#topic-font-family', 'Open Font Family dropdown');
+    await clickSelector(cdp, '[data-select-option="hand"]', 'Choose KaiTi Hand font');
+    await clickSelector(cdp, 'button[title="左对齐"]', 'Align Left');
+
+    const textStyleState = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      const title = card?.querySelector('[data-node-title="true"]');
+      const titleRow = title?.parentElement;
+      const cs = card ? getComputedStyle(card) : null;
+      const ts = title ? getComputedStyle(title) : null;
+      const rs = titleRow ? getComputedStyle(titleRow) : null;
+      return {
+        fontStyle: cs?.fontStyle,
+        fontSynthesisStyle: cs?.fontSynthesisStyle,
+        fontFamily: cs?.fontFamily,
+        textAlign: cs?.textAlign,
+        alignItems: cs?.alignItems,
+        rowJustify: rs?.justifyContent,
+        textDeco: ts?.textDecorationLine,
+      };
+    })()`);
+    assert(
+      textStyleState.fontStyle === 'italic' &&
+        textStyleState.fontSynthesisStyle === 'auto' &&
+        String(textStyleState.fontFamily).includes('KaiTi') &&
+        textStyleState.textAlign === 'left' &&
+        /^(flex-start|flow-start|start)$/.test(String(textStyleState.alignItems)) &&
+        /^(flex-start|flow-start|start)$/.test(String(textStyleState.rowJustify)) &&
+        String(textStyleState.textDeco).includes('underline') &&
+        String(textStyleState.textDeco).includes('line-through'),
+      `Text style WYSIWYG matrix failed: ${JSON.stringify(textStyleState)}`
+    );
+
+    // 2) Live Border Color / Pattern / Width WHILE STILL SELECTED (Decision 2A) + 默认边框 restore
+    await clickSelector(cdp, '[data-control-id="topic-border-color"]', 'Open Border Color well');
+    await clickSelector(cdp, '[data-style-popover-portal="true"] button[title="#F43F5E"]', 'Pick #F43F5E border');
+    await clickSelector(cdp, '#topic-border-pattern', 'Open Border Pattern');
+    await clickSelector(cdp, '[data-select-option="dashed"]', 'Pick dashed border');
+    await clickSelector(cdp, '#topic-border-width', 'Open Border Width');
+    await clickSelector(cdp, '[data-select-option="3"]', 'Pick 3px border width');
+
+    const liveBorderState = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      const cs = card ? getComputedStyle(card) : null;
+      return {
+        borderColor: cs?.borderTopColor,
+        borderStyle: cs?.borderTopStyle,
+        borderWidth: cs?.borderTopWidth,
+      };
+    })()`);
+    assert(
+      liveBorderState.borderColor === 'rgb(244, 63, 94)' &&
+        liveBorderState.borderStyle === 'dashed' &&
+        liveBorderState.borderWidth === '3px',
+      `Selected node border edits must be live WYSIWYG without selection hijack (${JSON.stringify(liveBorderState)})`
+    );
+
+    // Click 默认边框 -> must restore visible default border, NOT transparent rgba(0,0,0,0)
+    await clickSelector(cdp, '[data-control-id="topic-border-color"]', 'Reopen Border Color well');
+    await clickButtonByText(cdp, '默认边框', '[data-style-popover-portal="true"]');
+    const defaultBorderColor = await cdp.evalJson(`getComputedStyle(document.querySelector('[data-node-id="${styledTarget.nodeId}"]')).borderTopColor`);
+    assert(
+      defaultBorderColor !== 'rgba(0, 0, 0, 0)' && defaultBorderColor !== 'rgb(244, 63, 94)',
+      `默认边框 must restore visible role default border instead of transparent, got ${defaultBorderColor}`
+    );
+
+    // Reapply #F43F5E border, then test SVG Diamond + Transparent Fill + Diagonal Pattern + Hand-drawn + Shadow
+    await clickSelector(cdp, '[data-control-id="topic-border-color"]', 'Reopen Border Color well for SVG test');
+    await clickSelector(cdp, '[data-style-popover-portal="true"] button[title="#F43F5E"]', 'Pick #F43F5E border again');
+    await clickSelector(cdp, '[data-control-id="topic-shape"]', 'Open Shape popover');
+    await clickButtonByText(cdp, '菱形', '[data-style-popover-portal="true"]');
+    await clickSelector(cdp, '[data-control-id="topic-fill-color"]', 'Open Fill Color well');
+    await clickButtonByText(cdp, '无填充', '[data-style-popover-portal="true"]');
+    await clickSelector(cdp, '#topic-fill-pattern', 'Open Fill Pattern');
+    await clickSelector(cdp, '[data-select-option="diagonal"]', 'Pick Diagonal fill pattern');
+    await clickSelector(cdp, '[data-testid="toggle-handdrawn-btn"]', 'Enable Hand-drawn');
+    await clickSelector(cdp, '#topic-shadow', 'Open Shadow dropdown');
+    await clickSelector(cdp, '[data-select-option="on"]', 'Enable Shadow');
+
+    const svgShapeState = await cdp.evalJson(`(() => {
+      const svg = document.querySelector('[data-node-id="${styledTarget.nodeId}"] svg[data-node-shape-svg]');
+      if (!svg) return { ok: false };
+      const patRect = svg.querySelector('pattern rect');
+      const filterEl = svg.querySelector('filter feDisplacementMap');
+      const polygon = svg.querySelector('polygon');
+      const extraRectPaths = svg.querySelectorAll(':scope > path').length;
+      return {
+        ok: true,
+        shape: svg.getAttribute('data-node-shape-svg'),
+        handDrawn: svg.getAttribute('data-hand-drawn'),
+        fillPattern: svg.getAttribute('data-fill-pattern'),
+        patBaseFill: patRect?.getAttribute('fill'),
+        hasSketchFilter: Boolean(filterEl),
+        hasPolygon: Boolean(polygon),
+        extraRectPaths,
+        svgFilterCss: svg.style.filter || '',
+      };
+    })()`);
+    assert(
+      svgShapeState.ok &&
+        svgShapeState.shape === 'diamond' &&
+        svgShapeState.handDrawn === 'true' &&
+        svgShapeState.fillPattern === 'diagonal' &&
+        svgShapeState.patBaseFill === 'none' &&
+        svgShapeState.hasSketchFilter &&
+        svgShapeState.hasPolygon &&
+        svgShapeState.extraRectPaths === 0 &&
+        svgShapeState.svgFilterCss.includes('drop-shadow'),
+      `SVG diamond/transparent/diagonal/handDrawn/shadow failed: ${JSON.stringify(svgShapeState)}`
+    );
+
+    // 3) Branch Color live WYSIWYG + Subtree Cascade WHILE SELECTED (Decision 3A)
+    await clickSelector(cdp, '[data-control-id="topic-branch-color"]', 'Open Branch Color well');
+    await clickSelector(cdp, '[data-style-popover-portal="true"] button[title="#10B981"]', 'Pick #10B981 branch color');
+    const branchCascadeDom = await cdp.evalJson(`(() => {
+      const selfEdge = document.querySelector('path[data-to-node-id="${styledTarget.nodeId}"]');
+      const childEdge = document.querySelector('path[data-to-node-id="${styledTarget.childNodeId}"]');
+      const readCol = (el) => {
+        if (!el) return null;
+        const s = el.getAttribute('stroke');
+        return s && s !== 'none' ? s : el.getAttribute('fill');
+      };
+      return {
+        selfCol: readCol(selfEdge),
+        childCol: readCol(childEdge),
+      };
+    })()`);
+    assert(
+      branchCascadeDom.selfCol?.toUpperCase() === '#10B981' &&
+        branchCascadeDom.childCol?.toUpperCase() === '#10B981',
+      `Branch color must render #10B981 while selected AND cascade to child edge (${JSON.stringify(branchCascadeDom)})`
+    );
+    await saveShot(cdp, '17-style-wysiwyg-selected');
+
+    // 4) Quick Style apply & clean reset to 默认样式
+    await clickSelector(cdp, '[data-control-id="topic-shape"]', 'Reset shape to rounded for Quick Style check');
+    await clickButtonByText(cdp, '圆角', '[data-style-popover-portal="true"]');
+    await clickSelector(cdp, '[data-testid="toggle-handdrawn-btn"]', 'Turn off Hand-drawn');
+    await clickSelector(cdp, '#topic-fill-pattern', 'Reset fill pattern');
+    await clickSelector(cdp, '[data-select-option="solid"]', 'Pick solid fill');
+    await clickSelector(cdp, '[data-control-id="topic-quick-style"]', 'Open Quick Style popover');
+    await clickSelector(cdp, '[data-quick-style-option="very-important"]', 'Apply 非常重要');
+    const afterQuickBg = await cdp.evalJson(`getComputedStyle(document.querySelector('[data-node-id="${styledTarget.nodeId}"]')).borderTopColor`);
+    assert(afterQuickBg === 'rgb(244, 63, 94)', `Quick Style 非常重要 must apply #F43F5E border, got ${afterQuickBg}`);
+    await clickSelector(cdp, '[data-control-id="topic-quick-style"]', 'Reopen Quick Style popover');
+    await clickSelector(cdp, '[data-quick-style-option="default"]', 'Reset to 默认样式');
+    const afterQuickReset = await cdp.evalJson(`getComputedStyle(document.querySelector('[data-node-id="${styledTarget.nodeId}"]')).borderTopColor`);
+    assert(afterQuickReset !== 'rgb(244, 63, 94)', `默认样式 must clear Quick Style #F43F5E border instead of leaving stale color, got ${afterQuickReset}`);
+
+    // 5) Canvas Tab Color Theme (`翡翠净` -> #071E18 canvas background + non-rainbow branch color)
+    await clickButtonByText(cdp, '画布', 'body');
+    await cdp.waitLayoutSettle(140);
+    const themeTriggerPt = await cdp.evalJson(`(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        /极夜蓝|活力彩|网格紫|翡翠净|琥珀暖/.test((b.textContent || '').trim())
+      );
+      if (!btn) return null;
+      btn.scrollIntoView({ block: 'center' });
+      const r = btn.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(themeTriggerPt), 'Color Theme trigger button must exist on Canvas tab');
+    await cdp.mouseClick(themeTriggerPt.x, themeTriggerPt.y);
+    await cdp.waitLayoutSettle(140);
+    await clickButtonByText(cdp, '翡翠净', '[data-style-popover-portal="true"]');
+    await cdp.waitLayoutSettle(180);
+    const themeBgCheck = await cdp.evalJson(`(() => {
+      const stage = document.querySelector('.mindmap-node-card')?.closest('.overflow-hidden');
+      return stage ? getComputedStyle(stage).backgroundColor : '';
+    })()`);
+    assert(themeBgCheck === 'rgb(7, 30, 24)', `翡翠净 theme must apply #071E18 canvas background, got "${themeBgCheck}"`);
+    await saveShot(cdp, '18-theme-emerald-cascade');
+
+    // 6) Multi-selecting 2 normal tree nodes must NOT render dead 自由主题对齐 buttons
+    await clickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Select branch node 1');
+    const ptChild = await cdp.evalJson(`(() => {
+      const r = document.querySelector('[data-node-id="${styledTarget.childNodeId}"]')?.getBoundingClientRect();
+      return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null;
+    })()`);
+    assert(Boolean(ptChild), 'Child node rect must exist for shift-click multi-select');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: ptChild.x, y: ptChild.y, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: ptChild.x, y: ptChild.y, button: 'left', buttons: 1, modifiers: 8, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: ptChild.x, y: ptChild.y, button: 'left', buttons: 0, modifiers: 8, clickCount: 1 });
+    await cdp.waitLayoutSettle(150);
+    const multiSelectState = await cdp.evalJson(`({
+      hasBatchBadge: (document.body.textContent || '').includes('已选 2 主题'),
+      hasFloatingAlign: Boolean(document.querySelector('[data-testid="floating-align-section"]')),
+    })`);
+    assert(
+      multiSelectState.hasBatchBadge && !multiSelectState.hasFloatingAlign,
+      `Multi-selecting 2 normal nodes must show batch inspector WITHOUT dead 自由主题对齐 (${JSON.stringify(multiSelectState)})`
+    );
+    passed.push('Probe 15: Body-portaled IO export (.xmind/PNG/MD) + full WYSIWYG style matrix (CJK italic/align/live border/SVG diamond+handDrawn+shadow/QuickStyle reset/3A branch cascade/Emerald theme/conditional floating-align) verified');
+
+    // PROBE 16: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 15: Zero uncaught browser/runtime exceptions across all 14 user journeys');
+    passed.push('Probe 16: Zero uncaught browser/runtime exceptions across all 15 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/15)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/16)`);
 }
 
 runProbes().catch((err) => {

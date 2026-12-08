@@ -1431,7 +1431,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const effH = preview ? preview.height : b.height;
 
         const borderColor = b.boundary.borderColor || '#38BDF8';
-        const strokeColor = isBSel ? '#FACC15' : borderColor;
+        const strokeColor = borderColor;
         const fillBg =
           b.boundary.background !== undefined ? b.boundary.background : `${borderColor}14`;
         const shape = b.boundary.shape ?? 'rounded';
@@ -1677,19 +1677,28 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const isRelatedToSelected =
             effectiveSelectedSet.has(conn.from.node.id) ||
             effectiveSelectedSet.has(conn.to.node.id);
-          const strokeColor = rainbowBranch
-            ? (conn.color ?? 'rgba(80,140,200,0.5)')
-            : (conn.to.node.style?.branchColor ?? branchColor ?? 'rgba(80,140,200,0.35)');
-          const activeCol = isRelatedToSelected ? 'rgba(56, 189, 248, 0.85)' : strokeColor;
-          const depthDefaultW = conn.isDepthOne ? 2.4 : conn.to.depth === 2 ? 1.8 : 1.4;
-          const activeW =
-            conn.lineWidth ?? (isRelatedToSelected ? Math.max(2.5, depthDefaultW + 0.4) : depthDefaultW);
+          const strokeColor =
+            conn.color ?? branchColor ?? 'rgba(80,140,200,0.45)';
+          const activeCol = strokeColor;
+          const depthDefaultW = conn.tapered
+            ? conn.isDepthOne
+              ? 3.8
+              : conn.to.depth === 2
+              ? 2.2
+              : 1.3
+            : conn.isDepthOne
+            ? 2.4
+            : conn.to.depth === 2
+            ? 1.8
+            : 1.4;
+          const activeW = conn.lineWidth ?? depthDefaultW;
+          const effBranchStyle = conn.branchStyle ?? branchStyle;
 
           if (
             conn.tapered &&
             conn.isDepthOne &&
             (conn.to.side === 'left' || conn.to.side === 'right') &&
-            (conn.to.node.style?.branchLineStyle ?? branchStyle) === 'curve' &&
+            (effBranchStyle === 'curve' || effBranchStyle === 'straight') &&
             conn.from.node.id !== conn.to.node.id
           ) {
             const isLeft = conn.to.side === 'left';
@@ -1703,12 +1712,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const halfBase = Math.max(3, activeW * 1.45);
             const halfEnd = Math.max(0.65, activeW * 0.38);
             const ribbonD =
-              Math.abs(ty - sy) < 0.5
+              effBranchStyle === 'straight' || Math.abs(ty - sy) < 0.5
                 ? `M ${sx} ${sy - halfBase} L ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} L ${sx} ${sy + halfBase} Z`
                 : `M ${sx} ${sy - halfBase} C ${c1x} ${sy - halfBase * 0.55}, ${c2x} ${ty - halfEnd}, ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} C ${c2x} ${ty + halfEnd}, ${c1x} ${sy + halfBase * 0.55}, ${sx} ${sy + halfBase} Z`;
             return (
               <path
                 key={conn.id}
+                data-connection-id={conn.id}
+                data-to-node-id={conn.to.node.id}
                 d={ribbonD}
                 fill={activeCol}
                 className="transition-colors duration-150"
@@ -1717,21 +1728,35 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           }
 
           return (
-            <path
-              key={conn.id}
-              d={conn.path}
-              fill="none"
-              stroke={activeCol}
-              strokeWidth={activeW}
-              strokeLinecap="round"
-              className="transition-colors duration-150"
-            />
+            <g key={conn.id}>
+              {isRelatedToSelected && (
+                <path
+                  d={conn.path}
+                  fill="none"
+                  stroke={activeCol}
+                  strokeOpacity={0.25}
+                  strokeWidth={activeW + 4}
+                  strokeLinecap="round"
+                  className="pointer-events-none"
+                />
+              )}
+              <path
+                data-connection-id={conn.id}
+                data-to-node-id={conn.to.node.id}
+                d={conn.path}
+                fill="none"
+                stroke={activeCol}
+                strokeWidth={activeW}
+                strokeLinecap="round"
+                className="transition-colors duration-150"
+              />
+            </g>
           );
         })}
 
         {group.summaries.map((sum) => {
           const isSumSel = selectedSummaryId === sum.id;
-          const sCol = isSumSel ? '#38BDF8' : sum.summary.borderColor || 'rgba(56, 189, 248, 0.75)';
+          const sCol = sum.summary.borderColor || 'rgba(56, 189, 248, 0.75)';
           return (
             <g key={sum.id}>
               {isSumSel && (
@@ -1795,11 +1820,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               key={`tail-${cal.id}`}
               d={dynamicTail}
               fill={cal.callout.background || 'rgba(245, 158, 11, 0.22)'}
-              stroke={
-                selectedCalloutId === cal.id
-                  ? '#38BDF8'
-                  : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'
-              }
+              stroke={cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)'}
               strokeWidth={1.2}
             />
           );
@@ -1990,9 +2011,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               width: `${cal.width}px`,
               height: `${cal.height}px`,
               backgroundColor: cal.callout.background || 'rgba(245, 158, 11, 0.22)',
-              borderColor: isCSel
-                ? '#38BDF8'
-                : cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)',
+              borderColor: cal.callout.borderColor || 'rgba(245, 158, 11, 0.7)',
               borderStyle: cal.callout.dashed ? 'dashed' : 'solid',
               borderWidth: `${cal.callout.lineWidth ?? 1}px`,
               color: cal.callout.color || '#FDE68A',
@@ -2039,7 +2058,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               );
             }}
             className={`mindmap-interactive pointer-events-auto absolute ${calShapeClass} px-2 flex items-center justify-center cursor-move shadow-md ${
-              isCSel ? 'ring-2 ring-sky-400' : ''
+              isCSel ? 'ring-2 ring-sky-400/80 ring-offset-2 ring-offset-[#1c2127]' : ''
             }`}
           >
             {isCEdit ? (
@@ -2130,7 +2149,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       {/* 坐标纹理背景 */}
       {canvasBg !== 'plain' && (
         <div
-          className="absolute inset-0 pointer-events-none opacity-15"
+          data-canvas-texture={canvasBg}
+          className="absolute inset-0 pointer-events-none opacity-40"
           style={bgStyle}
         />
       )}
@@ -2211,12 +2231,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 top: `${box.y}px`,
                 width: `${box.width}px`,
                 height: `${box.height}px`,
-                borderColor: isZSel ? '#38BDF8' : `${baseColor}77`,
+                borderColor: `${baseColor}99`,
                 backgroundColor: `${baseColor}${zoneAlphaHex}`,
                 borderStyle: z.dashed ? 'dashed' : 'solid',
               }}
               className={`pointer-events-none absolute rounded-xl border-2 transition-colors ${
-                isZSel ? 'ring-2 ring-sky-400/50' : ''
+                isZSel ? 'ring-2 ring-sky-400/75 ring-offset-2 ring-offset-[#1c2127]' : ''
               }`}
             >
               {/* 四周 12px 易命中边框移动区 */}
@@ -2251,7 +2271,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   setZoneDraft(z.title || '分区');
                 }}
                 onContextMenu={handleZoneCtx}
-                style={{ borderColor: isZSel ? '#38BDF8' : `${baseColor}66` }}
+                style={{ borderColor: `${baseColor}88` }}
                 className="mindmap-interactive pointer-events-auto absolute -top-6 left-2 h-6 px-2 rounded-t-lg bg-slate-900/90 border border-b-0 flex items-center gap-1.5 text-[11px] font-medium text-slate-200 cursor-move shadow-sm"
               >
                 <GripHorizontal className="w-3 h-3 opacity-60 shrink-0" />
@@ -2381,6 +2401,33 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             >
               <path d="M 0 1 L 7 4 L 0 7 z" fill="#38BDF8" />
             </marker>
+            {(relationships ?? []).map((r) => {
+              const markerColor = r.color || '#F59E0B';
+              return (
+                <React.Fragment key={`rel-markers-${r.id}`}>
+                  <marker
+                    id={`mm-rel-end-${r.id}`}
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="6.5"
+                    refY="4"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 7 4 L 0 7 z" fill={markerColor} />
+                  </marker>
+                  <marker
+                    id={`mm-rel-start-${r.id}`}
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="1"
+                    refY="4"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 7 4 L 0 7 z" fill={markerColor} />
+                  </marker>
+                </React.Fragment>
+              );
+            })}
           </defs>
 
           {/* 关联线 Relationships（Xmind 双三次贝塞尔控制柄 + 端点重连 + 虚实/双向箭头） */}
@@ -2456,10 +2503,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               : 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ty;
 
             const isRSel = selectedRelationshipId === rawRel.id;
-            const strokeCol = isRSel ? '#38BDF8' : rel.color || '#F59E0B';
+            const strokeCol = rel.color || '#F59E0B';
             const relLineStyle =
               rel.lineStyle ?? (rel.dashed === false ? 'solid' : 'dashed');
-            const relStrokeW = rel.lineWidth ?? (isRSel ? 2.4 : 1.8);
+            const relStrokeW = rel.lineWidth ?? 1.8;
             const relDash =
               relLineStyle === 'solid'
                 ? undefined
@@ -2495,27 +2542,26 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     onRelationshipContextMenu(rawRel.id, e.clientX, e.clientY);
                   }}
                 />
+                {isRSel && (
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke="#38BDF8"
+                    strokeOpacity={0.28}
+                    strokeWidth={relStrokeW + 5}
+                    className="pointer-events-none"
+                  />
+                )}
                 <path
+                  data-relationship-id={rawRel.id}
                   d={pathD}
                   fill="none"
                   stroke={strokeCol}
                   strokeWidth={relStrokeW}
                   strokeDasharray={relDash}
                   strokeLinecap={relLineStyle === 'dotted' ? 'round' : 'butt'}
-                  markerEnd={
-                    useEndArrow
-                      ? isRSel
-                        ? 'url(#mindmap-rel-arrow-end-selected)'
-                        : 'url(#mindmap-rel-arrow-end)'
-                      : undefined
-                  }
-                  markerStart={
-                    useStartArrow
-                      ? isRSel
-                        ? 'url(#mindmap-rel-arrow-start-selected)'
-                        : 'url(#mindmap-rel-arrow-start)'
-                      : undefined
-                  }
+                  markerEnd={useEndArrow ? `url(#mm-rel-end-${rawRel.id})` : undefined}
+                  markerStart={useStartArrow ? `url(#mm-rel-start-${rawRel.id})` : undefined}
                   className="pointer-events-none"
                 />
 
@@ -3130,17 +3176,17 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
 
   const highlightClass =
     dropZone === 'inside'
-      ? 'ring-2 ring-[#52aa6f] border-[#52aa6f] bg-[#2f9952]/15 z-20'
+      ? 'ring-2 ring-[#52aa6f] ring-offset-2 ring-offset-[#1c2127] bg-[#2f9952]/15 z-20'
       : isEditing
-      ? 'ring-2 ring-brand-primary border-brand-primary shadow-[0_0_0_3px_rgba(59,149,235,0.20)] z-30'
+      ? 'ring-2 ring-brand-primary ring-offset-2 ring-offset-[#1c2127] shadow-[0_0_0_3px_rgba(59,149,235,0.20)] z-30'
       : isSelected
-      ? 'ring-2 ring-brand-primary border-brand-primary z-20'
+      ? 'ring-2 ring-brand-primary/80 ring-offset-2 ring-offset-[#1c2127] z-20'
       : isActiveSearch
-      ? 'ring-2 ring-[#f4913a] border-[#f4913a] z-20'
+      ? 'ring-2 ring-[#f4913a] ring-offset-2 ring-offset-[#1c2127] z-20'
       : isSpotlightMatched
-      ? 'ring-2 ring-cyan-400 border-cyan-400 z-20'
+      ? 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-[#1c2127] z-20'
       : isSearchMatch
-      ? 'ring-1 ring-[#f4913a]/65 border-[#f4913a]/65 z-10'
+      ? 'ring-1 ring-[#f4913a]/65 z-10'
       : 'z-10';
 
   const effBg =
@@ -3149,13 +3195,26 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         ? node.style.background
         : 'transparent'
       : resolved.background;
-  const effBorderColor = isSelected ? '#328fe5' : resolved.borderColor;
+  const effBorderColor = resolved.borderColor;
   const polyDash =
     resolved.lineStyle === 'solid'
       ? undefined
       : resolved.lineStyle === 'dotted'
       ? `${resolved.borderWidth} ${Math.max(4, resolved.borderWidth * 2)}`
       : '5 3';
+
+  const alignItemsClass =
+    resolved.textAlign === 'left'
+      ? 'items-start'
+      : resolved.textAlign === 'right'
+      ? 'items-end'
+      : 'items-center';
+  const justifyContentClass =
+    resolved.textAlign === 'left'
+      ? 'justify-start'
+      : resolved.textAlign === 'right'
+      ? 'justify-end'
+      : 'justify-center';
 
   const cardStyle: React.CSSProperties = {
     left: `${x}px`,
@@ -3167,9 +3226,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     fontSize: `${resolved.fontSize}px`,
     fontWeight: resolved.bold ? 700 : 400,
     fontStyle: resolved.italic ? 'italic' : 'normal',
+    fontSynthesis: 'weight style',
     textAlign: resolved.textAlign,
     background: isSvgPolygonShape ? 'transparent' : effBg,
-    boxShadow: resolved.shadow && !isSvgPolygonShape ? '0 8px 22px rgba(15,23,42,0.45)' : undefined,
+    boxShadow:
+      resolved.shadow && !isSvgPolygonShape
+        ? '0 10px 24px rgba(0,0,0,0.75), 0 0 0 1px rgba(56,189,248,0.18), 0 4px 12px rgba(56,189,248,0.16)'
+        : undefined,
     ...(isSvgPolygonShape || isNoBorderShape
       ? { borderWidth: 0, borderColor: 'transparent' }
       : isUnderlineShape
@@ -3213,7 +3276,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         e.stopPropagation();
         onContextMenu(e.clientX, e.clientY, toAnchorRect(e.currentTarget));
       }}
-      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col items-center justify-center gap-1 ${
+      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col ${alignItemsClass} justify-center gap-1 ${
         isEditing ? 'transition-none' : 'transition-all duration-150'
       } cursor-pointer ${shapeClass} ${highlightClass} ${
         isDragged ? 'opacity-40' : isSpotlightDimmed ? 'opacity-20' : ''
@@ -3225,12 +3288,13 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           shape={resolved.shape}
           width={width}
           height={height}
-          fill={resolved.background}
+          fill={effBg}
           stroke={effBorderColor}
           strokeWidth={resolved.borderWidth}
           dash={polyDash}
           handDrawn={resolved.handDrawn}
           fillPattern={resolved.fillPattern}
+          shadow={resolved.shadow}
         />
       )}
       {dropZone === 'before' && (
@@ -3296,7 +3360,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       )}
 
       {/* 主标题与徽章行 */}
-      <div className="w-full flex items-center justify-center gap-1.5 min-w-0">
+      <div className={`w-full flex items-center ${justifyContentClass} gap-1.5 min-w-0`}>
         {node.todo && (
           <button
             type="button"

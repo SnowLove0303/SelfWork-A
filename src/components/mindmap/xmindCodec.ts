@@ -14,12 +14,15 @@ import type {
   MindMapDocument,
   MindMapFloatingNode,
   MindMapNode,
+  MindMapNodeLineStyle,
   MindMapNodeShape,
+  MindMapNodeStyle,
   MindMapNumberingPattern,
   MindMapRelationship,
   MindMapSheet,
   MindMapStructureType,
   MindMapSummary,
+  MindMapTextAlign,
   MindMapZone,
 } from '../../types/mindmap.ts';
 import {
@@ -34,6 +37,7 @@ import {
   calculateFullDocumentLayout,
   type MindMapLayoutResult,
 } from './layout.ts';
+import { getFontCss } from './styleEngine.ts';
 import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
 
 export type CodecResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -176,6 +180,185 @@ function parseXmindRange(range: string): { start: number; end: number; isMaster:
   return { start: 0, end: 0, isMaster: false };
 }
 
+const SHAPE_TO_XMIND_CLASS: Record<MindMapNodeShape, string> = {
+  rounded: 'org.xmind.topicShape.roundedRect',
+  rect: 'org.xmind.topicShape.rect',
+  pill: 'org.xmind.topicShape.capsule',
+  underline: 'org.xmind.topicShape.underline',
+  none: 'org.xmind.topicShape.noBorder',
+  parallelogram: 'org.xmind.topicShape.parallelogram',
+  diamond: 'org.xmind.topicShape.diamond',
+  hexagon: 'org.xmind.topicShape.hexagon',
+  ellipse: 'org.xmind.topicShape.ellipse',
+  cloud: 'org.xmind.topicShape.cloud',
+  card: 'org.xmind.topicShape.card',
+  database: 'org.xmind.topicShape.database',
+  bracket: 'org.xmind.topicShape.bracket',
+  flag: 'org.xmind.topicShape.flag',
+  'arrow-right': 'org.xmind.topicShape.arrowRight',
+  trapezoid: 'org.xmind.topicShape.trapezoid',
+};
+
+const XMIND_CLASS_TO_SHAPE = new Map<string, MindMapNodeShape>(
+  (Object.entries(SHAPE_TO_XMIND_CLASS) as Array<[MindMapNodeShape, string]>).map(([k, v]) => [v, k])
+);
+
+const BRANCH_STYLE_TO_XMIND_CLASS: Record<MindMapBranchStyle, string> = {
+  curve: 'org.xmind.branchConnection.curve',
+  elbow: 'org.xmind.branchConnection.elbow',
+  straight: 'org.xmind.branchConnection.straight',
+};
+
+const XMIND_CLASS_TO_BRANCH_STYLE = new Map<string, MindMapBranchStyle>([
+  ['org.xmind.branchConnection.curve', 'curve'],
+  ['org.xmind.branchConnection.bight', 'curve'],
+  ['org.xmind.branchConnection.elbow', 'elbow'],
+  ['org.xmind.branchConnection.roundedElbow', 'elbow'],
+  ['org.xmind.branchConnection.straight', 'straight'],
+  ['org.xmind.branchConnection.arrowedCurve', 'curve'],
+]);
+
+function serializeNodeStyleToXmindProperties(style?: MindMapNodeStyle): Record<string, string> {
+  if (!style) return {};
+  const props: Record<string, string> = {};
+  if (style.background) {
+    props['svg:fill'] = style.background === 'transparent' ? 'none' : style.background;
+  }
+  if (style.borderColor) {
+    props['border-line-color'] = style.borderColor === 'transparent' ? 'none' : style.borderColor;
+  }
+  if (typeof style.borderWidth === 'number' && Number.isFinite(style.borderWidth)) {
+    props['border-line-width'] = `${style.borderWidth}pt`;
+  }
+  if (style.lineStyle) {
+    props['border-line-pattern'] =
+      style.lineStyle === 'dashed' ? 'dash' : style.lineStyle === 'dotted' ? 'dot' : 'solid';
+  }
+  if (style.color) {
+    props['fo:color'] = style.color;
+  }
+  if (typeof style.fontSize === 'number' && Number.isFinite(style.fontSize)) {
+    props['fo:font-size'] = `${style.fontSize}pt`;
+  }
+  if (typeof style.bold === 'boolean') {
+    props['fo:font-weight'] = style.bold ? 'bold' : 'normal';
+  }
+  if (typeof style.italic === 'boolean') {
+    props['fo:font-style'] = style.italic ? 'italic' : 'normal';
+  }
+  if (style.textAlign) {
+    props['fo:text-align'] = style.textAlign;
+  }
+  const decorations: string[] = [];
+  if (style.underline) decorations.push('underline');
+  if (style.strikethrough) decorations.push('line-through');
+  if (decorations.length > 0) {
+    props['fo:text-decoration'] = decorations.join(' ');
+  } else if (style.underline === false || style.strikethrough === false) {
+    props['fo:text-decoration'] = 'none';
+  }
+  if (style.shape && SHAPE_TO_XMIND_CLASS[style.shape]) {
+    props['shape-class'] = SHAPE_TO_XMIND_CLASS[style.shape];
+  }
+  if (style.branchColor) {
+    props['line-color'] = style.branchColor;
+  }
+  if (typeof style.branchLineWidth === 'number' && Number.isFinite(style.branchLineWidth)) {
+    props['line-width'] = `${style.branchLineWidth}pt`;
+  }
+  if (style.branchLineStyle && BRANCH_STYLE_TO_XMIND_CLASS[style.branchLineStyle]) {
+    props['line-class'] = BRANCH_STYLE_TO_XMIND_CLASS[style.branchLineStyle];
+  }
+  return props;
+}
+
+function parseNumericUnit(val?: string): number | undefined {
+  if (!val) return undefined;
+  const n = parseFloat(val);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function deserializeXmindStyleProperties(props?: Record<string, string>): MindMapNodeStyle {
+  if (!props || typeof props !== 'object') return {};
+  const style: MindMapNodeStyle = {};
+
+  if (typeof props['svg:fill'] === 'string' && props['svg:fill'].trim()) {
+    const v = props['svg:fill'].trim();
+    style.background = v.toLowerCase() === 'none' ? 'transparent' : v;
+  }
+  if (typeof props['border-line-color'] === 'string' && props['border-line-color'].trim()) {
+    const v = props['border-line-color'].trim();
+    style.borderColor = v.toLowerCase() === 'none' ? 'transparent' : v;
+  }
+  const bw = parseNumericUnit(props['border-line-width']);
+  if (bw !== undefined) {
+    style.borderWidth = Math.max(1, Math.min(6, Math.round(bw)));
+  }
+  if (typeof props['border-line-pattern'] === 'string') {
+    const pat = props['border-line-pattern'].trim().toLowerCase();
+    const mapped: MindMapNodeLineStyle | undefined =
+      pat === 'dash' || pat === 'dashed' || pat === 'dash-dot'
+        ? 'dashed'
+        : pat === 'dot' || pat === 'dotted'
+        ? 'dotted'
+        : pat === 'solid'
+        ? 'solid'
+        : undefined;
+    if (mapped) style.lineStyle = mapped;
+  }
+  if (typeof props['fo:color'] === 'string' && props['fo:color'].trim()) {
+    style.color = props['fo:color'].trim();
+  }
+  const fs = parseNumericUnit(props['fo:font-size']);
+  if (fs !== undefined) {
+    style.fontSize = Math.max(10, Math.min(48, Math.round(fs)));
+  }
+  if (typeof props['fo:font-weight'] === 'string') {
+    const fw = props['fo:font-weight'].trim().toLowerCase();
+    const fwNum = Number(fw);
+    if (fw === 'bold' || (Number.isFinite(fwNum) && fwNum >= 600)) {
+      style.bold = true;
+    } else if (fw === 'normal' || (Number.isFinite(fwNum) && fwNum > 0 && fwNum < 600)) {
+      style.bold = false;
+    }
+  }
+  if (typeof props['fo:font-style'] === 'string') {
+    const fsty = props['fo:font-style'].trim().toLowerCase();
+    if (fsty === 'italic' || fsty === 'oblique') {
+      style.italic = true;
+    } else if (fsty === 'normal') {
+      style.italic = false;
+    }
+  }
+  if (typeof props['fo:text-align'] === 'string') {
+    const ta = props['fo:text-align'].trim().toLowerCase();
+    if (ta === 'left' || ta === 'center' || ta === 'right') {
+      style.textAlign = ta as MindMapTextAlign;
+    }
+  }
+  if (typeof props['fo:text-decoration'] === 'string') {
+    const tokens = props['fo:text-decoration'].trim().toLowerCase().split(/\s+/);
+    if (tokens.includes('underline')) style.underline = true;
+    if (tokens.includes('line-through')) style.strikethrough = true;
+  }
+  if (typeof props['shape-class'] === 'string') {
+    const mappedShape = XMIND_CLASS_TO_SHAPE.get(props['shape-class'].trim());
+    if (mappedShape) style.shape = mappedShape;
+  }
+  if (typeof props['line-color'] === 'string' && props['line-color'].trim()) {
+    style.branchColor = props['line-color'].trim();
+  }
+  const lw = parseNumericUnit(props['line-width']);
+  if (lw !== undefined) {
+    style.branchLineWidth = Math.max(1, Math.min(6, Math.round(lw)));
+  }
+  if (typeof props['line-class'] === 'string') {
+    const mappedBranch = XMIND_CLASS_TO_BRANCH_STYLE.get(props['line-class'].trim());
+    if (mappedBranch) style.branchLineStyle = mappedBranch;
+  }
+  return style;
+}
+
 function serializeNodeToXmind(
   node: MindMapNode,
   resources: Map<string, Uint8Array>,
@@ -237,6 +420,10 @@ function serializeNodeToXmind(
     extensions.push({ provider: 'org.xmind.ui.mathJax', content: [{ name: 'content', content: node.equation }] });
   }
   if (node.style && Object.keys(node.style).length > 0) {
+    const xmindProps = serializeNodeStyleToXmindProperties(node.style);
+    if (Object.keys(xmindProps).length > 0) {
+      out.style = { properties: xmindProps };
+    }
     extensions.push({ provider: 'selfwork.style', content: node.style });
   }
   if (node.attachments && node.attachments.length > 0) {
@@ -331,6 +518,8 @@ function deserializeXmindTopic(
 
   let imageRotation: number | undefined;
   let imageName: string | undefined;
+  const standardStyle = deserializeXmindStyleProperties(raw.style?.properties);
+  let extStyle: MindMapNodeStyle | undefined;
 
   if (Array.isArray(raw.extensions)) {
     for (const ext of raw.extensions) {
@@ -378,7 +567,7 @@ function deserializeXmindTopic(
           node.equation = ext.content;
         }
       } else if (ext.provider === 'selfwork.style' && ext.content && typeof ext.content === 'object') {
-        node.style = ext.content as MindMapNode['style'];
+        extStyle = ext.content as MindMapNodeStyle;
       } else if (ext.provider === 'selfwork.attachments' && Array.isArray(ext.content)) {
         node.attachments = ext.content as MindMapNode['attachments'];
       } else if (ext.provider === 'selfwork.imageMeta' && ext.content && typeof ext.content === 'object') {
@@ -387,6 +576,14 @@ function deserializeXmindTopic(
         if (typeof im.name === 'string') imageName = im.name;
       }
     }
+  }
+
+  const mergedStyle: MindMapNodeStyle = {
+    ...standardStyle,
+    ...(extStyle ?? {}),
+  };
+  if (Object.keys(mergedStyle).length > 0) {
+    node.style = mergedStyle;
   }
 
   if (raw.image?.src) {
@@ -594,6 +791,9 @@ export async function importXmindBytesToDocument(
 
   const contentBytes = decoded.entries.get('content.json');
   if (!contentBytes) {
+    if (decoded.entries.has('content.xml')) {
+      return { ok: false, error: 'LEGACY_XMIND_8_XML_UNSUPPORTED' };
+    }
     return { ok: false, error: 'MISSING_XMIND_CONTENT_JSON' };
   }
 
@@ -737,7 +937,7 @@ function parseXmlAttributes(attrText: string): Record<string, string> {
 }
 
 export function opmlToSheet(xmlText: string): CodecResult<MindMapSheet> {
-  const trimmed = xmlText.trim();
+  const trimmed = xmlText.replace(/^\uFEFF/, '').trim();
   if (!trimmed || !/<opml[\s>]/i.test(trimmed)) {
     return { ok: false, error: 'INVALID_OPML_DOCUMENT' };
   }
@@ -887,7 +1087,10 @@ function parseMarkdownDecoratedTitle(raw: string): Pick<MindMapNode, 'title' | '
 }
 
 export function markdownToTree(mdText: string): MindMapNode {
-  const lines = mdText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const lines = mdText
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0);
   if (lines.length === 0) {
     return { id: `node-${Date.now()}`, title: '中心主题', isRoot: true };
   }
@@ -940,7 +1143,8 @@ export function markdownToTree(mdText: string): MindMapNode {
 
     const listMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(trimmed);
     if (listMatch) {
-      const leadingSpaces = rawLine.search(/\S|$/);
+      const leadingWs = /^[\t ]*/.exec(rawLine)?.[0] ?? '';
+      const leadingSpaces = leadingWs.replace(/\t/g, '  ').length;
       const listDepth = Math.max(2, 2 + Math.floor(leadingSpaces / 2));
       const meta = parseMarkdownDecoratedTitle(listMatch[1]);
       const node: MindMapNode = {
@@ -981,7 +1185,7 @@ export function exportDocumentToJson(doc: MindMapDocument): string {
 export function importDocumentFromJson(jsonText: string): CodecResult<ImportedMindMapPayload> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonText);
+    parsed = JSON.parse(jsonText.replace(/^\uFEFF/, ''));
   } catch {
     return { ok: false, error: 'INVALID_JSON_SYNTAX' };
   }
@@ -1130,6 +1334,7 @@ export function buildHighFidelitySvg(
 
   const bgColor = sheet.canvasBgColor || '#0B111E';
   const layoutById = new Map(result.layouts.map((l) => [l.node.id, l]));
+  const extraDefs: string[] = [];
 
   const zonesSvg = [...(sheet.zones ?? [])]
     .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
@@ -1167,9 +1372,7 @@ export function buildHighFidelitySvg(
 
   const connSvg = result.connections
     .map((c) => {
-      const stroke = sheet.rainbowBranch
-        ? (c.color ?? sheet.branchColor ?? '#4F87FF')
-        : (c.color ?? sheet.branchColor ?? '#4F87FF');
+      const stroke = c.color ?? sheet.branchColor ?? '#4F87FF';
       const sw = c.lineWidth ?? (c.tapered && c.isDepthOne ? 3.2 : 2);
       const dash =
         c.lineStyle === 'dashed'
@@ -1189,7 +1392,7 @@ export function buildHighFidelitySvg(
     .join('\n    ');
 
   const relationshipsSvg = (sheet.relationships ?? [])
-    .map((rel) => {
+    .map((rel, idx) => {
       const src = layoutById.get(rel.sourceId);
       const dst = layoutById.get(rel.targetId);
       if (!src || !dst) return '';
@@ -1204,12 +1407,22 @@ export function buildHighFidelitySvg(
           ? `M ${sx} ${sy} L ${tx} ${ty}`
           : `M ${sx} ${sy} Q ${mx} ${my} ${tx} ${ty}`;
       const color = rel.color || '#F59E0B';
+      const markerId = `mm-rel-arrow-${idx}`;
+      extraDefs.push(
+        `<marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${escapeXml(color)}" /></marker>`
+      );
       const dash =
-        rel.lineStyle === 'solid' || rel.dashed === false ? '' : 'stroke-dasharray="5 4"';
+        rel.lineStyle === 'solid' || rel.dashed === false
+          ? ''
+          : rel.lineStyle === 'dotted'
+          ? 'stroke-dasharray="2 4"'
+          : 'stroke-dasharray="5 4"';
       const labelSvg = rel.label
         ? `<text x="${mx}" y="${my - 4}" fill="${escapeXml(color)}" font-size="${rel.fontSize ?? 11}" text-anchor="middle" font-family="system-ui, sans-serif">${escapeXml(rel.label)}</text>`
         : '';
-      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${rel.lineWidth ?? 1.8}" ${dash} marker-end="${rel.arrowEnd === 'none' ? '' : 'url(#mm-arrow)'}" />${labelSvg}</g>`;
+      const startAttr = rel.arrowStart === 'arrow' ? ` marker-start="url(#${markerId})"` : '';
+      const endAttr = rel.arrowEnd === 'none' ? '' : ` marker-end="url(#${markerId})"`;
+      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${rel.lineWidth ?? 1.8}" ${dash}${startAttr}${endAttr} />${labelSvg}</g>`;
     })
     .join('\n    ');
 
@@ -1224,12 +1437,14 @@ export function buildHighFidelitySvg(
     .join('\n    ');
 
   const nodesSvg = result.layouts
-    .map((l) => {
+    .map((l, nodeIdx) => {
       const st = l.node.style ?? {};
       const isRoot = l.depth === 0 && !l.isFloatingRoot;
       const isMain = l.depth === 1;
       const fill =
-        st.background && st.background !== 'transparent'
+        st.background === 'transparent'
+          ? 'none'
+          : st.background
           ? st.background
           : isRoot
           ? '#0E3A53'
@@ -1237,7 +1452,9 @@ export function buildHighFidelitySvg(
           ? '#1E293B'
           : '#0F172A';
       const stroke =
-        st.borderColor && st.borderColor !== 'transparent'
+        st.borderColor === 'transparent'
+          ? 'none'
+          : st.borderColor
           ? st.borderColor
           : isRoot
           ? '#38BDF8'
@@ -1247,6 +1464,16 @@ export function buildHighFidelitySvg(
       const fontSize = st.fontSize ?? (isRoot ? 14 : 12);
       const fontWeight = st.bold ?? l.depth <= 1 ? '700' : '400';
       const fontStyle = st.italic ? 'italic' : 'normal';
+      const rawFontCss = getFontCss(st.fontFamily ?? sheet.globalFontFamily ?? 'system');
+      const fontFamilyCss =
+        !rawFontCss || rawFontCss === 'inherit'
+          ? 'system-ui, -apple-system, "Microsoft YaHei", sans-serif'
+          : rawFontCss;
+      const textDecoList: string[] = [];
+      if (st.underline) textDecoList.push('underline');
+      if (st.strikethrough) textDecoList.push('line-through');
+      const textDecoAttr =
+        textDecoList.length > 0 ? ` text-decoration="${textDecoList.join(' ')}"` : '';
       const dash =
         st.lineStyle === 'dashed'
           ? 'stroke-dasharray="5 3"'
@@ -1254,7 +1481,33 @@ export function buildHighFidelitySvg(
           ? 'stroke-dasharray="2 3"'
           : '';
       const shape = st.shape ?? 'rounded';
-      const shapeEl = buildShapeSvg(shape, l.x, l.y, l.width, l.height, fill, stroke, st.borderWidth ?? 1.4, dash);
+      const bw = st.borderWidth ?? 1.4;
+      let shapeEl = buildShapeSvg(shape, l.x, l.y, l.width, l.height, fill, stroke, bw, dash);
+      if (
+        (st.fillPattern === 'diagonal' || st.fillPattern === 'hand-drawn') &&
+        shape !== 'underline' &&
+        shape !== 'none' &&
+        shape !== 'bracket'
+      ) {
+        const patId = `mm-pat-${nodeIdx}`;
+        const patStroke = stroke !== 'none' ? stroke : '#94A3B8';
+        const patStep = st.fillPattern === 'hand-drawn' ? 7 : 8;
+        const extraLine =
+          st.fillPattern === 'hand-drawn'
+            ? `<path d="M0,${patStep} L${patStep},0" stroke="${escapeXml(patStroke)}" stroke-width="0.9" stroke-opacity="0.35" />`
+            : '';
+        extraDefs.push(
+          `<pattern id="${patId}" width="${patStep}" height="${patStep}" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="${patStep}" stroke="${escapeXml(patStroke)}" stroke-width="1.2" stroke-opacity="0.48" />${extraLine}</pattern>`
+        );
+        const overlayShape = buildShapeSvg(shape, l.x, l.y, l.width, l.height, `url(#${patId})`, 'none', 0, '');
+        shapeEl = `${shapeEl}${overlayShape}`;
+      }
+      const shapeFilters: string[] = [];
+      if (st.handDrawn) shapeFilters.push('url(#mm-hand-drawn)');
+      if (st.shadow ?? isRoot) shapeFilters.push('url(#mm-node-shadow)');
+      const shapeFilterAttr =
+        shapeFilters.length > 0 ? ` filter="${shapeFilters.join(' ')}"` : '';
+      const wrappedShapeEl = shapeFilterAttr ? `<g${shapeFilterAttr}>${shapeEl}</g>` : shapeEl;
 
       const numLabel = numberingMap?.get(l.node.id);
       const rawTitle = dataMasking || l.node.masked ? '••••••' : l.node.title;
@@ -1265,6 +1518,14 @@ export function buildHighFidelitySvg(
       const todoPrefix = l.node.todo ? (l.node.todo.checked ? '☑ ' : '☐ ') : '';
       const fullTitle = `${todoPrefix}${numLabel ? `${numLabel} ` : ''}${markerPrefix ? `${markerPrefix} ` : ''}${rawTitle}`;
       const lines = fullTitle.split('\n');
+      const align = st.textAlign ?? 'center';
+      const textX =
+        align === 'left'
+          ? l.x + 12
+          : align === 'right'
+          ? l.x + l.width - 12
+          : l.x + l.width / 2;
+      const textAnchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
       const cx = l.x + l.width / 2;
       const hasImage = Boolean(l.node.image?.dataUrl);
       const imgH = l.node.image ? Math.min(130, Math.max(36, l.node.image.height)) : 0;
@@ -1273,7 +1534,7 @@ export function buildHighFidelitySvg(
       const textSvg = lines
         .map(
           (line, idx) =>
-            `<text x="${cx}" y="${textBaseY + idx * (fontSize + 3)}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central">${escapeXml(line)}</text>`
+            `<text x="${textX}" y="${textBaseY + idx * (fontSize + 3)}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="${escapeXml(fontFamilyCss)}" text-anchor="${textAnchor}" dominant-baseline="central"${textDecoAttr}>${escapeXml(line)}</text>`
         )
         .join('');
 
@@ -1285,15 +1546,20 @@ export function buildHighFidelitySvg(
         ? `<text x="${cx}" y="${l.y + l.height - 10}" fill="#93C5FD" font-size="10" font-family="monospace" text-anchor="middle">${escapeXml(l.node.equation)}</text>`
         : '';
 
-      return `<g data-node-id="${escapeXml(l.node.id)}">${shapeEl}${textSvg}${imageSvg}${eqSvg}</g>`;
+      return `<g data-node-id="${escapeXml(l.node.id)}">${wrappedShapeEl}${textSvg}${imageSvg}${eqSvg}</g>`;
     })
     .join('\n    ');
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="${viewMinX} ${viewMinY} ${svgW} ${svgH}">
   <defs>
-    <marker id="mm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#F59E0B" />
-    </marker>
+    <filter id="mm-hand-drawn" x="-6%" y="-6%" width="112%" height="112%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3" result="noise" />
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.2" xChannelSelector="R" yChannelSelector="G" />
+    </filter>
+    <filter id="mm-node-shadow" x="-12%" y="-12%" width="128%" height="136%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.55" />
+    </filter>
+    ${extraDefs.join('\n    ')}
   </defs>
   <rect x="${viewMinX}" y="${viewMinY}" width="${svgW}" height="${svgH}" fill="${escapeXml(bgColor)}" />
   <g>

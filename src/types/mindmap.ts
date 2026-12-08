@@ -102,6 +102,7 @@ export interface MindMapColorThemePreset {
   rainbowBranch: boolean;
   branchColor: string;
   canvasBg: MindMapCanvasBg;
+  canvasBgColor?: string;
   swatches: string[];
 }
 
@@ -112,6 +113,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
     rainbowBranch: false,
     branchColor: '#4F87FF',
     canvasBg: 'dots',
+    canvasBgColor: '#0B111E',
     swatches: ['#0B111E', '#38BDF8', '#4F87FF'],
   },
   {
@@ -120,6 +122,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
     rainbowBranch: true,
     branchColor: '#4F87FF',
     canvasBg: 'dots',
+    canvasBgColor: '#111622',
     swatches: ['#FF6B6B', '#FFD93D', '#6BCB77', '#4F87FF'],
   },
   {
@@ -128,6 +131,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
     rainbowBranch: true,
     branchColor: '#C77DFF',
     canvasBg: 'grid',
+    canvasBgColor: '#121024',
     swatches: ['#0F172A', '#C77DFF', '#38BDF8'],
   },
   {
@@ -136,6 +140,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
     rainbowBranch: false,
     branchColor: '#10B981',
     canvasBg: 'plain',
+    canvasBgColor: '#071E18',
     swatches: ['#064E3B', '#10B981', '#34D399'],
   },
   {
@@ -144,6 +149,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
     rainbowBranch: false,
     branchColor: '#F59E0B',
     canvasBg: 'dots',
+    canvasBgColor: '#1C1712',
     swatches: ['#1E1B18', '#F59E0B', '#FBBF24'],
   },
 ];

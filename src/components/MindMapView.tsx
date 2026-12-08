@@ -68,6 +68,7 @@ import {
 import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
 import { exportSvgAsPng, MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
+import { revealSavedFile } from '../services/fileExport.ts';
 import { MindMapSheetTabs } from './mindmap/MindMapSheetTabs.tsx';
 import { MindMapFilterBar } from './mindmap/MindMapFilterBar.tsx';
 import { MindMapKeyAssistModal } from './mindmap/MindMapKeyAssistModal.tsx';
@@ -139,6 +140,8 @@ import {
   findSameDepthNodeIds,
   findSiblingNodeIds,
   getNodeRole,
+  mergeNodeStylePatch,
+  MindMapNodeRole,
   pickVisualStyle,
   resolveEffectiveNodeStyle,
 } from './mindmap/styleEngine.ts';
@@ -267,6 +270,11 @@ export const MindMapView: React.FC = () => {
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isMapShotMode, setIsMapShotMode] = useState(false);
   const [isHandMode, setIsHandMode] = useState(false);
+  const [ioNotice, setIoNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+    path?: string;
+  } | null>(null);
   const [lightboxNodeId, setLightboxNodeId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<MindMapViewMode>('map');
 
@@ -478,6 +486,30 @@ export const MindMapView: React.FC = () => {
       if (hit) list.push(hit.node);
     }
     return list;
+  }, [selectedIds, activeSnapshot]);
+
+  const { selectedNodeRoleMap, selectedFloatingRootCount } = useMemo(() => {
+    const roleMap = new Map<string, MindMapNodeRole>();
+    let floatingRoots = 0;
+    if (!activeSnapshot || selectedIds.length === 0) {
+      return { selectedNodeRoleMap: roleMap, selectedFloatingRootCount: 0 };
+    }
+    for (const id of selectedIds) {
+      const hit = findNodeInSnapshot(activeSnapshot, id);
+      if (!hit) continue;
+      const isFloatingRoot = hit.scope === 'floating' && hit.isTreeRoot;
+      if (isFloatingRoot) floatingRoots += 1;
+      roleMap.set(
+        id,
+        getNodeRole({
+          depth: hit.isTreeRoot ? 0 : hit.parent?.isRoot ? 1 : 2,
+          isRoot: hit.scope === 'root' && hit.isTreeRoot,
+          isFloatingRoot,
+          isSummaryTopic: hit.isSummaryTopic,
+        })
+      );
+    }
+    return { selectedNodeRoleMap: roleMap, selectedFloatingRootCount: floatingRoots };
   }, [selectedIds, activeSnapshot]);
 
   const selectedSummaryObj = useMemo(() => {
@@ -1551,7 +1583,7 @@ export const MindMapView: React.FC = () => {
       mutateNode(
         nodeId,
         (node) => {
-          node.style = { ...(node.style ?? {}), ...patch };
+          node.style = mergeNodeStylePatch(node.style, patch);
         },
         recordUndo
       );
@@ -1671,6 +1703,7 @@ export const MindMapView: React.FC = () => {
         rainbowBranch,
         branchColor,
         canvasBg,
+        canvasBgColor,
         swatches: [
           canvasBgColor || '#0B111E',
           branchColor || '#4F87FF',
@@ -2061,29 +2094,55 @@ export const MindMapView: React.FC = () => {
 
   const handleCanvasFileDrop = useCallback(
     async (file: File) => {
+      setIoNotice(null);
       const lower = file.name.toLowerCase();
       const baseName = file.name.replace(/\.[^.]+$/, '') || '导入导图';
-      if (lower.endsWith('.xmind') || lower.endsWith('.zip')) {
-        const res = await importXmindBytesToDocument(new Uint8Array(await file.arrayBuffer()), baseName);
-        if (res.ok) handleImportPayload(res.value, 'new-doc');
-        return;
-      }
-      const text = await file.text();
-      if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
-        const res = opmlToSheet(text);
-        if (res.ok) handleImportPayload({ title: res.value.title || baseName, sheets: [res.value] }, 'new-doc');
-      } else if (lower.endsWith('.json')) {
-        const res = importDocumentFromJson(text);
-        if (res.ok) handleImportPayload(res.value, 'new-doc');
-      } else if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-        const root = markdownToTree(text);
-        handleImportPayload(
-          {
-            title: root.title || baseName,
-            sheets: [{ id: uid('sheet'), title: root.title || baseName, root, relationships: [], floatingTopics: [], zones: [], layout: 'right', branchStyle: 'curve' }],
-          },
-          'new-doc'
-        );
+      try {
+        if (lower.endsWith('.xmind') || lower.endsWith('.zip')) {
+          const res = await importXmindBytesToDocument(new Uint8Array(await file.arrayBuffer()), baseName);
+          if (res.ok) {
+            handleImportPayload(res.value, 'new-doc');
+          } else {
+            const msg =
+              res.error === 'LEGACY_XMIND_8_XML_UNSUPPORTED'
+                ? '旧版 Xmind 8 (XML) 暂不支持，请先在 Xmind 中另存为新版 .xmind'
+                : `无法导入 ${file.name}：${res.error}`;
+            setIoNotice({ kind: 'error', text: msg });
+          }
+          return;
+        }
+        const text = (await file.text()).replace(/^\uFEFF/, '');
+        if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
+          const res = opmlToSheet(text);
+          if (res.ok) {
+            handleImportPayload({ title: res.value.title || baseName, sheets: [res.value] }, 'new-doc');
+          } else {
+            setIoNotice({ kind: 'error', text: `OPML 导入失败 (${file.name})：${res.error}` });
+          }
+        } else if (lower.endsWith('.json')) {
+          const res = importDocumentFromJson(text);
+          if (res.ok) {
+            handleImportPayload(res.value, 'new-doc');
+          } else {
+            setIoNotice({ kind: 'error', text: `JSON 导入失败 (${file.name})：${res.error}` });
+          }
+        } else if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
+          const root = markdownToTree(text);
+          handleImportPayload(
+            {
+              title: root.title || baseName,
+              sheets: [{ id: uid('sheet'), title: root.title || baseName, root, relationships: [], floatingTopics: [], zones: [], layout: 'right', branchStyle: 'curve' }],
+            },
+            'new-doc'
+          );
+        } else {
+          setIoNotice({ kind: 'error', text: `不支持的导入文件类型：${file.name}` });
+        }
+      } catch (err) {
+        setIoNotice({
+          kind: 'error',
+          text: `导入 ${file.name} 失败：${err instanceof Error ? err.message : '读取异常'}`,
+        });
       }
     },
     [handleImportPayload]
@@ -2428,9 +2487,19 @@ export const MindMapView: React.FC = () => {
       });
       const safeName = (activeDocument?.title || 'mapshot').replace(/[\\/:*?"<>|]/g, '_');
       try {
-        await exportSvgAsPng(svg, width, height, `${safeName}-shot.png`, 2);
-      } catch {
-        // ignore export cancellation
+        const res = await exportSvgAsPng(svg, width, height, `${safeName}-shot.png`, 2);
+        if (res.status === 'saved') {
+          setIoNotice({
+            kind: 'success',
+            text: res.isNativePath ? `区域截图已保存：${res.path}` : `区域截图已导出：${res.path}`,
+            path: res.isNativePath ? res.path : undefined,
+          });
+        }
+      } catch (err) {
+        setIoNotice({
+          kind: 'error',
+          text: `区域截图导出失败：${err instanceof Error ? err.message : '未知错误'}`,
+        });
       }
     },
     [activeSheet, activeDocument, numberingMap, dataMasking]
@@ -3069,7 +3138,7 @@ export const MindMapView: React.FC = () => {
       }}
       onDrop={(e) => {
         const f = e.dataTransfer.files?.[0];
-        if (f && /\.(xmind|opml|xml|md|markdown|json)$/i.test(f.name)) {
+        if (f) {
           e.preventDefault();
           void handleCanvasFileDrop(f);
         }
@@ -3411,6 +3480,37 @@ export const MindMapView: React.FC = () => {
                   <PanelRight className="w-4 h-4" />
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* 导入/导出状态提示条（含原生保存定位目录与拖入错误提示） */}
+          {ioNotice && (
+            <div
+              data-testid="mindmap-io-toast"
+              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 max-w-[78%] px-3 py-1.5 rounded-[9px] border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs ${
+                ioNotice.kind === 'error'
+                  ? 'bg-rose-950/90 border-rose-500/45 text-rose-100'
+                  : 'bg-emerald-950/90 border-emerald-500/45 text-emerald-100'
+              }`}
+            >
+              <span className="truncate">{ioNotice.text}</span>
+              {ioNotice.path && (
+                <button
+                  type="button"
+                  onClick={() => void revealSavedFile(ioNotice.path!)}
+                  className="px-1.5 py-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-50 text-[11px] shrink-0 cursor-pointer"
+                >
+                  打开所在文件夹
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => setIoNotice(null)}
+                className="p-0.5 rounded hover:bg-white/10 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -3867,6 +3967,7 @@ export const MindMapView: React.FC = () => {
             selectedNode={selectedNode}
             selectedNodes={selectedNodes}
             selectedNodeMeta={selectedNodeMeta}
+            selectedNodeRoleMap={selectedNodeRoleMap}
             selectedSummary={selectedSummaryObj}
             selectedRelationship={selectedRelationship}
             selectedBoundary={selectedBoundaryObj}
@@ -3933,8 +4034,12 @@ export const MindMapView: React.FC = () => {
             onZoneZOrder={handleZoneZOrder}
             onDuplicateZone={handleDuplicateZone}
             onClearZoneContent={handleClearZoneContent}
-            onAlignFloatingTopics={handleAlignFloatingTopics}
-            onDistributeFloatingTopics={handleDistributeFloatingTopics}
+            onAlignFloatingTopics={
+              selectedFloatingRootCount >= 2 ? handleAlignFloatingTopics : undefined
+            }
+            onDistributeFloatingTopics={
+              selectedFloatingRootCount >= 3 ? handleDistributeFloatingTopics : undefined
+            }
             onPreviewImage={(nid) => setLightboxNodeId(nid)}
             onDeleteZone={(id) => {
               commitSnapshot((snap) => ({
@@ -3964,6 +4069,7 @@ export const MindMapView: React.FC = () => {
                 rainbowBranch: theme.rainbowBranch,
                 branchColor: theme.branchColor,
                 canvasBg: theme.canvasBg,
+                canvasBgColor: theme.canvasBgColor,
               })
             }
             onSaveCustomTheme={handleSaveCustomTheme}

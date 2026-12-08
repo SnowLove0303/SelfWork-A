@@ -17,6 +17,7 @@ import {
   parseIsoDateMs,
   shiftIsoDate,
 } from './ganttEngine.ts';
+import { revealSavedFile, saveTextFile } from '../../services/fileExport.ts';
 
 interface MindMapGanttViewProps {
   docTitle: string;
@@ -41,6 +42,7 @@ export const MindMapGanttView: React.FC<MindMapGanttViewProps> = ({
   onJumpToNode,
 }) => {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [savedIcsPath, setSavedIcsPath] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
 
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
@@ -68,18 +70,27 @@ export const MindMapGanttView: React.FC<MindMapGanttViewProps> = ({
     }
   };
 
-  const handleExportIcs = () => {
+  const handleExportIcs = async () => {
+    setSavedIcsPath(null);
     const ics = exportGanttEntriesToIcs(docTitle, entries);
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(docTitle || 'mindmap').replace(/[\\/:*?"<>|]/g, '_')}.ics`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setSyncNotice('已导出 .ics 日历文件');
+    const safeName = (docTitle || 'mindmap').replace(/[\\/:*?"<>|]/g, '_');
+    try {
+      const res = await saveTextFile({
+        defaultName: `${safeName}.ics`,
+        content: ics,
+        mime: 'text/calendar;charset=utf-8',
+        filters: [{ name: 'iCalendar 日历文件', extensions: ['ics'] }],
+        title: '导出甘特图日历 (.ics)',
+      });
+      if (res.status === 'cancelled') {
+        setSyncNotice('已取消导出 .ics');
+      } else {
+        setSavedIcsPath(res.isNativePath ? res.path : null);
+        setSyncNotice(res.isNativePath ? `已保存：${res.path}` : `已导出 ${res.path}`);
+      }
+    } catch (err) {
+      setSyncNotice(err instanceof Error ? `导出失败：${err.message}` : '导出 .ics 失败');
+    }
   };
 
   const cycleStatus = (cur: 'todo' | 'doing' | 'done'): 'todo' | 'doing' | 'done' =>
@@ -104,9 +115,18 @@ export const MindMapGanttView: React.FC<MindMapGanttViewProps> = ({
             {syncNotice && (
               <span
                 data-testid="gantt-sync-notice"
-                className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 text-[11px]"
+                className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 text-[11px] inline-flex items-center gap-1.5"
               >
-                {syncNotice}
+                <span className="truncate max-w-[260px]">{syncNotice}</span>
+                {savedIcsPath && (
+                  <button
+                    type="button"
+                    onClick={() => void revealSavedFile(savedIcsPath)}
+                    className="underline text-emerald-100 hover:text-white cursor-pointer shrink-0"
+                  >
+                    打开目录
+                  </button>
+                )}
               </span>
             )}
           </div>
@@ -147,7 +167,7 @@ export const MindMapGanttView: React.FC<MindMapGanttViewProps> = ({
               type="button"
               data-testid="gantt-export-ics-btn"
               disabled={entries.length === 0}
-              onClick={handleExportIcs}
+              onClick={() => void handleExportIcs()}
               className="h-7 px-2 rounded-[6px] text-xs vk-btn-ghost border border-border-default flex items-center gap-1 disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />

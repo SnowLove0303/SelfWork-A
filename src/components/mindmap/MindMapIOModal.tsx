@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Copy,
@@ -12,8 +13,18 @@ import {
   FileArchive,
   Printer,
   ListTree,
+  FolderSearch,
 } from 'lucide-react';
 import type { MindMapDocument, MindMapSheet } from '../../types/mindmap.ts';
+import {
+  pickLocalFileWithDialog,
+  printSvgDocument,
+  revealSavedFile,
+  saveBinaryFile,
+  saveSvgAsPng,
+  saveTextFile,
+  type SaveFileResult,
+} from '../../services/fileExport.ts';
 import { getActiveSheet } from './catalogs.ts';
 import {
   buildHighFidelitySvg,
@@ -42,76 +53,22 @@ interface MindMapIOModalProps {
 type ExportFormatTab = 'xmind' | 'svg' | 'markdown' | 'opml' | 'json';
 type ImportFormatTab = 'file' | 'markdown' | 'opml' | 'json';
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
+export const exportSvgAsPng = saveSvgAsPng;
+export const printSvgToPdf = printSvgDocument;
 
-export function exportSvgAsPng(svg: string, width: number, height: number, filename: string, scale = 2): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        URL.revokeObjectURL(url);
-        reject(new Error('CANVAS_CONTEXT_UNAVAILABLE'));
-        return;
-      }
-      ctx.scale(scale, scale);
-      ctx.drawImage(img, 0, 0);
-      canvas.toBlob((pngBlob) => {
-        URL.revokeObjectURL(url);
-        if (!pngBlob) {
-          reject(new Error('PNG_ENCODE_FAILED'));
-          return;
-        }
-        triggerBlobDownload(pngBlob, filename);
-        resolve();
-      }, 'image/png');
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('SVG_RENDER_FAILED'));
-    };
-    img.src = url;
-  });
-}
-
-export function printSvgToPdf(svg: string, title: string): void {
-  const iframe = document.createElement('iframe');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentWindow?.document;
-  if (!doc) {
-    document.body.removeChild(iframe);
-    return;
+function formatImportError(code: string): string {
+  switch (code) {
+    case 'LEGACY_XMIND_8_XML_UNSUPPORTED':
+      return '该文件为旧版 Xmind 8 (XML) 格式，请先在 Xmind 中另存为新版 .xmind 后再导入';
+    case 'MISSING_XMIND_CONTENT_JSON':
+      return '压缩包内未找到 content.json，不是有效的 Xmind 导图文件';
+    case 'INVALID_XMIND_CONTENT_JSON':
+      return 'Xmind 文件内 content.json 损坏，无法解析';
+    case 'INVALID_ZIP_ARCHIVE':
+      return '文件不是有效的压缩包（.xmind）';
+    default:
+      return code;
   }
-  doc.open();
-  doc.write(`<!DOCTYPE html><html><head><title>${title.replace(/</g, '&lt;')}</title><style>@page{margin:10mm;size:landscape;}html,body{margin:0;padding:0;background:#0b111e;display:flex;align-items:center;justify-content:center;width:100%;height:100%;}svg{max-width:100%;max-height:100vh;height:auto;}</style></head><body>${svg}</body></html>`);
-  doc.close();
-  setTimeout(() => {
-    iframe.contentWindow?.focus();
-    iframe.contentWindow?.print();
-    setTimeout(() => {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 1000);
-  }, 120);
 }
 
 export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
@@ -129,7 +86,9 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
   const [textValue, setTextValue] = useState('');
   const [copied, setCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [savedNativePath, setSavedNativePath] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const [replaceMode, setReplaceMode] = useState<'new-doc' | 'replace-sheet'>(
     activeDoc ? 'replace-sheet' : 'new-doc'
   );
@@ -141,6 +100,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     if (!isOpen) return;
     setErrorMsg(null);
     setStatusMsg(null);
+    setSavedNativePath(null);
     setCopied(false);
     setReplaceMode(activeDoc ? 'replace-sheet' : 'new-doc');
 
@@ -201,78 +161,114 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     setTimeout(() => setCopied(false), 1500);
   };
 
+  const reportSaveResult = (res: SaveFileResult, label: string) => {
+    if (res.status === 'cancelled') {
+      setSavedNativePath(null);
+      setStatusMsg('已取消导出');
+      return;
+    }
+    setSavedNativePath(res.isNativePath ? res.path : null);
+    setStatusMsg(res.isNativePath ? `已保存 ${label}：${res.path}` : `已导出 ${res.path}`);
+  };
+
   const handleDownloadXmind = async () => {
-    if (!activeDoc) return;
+    if (!activeDoc || isExporting) return;
     setErrorMsg(null);
+    setStatusMsg(null);
+    setSavedNativePath(null);
+    setIsExporting(true);
     try {
       const bytes = await exportDocumentToXmindBytes(activeDoc);
-      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      triggerBlobDownload(new Blob([buffer], { type: 'application/vnd.xmind.workbook' }), `${safeFileName}.xmind`);
-      setStatusMsg(`已导出 ${safeFileName}.xmind`);
+      const res = await saveBinaryFile({
+        defaultName: `${safeFileName}.xmind`,
+        bytes,
+        mime: 'application/vnd.xmind.workbook',
+        filters: [{ name: 'Xmind 导图', extensions: ['xmind'] }],
+        title: '导出 Xmind 导图',
+      });
+      reportSaveResult(res, '.xmind');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '导出 .xmind 失败');
+    } finally {
+      setIsExporting(false);
     }
   };
 
-  const handleDownloadText = () => {
-    const ext =
+  const handleDownloadText = async () => {
+    if (isExporting) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setSavedNativePath(null);
+    setIsExporting(true);
+    const meta =
       exportTab === 'markdown'
-        ? 'md'
+        ? { ext: 'md', mime: 'text/markdown;charset=utf-8', label: 'Markdown 文档' }
         : exportTab === 'opml'
-        ? 'opml'
+        ? { ext: 'opml', mime: 'text/xml;charset=utf-8', label: 'OPML 大纲' }
         : exportTab === 'json'
-        ? 'json'
-        : 'svg';
-    const mime =
-      exportTab === 'svg'
-        ? 'image/svg+xml;charset=utf-8'
-        : exportTab === 'json'
-        ? 'application/json;charset=utf-8'
-        : exportTab === 'opml'
-        ? 'text/xml;charset=utf-8'
-        : 'text/markdown;charset=utf-8';
-    triggerBlobDownload(new Blob([textValue], { type: mime }), `${safeFileName}.${ext}`);
-    setStatusMsg(`已下载 ${safeFileName}.${ext}`);
+        ? { ext: 'json', mime: 'application/json;charset=utf-8', label: 'JSON 数据' }
+        : { ext: 'svg', mime: 'image/svg+xml;charset=utf-8', label: 'SVG 矢量图' };
+    try {
+      const res = await saveTextFile({
+        defaultName: `${safeFileName}.${meta.ext}`,
+        content: textValue,
+        mime: meta.mime,
+        filters: [{ name: meta.label, extensions: [meta.ext] }],
+        title: `导出 ${meta.label}`,
+      });
+      reportSaveResult(res, `.${meta.ext}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `导出 .${meta.ext} 失败`);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const handleDownloadPng = async () => {
-    if (!sheet) return;
+    if (!sheet || isExporting) return;
     setErrorMsg(null);
+    setStatusMsg(null);
+    setSavedNativePath(null);
+    setIsExporting(true);
     try {
       const { svg, width, height } = buildHighFidelitySvg({
         sheet,
         numberingMap,
         dataMasking,
       });
-      await exportSvgAsPng(svg, width, height, `${safeFileName}.png`, 2);
-      setStatusMsg(`已导出高清 PNG (${width * 2}×${height * 2})`);
+      const res = await saveSvgAsPng(svg, width, height, `${safeFileName}.png`, 2);
+      reportSaveResult(res, `高清 PNG (${width * 2}×${height * 2})`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'PNG 导出失败');
+    } finally {
+      setIsExporting(false);
     }
   };
 
   const handlePrintPdf = () => {
     if (!sheet) return;
+    setErrorMsg(null);
+    setSavedNativePath(null);
     const { svg } = buildHighFidelitySvg({
       sheet,
       numberingMap,
       dataMasking,
     });
-    printSvgToPdf(svg, safeFileName);
-    setStatusMsg('已唤起打印 / 另存为 PDF');
+    printSvgDocument(svg, safeFileName);
+    setStatusMsg('已唤起系统打印 / 另存为 PDF');
   };
 
-  const handleImportBinaryOrTextFile = async (file: File) => {
+  const handleImportBytesAndName = async (fileName: string, rawBytes: Uint8Array) => {
     setErrorMsg(null);
     setStatusMsg(null);
-    const lower = file.name.toLowerCase();
-    const baseName = file.name.replace(/\.[^.]+$/, '') || '导入导图';
+    setSavedNativePath(null);
+    const lower = fileName.toLowerCase();
+    const baseName = fileName.replace(/\.[^.]+$/, '') || '导入导图';
 
     if (lower.endsWith('.xmind') || lower.endsWith('.zip')) {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const res = await importXmindBytesToDocument(buf, baseName);
+      const res = await importXmindBytesToDocument(rawBytes, baseName);
       if (!res.ok) {
-        setErrorMsg(`无法解析 Xmind 文件：${res.error}`);
+        setErrorMsg(`无法解析 Xmind 文件：${formatImportError(res.error)}`);
         return;
       }
       onImportPayload(res.value, replaceMode);
@@ -280,7 +276,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
       return;
     }
 
-    const text = await file.text();
+    const text = new TextDecoder('utf-8').decode(rawBytes).replace(/^\uFEFF/, '');
     if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
       const res = opmlToSheet(text);
       if (!res.ok) {
@@ -325,9 +321,38 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     onClose();
   };
 
+  const handleImportBinaryOrTextFile = async (file: File) => {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    await handleImportBytesAndName(file.name, buf);
+  };
+
+  const handlePickImportFile = async () => {
+    setErrorMsg(null);
+    try {
+      const res = await pickLocalFileWithDialog({
+        title: '选择导图导入文件',
+        filters: [
+          { name: '支持的导图格式', extensions: ['xmind', 'opml', 'xml', 'md', 'markdown', 'json', 'txt'] },
+          { name: 'Xmind 导图', extensions: ['xmind'] },
+          { name: 'Markdown / OPML / JSON', extensions: ['md', 'markdown', 'opml', 'xml', 'json'] },
+        ],
+      });
+      if (res.handled) {
+        if (res.file) {
+          await handleImportBytesAndName(res.file.name, res.file.bytes);
+        }
+        return;
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '打开文件对话框失败');
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleConfirmTextImport = () => {
     setErrorMsg(null);
-    const trimmed = textValue.trim();
+    const trimmed = textValue.replace(/^\uFEFF/, '').trim();
     if (!trimmed) {
       setErrorMsg('请输入或选择导入内容');
       return;
@@ -389,10 +414,10 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     { id: 'json', label: 'JSON', icon: <Code2 className="w-3.5 h-3.5" /> },
   ];
 
-  return (
+  const modalNode = (
     <div
       data-testid="mindmap-io-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px] select-none"
+      className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px] select-none"
       onMouseDown={onClose}
     >
       <div
@@ -434,6 +459,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   onClick={() => {
                     setErrorMsg(null);
                     setStatusMsg(null);
+                    setSavedNativePath(null);
                     if (mode === 'export') setExportTab(t.id as ExportFormatTab);
                     else setImportTab(t.id as ImportFormatTab);
                   }}
@@ -532,7 +558,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 <button
                   type="button"
                   data-testid="export-svg-btn"
-                  onClick={handleDownloadText}
+                  onClick={() => void handleDownloadText()}
                   className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -582,7 +608,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
               <button
                 type="button"
                 data-testid="import-file-picker-btn"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => void handlePickImportFile()}
                 className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -618,9 +644,20 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
           {statusMsg && (
             <div
               data-testid="io-status-banner"
-              className="px-3 py-2 rounded-[6px] bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200"
+              className="px-3 py-2 rounded-[6px] bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center justify-between gap-2"
             >
-              {statusMsg}
+              <span className="break-all">{statusMsg}</span>
+              {savedNativePath && (
+                <button
+                  type="button"
+                  data-testid="io-reveal-folder-btn"
+                  onClick={() => void revealSavedFile(savedNativePath)}
+                  className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-100 text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <FolderSearch className="w-3 h-3" />
+                  <span>打开所在文件夹</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -641,7 +678,8 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 {exportTab !== 'svg' && (
                   <button
                     type="button"
-                    onClick={handleDownloadText}
+                    data-testid="export-text-download-btn"
+                    onClick={() => void handleDownloadText()}
                     className="h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary flex items-center gap-1"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -674,4 +712,6 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
