@@ -12,198 +12,15 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
-import net from 'node:net';
-import http from 'node:http';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { withHeadlessCdpSession } from './cdp-harness.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const CONTRACT_PATH = path.join(__dirname, 'toolbar-layout-contract.json');
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.ttf': 'font/ttf',
-  '.json': 'application/json; charset=utf-8',
-};
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-function findLocalBrowserBinary() {
-  const envPath = process.env.CHROME_PATH;
-  if (envPath && fs.existsSync(envPath)) return envPath;
-
-  const candidates =
-    process.platform === 'win32'
-      ? [
-          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-        ]
-      : process.platform === 'darwin'
-      ? [
-          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-          '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-        ]
-      : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge'];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-function startStaticServer(rootDir) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const reqPath = (req.url || '/').split('?')[0];
-      const safeRel = path.normalize(reqPath === '/' ? 'index.html' : reqPath).replace(/^(\.\.[/\\])+/, '');
-      let filePath = path.join(rootDir, safeRel);
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(rootDir, 'index.html');
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
-    });
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
-      resolve({ server, port });
-    });
-  });
-}
-
-async function waitForPageWebSocketUrl(cdpPort, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const resp = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-      if (resp.ok) {
-        const targets = await resp.json();
-        const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-        if (page) return page.webSocketDebuggerUrl;
-      }
-    } catch {
-      // Browser still starting up
-    }
-    await sleep(100);
-  }
-  throw new Error(`Timed out waiting for headless browser CDP endpoint on port ${cdpPort}.`);
-}
-
-class CdpClient {
-  constructor(wsUrl) {
-    this.wsUrl = wsUrl;
-    this.nextId = 1;
-    this.pending = new Map();
-    this.ws = null;
-  }
-
-  connect() {
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.wsUrl);
-      this.ws = ws;
-      ws.addEventListener('open', () => resolve());
-      ws.addEventListener('error', (err) => reject(new Error(`CDP WebSocket error: ${err?.message || 'unknown'}`)));
-      ws.addEventListener('message', (event) => {
-        let msg;
-        try {
-          msg = JSON.parse(String(event.data));
-        } catch {
-          return;
-        }
-        if (typeof msg.id === 'number' && this.pending.has(msg.id)) {
-          const { resolve: res, reject: rej, timer } = this.pending.get(msg.id);
-          clearTimeout(timer);
-          this.pending.delete(msg.id);
-          if (msg.error) {
-            rej(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
-          } else {
-            res(msg.result);
-          }
-        }
-      });
-    });
-  }
-
-  send(method, params = {}, timeoutMs = 15000) {
-    return new Promise((resolve, reject) => {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-        reject(new Error(`CDP socket not open for ${method}`));
-        return;
-      }
-      const id = this.nextId++;
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP command timed out: ${method}`));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  async evalJson(expression) {
-    const res = await this.send('Runtime.evaluate', {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (res?.exceptionDetails) {
-      throw new Error(
-        `Runtime evaluation failed: ${res.exceptionDetails.text || res.exceptionDetails.exception?.description || 'error'}`
-      );
-    }
-    return res?.result?.value;
-  }
-
-  close() {
-    for (const { reject, timer } of this.pending.values()) {
-      clearTimeout(timer);
-      reject(new Error('CDP client closed'));
-    }
-    this.pending.clear();
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {
-        // Ignore close race
-      }
-      this.ws = null;
-    }
-  }
-}
 
 function buildDomEvaluationScript(contract) {
   const payload = JSON.stringify({
@@ -288,20 +105,11 @@ function buildDomEvaluationScript(contract) {
 }
 
 async function waitLayoutSettle(cdp, extraMs = 120) {
-  await cdp.evalJson(
-    `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))`
-  );
-  if (extraMs > 0) await sleep(extraMs);
+  await cdp.waitLayoutSettle(extraMs);
 }
 
 async function setViewport(cdp, width, height) {
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width,
-    height,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await waitLayoutSettle(cdp, 150);
+  await cdp.setViewport(width, height);
 }
 
 async function selectModuleByIndex(cdp, navIndex) {
@@ -438,131 +246,60 @@ async function runAdversarialTest(cdp, contract) {
 
 async function main() {
   const isAdversarial = process.argv.includes('--adversarial-test');
-  if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
-    console.error('ERROR: dist/index.html not found. Run "pnpm build" before running verify:geometry.');
-    process.exit(1);
-  }
-
-  const browserBin = findLocalBrowserBinary();
-  if (!browserBin) {
-    console.error('ERROR: No local Chrome/Edge binary found. Set CHROME_PATH to a Chromium-based browser executable.');
-    process.exit(1);
-  }
-
   const contract = JSON.parse(fs.readFileSync(CONTRACT_PATH, 'utf8'));
-  const { server, port: httpPort } = await startStaticServer(DIST_DIR);
-  const cdpPort = await getFreePort();
-  const tmpProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolbar-geom-'));
-  let browserProc = null;
-  let cdp = null;
 
-  try {
-    browserProc = spawn(
-      browserBin,
-      [
-        '--headless=new',
-        '--disable-gpu',
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-extensions',
-        '--disable-background-networking',
-        `--remote-debugging-port=${cdpPort}`,
-        `--user-data-dir=${tmpProfileDir}`,
-        'about:blank',
-      ],
-      { stdio: 'ignore' }
-    );
+  await withHeadlessCdpSession(
+    { distDir: DIST_DIR, profilePrefix: 'toolbar-geom-', minNavButtons: contract.moduleProbes.length },
+    async (cdp) => {
+      if (isAdversarial) {
+        await runAdversarialTest(cdp, contract);
+        return;
+      }
 
-    const wsUrl = await waitForPageWebSocketUrl(cdpPort);
-    cdp = new CdpClient(wsUrl);
-    await cdp.connect();
-    await cdp.send('Page.enable');
-    await cdp.send('Runtime.enable');
-    await setViewport(cdp, 1280, 840);
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${httpPort}/` });
+      const evalScript = buildDomEvaluationScript(contract);
+      const failures = [];
+      let totalChecks = 0;
 
-    // Wait for app root & sidebar nav to mount
-    const mountDeadline = Date.now() + 15000;
-    let mounted = false;
-    while (Date.now() < mountDeadline) {
-      mounted = await cdp.evalJson(
-        `document.readyState === 'complete' && document.querySelectorAll('aside nav button').length >= ${contract.moduleProbes.length}`
-      );
-      if (mounted) break;
-      await sleep(100);
-    }
-    if (!mounted) {
-      throw new Error('Application failed to mount navigation buttons within 15s.');
-    }
-    await waitLayoutSettle(cdp, 200);
-
-    if (isAdversarial) {
-      await runAdversarialTest(cdp, contract);
-      return;
-    }
-
-    const evalScript = buildDomEvaluationScript(contract);
-    const failures = [];
-    let totalChecks = 0;
-
-    for (const vp of contract.viewports) {
-      await setViewport(cdp, vp.width, vp.height);
-      for (const probe of contract.moduleProbes) {
-        await selectModuleByIndex(cdp, probe.navIndex);
-        const res = await cdp.evalJson(evalScript);
-        totalChecks += 1;
-        const summary = (res?.headers || [])
-          .map((h) => `${h.role}:gap=${h.rightGapPx}px/${h.expectedMinRightGapPx}px,ovf=${h.overflow}`)
-          .join(' | ');
-        if (!res?.passed) {
-          failures.push(`${vp.name} (${vp.width}x${vp.height}) ${probe.id}: ${summary || 'no headers matched'}`);
-          console.error(`[FAIL] ${vp.name} ${probe.id} -> ${summary || 'no headers matched'}`);
-        } else {
-          console.log(`[PASS] ${vp.name} (${vp.width}x${vp.height}) ${probe.id} -> ${summary}`);
-        }
-
-        for (const tp of probe.toggleProbes || []) {
-          if (!tp.viewportNames.includes(vp.name)) continue;
-          const tpRes = await runToggleProbe(cdp, tp, contract);
+      for (const vp of contract.viewports) {
+        await setViewport(cdp, vp.width, vp.height);
+        for (const probe of contract.moduleProbes) {
+          await selectModuleByIndex(cdp, probe.navIndex);
+          const res = await cdp.evalJson(evalScript);
           totalChecks += 1;
-          if (!tpRes.passed) {
-            failures.push(`${vp.name} ${probe.id}/${tp.id}: ${tpRes.detail}`);
-            console.error(`[FAIL] ${vp.name} ${probe.id}/${tp.id} -> ${tpRes.detail}`);
+          const summary = (res?.headers || [])
+            .map((h) => `${h.role}:gap=${h.rightGapPx}px/${h.expectedMinRightGapPx}px,ovf=${h.overflow}`)
+            .join(' | ');
+          if (!res?.passed) {
+            failures.push(`${vp.name} (${vp.width}x${vp.height}) ${probe.id}: ${summary || 'no headers matched'}`);
+            console.error(`[FAIL] ${vp.name} ${probe.id} -> ${summary || 'no headers matched'}`);
           } else {
-            console.log(`[PASS] ${vp.name} ${probe.id}/${tp.id} -> ${tpRes.detail}`);
+            console.log(`[PASS] ${vp.name} (${vp.width}x${vp.height}) ${probe.id} -> ${summary}`);
+          }
+
+          for (const tp of probe.toggleProbes || []) {
+            if (!tp.viewportNames.includes(vp.name)) continue;
+            const tpRes = await runToggleProbe(cdp, tp, contract);
+            totalChecks += 1;
+            if (!tpRes.passed) {
+              failures.push(`${vp.name} ${probe.id}/${tp.id}: ${tpRes.detail}`);
+              console.error(`[FAIL] ${vp.name} ${probe.id}/${tp.id} -> ${tpRes.detail}`);
+            } else {
+              console.log(`[PASS] ${vp.name} ${probe.id}/${tp.id} -> ${tpRes.detail}`);
+            }
           }
         }
       }
-    }
 
-    if (failures.length > 0) {
-      console.error(`\n=== L2 Multi-Viewport Toolbar Geometry Gate FAILED (${failures.length}/${totalChecks}) ===`);
-      process.exit(1);
-    }
-
-    console.log(
-      `\n=== L2 Multi-Viewport Toolbar Geometry Gate PASSED (${totalChecks}/${totalChecks} probes, 0 overflow, all right gutters conserved) ===`
-    );
-  } finally {
-    if (cdp) cdp.close();
-    if (browserProc && browserProc.pid) {
-      if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(browserProc.pid), '/T', '/F'], { stdio: 'ignore' });
-      } else {
-        try {
-          browserProc.kill('SIGKILL');
-        } catch {
-          // Process already exited
-        }
+      if (failures.length > 0) {
+        console.error(`\n=== L2 Multi-Viewport Toolbar Geometry Gate FAILED (${failures.length}/${totalChecks}) ===`);
+        process.exit(1);
       }
+
+      console.log(
+        `\n=== L2 Multi-Viewport Toolbar Geometry Gate PASSED (${totalChecks}/${totalChecks} probes, 0 overflow, all right gutters conserved) ===`
+      );
     }
-    await new Promise((resolve) => server.close(() => resolve()));
-    try {
-      fs.rmSync(tmpProfileDir, { recursive: true, force: true });
-    } catch {
-      // Temp directory cleanup best-effort
-    }
-  }
+  );
 }
 
 main().catch((err) => {

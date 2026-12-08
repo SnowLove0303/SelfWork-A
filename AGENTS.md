@@ -29,7 +29,8 @@
 5. **富文本 `contentEditable` 编辑与撤回不变量 (WebView2/Chromium Rich-Editor Invariants)**：
    - **纯 CSS 伪元素承载行内装饰**：`contentEditable` 勾选行等行内交互控件一律使用纯 CSS `::before` / `::after` 渲染并按坐标热区切换状态，严禁在可编辑行内插入 `contenteditable="false"` 子 `<span>`，杜绝 Blink 光标漂移与拆行异常；
    - **原生 W3C `beforeinput` 拦截实时触发与续行**：空格 Markdown 快捷语法（`inputType === 'insertText'`）与回车续行（`inputType === 'insertParagraph'`）必须通过原生 `el.addEventListener('beforeinput', ...)` 拦截并 `e.preventDefault()`，杜绝 IME / 自动化输入流下 `keydown.preventDefault()` 无法阻断 `&nbsp;` 或双回车空行；
-   - **程序化格式防重入与聚焦态 DOM 保护**：调用 `document.execCommand` 等同步触发 `input` 的格式命令前须置位防重入锁（跳过 `onInput` 合并），离散撤回快照须标记 `sealed` 防止被后续输入覆写，且受控 `useEffect` 在编辑器聚焦期间严禁回写 `innerHTML`。
+   - **程序化格式防重入与聚焦态 DOM 保护**：调用 `document.execCommand` 等同步触发 `input` 的格式命令前须置位防重入锁（跳过 `onInput` 合并），离散撤回快照须标记 `sealed` 防止被后续输入覆写，且受控 `useEffect` 在编辑器聚焦期间严禁回写 `innerHTML`；
+   - **真实鼠标 + 全工具 CDP 回归门禁**：凡修改便签/富文本编辑器、浮层格式条或选区逻辑，发版前须运行 `pnpm build && pnpm run verify:memo` 跑通 7 项真实无头 Chromium CDP 探针（含越界鼠标拖选、斜体计算样式、`Enter` 链接单步撤销、空便签快捷键、转清单首行守恒、5 样式局部清除与 `beforeinput` 勾选回车）。
 
 ### Layer 3: 契约立法与剧本库 (Contracts & Playbooks)
 1. **OpenSpec 增量生命周期**：
