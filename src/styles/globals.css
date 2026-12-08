@@ -697,6 +697,7 @@ a:focus-visible {
   font-size: 12.5px;
   line-height: 1.62;
   color: var(--color-fg-secondary);
+  font-synthesis: style weight;
   outline: none;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -749,20 +750,30 @@ a:focus-visible {
 .vk-memo-editor em,
 .vk-memo-editor i {
   font-style: italic;
+  font-synthesis: style weight;
   color: #dde7f4;
 }
 
 .vk-memo-editor u {
-  text-decoration: underline;
+  text-decoration-line: underline;
   text-underline-offset: 2.5px;
-  text-decoration-color: rgba(203, 218, 236, 0.58);
+  text-decoration-color: rgba(203, 218, 236, 0.65);
 }
 
 .vk-memo-editor s,
 .vk-memo-editor del,
 .vk-memo-editor strike {
-  text-decoration: line-through;
+  text-decoration-line: line-through;
   color: var(--color-fg-muted);
+}
+
+.vk-memo-editor u s,
+.vk-memo-editor u del,
+.vk-memo-editor u strike,
+.vk-memo-editor s u,
+.vk-memo-editor del u,
+.vk-memo-editor strike u {
+  text-decoration-line: underline line-through;
 }
 
 .vk-memo-editor mark {

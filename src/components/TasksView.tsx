@@ -103,6 +103,12 @@ export const TasksView: React.FC = () => {
   const [isHydrated, setIsHydrated] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const memosRef = useRef<MemoItem[]>(memos);
+  const isHydratedRef = useRef(false);
+  const hasPendingMemoSaveRef = useRef(false);
+
+  memosRef.current = memos;
+  isHydratedRef.current = isHydrated;
 
   const showToast = useCallback(
     (
@@ -154,14 +160,25 @@ export const TasksView: React.FC = () => {
     return () => clearTimeout(timer);
   }, [tasksStorage, isHydrated]);
 
-  // 防抖持久化便签
+  // 防抖持久化便签（并在组件卸载时刷盘未落盘的改动，防止快速切页丢失便签格式）
   useEffect(() => {
     if (!isHydrated) return;
+    hasPendingMemoSaveRef.current = true;
     const timer = setTimeout(() => {
+      hasPendingMemoSaveRef.current = false;
       saveMemos(memos);
     }, 300);
     return () => clearTimeout(timer);
   }, [memos, isHydrated]);
+
+  useEffect(() => {
+    return () => {
+      if (isHydratedRef.current && hasPendingMemoSaveRef.current) {
+        hasPendingMemoSaveRef.current = false;
+        saveMemos(memosRef.current);
+      }
+    };
+  }, []);
 
   const commitTasksStorage = useCallback(
     (updater: (prev: TasksStorageData) => TasksStorageData) => {

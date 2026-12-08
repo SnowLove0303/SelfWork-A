@@ -12,6 +12,13 @@ import {
   sanitizeMemoHtml,
 } from '../../utils/memoRichContent.ts';
 import {
+  applyLinkToSelectionRange,
+  clearAllInlineFormattingInRange,
+  findInlineAncestor,
+  queryActiveFormatsInRange,
+  toggleSemanticInlineFormat,
+} from '../../utils/memoInlineRange.ts';
+import {
   EMPTY_ACTIVE_FORMATS,
   MemoFloatingFormatToolbar,
   type MemoActiveFormats,
@@ -48,305 +55,6 @@ async function openExternalHref(href: string): Promise<void> {
   window.open(href, '_blank', 'noopener,noreferrer');
 }
 
-function findAncestorTag(
-  node: Node | null,
-  root: HTMLElement,
-  tagNames: readonly string[]
-): HTMLElement | null {
-  let cur: Node | null = node;
-  while (cur && cur !== root) {
-    if (cur.nodeType === Node.ELEMENT_NODE) {
-      const el = cur as HTMLElement;
-      if (tagNames.includes(el.tagName)) return el;
-    }
-    cur = cur.parentNode;
-  }
-  return null;
-}
-
-function queryActiveFormats(root: HTMLElement): MemoActiveFormats {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0 || !root.contains(sel.anchorNode)) {
-    return EMPTY_ACTIVE_FORMATS;
-  }
-
-  let bold = false;
-  let italic = false;
-  let underline = false;
-  let strike = false;
-  try {
-    bold = document.queryCommandState('bold');
-    italic = document.queryCommandState('italic');
-    underline = document.queryCommandState('underline');
-    strike = document.queryCommandState('strikeThrough');
-  } catch {
-    // Fallback to DOM ancestor inspection
-  }
-
-  const anchor = sel.anchorNode;
-  if (!bold) bold = Boolean(findAncestorTag(anchor, root, ['STRONG', 'B']));
-  if (!italic) italic = Boolean(findAncestorTag(anchor, root, ['EM', 'I']));
-  if (!underline) underline = Boolean(findAncestorTag(anchor, root, ['U']));
-  if (!strike) strike = Boolean(findAncestorTag(anchor, root, ['S', 'DEL', 'STRIKE']));
-
-  const codeEl = findAncestorTag(anchor, root, ['CODE']);
-  const code = Boolean(codeEl && !codeEl.closest('pre'));
-  const highlight = Boolean(findAncestorTag(anchor, root, ['MARK']));
-  const link = Boolean(findAncestorTag(anchor, root, ['A']));
-
-  return { bold, italic, underline, strike, code, highlight, link };
-}
-
-function unwrapElement(el: HTMLElement): Node[] {
-  const parent = el.parentNode;
-  if (!parent) return [];
-  const moved: Node[] = [];
-  while (el.firstChild) {
-    const child = el.firstChild;
-    parent.insertBefore(child, el);
-    moved.push(child);
-  }
-  parent.removeChild(el);
-  return moved;
-}
-
-function collectIntersectingTextNodes(root: HTMLElement, range: Range): Text[] {
-  const nodes: Text[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let cur: Node | null;
-  while ((cur = walker.nextNode()) !== null) {
-    const textNode = cur as Text;
-    if (!textNode.nodeValue || textNode.nodeValue.length === 0) continue;
-    const parentEl = textNode.parentElement;
-    if (!parentEl) continue;
-    if (parentEl.closest('[contenteditable="false"]') || parentEl.closest('pre')) continue;
-    if (!range.intersectsNode(textNode)) continue;
-    nodes.push(textNode);
-  }
-  return nodes;
-}
-
-/**
- * Wraps or unwraps a single or multi-line DOM Range with an inline semantic tag (`code` / `mark`)
- * while preserving nested formatting (`strong`, `em`, `u`, `del`) and clean selection bounds.
- */
-function toggleInlineTagOnRange(
-  root: HTMLElement,
-  range: Range,
-  tagName: 'code' | 'mark'
-): Range | null {
-  const upperTag = tagName.toUpperCase();
-
-  // Collapsed caret: toggle typing mode into/out of tag
-  if (range.collapsed) {
-    const existing = findAncestorTag(range.startContainer, root, [upperTag]);
-    if (existing && !(upperTag === 'CODE' && existing.closest('pre'))) {
-      const spacer = document.createTextNode('\u200B');
-      existing.parentNode?.insertBefore(spacer, existing.nextSibling);
-      const next = document.createRange();
-      next.setStart(spacer, 1);
-      next.collapse(true);
-      return next;
-    }
-    const el = document.createElement(tagName);
-    const zwsp = document.createTextNode('\u200B');
-    el.appendChild(zwsp);
-    range.insertNode(el);
-    const next = document.createRange();
-    next.setStart(zwsp, 1);
-    next.collapse(true);
-    return next;
-  }
-
-  // Non-collapsed selection: if wholly inside existing tag, unwrap cleanly
-  const commonTag = findAncestorTag(range.commonAncestorContainer, root, [upperTag]);
-  if (commonTag && !(upperTag === 'CODE' && commonTag.closest('pre'))) {
-    const moved = unwrapElement(commonTag);
-    if (moved.length > 0) {
-      const next = document.createRange();
-      next.setStartBefore(moved[0]);
-      next.setEndAfter(moved[moved.length - 1]);
-      return next;
-    }
-    return null;
-  }
-
-  const textNodes = collectIntersectingTextNodes(root, range);
-  if (textNodes.length === 0) return null;
-
-  const allAlreadyWrapped = textNodes.every((tn) => {
-    const anc = findAncestorTag(tn, root, [upperTag]);
-    return Boolean(anc && !(upperTag === 'CODE' && anc.closest('pre')));
-  });
-
-  if (allAlreadyWrapped) {
-    const seen = new Set<HTMLElement>();
-    const allMoved: Node[] = [];
-    for (const tn of textNodes) {
-      const anc = findAncestorTag(tn, root, [upperTag]);
-      if (anc && !seen.has(anc)) {
-        seen.add(anc);
-        allMoved.push(...unwrapElement(anc));
-      }
-    }
-    if (allMoved.length > 0) {
-      const next = document.createRange();
-      next.setStartBefore(allMoved[0]);
-      next.setEndAfter(allMoved[allMoved.length - 1]);
-      return next;
-    }
-    return null;
-  }
-
-  // Wrap each intersecting text slice individually (100% multi-line & nested-format safe)
-  const wrappedEls: HTMLElement[] = [];
-  for (const tn of textNodes) {
-    const already = findAncestorTag(tn, root, [upperTag]);
-    if (already && !(upperTag === 'CODE' && already.closest('pre'))) continue;
-
-    const fullLen = tn.nodeValue?.length ?? 0;
-    const startOffset = tn === range.startContainer ? range.startOffset : 0;
-    const endOffset = tn === range.endContainer ? range.endOffset : fullLen;
-    if (endOffset <= startOffset) continue;
-
-    let targetNode: Text = tn;
-    if (endOffset < fullLen) {
-      targetNode.splitText(endOffset);
-    }
-    if (startOffset > 0) {
-      targetNode = targetNode.splitText(startOffset);
-    }
-
-    const wrapper = document.createElement(tagName);
-    targetNode.parentNode?.insertBefore(wrapper, targetNode);
-    wrapper.appendChild(targetNode);
-    wrappedEls.push(wrapper);
-  }
-
-  if (wrappedEls.length === 0) return null;
-  const next = document.createRange();
-  next.setStartBefore(wrappedEls[0]);
-  next.setEndAfter(wrappedEls[wrappedEls.length - 1]);
-  return next;
-}
-
-function applyLinkToRange(root: HTMLElement, range: Range, safeUrl: string): Range | null {
-  if (range.collapsed) {
-    const a = document.createElement('a');
-    a.href = safeUrl;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.textContent = safeUrl;
-    range.insertNode(a);
-    const next = document.createRange();
-    next.setStartAfter(a);
-    next.collapse(true);
-    return next;
-  }
-
-  const existingLink = findAncestorTag(range.commonAncestorContainer, root, ['A']) as HTMLAnchorElement | null;
-  if (existingLink) {
-    existingLink.href = safeUrl;
-    const next = document.createRange();
-    next.setStartAfter(existingLink);
-    next.collapse(true);
-    return next;
-  }
-
-  const textNodes = collectIntersectingTextNodes(root, range);
-  let lastAnchor: HTMLAnchorElement | null = null;
-
-  for (const tn of textNodes) {
-    const fullLen = tn.nodeValue?.length ?? 0;
-    const startOffset = tn === range.startContainer ? range.startOffset : 0;
-    const endOffset = tn === range.endContainer ? range.endOffset : fullLen;
-    if (endOffset <= startOffset) continue;
-
-    let targetNode: Text = tn;
-    if (endOffset < fullLen) targetNode.splitText(endOffset);
-    if (startOffset > 0) targetNode = targetNode.splitText(startOffset);
-
-    const a = document.createElement('a');
-    a.href = safeUrl;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    targetNode.parentNode?.insertBefore(a, targetNode);
-    a.appendChild(targetNode);
-    lastAnchor = a;
-  }
-
-  if (!lastAnchor) return null;
-  const next = document.createRange();
-  next.setStartAfter(lastAnchor);
-  next.collapse(true);
-  return next;
-}
-
-function clearFormattingInRange(root: HTMLElement, range: Range): Range | null {
-  // First unwrap custom/inline elements intersecting the valid range BEFORE removeFormat mutates DOM
-  const inlineEls = Array.from(
-    root.querySelectorAll('strong, b, em, i, u, s, del, strike, code, mark, a')
-  ) as HTMLElement[];
-  const intersecting = inlineEls.filter((el) => {
-    if (el.tagName === 'CODE' && el.closest('pre')) return false;
-    try {
-      return range.intersectsNode(el);
-    } catch {
-      return false;
-    }
-  });
-
-  // Unwrap innermost-first so nested <b><mark><strike>...</strike></mark></b> cleanly flatten
-  const allMoved: Node[] = [];
-  for (let i = intersecting.length - 1; i >= 0; i -= 1) {
-    const el = intersecting[i];
-    if (root.contains(el)) {
-      allMoved.push(...unwrapElement(el));
-    }
-  }
-
-  let nextRange: Range | null = null;
-  if (allMoved.length > 0) {
-    const liveNodes = allMoved.filter((n) => root.contains(n));
-    if (liveNodes.length > 0) {
-      const sel = window.getSelection();
-      nextRange = document.createRange();
-      nextRange.setStartBefore(liveNodes[0]);
-      nextRange.setEndAfter(liveNodes[liveNodes.length - 1]);
-      if (sel) {
-        sel.removeAllRanges();
-        sel.addRange(nextRange);
-      }
-    }
-  }
-
-  try {
-    document.execCommand('removeFormat', false);
-  } catch {
-    // ignore
-  }
-
-  // Final sweep using live selection in case removeFormat left any custom tag behind
-  const liveSel = window.getSelection();
-  if (liveSel && liveSel.rangeCount > 0) {
-    const liveRange = liveSel.getRangeAt(0);
-    const remaining = Array.from(root.querySelectorAll('mark, code, a')) as HTMLElement[];
-    for (const el of remaining) {
-      if (el.tagName === 'CODE' && el.closest('pre')) continue;
-      try {
-        if (root.contains(el) && liveRange.intersectsNode(el)) {
-          unwrapElement(el);
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return liveSel.rangeCount > 0 ? liveSel.getRangeAt(0) : nextRange;
-  }
-
-  return nextRange;
-}
-
 function createCheckboxRowElement(checked: boolean): HTMLDivElement {
   const row = document.createElement('div');
   row.setAttribute('data-memo-todo', checked ? 'true' : 'false');
@@ -368,7 +76,14 @@ function normalizeEditorHtmlForStorage(root: HTMLElement): string {
   );
   const rawText = (root.textContent || '').replace(/\u200B/g, '').trim();
   if (!hasBlockContent && !rawText) {
-    if (root.innerHTML !== '') {
+    const isFocused =
+      typeof document !== 'undefined' &&
+      (document.activeElement === root || root.contains(document.activeElement));
+    const hasLiveInlineCarrier = Boolean(
+      root.querySelector('strong, b, em, i, u, s, del, strike, code, mark')
+    );
+    // Keep active collapsed-caret semantic typing carriers intact while editor is focused
+    if (!(isFocused && hasLiveInlineCarrier) && root.innerHTML !== '') {
       root.innerHTML = '';
     }
     return '';
@@ -393,6 +108,8 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
   const lastSyncedNonceRef = useRef(externalSyncNonce);
   const isComposingRef = useRef(false);
   const isProgrammaticEditRef = useRef(false);
+  const isRestoringRangeRef = useRef(false);
+  const pointerDownInEditorRef = useRef(false);
 
   const [toolbarState, setToolbarState] = useState<{
     top: number;
@@ -428,7 +145,7 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
     if (isExplicitExternalSync && pendingCaret) {
       el.focus();
       restoreCaretOffset(el, pendingCaret);
-      setActiveFormats(queryActiveFormats(el));
+      setActiveFormats(queryActiveFormatsInRange(el));
     }
   }, [content, externalSyncNonce, pendingCaret]);
 
@@ -464,7 +181,7 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
 
     const range = sel.getRangeAt(0);
     savedRangeRef.current = range.cloneRange();
-    setActiveFormats(queryActiveFormats(el));
+    setActiveFormats(queryActiveFormatsInRange(el));
 
     if (!openLink && range.collapsed) {
       setToolbarState(null);
@@ -479,36 +196,70 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
     setToolbarState({ top: rawTop, left: rawLeft, openLink });
   }, []);
 
-  // Keep savedRange fresh while selecting inside this editor
+  // Keep savedRange fresh while selecting inside this editor (guarded against focus-restoration races)
   useEffect(() => {
     const handleSelectionChange = () => {
+      if (isRestoringRangeRef.current) return;
       const el = editorRef.current;
       if (!el) return;
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) return;
       const range = sel.getRangeAt(0);
       savedRangeRef.current = range.cloneRange();
-      setActiveFormats(queryActiveFormats(el));
+      setActiveFormats(queryActiveFormatsInRange(el));
     };
+
+    // Trigger floating toolbar even when mouse drag-selection releases outside editor padding/bounds
+    const handleDocumentMouseUp = () => {
+      if (!pointerDownInEditorRef.current) return;
+      pointerDownInEditorRef.current = false;
+      window.requestAnimationFrame(() => {
+        syncSelectionToolbar(false);
+      });
+    };
+
     document.addEventListener('selectionchange', handleSelectionChange);
-    return () => document.removeEventListener('selectionchange', handleSelectionChange);
-  }, []);
+    document.addEventListener('mouseup', handleDocumentMouseUp);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      document.removeEventListener('mouseup', handleDocumentMouseUp);
+    };
+  }, [syncSelectionToolbar]);
 
   const restoreSavedRange = (): Range | null => {
     const el = editorRef.current;
     if (!el) return null;
-    el.focus();
-    const sel = window.getSelection();
-    if (!sel) return null;
-    if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+
+    // Clone saved range BEFORE calling el.focus() so focus-induced selectionchange never wipes it
+    const target =
+      savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)
+        ? savedRangeRef.current.cloneRange()
+        : null;
+
+    isRestoringRangeRef.current = true;
+    try {
+      el.focus();
+      const sel = window.getSelection();
+      if (!sel) return null;
+      if (target) {
+        sel.removeAllRanges();
+        sel.addRange(target);
+        savedRangeRef.current = target.cloneRange();
+        return sel.getRangeAt(0);
+      }
+      if (sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+        return sel.getRangeAt(0);
+      }
+      const fallback = document.createRange();
+      fallback.selectNodeContents(el);
+      fallback.collapse(false);
       sel.removeAllRanges();
-      sel.addRange(savedRangeRef.current);
+      sel.addRange(fallback);
+      savedRangeRef.current = fallback.cloneRange();
       return sel.getRangeAt(0);
+    } finally {
+      isRestoringRangeRef.current = false;
     }
-    if (sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-      return sel.getRangeAt(0);
-    }
-    return null;
   };
 
   const applyFormat = useCallback(
@@ -521,49 +272,43 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
       const sel = window.getSelection();
       const wasCollapsed = range.collapsed;
 
-      // Guard against synchronous DOM `input` events fired by execCommand coalescing discrete toolbar steps
       isProgrammaticEditRef.current = true;
+      isRestoringRangeRef.current = true;
       try {
-        if (format === 'bold') {
-          document.execCommand('bold', false);
-        } else if (format === 'italic') {
-          document.execCommand('italic', false);
-        } else if (format === 'underline') {
-          document.execCommand('underline', false);
-        } else if (format === 'strike') {
-          document.execCommand('strikeThrough', false);
-        } else if (format === 'code' || format === 'highlight') {
-          const nextRange = toggleInlineTagOnRange(el, range, format === 'code' ? 'code' : 'mark');
-          if (nextRange && sel) {
-            sel.removeAllRanges();
-            sel.addRange(nextRange);
-            savedRangeRef.current = nextRange.cloneRange();
-          }
+        let nextRange: Range | null = null;
+        if (
+          format === 'bold' ||
+          format === 'italic' ||
+          format === 'underline' ||
+          format === 'strike' ||
+          format === 'code' ||
+          format === 'highlight'
+        ) {
+          nextRange = toggleSemanticInlineFormat(el, range, format);
         } else if (format === 'link') {
           const safe = normalizeSafeLinkUrl(linkUrl || '');
           if (safe) {
-            const nextRange = applyLinkToRange(el, range, safe);
-            if (nextRange && sel) {
-              sel.removeAllRanges();
-              sel.addRange(nextRange);
-              savedRangeRef.current = nextRange.cloneRange();
-            }
+            nextRange = applyLinkToSelectionRange(el, range, safe);
             setToolbarState(null);
           }
         } else if (format === 'clear') {
-          const nextRange = clearFormattingInRange(el, range);
-          if (nextRange && sel) {
-            savedRangeRef.current = nextRange.cloneRange();
-          }
+          nextRange = clearAllInlineFormattingInRange(el, range);
+        }
+
+        if (nextRange && sel) {
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+          savedRangeRef.current = nextRange.cloneRange();
         }
       } finally {
         isProgrammaticEditRef.current = false;
+        isRestoringRangeRef.current = false;
       }
 
       if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
         savedRangeRef.current = sel.getRangeAt(0).cloneRange();
       }
-      setActiveFormats(queryActiveFormats(el));
+      setActiveFormats(queryActiveFormatsInRange(el));
 
       // Commit discrete undo checkpoint whenever DOM content mutated (always for non-collapsed or structural edits)
       const nextSanitized = normalizeEditorHtmlForStorage(el);
@@ -587,7 +332,7 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return false;
       const range = sel.getRangeAt(0);
-      if (findAncestorTag(range.startContainer, el, ['PRE', 'OL', 'BLOCKQUOTE'])) {
+      if (findInlineAncestor(range.startContainer, el, ['PRE', 'OL', 'BLOCKQUOTE'])) {
         return false;
       }
       if (range.startContainer.parentElement?.closest('[data-memo-todo]')) {
@@ -595,8 +340,8 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
       }
 
       // Upgrade bullet `<li>` to interactive checkbox row when user types `- ` then `[ ] `
-      const li = findAncestorTag(range.startContainer, el, ['LI']);
-      const ul = li ? findAncestorTag(li, el, ['UL']) : null;
+      const li = findInlineAncestor(range.startContainer, el, ['LI']);
+      const ul = li ? findInlineAncestor(li, el, ['UL']) : null;
       if (li && ul) {
         const liPrefixRange = document.createRange();
         liPrefixRange.setStart(li, 0);
@@ -949,12 +694,18 @@ export const MemoWysiwygEditor: React.FC<MemoWysiwygEditorProps> = ({
             const rect = todoRow.getBoundingClientRect();
             if (e.clientX - rect.left <= 20 && e.clientY - rect.top <= 22) {
               e.preventDefault();
+              return;
             }
           }
+          pointerDownInEditorRef.current = true;
         }}
         onClick={handleClick}
+        onDoubleClick={() => syncSelectionToolbar(false)}
         onKeyDown={handleKeyDown}
-        onMouseUp={() => syncSelectionToolbar(false)}
+        onMouseUp={() => {
+          pointerDownInEditorRef.current = false;
+          syncSelectionToolbar(false);
+        }}
         onKeyUp={(e) => {
           if (e.shiftKey || e.key.startsWith('Arrow')) {
             syncSelectionToolbar(false);

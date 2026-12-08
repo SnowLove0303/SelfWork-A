@@ -319,11 +319,12 @@ function filterHighlightClasses(rawClass: string): string {
 export function sanitizeMemoHtml(rawHtml: string): string {
   if (!rawHtml) return '';
 
-  // Remove dangerous non-text container blocks and migrate any legacy non-editable checkbox spans
+  // Remove dangerous non-text container blocks, legacy checkbox spans, and redundant typing placeholders
   const stripped = rawHtml
     .replace(/<(script|style|iframe|object|embed|noscript|svg|math)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<span\b[^>]*data-memo-check="[^"]*"[^>]*><\/span>/gi, '');
+    .replace(/<span\b[^>]*data-memo-check="[^"]*"[^>]*><\/span>/gi, '')
+    .replace(/\u200B/g, '');
 
   const tagRe = /<(\/?)([a-zA-Z0-9]+)([^>]*)>/g;
   return stripped.replace(tagRe, (_full, closingSlash: string, rawTag: string, rawAttrs: string) => {
@@ -471,8 +472,71 @@ export function hasMemoRichCheckboxes(content: string): boolean {
   return extractMemoChecklistItems(content).length > 0;
 }
 
+function isMeaningfulHtmlFragment(fragment: string): boolean {
+  const cleaned = fragment
+    .replace(/<br\s*\/?>/gi, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\u200B/g, '')
+    .trim();
+  return cleaned.length > 0;
+}
+
 /**
- * Converts a memo cleanly between checklist rows and normal paragraphs while preserving inline HTML styles.
+ * Splits rich memo HTML into ordered top-level logical lines, preserving BOTH leading/interstitial
+ * bare inline runs (common on line 1 of newly typed `contentEditable` notes) AND block elements
+ * (`div`, `p`, `h1`-`h3`, `li`, `blockquote`) while keeping inline tags intact.
+ */
+function splitRichMemoTopLevelLines(html: string): string[] {
+  const lines: string[] = [];
+
+  const pushInlineSegment = (segment: string) => {
+    for (const part of segment.split(/<br\s*\/?>|\r?\n/i)) {
+      const trimmed = part.trim();
+      if (isMeaningfulHtmlFragment(trimmed)) {
+        lines.push(trimmed);
+      }
+    }
+  };
+
+  // Unwrap list/quote containers so child <li>/<div> blocks flatten cleanly into top-level lines
+  const normalized = html
+    .replace(/<\/?(?:ul|ol|blockquote)\b[^>]*>/gi, '');
+
+  const topBlockRe = /<(div|p|h[1-3]|li)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  let lastIndex = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = topBlockRe.exec(normalized)) !== null) {
+    if (m.index > lastIndex) {
+      pushInlineSegment(normalized.slice(lastIndex, m.index));
+    }
+    const attrs = m[2] || '';
+    const inner = m[3] || '';
+    // Keep fenced code block content intact without splitting into empty lines
+    if (attrs.includes('data-memo-code-block="true"')) {
+      const plainCode = stripAllHtmlTags(inner).trim();
+      if (plainCode) {
+        lines.push(`<code>${escapeHtml(plainCode)}</code>`);
+      }
+    } else {
+      const cleanInner = inner.replace(/^(?:<br\s*\/?>)+|(?:<br\s*\/?>)+$/gi, '').trim();
+      if (isMeaningfulHtmlFragment(cleanInner)) {
+        lines.push(cleanInner);
+      }
+    }
+    lastIndex = topBlockRe.lastIndex;
+  }
+
+  if (lastIndex < normalized.length) {
+    pushInlineSegment(normalized.slice(lastIndex));
+  }
+
+  return lines;
+}
+
+/**
+ * Converts a memo cleanly between checklist rows and normal paragraphs while preserving inline HTML styles
+ * and conserving 100% of non-empty top-level logical lines (including bare first-line content).
  */
 export function convertMemoHtmlChecklistMode(content: string): string {
   const html = memoContentToRichHtml(content);
@@ -488,25 +552,9 @@ export function convertMemoHtmlChecklistMode(content: string): string {
     );
   }
 
-  // Normal blocks -> checklist rows (preserving inline formatting per line)
-  const blockLines: string[] = [];
-  const blockRe = /<(div|p|h[1-3]|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = blockRe.exec(html)) !== null) {
-    const inner = m[2].trim();
-    if (!inner || inner === '<br>' || inner === '<br/>') continue;
-    blockLines.push(buildCheckboxRowHtml(false, inner));
+  const logicalLines = splitRichMemoTopLevelLines(html);
+  if (logicalLines.length === 0) {
+    return buildCheckboxRowHtml(false, '');
   }
-
-  if (blockLines.length > 0) {
-    return blockLines.join('');
-  }
-
-  // Fallback for bare inline text without wrapping block tags
-  const split = html
-    .split(/<br\s*\/?>|\r?\n/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (split.length === 0) return buildCheckboxRowHtml(false, '');
-  return split.map((line) => buildCheckboxRowHtml(false, line)).join('');
+  return logicalLines.map((line) => buildCheckboxRowHtml(false, line)).join('');
 }

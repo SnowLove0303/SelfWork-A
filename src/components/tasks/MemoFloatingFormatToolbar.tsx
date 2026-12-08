@@ -61,6 +61,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
 }) => {
   const toolbarRef = useRef<HTMLDivElement>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
+  const pendingEnterSubmitRef = useRef(false);
   const [linkMode, setLinkMode] = useState(initialLinkMode);
   const [linkDraft, setLinkDraft] = useState('');
   const [linkInvalid, setLinkInvalid] = useState(false);
@@ -147,14 +148,24 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
               if (linkInvalid) setLinkInvalid(false);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                handleConfirmLink();
+                e.stopPropagation();
+                pendingEnterSubmitRef.current = true;
               } else if (e.key === 'Escape') {
                 e.preventDefault();
+                pendingEnterSubmitRef.current = false;
                 setLinkMode(false);
                 setLinkDraft('');
                 setLinkInvalid(false);
+              }
+            }}
+            onKeyUp={(e) => {
+              if (e.key === 'Enter' && pendingEnterSubmitRef.current) {
+                e.preventDefault();
+                e.stopPropagation();
+                pendingEnterSubmitRef.current = false;
+                handleConfirmLink();
               }
             }}
             placeholder="https://..."

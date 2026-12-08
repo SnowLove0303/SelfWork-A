@@ -170,4 +170,25 @@ test('memoHistory supports discrete formatting checkpoints, typing coalescing, m
   assert.equal(afterDiscrete2.present.content, '<div>新分支XY</div>');
 });
 
+test('convertMemoHtmlChecklistMode conserves bare first-line inline content + sibling divs and strips zero-width placeholders', () => {
+  // Exact DOM shape produced when typing Line 1 then Enter then Line 2 in contentEditable
+  const bareFirstLineHtml = '核心<strong><mark>测试重点</mark></strong><div><em>第二行斜体</em></div><div><u><s>第三行叠层</s></u></div>';
+  const checklist = convertMemoHtmlChecklistMode(bareFirstLineHtml);
+  const items = extractMemoChecklistItems(checklist);
+  assert.equal(items.length, 3);
+  assert.deepEqual(
+    items.map((x) => x.text),
+    ['核心测试重点', '第二行斜体', '第三行叠层']
+  );
+  assert.ok(checklist.includes('<strong><mark>测试重点</mark></strong>'));
+  assert.ok(checklist.includes('<em>第二行斜体</em>'));
+  assert.ok(checklist.includes('<u><s>第三行叠层</s></u>'));
+
+  // Zero-width typing carriers (`\u200B`) MUST NOT leak into persisted sanitized HTML
+  const dirtyCarrier = '<div><code>\u200Bpnpm check</code> 与 <mark>\u200B高亮</mark></div>';
+  const cleaned = sanitizeMemoHtml(dirtyCarrier);
+  assert.equal(cleaned.includes('\u200B'), false);
+  assert.equal(cleaned, '<div><code>pnpm check</code> 与 <mark>高亮</mark></div>');
+});
+
 console.log(`ALL_PASSED (${passed} tests)`);

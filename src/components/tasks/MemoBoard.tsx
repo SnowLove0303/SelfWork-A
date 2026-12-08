@@ -131,6 +131,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [draggedMemoId, setDraggedMemoId] = useState<string | null>(null);
   const [dropTargetMemoId, setDropTargetMemoId] = useState<string | null>(null);
+  const [dragArmedMemoId, setDragArmedMemoId] = useState<string | null>(null);
 
   const historyMapRef = useRef<Map<string, MemoHistoryState>>(new Map());
   const themePickerRef = useRef<HTMLDivElement>(null);
@@ -155,6 +156,14 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
     }
     prevMemoIdsRef.current = new Set(memos.map((m) => m.id));
   }, [memos]);
+
+  // 松开鼠标时自动解除卡片拖拽臂，确保正文鼠标拖选永不与 HTML5 拖拽冲突
+  useEffect(() => {
+    if (!dragArmedMemoId) return;
+    const disarm = () => setDragArmedMemoId(null);
+    window.addEventListener('mouseup', disarm);
+    return () => window.removeEventListener('mouseup', disarm);
+  }, [dragArmedMemoId]);
 
   // 关闭 5 色直选弹层（点击外部 / Esc / 窗口缩放）
   useEffect(() => {
@@ -441,7 +450,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
             return (
               <div
                 key={memo.id}
-                draggable
+                draggable={dragArmedMemoId === memo.id}
                 onKeyDown={(e) => {
                   // 当焦点在便签卡片非编辑子元素上（例如刚点完勾选清单转换按钮）时，依然响应 Ctrl+Z / Ctrl+Y
                   if ((e.target as HTMLElement)?.closest('[data-memo-wysiwyg-editor], input')) {
@@ -460,6 +469,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                 }}
                 onDragStart={(e) => {
                   if (
+                    dragArmedMemoId !== memo.id ||
                     (e.target as HTMLElement).closest(
                       'button, input, textarea, [data-memo-wysiwyg-editor]'
                     )
@@ -474,6 +484,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                 onDragEnd={() => {
                   setDraggedMemoId(null);
                   setDropTargetMemoId(null);
+                  setDragArmedMemoId(null);
                 }}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -495,7 +506,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                   e.preventDefault();
                   handleDropMemo(memo.id);
                 }}
-                className={`group relative rounded-[10px] p-3.5 border transition-colors shadow-vk-1 hover:shadow-vk-2 flex flex-col gap-2 min-w-0 cursor-grab active:cursor-grabbing ${
+                className={`group relative rounded-[10px] p-3.5 border transition-colors shadow-vk-1 hover:shadow-vk-2 flex flex-col gap-2 min-w-0 cursor-default ${
                   themeStyle.bg
                 } ${
                   isDragging
@@ -579,6 +590,8 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                   </div>
 
                   <div
+                    data-memo-drag-handle={memo.id}
+                    onMouseDown={() => setDragArmedMemoId(memo.id)}
                     title="按住拖拽调整顺序"
                     className="flex-1 h-4 flex items-center justify-center cursor-grab active:cursor-grabbing opacity-20 group-hover:opacity-75 hover:!opacity-100 transition-opacity"
                   >
