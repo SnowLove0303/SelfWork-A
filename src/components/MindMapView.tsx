@@ -77,6 +77,11 @@ import { MindMapGanttView } from './mindmap/MindMapGanttView.tsx';
 import { MindMapPitchOverlay } from './mindmap/MindMapPitchOverlay.tsx';
 import { MindMapTemplateModal } from './mindmap/MindMapTemplateModal.tsx';
 import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
+import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
+import {
+  MINDMAP_SKELETON_PRESETS,
+  SURFACE_DEFAULT_CANVAS_BG,
+} from './mindmap/themeCatalog.ts';
 import {
   alignRectItems,
   applyZoneZOrder,
@@ -136,6 +141,7 @@ import {
 } from './mindmap/treeOps.ts';
 import {
   applyBatchNodeStyle,
+  applyNumberingToSiblings,
   applyResetNodeStyles,
   findSameDepthNodeIds,
   findSiblingNodeIds,
@@ -144,6 +150,7 @@ import {
   MindMapNodeRole,
   pickVisualStyle,
   resolveEffectiveNodeStyle,
+  resolveEffectiveThemeProfile,
 } from './mindmap/styleEngine.ts';
 
 function setAllCollapsed(node: MindMapNode, collapsed: boolean): MindMapNode {
@@ -391,15 +398,40 @@ export const MindMapView: React.FC = () => {
   const layoutDirection: MindMapStructureType = activeSheet?.layout ?? 'right';
   const branchStyle: MindMapBranchStyle = activeSheet?.branchStyle ?? 'curve';
   const rainbowBranch: boolean = activeSheet?.rainbowBranch ?? false;
+  const rainbowPaletteId: string = activeSheet?.rainbowPaletteId ?? 'vivid';
   const branchColor: string = activeSheet?.branchColor ?? '#4F87FF';
   const canvasBg: MindMapCanvasBg = activeSheet?.canvasBg ?? 'dots';
   const canvasBgColor: string | undefined = activeSheet?.canvasBgColor;
   const compactLayout: boolean = activeSheet?.compactLayout ?? false;
   const taperedBranch: boolean = activeSheet?.taperedBranch ?? false;
+  const globalBranchLineWidth: number | undefined = activeSheet?.globalBranchLineWidth;
   const globalFontFamily: MindMapFontFamily = activeSheet?.globalFontFamily ?? 'system';
+  const cjkFontFamily: MindMapFontFamily | undefined = activeSheet?.cjkFontFamily;
+  const themeId: string | undefined = activeSheet?.themeId;
+  const skeletonId: string = activeSheet?.skeletonId ?? 'classic';
+  const justifyAlignment: boolean = activeSheet?.justifyAlignment ?? false;
+  const autoColorFloating: boolean = activeSheet?.autoColorFloating ?? false;
+  const autoColorRelationships: boolean = activeSheet?.autoColorRelationships ?? false;
   const showTopicCount: boolean = activeSheet?.showTopicCount ?? false;
   const expandAllNotes: boolean = activeSheet?.expandAllNotes ?? false;
   const dataMasking: boolean = activeSheet?.dataMasking ?? false;
+
+  const [themeEditorState, setThemeEditorState] = useState<{
+    isOpen: boolean;
+    editingTheme: MindMapColorThemePreset | null;
+  }>({ isOpen: false, editingTheme: null });
+
+  const activeThemeProfile = useMemo(
+    () =>
+      resolveEffectiveThemeProfile({
+        skeletonId,
+        themeId,
+        customThemes: storage.customThemes,
+        branchColor,
+        canvasBgColor,
+      }),
+    [skeletonId, themeId, storage.customThemes, branchColor, canvasBgColor]
+  );
 
   const branchFocus = useMemo(
     () =>
@@ -433,13 +465,20 @@ export const MindMapView: React.FC = () => {
           | 'layout'
           | 'branchStyle'
           | 'rainbowBranch'
+          | 'rainbowPaletteId'
           | 'branchColor'
           | 'canvasBg'
           | 'canvasBgColor'
           | 'compactLayout'
           | 'taperedBranch'
+          | 'globalBranchLineWidth'
           | 'globalFontFamily'
+          | 'cjkFontFamily'
           | 'themeId'
+          | 'skeletonId'
+          | 'justifyAlignment'
+          | 'autoColorFloating'
+          | 'autoColorRelationships'
           | 'showTopicCount'
           | 'expandAllNotes'
           | 'dataMasking'
@@ -462,6 +501,40 @@ export const MindMapView: React.FC = () => {
       }));
     },
     [activeDocId]
+  );
+
+  const themeEditorSheetSeed = useMemo(
+    () => ({
+      surfaceMode: activeThemeProfile.surfaceMode,
+      skeletonId,
+      branchStyle,
+      globalBranchLineWidth,
+      taperedBranch,
+      rainbowBranch,
+      rainbowPaletteId,
+      branchColor,
+      canvasBg,
+      canvasBgColor,
+      themeId,
+    }),
+    [
+      activeThemeProfile.surfaceMode,
+      skeletonId,
+      branchStyle,
+      globalBranchLineWidth,
+      taperedBranch,
+      rainbowBranch,
+      rainbowPaletteId,
+      branchColor,
+      canvasBg,
+      canvasBgColor,
+      themeId,
+    ]
+  );
+
+  const isEditingCustomTheme = Boolean(
+    themeEditorState.editingTheme &&
+      (storage.customThemes ?? []).some((t) => t.id === themeEditorState.editingTheme?.id)
   );
 
   const activePartition = useMemo(() => {
@@ -1644,10 +1717,12 @@ export const MindMapView: React.FC = () => {
       isFloatingRoot: role === 'floating',
       isSummaryTopic: role === 'summary',
       globalFontFamily,
+      cjkFontFamily,
       branchColor,
+      themeProfile: activeThemeProfile,
     });
     setCopiedStyle(pickVisualStyle(selectedNode, resolved));
-  }, [selectedNode, selectedNodeMeta, globalFontFamily, branchColor]);
+  }, [selectedNode, selectedNodeMeta, globalFontFamily, cjkFontFamily, branchColor, activeThemeProfile]);
 
   const handlePasteStyle = useCallback(() => {
     if (!copiedStyle || selectedIds.length === 0) return;
@@ -1663,13 +1738,15 @@ export const MindMapView: React.FC = () => {
       isFloatingRoot: role === 'floating',
       isSummaryTopic: role === 'summary',
       globalFontFamily,
+      cjkFontFamily,
       branchColor,
+      themeProfile: activeThemeProfile,
     });
     const stylePack = pickVisualStyle(selectedNode, resolved);
     commitSnapshot((snap) =>
       applyBatchNodeStyle(snap, selectedNodeMeta.siblingIds, stylePack, true)
     );
-  }, [selectedNode, selectedNodeMeta, globalFontFamily, branchColor, commitSnapshot]);
+  }, [selectedNode, selectedNodeMeta, globalFontFamily, cjkFontFamily, branchColor, activeThemeProfile, commitSnapshot]);
 
   const handleSyncStyleToSameDepth = useCallback(() => {
     if (!selectedNode || !selectedNodeMeta || selectedNodeMeta.sameDepthIds.length < 2) return;
@@ -1680,13 +1757,15 @@ export const MindMapView: React.FC = () => {
       isFloatingRoot: role === 'floating',
       isSummaryTopic: role === 'summary',
       globalFontFamily,
+      cjkFontFamily,
       branchColor,
+      themeProfile: activeThemeProfile,
     });
     const stylePack = pickVisualStyle(selectedNode, resolved);
     commitSnapshot((snap) =>
       applyBatchNodeStyle(snap, selectedNodeMeta.sameDepthIds, stylePack, true)
     );
-  }, [selectedNode, selectedNodeMeta, globalFontFamily, branchColor, commitSnapshot]);
+  }, [selectedNode, selectedNodeMeta, globalFontFamily, cjkFontFamily, branchColor, activeThemeProfile, commitSnapshot]);
 
   const handleUpdateSummary = useCallback(
     (hostNodeId: string, summaryId: string, patch: Partial<MindMapSummary>) => {
@@ -1709,21 +1788,47 @@ export const MindMapView: React.FC = () => {
     [mutateNode]
   );
 
+  const handleApplyColorTheme = useCallback(
+    (theme: MindMapColorThemePreset) => {
+      updateActiveDocConfig({
+        themeId: theme.id,
+        rainbowBranch: theme.rainbowBranch,
+        rainbowPaletteId: theme.rainbowPaletteId ?? (theme.rainbowBranch ? rainbowPaletteId : undefined),
+        branchColor: theme.branchColor,
+        canvasBg: theme.canvasBg,
+        canvasBgColor: theme.canvasBgColor,
+        ...(theme.branchStyle ? { branchStyle: theme.branchStyle } : {}),
+        ...(theme.globalBranchLineWidth !== undefined
+          ? { globalBranchLineWidth: theme.globalBranchLineWidth }
+          : {}),
+        ...(theme.taperedBranch !== undefined ? { taperedBranch: theme.taperedBranch } : {}),
+        ...(theme.skeletonId ? { skeletonId: theme.skeletonId } : {}),
+      });
+    },
+    [updateActiveDocConfig, rainbowPaletteId]
+  );
+
   const handleSaveCustomTheme = useCallback(
     (label: string) => {
-      const id = `custom-${Date.now()}`;
+      const id = uid('custom');
       const newTheme: MindMapColorThemePreset = {
         id,
         label,
+        surfaceMode: activeThemeProfile.surfaceMode,
+        skeletonId,
+        branchStyle,
+        globalBranchLineWidth,
+        taperedBranch,
         rainbowBranch,
+        rainbowPaletteId,
         branchColor,
         canvasBg,
         canvasBgColor,
         swatches: [
-          canvasBgColor || '#0B111E',
+          canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[activeThemeProfile.surfaceMode],
           branchColor || '#4F87FF',
           rainbowBranch ? '#FF6B6B' : '#38BDF8',
-          '#F8FAFC',
+          activeThemeProfile.surfaceMode === 'light' ? '#1E293B' : '#F8FAFC',
         ],
       };
       setStorage((prev) => ({
@@ -1731,13 +1836,69 @@ export const MindMapView: React.FC = () => {
         customThemes: [...(prev.customThemes ?? []), newTheme],
       }));
     },
-    [rainbowBranch, branchColor, canvasBg, canvasBgColor]
+    [
+      activeThemeProfile.surfaceMode,
+      skeletonId,
+      branchStyle,
+      globalBranchLineWidth,
+      taperedBranch,
+      rainbowBranch,
+      rainbowPaletteId,
+      branchColor,
+      canvasBg,
+      canvasBgColor,
+    ]
   );
 
-  const handleDeleteCustomTheme = useCallback((themeId: string) => {
+  const handleUpsertCustomTheme = useCallback(
+    (theme: MindMapColorThemePreset, opts: { applyImmediately: boolean; isUpdate: boolean }) => {
+      setStorage((prev) => {
+        const list = prev.customThemes ?? [];
+        const exists = opts.isUpdate && list.some((t) => t.id === theme.id);
+        return {
+          ...prev,
+          customThemes: exists
+            ? list.map((t) => (t.id === theme.id ? theme : t))
+            : [...list, theme],
+        };
+      });
+      if (opts.applyImmediately) {
+        handleApplyColorTheme(theme);
+      }
+      setThemeEditorState({ isOpen: false, editingTheme: null });
+    },
+    [handleApplyColorTheme]
+  );
+
+  const handleRenameCustomTheme = useCallback((targetThemeId: string, label: string) => {
     setStorage((prev) => ({
       ...prev,
-      customThemes: (prev.customThemes ?? []).filter((t) => t.id !== themeId),
+      customThemes: (prev.customThemes ?? []).map((t) =>
+        t.id === targetThemeId ? { ...t, label } : t
+      ),
+    }));
+  }, []);
+
+  const handleDuplicateCustomTheme = useCallback((targetThemeId: string) => {
+    setStorage((prev) => {
+      const list = prev.customThemes ?? [];
+      const src = list.find((t) => t.id === targetThemeId);
+      if (!src) return prev;
+      const copy: MindMapColorThemePreset = {
+        ...src,
+        id: uid('custom'),
+        label: `${src.label} 副本`,
+        swatches: [...src.swatches],
+        roleOverrides: src.roleOverrides ? JSON.parse(JSON.stringify(src.roleOverrides)) : undefined,
+      };
+      return { ...prev, customThemes: [...list, copy] };
+    });
+  }, []);
+
+  const handleDeleteCustomTheme = useCallback((targetThemeId: string) => {
+    setStorage((prev) => ({
+      ...prev,
+      customThemes: (prev.customThemes ?? []).filter((t) => t.id !== targetThemeId),
     }));
   }, []);
 
@@ -2209,6 +2370,13 @@ export const MindMapView: React.FC = () => {
     [mutateNode]
   );
 
+  const handleApplyNumberingToSiblings = useCallback(
+    (nodeId: string) => {
+      commitSnapshot((snap) => applyNumberingToSiblings(snap, nodeId));
+    },
+    [commitSnapshot]
+  );
+
   // ==================== Wave 4: 大纲视图 / 甘特图与待办清单联动 ====================
 
   const handleOutlinerIndent = useCallback(
@@ -2499,6 +2667,7 @@ export const MindMapView: React.FC = () => {
         numberingMap,
         dataMasking,
         cropRect,
+        customThemes: storage.customThemes,
       });
       const safeName = (activeDocument?.title || 'mapshot').replace(/[\\/:*?"<>|]/g, '_');
       try {
@@ -2517,7 +2686,7 @@ export const MindMapView: React.FC = () => {
         });
       }
     },
-    [activeSheet, activeDocument, numberingMap, dataMasking]
+    [activeSheet, activeDocument, numberingMap, dataMasking, storage.customThemes]
   );
 
   const handleDropNode = useCallback(
@@ -2858,12 +3027,18 @@ export const MindMapView: React.FC = () => {
         return;
       }
 
+      if (themeEditorState.isOpen) return;
+
       const activeEl = document.activeElement;
-      const isInInput =
-        activeEl &&
-        (activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          (activeEl as HTMLElement).isContentEditable);
+      const targetEl = e.target as HTMLElement | null;
+      const isEditableEl = (el: Element | null) =>
+        Boolean(
+          el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              (el as HTMLElement).isContentEditable)
+        );
+      const isInInput = isEditableEl(activeEl) || isEditableEl(targetEl);
 
       if (isInInput) {
         if (e.key === 'Escape') {
@@ -3131,6 +3306,7 @@ export const MindMapView: React.FC = () => {
     handleFoldToLevel,
     viewMode,
     isKeyAssistOpen,
+    themeEditorState.isOpen,
     isTemplateModalOpen,
     ioModal.open,
     lightboxNodeId,
@@ -3787,9 +3963,18 @@ export const MindMapView: React.FC = () => {
             canvasBgColor={canvasBgColor}
             compactLayout={compactLayout}
             taperedBranch={taperedBranch}
+            globalBranchLineWidth={globalBranchLineWidth}
             globalFontFamily={globalFontFamily}
+            cjkFontFamily={cjkFontFamily}
             rainbowBranch={rainbowBranch}
+            rainbowPaletteId={rainbowPaletteId}
             branchColor={branchColor}
+            skeletonId={skeletonId}
+            themeId={themeId}
+            customThemes={storage.customThemes}
+            justifyAlignment={justifyAlignment}
+            autoColorFloating={autoColorFloating}
+            autoColorRelationships={autoColorRelationships}
             onToggleCollapse={handleToggleCollapse}
             onLayoutResultChange={handleLayoutResultChange}
             onNodeContextMenu={(nodeId, cx, cy, anchorRect) => {
@@ -4037,9 +4222,17 @@ export const MindMapView: React.FC = () => {
             canvasBgColor={canvasBgColor}
             compactLayout={compactLayout}
             taperedBranch={taperedBranch}
+            globalBranchLineWidth={globalBranchLineWidth}
             globalFontFamily={globalFontFamily}
+            cjkFontFamily={cjkFontFamily}
             rainbowBranch={rainbowBranch}
+            rainbowPaletteId={rainbowPaletteId}
             branchColor={branchColor}
+            themeId={themeId}
+            skeletonId={skeletonId}
+            justifyAlignment={justifyAlignment}
+            autoColorFloating={autoColorFloating}
+            autoColorRelationships={autoColorRelationships}
             customThemes={storage.customThemes}
             onUpdateNodeStyle={handleUpdateNodeStyle}
             onUpdateNodeStructure={(nodeId, structure) =>
@@ -4048,6 +4241,7 @@ export const MindMapView: React.FC = () => {
               })
             }
             onUpdateNodeNumbering={handleUpdateNodeNumbering}
+            onApplyNumberingToSiblings={handleApplyNumberingToSiblings}
             showTopicCount={showTopicCount}
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
@@ -4117,18 +4311,39 @@ export const MindMapView: React.FC = () => {
             onCanvasBgColorChange={(c) => updateActiveDocConfig({ canvasBgColor: c })}
             onCompactLayoutChange={(v) => updateActiveDocConfig({ compactLayout: v })}
             onTaperedBranchChange={(v) => updateActiveDocConfig({ taperedBranch: v })}
-            onGlobalFontFamilyChange={(f) => updateActiveDocConfig({ globalFontFamily: f })}
-            onRainbowBranchChange={(v) => updateActiveDocConfig({ rainbowBranch: v })}
-            onBranchColorChange={(c) => updateActiveDocConfig({ branchColor: c })}
-            onApplyColorTheme={(theme) =>
-              updateActiveDocConfig({
-                rainbowBranch: theme.rainbowBranch,
-                branchColor: theme.branchColor,
-                canvasBg: theme.canvasBg,
-                canvasBgColor: theme.canvasBgColor,
-              })
+            onGlobalBranchLineWidthChange={(w) =>
+              updateActiveDocConfig({ globalBranchLineWidth: w })
             }
+            onGlobalFontFamilyChange={(f) => updateActiveDocConfig({ globalFontFamily: f })}
+            onCjkFontFamilyChange={(f) => updateActiveDocConfig({ cjkFontFamily: f })}
+            onRainbowBranchChange={(v) => updateActiveDocConfig({ rainbowBranch: v })}
+            onRainbowPaletteChange={(p) => updateActiveDocConfig({ rainbowPaletteId: p })}
+            onBranchColorChange={(c) => updateActiveDocConfig({ branchColor: c })}
+            onSkeletonChange={(s) => {
+              const sk = MINDMAP_SKELETON_PRESETS.find((p) => p.id === s);
+              updateActiveDocConfig({
+                skeletonId: s,
+                ...(sk
+                  ? {
+                      ...(sk.branchStyle ? { branchStyle: sk.branchStyle } : {}),
+                      globalBranchLineWidth: sk.globalBranchLineWidth,
+                      taperedBranch: sk.taperedBranch ?? false,
+                    }
+                  : {}),
+              });
+            }}
+            onJustifyAlignmentChange={(v) => updateActiveDocConfig({ justifyAlignment: v })}
+            onAutoColorFloatingChange={(v) => updateActiveDocConfig({ autoColorFloating: v })}
+            onAutoColorRelationshipsChange={(v) =>
+              updateActiveDocConfig({ autoColorRelationships: v })
+            }
+            onApplyColorTheme={handleApplyColorTheme}
             onSaveCustomTheme={handleSaveCustomTheme}
+            onOpenThemeEditor={(editingTheme) =>
+              setThemeEditorState({ isOpen: true, editingTheme: editingTheme ?? null })
+            }
+            onRenameCustomTheme={handleRenameCustomTheme}
+            onDuplicateCustomTheme={handleDuplicateCustomTheme}
             onDeleteCustomTheme={handleDeleteCustomTheme}
             onResetNodeStyle={handleResetNodeStyle}
           />
@@ -4265,6 +4480,7 @@ export const MindMapView: React.FC = () => {
         activeSheet={activeSheet}
         numberingMap={numberingMap}
         dataMasking={dataMasking}
+        customThemes={storage.customThemes}
         onClose={() => setIoModal((s) => ({ ...s, open: false }))}
         onImportPayload={handleImportPayload}
       />
@@ -4281,6 +4497,16 @@ export const MindMapView: React.FC = () => {
       <MindMapKeyAssistModal
         isOpen={isKeyAssistOpen}
         onClose={() => setIsKeyAssistOpen(false)}
+      />
+
+      {/* 主题编辑器（实时预览 + 全角色自定义） */}
+      <MindMapThemeEditorModal
+        isOpen={themeEditorState.isOpen}
+        initialTheme={themeEditorState.editingTheme}
+        isCustomTheme={isEditingCustomTheme}
+        sheetSeed={themeEditorSheetSeed}
+        onSave={handleUpsertCustomTheme}
+        onClose={() => setThemeEditorState({ isOpen: false, editingTheme: null })}
       />
 
       {/* 图片大图预览与 90° 旋转灯箱 */}

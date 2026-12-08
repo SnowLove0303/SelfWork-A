@@ -840,6 +840,7 @@ export const CompactTriggerPopover: React.FC<{
       <button
         ref={triggerRef}
         type="button"
+        data-control-id={id}
         disabled={disabled}
         title={title}
         onClick={() =>

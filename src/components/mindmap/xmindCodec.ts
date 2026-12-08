@@ -8,9 +8,11 @@
  */
 
 import type {
+  MindMapArrowShape,
   MindMapBoundary,
   MindMapBranchStyle,
   MindMapCallout,
+  MindMapColorThemePreset,
   MindMapDocument,
   MindMapFloatingNode,
   MindMapNode,
@@ -23,6 +25,7 @@ import type {
   MindMapStructureType,
   MindMapSummary,
   MindMapTextAlign,
+  MindMapTextTransform,
   MindMapZone,
 } from '../../types/mindmap.ts';
 import {
@@ -37,7 +40,17 @@ import {
   calculateFullDocumentLayout,
   type MindMapLayoutResult,
 } from './layout.ts';
-import { getFontCss } from './styleEngine.ts';
+import {
+  clampTopicFixedWidth,
+  composeFontStack,
+  resolveArrowMarkerGeometry,
+  resolveBranchStrokeWidth,
+  resolveEffectiveNodeStyle,
+  resolveEffectiveThemeProfile,
+  resolveStrokeDashArray,
+} from './styleEngine.ts';
+import { SURFACE_DEFAULT_CANVAS_BG } from './themeCatalog.ts';
+import { ARROW_SHAPE_SPECS, LINE_PATTERN_SPECS } from './themeCatalog.ts';
 import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
 
 export type CodecResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -206,6 +219,7 @@ const XMIND_CLASS_TO_SHAPE = new Map<string, MindMapNodeShape>(
 const BRANCH_STYLE_TO_XMIND_CLASS: Record<MindMapBranchStyle, string> = {
   curve: 'org.xmind.branchConnection.curve',
   elbow: 'org.xmind.branchConnection.elbow',
+  'rounded-elbow': 'org.xmind.branchConnection.roundedElbow',
   straight: 'org.xmind.branchConnection.straight',
 };
 
@@ -213,10 +227,30 @@ const XMIND_CLASS_TO_BRANCH_STYLE = new Map<string, MindMapBranchStyle>([
   ['org.xmind.branchConnection.curve', 'curve'],
   ['org.xmind.branchConnection.bight', 'curve'],
   ['org.xmind.branchConnection.elbow', 'elbow'],
-  ['org.xmind.branchConnection.roundedElbow', 'elbow'],
+  ['org.xmind.branchConnection.roundedElbow', 'rounded-elbow'],
   ['org.xmind.branchConnection.straight', 'straight'],
   ['org.xmind.branchConnection.arrowedCurve', 'curve'],
 ]);
+
+const LINE_STYLE_TO_XMIND = new Map<MindMapNodeLineStyle, string>(
+  LINE_PATTERN_SPECS.map((p) => [p.id, p.xmindName])
+);
+const XMIND_TO_LINE_STYLE = new Map<string, MindMapNodeLineStyle>([
+  ['solid', 'solid'],
+  ['dash', 'dashed'],
+  ['dashed', 'dashed'],
+  ['dot', 'dotted'],
+  ['dotted', 'dotted'],
+  ['dash-dot', 'dash-dot'],
+  ['dash-dot-dot', 'dash-dot-dot'],
+]);
+
+const ARROW_TO_XMIND = new Map<MindMapArrowShape, string>(
+  ARROW_SHAPE_SPECS.map((a) => [a.id, a.xmindClass])
+);
+const XMIND_TO_ARROW = new Map<string, MindMapArrowShape>(
+  ARROW_SHAPE_SPECS.map((a) => [a.xmindClass, a.id])
+);
 
 function serializeNodeStyleToXmindProperties(style?: MindMapNodeStyle): Record<string, string> {
   if (!style) return {};
@@ -231,8 +265,7 @@ function serializeNodeStyleToXmindProperties(style?: MindMapNodeStyle): Record<s
     props['border-line-width'] = `${style.borderWidth}pt`;
   }
   if (style.lineStyle) {
-    props['border-line-pattern'] =
-      style.lineStyle === 'dashed' ? 'dash' : style.lineStyle === 'dotted' ? 'dot' : 'solid';
+    props['border-line-pattern'] = LINE_STYLE_TO_XMIND.get(style.lineStyle) ?? 'solid';
   }
   if (style.color) {
     props['fo:color'] = style.color;
@@ -249,6 +282,9 @@ function serializeNodeStyleToXmindProperties(style?: MindMapNodeStyle): Record<s
   if (style.textAlign) {
     props['fo:text-align'] = style.textAlign;
   }
+  if (style.textTransform && style.textTransform !== 'none') {
+    props['fo:text-transform'] = style.textTransform;
+  }
   const decorations: string[] = [];
   if (style.underline) decorations.push('underline');
   if (style.strikethrough) decorations.push('line-through');
@@ -260,6 +296,9 @@ function serializeNodeStyleToXmindProperties(style?: MindMapNodeStyle): Record<s
   if (style.shape && SHAPE_TO_XMIND_CLASS[style.shape]) {
     props['shape-class'] = SHAPE_TO_XMIND_CLASS[style.shape];
   }
+  if (typeof style.fixedWidth === 'number' && Number.isFinite(style.fixedWidth)) {
+    props['svg:width'] = `${Math.round(style.fixedWidth)}`;
+  }
   if (style.branchColor) {
     props['line-color'] = style.branchColor;
   }
@@ -268,6 +307,12 @@ function serializeNodeStyleToXmindProperties(style?: MindMapNodeStyle): Record<s
   }
   if (style.branchLineStyle && BRANCH_STYLE_TO_XMIND_CLASS[style.branchLineStyle]) {
     props['line-class'] = BRANCH_STYLE_TO_XMIND_CLASS[style.branchLineStyle];
+  }
+  if (style.branchLinePattern) {
+    props['line-pattern'] = LINE_STYLE_TO_XMIND.get(style.branchLinePattern) ?? 'solid';
+  }
+  if (style.branchArrowEnd) {
+    props['arrow-end-class'] = ARROW_TO_XMIND.get(style.branchArrowEnd) ?? 'org.xmind.arrowShape.none';
   }
   return props;
 }
@@ -292,18 +337,10 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
   }
   const bw = parseNumericUnit(props['border-line-width']);
   if (bw !== undefined) {
-    style.borderWidth = Math.max(1, Math.min(6, Math.round(bw)));
+    style.borderWidth = Math.max(0, Math.min(6, Math.round(bw)));
   }
   if (typeof props['border-line-pattern'] === 'string') {
-    const pat = props['border-line-pattern'].trim().toLowerCase();
-    const mapped: MindMapNodeLineStyle | undefined =
-      pat === 'dash' || pat === 'dashed' || pat === 'dash-dot'
-        ? 'dashed'
-        : pat === 'dot' || pat === 'dotted'
-        ? 'dotted'
-        : pat === 'solid'
-        ? 'solid'
-        : undefined;
+    const mapped = XMIND_TO_LINE_STYLE.get(props['border-line-pattern'].trim().toLowerCase());
     if (mapped) style.lineStyle = mapped;
   }
   if (typeof props['fo:color'] === 'string' && props['fo:color'].trim()) {
@@ -336,6 +373,12 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
       style.textAlign = ta as MindMapTextAlign;
     }
   }
+  if (typeof props['fo:text-transform'] === 'string') {
+    const tt = props['fo:text-transform'].trim().toLowerCase();
+    if (tt === 'uppercase' || tt === 'lowercase' || tt === 'capitalize' || tt === 'none') {
+      style.textTransform = tt as MindMapTextTransform;
+    }
+  }
   if (typeof props['fo:text-decoration'] === 'string') {
     const tokens = props['fo:text-decoration'].trim().toLowerCase().split(/\s+/);
     if (tokens.includes('underline')) style.underline = true;
@@ -344,6 +387,11 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
   if (typeof props['shape-class'] === 'string') {
     const mappedShape = XMIND_CLASS_TO_SHAPE.get(props['shape-class'].trim());
     if (mappedShape) style.shape = mappedShape;
+  }
+  const fwPx = parseNumericUnit(props['svg:width']);
+  const clampedFw = clampTopicFixedWidth(fwPx);
+  if (clampedFw !== undefined) {
+    style.fixedWidth = clampedFw;
   }
   if (typeof props['line-color'] === 'string' && props['line-color'].trim()) {
     style.branchColor = props['line-color'].trim();
@@ -355,6 +403,14 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
   if (typeof props['line-class'] === 'string') {
     const mappedBranch = XMIND_CLASS_TO_BRANCH_STYLE.get(props['line-class'].trim());
     if (mappedBranch) style.branchLineStyle = mappedBranch;
+  }
+  if (typeof props['line-pattern'] === 'string') {
+    const mappedPat = XMIND_TO_LINE_STYLE.get(props['line-pattern'].trim().toLowerCase());
+    if (mappedPat) style.branchLinePattern = mappedPat;
+  }
+  if (typeof props['arrow-end-class'] === 'string') {
+    const mappedArr = XMIND_TO_ARROW.get(props['arrow-end-class'].trim());
+    if (mappedArr) style.branchArrowEnd = mappedArr;
   }
   return style;
 }
@@ -429,8 +485,28 @@ function serializeNodeToXmind(
   if (node.attachments && node.attachments.length > 0) {
     extensions.push({ provider: 'selfwork.attachments', content: node.attachments });
   }
-  if (node.image?.rotation) {
-    extensions.push({ provider: 'selfwork.imageMeta', content: { rotation: node.image.rotation, name: node.image.name } });
+  if (
+    node.image &&
+    (node.image.rotation ||
+      node.image.name ||
+      node.image.borderStyle ||
+      node.image.borderWidth !== undefined ||
+      node.image.borderColor ||
+      node.image.shadow ||
+      node.image.opacity !== undefined)
+  ) {
+    extensions.push({
+      provider: 'selfwork.imageMeta',
+      content: {
+        rotation: node.image.rotation,
+        name: node.image.name,
+        borderStyle: node.image.borderStyle,
+        borderWidth: node.image.borderWidth,
+        borderColor: node.image.borderColor,
+        shadow: node.image.shadow,
+        opacity: node.image.opacity,
+      },
+    });
   }
   if (extensions.length > 0) out.extensions = extensions;
 
@@ -518,6 +594,11 @@ function deserializeXmindTopic(
 
   let imageRotation: number | undefined;
   let imageName: string | undefined;
+  let imageBorderStyle: MindMapNodeLineStyle | undefined;
+  let imageBorderWidth: number | undefined;
+  let imageBorderColor: string | undefined;
+  let imageShadow: boolean | undefined;
+  let imageOpacity: number | undefined;
   const standardStyle = deserializeXmindStyleProperties(raw.style?.properties);
   let extStyle: MindMapNodeStyle | undefined;
 
@@ -574,6 +655,23 @@ function deserializeXmindTopic(
         const im = ext.content as Record<string, unknown>;
         if (typeof im.rotation === 'number') imageRotation = im.rotation;
         if (typeof im.name === 'string') imageName = im.name;
+        if (
+          im.borderStyle === 'solid' ||
+          im.borderStyle === 'dashed' ||
+          im.borderStyle === 'dotted' ||
+          im.borderStyle === 'dash-dot' ||
+          im.borderStyle === 'dash-dot-dot'
+        ) {
+          imageBorderStyle = im.borderStyle;
+        }
+        if (typeof im.borderWidth === 'number') {
+          imageBorderWidth = Math.max(0, Math.min(6, Math.round(im.borderWidth)));
+        }
+        if (typeof im.borderColor === 'string') imageBorderColor = im.borderColor;
+        if (typeof im.shadow === 'boolean') imageShadow = im.shadow;
+        if (typeof im.opacity === 'number') {
+          imageOpacity = Math.max(0.1, Math.min(1, im.opacity));
+        }
       }
     }
   }
@@ -597,6 +695,11 @@ function deserializeXmindTopic(
         height: raw.image.height ?? 90,
         rotation: imageRotation,
         name: imageName ?? key.split('/').pop(),
+        borderStyle: imageBorderStyle,
+        borderWidth: imageBorderWidth,
+        borderColor: imageBorderColor,
+        shadow: imageShadow,
+        opacity: imageOpacity,
       };
     }
   }
@@ -680,13 +783,20 @@ interface SelfWorkXmindMeta {
     {
       layout?: MindMapStructureType;
       branchStyle?: MindMapBranchStyle;
+      globalBranchLineWidth?: number;
       rainbowBranch?: boolean;
+      rainbowPaletteId?: string;
       branchColor?: string;
       canvasBg?: MindMapSheet['canvasBg'];
       canvasBgColor?: string;
       compactLayout?: boolean;
       taperedBranch?: boolean;
+      justifyAlignment?: boolean;
+      autoColorFloating?: boolean;
+      autoColorRelationships?: boolean;
       globalFontFamily?: MindMapSheet['globalFontFamily'];
+      cjkFontFamily?: MindMapSheet['cjkFontFamily'];
+      skeletonId?: string;
       themeId?: string;
       zones?: MindMapZone[];
       relationships?: MindMapRelationship[];
@@ -736,13 +846,20 @@ export async function exportDocumentToXmindBytes(doc: MindMapDocument): Promise<
     swMeta.sheets[sheet.id] = {
       layout: sheet.layout,
       branchStyle: sheet.branchStyle,
+      globalBranchLineWidth: sheet.globalBranchLineWidth,
       rainbowBranch: sheet.rainbowBranch,
+      rainbowPaletteId: sheet.rainbowPaletteId,
       branchColor: sheet.branchColor,
       canvasBg: sheet.canvasBg,
       canvasBgColor: sheet.canvasBgColor,
       compactLayout: sheet.compactLayout,
       taperedBranch: sheet.taperedBranch,
+      justifyAlignment: sheet.justifyAlignment,
+      autoColorFloating: sheet.autoColorFloating,
+      autoColorRelationships: sheet.autoColorRelationships,
       globalFontFamily: sheet.globalFontFamily,
+      cjkFontFamily: sheet.cjkFontFamily,
+      skeletonId: sheet.skeletonId,
       themeId: sheet.themeId,
       zones: sheet.zones,
       relationships: sheet.relationships,
@@ -852,13 +969,20 @@ export async function importXmindBytesToDocument(
       zones: meta?.zones ?? [],
       layout: meta?.layout ?? mapXmindClassToStructure(rawSheet.rootTopic.structureClass),
       branchStyle: meta?.branchStyle ?? 'curve',
+      globalBranchLineWidth: meta?.globalBranchLineWidth,
       rainbowBranch: meta?.rainbowBranch ?? true,
+      rainbowPaletteId: meta?.rainbowPaletteId,
       branchColor: meta?.branchColor ?? '#4F87FF',
       canvasBg: meta?.canvasBg ?? 'dots',
       canvasBgColor: meta?.canvasBgColor,
       compactLayout: meta?.compactLayout ?? false,
       taperedBranch: meta?.taperedBranch ?? false,
+      justifyAlignment: meta?.justifyAlignment ?? false,
+      autoColorFloating: meta?.autoColorFloating ?? false,
+      autoColorRelationships: meta?.autoColorRelationships ?? false,
       globalFontFamily: meta?.globalFontFamily ?? 'system',
+      cjkFontFamily: meta?.cjkFontFamily,
+      skeletonId: meta?.skeletonId,
       themeId: meta?.themeId,
       showTopicCount: meta?.showTopicCount ?? false,
       expandAllNotes: meta?.expandAllNotes ?? false,
@@ -1297,12 +1421,20 @@ export interface HighFidelitySvgOptions {
   dataMasking?: boolean;
   cropRect?: { x: number; y: number; width: number; height: number };
   layoutResult?: MindMapLayoutResult;
+  customThemes?: MindMapColorThemePreset[];
 }
 
 export function buildHighFidelitySvg(
   options: HighFidelitySvgOptions
 ): { svg: string; width: number; height: number } {
-  const { sheet, numberingMap, dataMasking = false, cropRect } = options;
+  const { sheet, numberingMap, dataMasking = false, cropRect, customThemes } = options;
+  const themeProfile = resolveEffectiveThemeProfile({
+    skeletonId: sheet.skeletonId,
+    themeId: sheet.themeId,
+    customThemes,
+    branchColor: sheet.branchColor,
+    canvasBgColor: sheet.canvasBgColor,
+  });
   const result =
     options.layoutResult ??
     calculateFullDocumentLayout({
@@ -1310,10 +1442,14 @@ export function buildHighFidelitySvg(
       floatingTopics: sheet.floatingTopics,
       layout: sheet.layout ?? 'right',
       branchStyle: sheet.branchStyle ?? 'curve',
+      globalBranchLineWidth: sheet.globalBranchLineWidth,
       rainbowBranch: sheet.rainbowBranch ?? false,
+      rainbowPaletteId: sheet.rainbowPaletteId,
       rootOffset: sheet.rootOffset,
       compactLayout: sheet.compactLayout,
       taperedBranch: sheet.taperedBranch,
+      justifyAlignment: sheet.justifyAlignment,
+      themeProfile,
     });
 
   const padding = 48;
@@ -1332,37 +1468,55 @@ export function buildHighFidelitySvg(
   const svgW = Math.max(240, Math.ceil(cropRect ? cropRect.width : bounds.width + padding * 2));
   const svgH = Math.max(160, Math.ceil(cropRect ? cropRect.height : bounds.height + padding * 2));
 
-  const bgColor = sheet.canvasBgColor || '#0B111E';
+  const bgColor = sheet.canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
   const layoutById = new Map(result.layouts.map((l) => [l.node.id, l]));
   const extraDefs: string[] = [];
+  const appendSvgMarker = (id: string, shape: MindMapArrowShape | undefined, color: string): string => {
+    const geom = resolveArrowMarkerGeometry(shape);
+    if (!geom) return '';
+    const shapeEl =
+      geom.kind === 'circle'
+        ? `<circle cx="${geom.cx}" cy="${geom.cy}" r="${geom.r}" fill="${escapeXml(color)}" />`
+        : geom.kind === 'rect'
+        ? `<rect x="${geom.x}" y="${geom.y}" width="${geom.w}" height="${geom.h}" fill="${escapeXml(color)}" />`
+        : `<path d="${geom.d}" fill="${escapeXml(color)}" />`;
+    extraDefs.push(
+      `<marker id="${id}" viewBox="${geom.viewBox}" refX="${geom.refX}" refY="${geom.refY}" markerWidth="${geom.markerWidth}" markerHeight="${geom.markerHeight}" orient="auto-start-reverse">${shapeEl}</marker>`
+    );
+    return id;
+  };
 
   const zonesSvg = [...(sheet.zones ?? [])]
     .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
     .map((z) => {
       const zh = z.folded ? 34 : z.height;
       const stroke = z.color || '#38BDF8';
-      const dash = z.dashed === false ? '' : 'stroke-dasharray="6 4"';
+      const zWidth = z.lineWidth ?? 1.5;
+      const zDashVal = resolveStrokeDashArray(z.lineStyle ?? (z.dashed === false ? 'solid' : 'dashed'), zWidth);
+      const dash = zDashVal ? `stroke-dasharray="${zDashVal}"` : '';
       const titleSvg = z.title
         ? `<text x="${z.x + 12}" y="${z.y + 18}" fill="${escapeXml(stroke)}" font-size="11" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(z.title)}</text>`
         : '';
-      return `<g><rect x="${z.x}" y="${z.y}" width="${z.width}" height="${zh}" rx="12" fill="${escapeXml(stroke)}" fill-opacity="${z.fillOpacity ?? 0.08}" stroke="${escapeXml(stroke)}" stroke-width="1.5" ${dash} />${titleSvg}</g>`;
+      return `<g><rect x="${z.x}" y="${z.y}" width="${z.width}" height="${zh}" rx="12" fill="${escapeXml(stroke)}" fill-opacity="${z.fillOpacity ?? 0.08}" stroke="${escapeXml(stroke)}" stroke-width="${zWidth}" ${dash} />${titleSvg}</g>`;
     })
     .join('\n    ');
 
   const boundariesSvg = result.boundaries
     .map((b) => {
-      const stroke = b.boundary.borderColor || '#38BDF8';
-      const fill = b.boundary.background || 'rgba(56,189,248,0.08)';
-      const dash =
-        b.boundary.lineStyle === 'solid' || b.boundary.dashed === false
-          ? ''
-          : b.boundary.lineStyle === 'dotted'
-          ? 'stroke-dasharray="2 4"'
-          : 'stroke-dasharray="6 4"';
+      const bTheme = themeProfile.roles.boundary;
+      const stroke = b.boundary.borderColor || bTheme.borderColor;
+      const fill = b.boundary.background || bTheme.background;
+      const bw = b.boundary.lineWidth ?? bTheme.lineWidth;
+      const bPat =
+        b.boundary.lineStyle ??
+        (b.boundary.dashed === false ? 'solid' : b.boundary.dashed === true ? 'dashed' : bTheme.lineStyle);
+      const bDashVal = resolveStrokeDashArray(bPat, bw);
+      const dash = bDashVal ? `stroke-dasharray="${bDashVal}"` : '';
+      const bShape = b.boundary.shape ?? bTheme.shape;
       const shapeSvg =
-        b.boundary.shape === 'cloud'
-          ? `<g transform="translate(${b.x}, ${b.y})"><path d="${buildCloudBoundaryPath(b.width, b.height)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${b.boundary.lineWidth ?? 1.8}" ${dash} /></g>`
-          : `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${b.boundary.shape === 'rect' ? 0 : b.boundary.shape === 'pill' ? Math.min(b.width, b.height) / 2 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${b.boundary.lineWidth ?? 1.8}" ${dash} />`;
+        bShape === 'cloud'
+          ? `<g transform="translate(${b.x}, ${b.y})"><path d="${buildCloudBoundaryPath(b.width, b.height)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${bw}" ${dash} /></g>`
+          : `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${bShape === 'rect' ? 0 : bShape === 'pill' ? Math.min(b.width, b.height) / 2 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${bw}" ${dash} />`;
       const titleSvg = b.boundary.title
         ? `<text x="${b.x + 12}" y="${b.y + 14}" fill="${escapeXml(b.boundary.titleColor || stroke)}" font-size="${b.boundary.titleFontSize ?? 11}" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(b.boundary.title)}</text>`
         : '';
@@ -1371,24 +1525,29 @@ export function buildHighFidelitySvg(
     .join('\n    ');
 
   const connSvg = result.connections
-    .map((c) => {
+    .map((c, idx) => {
       const stroke = c.color ?? sheet.branchColor ?? '#4F87FF';
-      const sw = c.lineWidth ?? (c.tapered && c.isDepthOne ? 3.2 : 2);
-      const dash =
-        c.lineStyle === 'dashed'
-          ? 'stroke-dasharray="6 4"'
-          : c.lineStyle === 'dotted'
-          ? 'stroke-dasharray="2 4"'
-          : '';
-      return `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${sw}" stroke-linecap="round" ${dash} />`;
+      const sw = resolveBranchStrokeWidth({
+        localWidth: c.lineWidth,
+        globalWidth: sheet.globalBranchLineWidth,
+        tapered: c.tapered,
+        depth: c.to.depth,
+        isDepthOne: c.isDepthOne,
+      });
+      const dashVal = resolveStrokeDashArray(c.lineStyle, sw);
+      const dash = dashVal ? `stroke-dasharray="${dashVal}"` : '';
+      const endMarker = appendSvgMarker(`mm-branch-end-${idx}`, c.arrowEnd, stroke);
+      const endAttr = endMarker ? ` marker-end="url(#${endMarker})"` : '';
+      return `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${sw}" stroke-linecap="round" ${dash}${endAttr} />`;
     })
     .join('\n    ');
 
   const summariesSvg = result.summaries
-    .map(
-      (s) =>
-        `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="${s.lineWidth}" stroke-linecap="round" />`
-    )
+    .map((s) => {
+      const sDash = resolveStrokeDashArray(s.summary.lineStyle, s.lineWidth);
+      const dashAttr = sDash ? ` stroke-dasharray="${sDash}"` : '';
+      return `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="${s.lineWidth}" stroke-linecap="round"${dashAttr} />`;
+    })
     .join('\n    ');
 
   const relationshipsSvg = (sheet.relationships ?? [])
@@ -1396,104 +1555,104 @@ export function buildHighFidelitySvg(
       const src = layoutById.get(rel.sourceId);
       const dst = layoutById.get(rel.targetId);
       if (!src || !dst) return '';
+      const rTheme = themeProfile.roles.relationship;
       const sx = src.x + src.width / 2;
       const sy = src.y + src.height / 2;
       const tx = dst.x + dst.width / 2;
       const ty = dst.y + dst.height / 2;
       const mx = (sx + tx) / 2 + (rel.controlOffset?.dx ?? 0);
       const my = (sy + ty) / 2 - 40 + (rel.controlOffset?.dy ?? 0);
+      const effStyle = rel.style ?? rTheme.style;
       const path =
-        rel.style === 'straight'
+        effStyle === 'straight'
           ? `M ${sx} ${sy} L ${tx} ${ty}`
+          : effStyle === 'angled'
+          ? `M ${sx} ${sy} L ${mx} ${sy} L ${mx} ${ty} L ${tx} ${ty}`
           : `M ${sx} ${sy} Q ${mx} ${my} ${tx} ${ty}`;
-      const color = rel.color || '#F59E0B';
-      const markerId = `mm-rel-arrow-${idx}`;
-      extraDefs.push(
-        `<marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${escapeXml(color)}" /></marker>`
-      );
-      const dash =
-        rel.lineStyle === 'solid' || rel.dashed === false
-          ? ''
-          : rel.lineStyle === 'dotted'
-          ? 'stroke-dasharray="2 4"'
-          : 'stroke-dasharray="5 4"';
+      const color = rel.color || rTheme.color;
+      const lw = rel.lineWidth ?? rTheme.lineWidth;
+      const rPat =
+        rel.lineStyle ??
+        (rel.dashed === false ? 'solid' : rel.dashed === true ? 'dashed' : rTheme.lineStyle);
+      const dashVal = resolveStrokeDashArray(rPat, lw);
+      const dash = dashVal ? `stroke-dasharray="${dashVal}"` : '';
+      const startShape = rel.arrowStart ?? rTheme.arrowStart;
+      const endShape = rel.arrowEnd ?? rTheme.arrowEnd;
+      const startMarkerId = appendSvgMarker(`mm-rel-start-${idx}`, startShape, color);
+      const endMarkerId = appendSvgMarker(`mm-rel-end-${idx}`, endShape, color);
       const labelSvg = rel.label
         ? `<text x="${mx}" y="${my - 4}" fill="${escapeXml(color)}" font-size="${rel.fontSize ?? 11}" text-anchor="middle" font-family="system-ui, sans-serif">${escapeXml(rel.label)}</text>`
         : '';
-      const startAttr = rel.arrowStart === 'arrow' ? ` marker-start="url(#${markerId})"` : '';
-      const endAttr = rel.arrowEnd === 'none' ? '' : ` marker-end="url(#${markerId})"`;
-      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${rel.lineWidth ?? 1.8}" ${dash}${startAttr}${endAttr} />${labelSvg}</g>`;
+      const startAttr = startMarkerId ? ` marker-start="url(#${startMarkerId})"` : '';
+      const endAttr = endMarkerId ? ` marker-end="url(#${endMarkerId})"` : '';
+      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${lw}" ${dash}${startAttr}${endAttr} />${labelSvg}</g>`;
     })
     .join('\n    ');
 
   const calloutsSvg = result.callouts
     .map((c) => {
-      const bg = c.callout.background || 'rgba(245,158,11,0.22)';
-      const border = c.callout.borderColor || '#F59E0B';
-      const color = c.callout.color || '#FEF3C7';
+      const cTheme = themeProfile.roles.callout;
+      const bg = c.callout.background || cTheme.background;
+      const border = c.callout.borderColor || cTheme.borderColor;
+      const color = c.callout.color || cTheme.color;
+      const cw = c.callout.lineWidth ?? cTheme.lineWidth;
+      const cDashVal = resolveStrokeDashArray(
+        c.callout.lineStyle ?? (c.callout.dashed ? 'dashed' : cTheme.lineStyle),
+        cw
+      );
+      const dashAttr = cDashVal ? ` stroke-dasharray="${cDashVal}"` : '';
+      const safeBg = bg === 'transparent' ? 'none' : bg;
+      const safeStroke = cw <= 0 || border === 'transparent' ? 'none' : border;
       const rx = c.callout.shape === 'rect' ? 0 : c.callout.shape === 'pill' ? c.height / 2 : 7;
-      return `<g><path d="${c.tailPath}" fill="${escapeXml(border)}" /><rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${rx}" fill="${escapeXml(bg)}" stroke="${escapeXml(border)}" stroke-width="${c.callout.lineWidth ?? 1.2}" /><text x="${c.x + c.width / 2}" y="${c.y + c.height / 2}" fill="${escapeXml(color)}" font-size="${c.callout.fontSize ?? 11}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, sans-serif">${escapeXml(c.callout.title)}</text></g>`;
+      return `<g><path d="${c.tailPath}" fill="${escapeXml(safeBg)}" stroke="${escapeXml(safeStroke)}" stroke-width="${cw <= 0 ? 0 : Math.min(2.5, Math.max(1, cw))}" /><rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${rx}" fill="${escapeXml(safeBg)}" stroke="${escapeXml(safeStroke)}" stroke-width="${Math.max(0, cw)}"${dashAttr} /><text x="${c.x + c.width / 2}" y="${c.y + c.height / 2}" fill="${escapeXml(color)}" font-size="${c.callout.fontSize ?? 11}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, sans-serif">${escapeXml(c.callout.title)}</text></g>`;
     })
     .join('\n    ');
 
   const nodesSvg = result.layouts
     .map((l, nodeIdx) => {
-      const st = l.node.style ?? {};
       const isRoot = l.depth === 0 && !l.isFloatingRoot;
-      const isMain = l.depth === 1;
-      const fill =
-        st.background === 'transparent'
-          ? 'none'
-          : st.background
-          ? st.background
-          : isRoot
-          ? '#0E3A53'
-          : isMain
-          ? '#1E293B'
-          : '#0F172A';
-      const stroke =
-        st.borderColor === 'transparent'
-          ? 'none'
-          : st.borderColor
-          ? st.borderColor
-          : isRoot
-          ? '#38BDF8'
-          : '#475569';
-      const textColor =
-        st.color || (isRoot ? '#E0F2FE' : isMain ? '#F1F5F9' : '#CBD5E1');
-      const fontSize = st.fontSize ?? (isRoot ? 14 : 12);
-      const fontWeight = st.bold ?? l.depth <= 1 ? '700' : '400';
-      const fontStyle = st.italic ? 'italic' : 'normal';
-      const rawFontCss = getFontCss(st.fontFamily ?? sheet.globalFontFamily ?? 'system');
+      const resolved = resolveEffectiveNodeStyle(l.node, {
+        depth: l.depth,
+        isRoot,
+        isFloatingRoot: l.isFloatingRoot,
+        isSummaryTopic: l.isSummaryTopic,
+        globalFontFamily: sheet.globalFontFamily ?? 'system',
+        cjkFontFamily: sheet.cjkFontFamily,
+        branchColor: sheet.branchColor,
+        themeProfile,
+      });
+      const fill = resolved.background === 'transparent' ? 'none' : resolved.background;
+      const bw = resolved.borderWidth;
+      const stroke = bw <= 0 || resolved.borderColor === 'transparent' ? 'none' : resolved.borderColor;
+      const textColor = resolved.color;
+      const fontSize = resolved.fontSize;
+      const fontWeight = resolved.bold ? '700' : '400';
+      const fontStyle = resolved.italic ? 'italic' : 'normal';
+      const rawFontCss = composeFontStack(resolved.fontFamily, sheet.cjkFontFamily);
       const fontFamilyCss =
         !rawFontCss || rawFontCss === 'inherit'
           ? 'system-ui, -apple-system, "Microsoft YaHei", sans-serif'
           : rawFontCss;
       const textDecoList: string[] = [];
-      if (st.underline) textDecoList.push('underline');
-      if (st.strikethrough) textDecoList.push('line-through');
+      if (resolved.underline) textDecoList.push('underline');
+      if (resolved.strikethrough) textDecoList.push('line-through');
       const textDecoAttr =
         textDecoList.length > 0 ? ` text-decoration="${textDecoList.join(' ')}"` : '';
-      const dash =
-        st.lineStyle === 'dashed'
-          ? 'stroke-dasharray="5 3"'
-          : st.lineStyle === 'dotted'
-          ? 'stroke-dasharray="2 3"'
-          : '';
-      const shape = st.shape ?? 'rounded';
-      const bw = st.borderWidth ?? 1.4;
+      const dashVal = resolveStrokeDashArray(resolved.lineStyle, bw);
+      const dash = dashVal ? `stroke-dasharray="${dashVal}"` : '';
+      const shape = resolved.shape;
       let shapeEl = buildShapeSvg(shape, l.x, l.y, l.width, l.height, fill, stroke, bw, dash);
       if (
-        (st.fillPattern === 'diagonal' || st.fillPattern === 'hand-drawn') &&
+        (resolved.fillPattern === 'diagonal' || resolved.fillPattern === 'hand-drawn') &&
         shape !== 'underline' &&
         shape !== 'none' &&
         shape !== 'bracket'
       ) {
         const patId = `mm-pat-${nodeIdx}`;
         const patStroke = stroke !== 'none' ? stroke : '#94A3B8';
-        const patStep = st.fillPattern === 'hand-drawn' ? 7 : 8;
+        const patStep = resolved.fillPattern === 'hand-drawn' ? 7 : 8;
         const extraLine =
-          st.fillPattern === 'hand-drawn'
+          resolved.fillPattern === 'hand-drawn'
             ? `<path d="M0,${patStep} L${patStep},0" stroke="${escapeXml(patStroke)}" stroke-width="0.9" stroke-opacity="0.35" />`
             : '';
         extraDefs.push(
@@ -1503,22 +1662,30 @@ export function buildHighFidelitySvg(
         shapeEl = `${shapeEl}${overlayShape}`;
       }
       const shapeFilters: string[] = [];
-      if (st.handDrawn) shapeFilters.push('url(#mm-hand-drawn)');
-      if (st.shadow ?? isRoot) shapeFilters.push('url(#mm-node-shadow)');
+      if (resolved.handDrawn) shapeFilters.push('url(#mm-hand-drawn)');
+      if (resolved.shadow) shapeFilters.push('url(#mm-node-shadow)');
       const shapeFilterAttr =
         shapeFilters.length > 0 ? ` filter="${shapeFilters.join(' ')}"` : '';
       const wrappedShapeEl = shapeFilterAttr ? `<g${shapeFilterAttr}>${shapeEl}</g>` : shapeEl;
 
       const numLabel = numberingMap?.get(l.node.id);
       const rawTitle = dataMasking || l.node.masked ? '••••••' : l.node.title;
+      const transformedTitle =
+        resolved.textTransform === 'uppercase'
+          ? rawTitle.toUpperCase()
+          : resolved.textTransform === 'lowercase'
+          ? rawTitle.toLowerCase()
+          : resolved.textTransform === 'capitalize'
+          ? rawTitle.replace(/\b([a-z])/g, (m) => m.toUpperCase())
+          : rawTitle;
       const markerPrefix = (l.node.markers ?? [])
         .map((id) => MARKER_BY_ID.get(id)?.symbol || MARKER_BY_ID.get(id)?.label)
         .filter(Boolean)
         .join(' ');
       const todoPrefix = l.node.todo ? (l.node.todo.checked ? '☑ ' : '☐ ') : '';
-      const fullTitle = `${todoPrefix}${numLabel ? `${numLabel} ` : ''}${markerPrefix ? `${markerPrefix} ` : ''}${rawTitle}`;
+      const fullTitle = `${todoPrefix}${numLabel ? `${numLabel} ` : ''}${markerPrefix ? `${markerPrefix} ` : ''}${transformedTitle}`;
       const lines = fullTitle.split('\n');
-      const align = st.textAlign ?? 'center';
+      const align = resolved.textAlign;
       const textX =
         align === 'left'
           ? l.x + 12
@@ -1539,7 +1706,27 @@ export function buildHighFidelitySvg(
         .join('');
 
       const imageSvg = l.node.image?.dataUrl
-        ? `<image href="${escapeXml(l.node.image.dataUrl)}" x="${l.x + (l.width - Math.min(200, l.node.image.width)) / 2}" y="${l.y + 30}" width="${Math.min(200, l.node.image.width)}" height="${imgH}" preserveAspectRatio="xMidYMid meet" />`
+        ? (() => {
+            const img = l.node.image!;
+            const iw = Math.min(200, img.width);
+            const ix = l.x + (l.width - iw) / 2;
+            const iy = l.y + 30;
+            const rotAttr = img.rotation
+              ? ` transform="rotate(${img.rotation} ${ix + iw / 2} ${iy + imgH / 2})"`
+              : '';
+            const opAttr =
+              img.opacity !== undefined && img.opacity < 1
+                ? ` opacity="${Math.max(0.1, Math.min(1, img.opacity))}"`
+                : '';
+            const shadowAttr = img.shadow ? ' filter="url(#mm-node-shadow)"' : '';
+            const ibw = img.borderWidth ?? 0;
+            const ibDash = ibw > 0 ? resolveStrokeDashArray(img.borderStyle, ibw) : undefined;
+            const borderRect =
+              ibw > 0
+                ? `<rect x="${ix}" y="${iy}" width="${iw}" height="${imgH}" rx="4" fill="none" stroke="${escapeXml(img.borderColor || stroke)}" stroke-width="${ibw}"${ibDash ? ` stroke-dasharray="${ibDash}"` : ''} />`
+                : '';
+            return `<g${rotAttr}${opAttr}${shadowAttr}><image href="${escapeXml(img.dataUrl)}" x="${ix}" y="${iy}" width="${iw}" height="${imgH}" preserveAspectRatio="xMidYMid meet" />${borderRect}</g>`;
+          })()
         : '';
 
       const eqSvg = l.node.equation

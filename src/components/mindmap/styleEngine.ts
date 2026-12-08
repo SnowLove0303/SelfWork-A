@@ -1,5 +1,9 @@
 import type {
+  MindMapArrowShape,
+  MindMapBoundaryThemeOverride,
   MindMapBranchStyle,
+  MindMapCalloutThemeOverride,
+  MindMapColorThemePreset,
   MindMapFillPattern,
   MindMapFontFamily,
   MindMapHistorySnapshot,
@@ -8,12 +12,43 @@ import type {
   MindMapNodeShape,
   MindMapNodeStyle,
   MindMapQuickStyleId,
+  MindMapRelationshipThemeOverride,
+  MindMapRoleStyleOverride,
+  MindMapSkeletonPreset,
+  MindMapSurfaceMode,
   MindMapTextAlign,
+  MindMapTextTransform,
 } from '../../types/mindmap.ts';
+import { MINDMAP_COLOR_THEMES } from '../../types/mindmap.ts';
 import { EXPANDED_NODE_SHAPES } from './catalogs.ts';
+import {
+  MINDMAP_SKELETON_PRESETS,
+  SURFACE_ROLE_DEFAULTS,
+} from './themeCatalog.ts';
 import { cloneValue, findNodeInSnapshot } from './treeOps.ts';
 
 export type MindMapNodeRole = 'central' | 'main' | 'sub' | 'floating' | 'summary';
+
+export interface EffectiveThemeProfile {
+  surfaceMode: MindMapSurfaceMode;
+  skeletonId: string;
+  themeId: string;
+  defaults: {
+    branchStyle?: MindMapBranchStyle;
+    globalBranchLineWidth?: number;
+    taperedBranch?: boolean;
+  };
+  roles: {
+    central: Required<Pick<MindMapRoleStyleOverride, 'shape' | 'background' | 'borderColor' | 'lineStyle' | 'borderWidth' | 'shadow' | 'fontSize' | 'bold' | 'color'>> & Partial<MindMapRoleStyleOverride>;
+    main: Required<Pick<MindMapRoleStyleOverride, 'shape' | 'background' | 'borderColor' | 'lineStyle' | 'borderWidth' | 'shadow' | 'fontSize' | 'bold' | 'color'>> & Partial<MindMapRoleStyleOverride>;
+    sub: Required<Pick<MindMapRoleStyleOverride, 'shape' | 'background' | 'borderColor' | 'lineStyle' | 'borderWidth' | 'shadow' | 'fontSize' | 'bold' | 'color'>> & Partial<MindMapRoleStyleOverride>;
+    floating: Required<Pick<MindMapRoleStyleOverride, 'shape' | 'background' | 'borderColor' | 'lineStyle' | 'borderWidth' | 'shadow' | 'fontSize' | 'bold' | 'color'>> & Partial<MindMapRoleStyleOverride>;
+    summary: Required<Pick<MindMapRoleStyleOverride, 'shape' | 'background' | 'borderColor' | 'lineStyle' | 'borderWidth' | 'shadow' | 'fontSize' | 'bold' | 'color'>> & Partial<MindMapRoleStyleOverride>;
+    boundary: Required<Pick<MindMapBoundaryThemeOverride, 'shape' | 'lineStyle' | 'lineWidth' | 'borderColor' | 'background'>> & Partial<MindMapBoundaryThemeOverride>;
+    relationship: Required<Pick<MindMapRelationshipThemeOverride, 'style' | 'lineStyle' | 'lineWidth' | 'color' | 'arrowStart' | 'arrowEnd'>>;
+    callout: Required<Pick<MindMapCalloutThemeOverride, 'shape' | 'lineStyle' | 'lineWidth' | 'borderColor' | 'background' | 'color'>>;
+  };
+}
 
 export interface StyleResolutionContext {
   depth: number;
@@ -21,7 +56,9 @@ export interface StyleResolutionContext {
   isFloatingRoot?: boolean;
   isSummaryTopic?: boolean;
   globalFontFamily?: MindMapFontFamily;
+  cjkFontFamily?: MindMapFontFamily;
   branchColor?: string;
+  themeProfile?: EffectiveThemeProfile;
 }
 
 export interface ResolvedNodeStyle {
@@ -39,10 +76,15 @@ export interface ResolvedNodeStyle {
   strikethrough: boolean;
   underline: boolean;
   textAlign: MindMapTextAlign;
+  textTransform: MindMapTextTransform;
+  fixedWidth?: number;
   color: string;
   branchColor?: string;
   branchLineStyle?: MindMapBranchStyle;
   branchLineWidth?: number;
+  branchLinePattern?: MindMapNodeLineStyle;
+  branchArrowEnd?: MindMapArrowShape;
+  multiBranchColors?: boolean;
   quickStyleId?: MindMapQuickStyleId;
   handDrawn?: boolean;
   fillPattern?: MindMapFillPattern;
@@ -228,118 +270,304 @@ export function getFontCss(family?: MindMapFontFamily): string {
   return FONT_FAMILY_OPTIONS.find((f) => f.id === family)?.css ?? 'inherit';
 }
 
+/**
+ * Pure L2 CSS font stack composer separating Latin/global font and CJK font family.
+ */
+export function composeFontStack(
+  globalFontFamily?: MindMapFontFamily,
+  cjkFontFamily?: MindMapFontFamily
+): string {
+  const primary = getFontCss(globalFontFamily);
+  if (!cjkFontFamily || cjkFontFamily === 'system' || cjkFontFamily === globalFontFamily) {
+    return primary;
+  }
+  const cjkCss = getFontCss(cjkFontFamily);
+  const latinPrefix: Record<MindMapFontFamily, string> = {
+    system: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI"',
+    sans: '"Inter", "Segoe UI", "Helvetica Neue", Arial',
+    serif: 'Georgia, "Times New Roman", Cambria',
+    mono: '"JetBrains Mono", "Cascadia Mono", Consolas',
+    hand: '"Comic Sans MS", "Bradley Hand", cursive',
+  };
+  return `${latinPrefix[globalFontFamily ?? 'system']}, ${cjkCss}`;
+}
+
+/**
+ * Pure L2 SSOT branch stroke width resolver shared by Canvas & SVG export.
+ * Distinguishes local/inherited branch override from global canvas width so tapered mode scales cleanly across depths.
+ */
+export function resolveBranchStrokeWidth(opts: {
+  localWidth?: number;
+  globalWidth?: number;
+  tapered?: boolean;
+  depth: number;
+  isDepthOne?: boolean;
+}): number {
+  if (typeof opts.localWidth === 'number' && Number.isFinite(opts.localWidth) && opts.localWidth > 0) {
+    return Math.max(1, Math.min(6, Number(opts.localWidth.toFixed(1))));
+  }
+  const isD1 = opts.isDepthOne ?? opts.depth === 1;
+  const g =
+    typeof opts.globalWidth === 'number' && Number.isFinite(opts.globalWidth) && opts.globalWidth > 0
+      ? Math.max(1, Math.min(6, opts.globalWidth))
+      : undefined;
+  if (opts.tapered) {
+    if (g !== undefined) {
+      if (isD1) return Math.max(2, Number((g * 1.45).toFixed(1)));
+      if (opts.depth === 2) return Math.max(1.4, Number((g * 0.9).toFixed(1)));
+      return Math.max(1, Number((g * 0.65).toFixed(1)));
+    }
+    return isD1 ? 3.8 : opts.depth === 2 ? 2.2 : 1.3;
+  }
+  if (g !== undefined) return g;
+  return isD1 ? 2.4 : opts.depth === 2 ? 1.8 : 1.4;
+}
+
+/**
+ * Pure L2 SSOT stroke-dasharray resolver for all 5 Xmind line patterns.
+ * Scales cleanly with strokeWidth so dotted / dash-dot / dash-dot-dot remain crisp at 1–6px.
+ */
+export function resolveStrokeDashArray(
+  pattern?: MindMapNodeLineStyle,
+  strokeWidth = 2
+): string | undefined {
+  if (!pattern || pattern === 'solid') return undefined;
+  const sw = Math.max(1, Number.isFinite(strokeWidth) ? strokeWidth : 2);
+  if (pattern === 'dotted') {
+    return `${sw} ${Math.max(3.5, Number((sw * 2.1).toFixed(1)))}`;
+  }
+  if (pattern === 'dash-dot') {
+    const dash = Math.max(7, Number((sw * 3.5).toFixed(1)));
+    const gap = Math.max(3, Number((sw * 1.6).toFixed(1)));
+    return `${dash} ${gap} ${sw} ${gap}`;
+  }
+  if (pattern === 'dash-dot-dot') {
+    const dash = Math.max(7, Number((sw * 3.5).toFixed(1)));
+    const gap = Math.max(2.5, Number((sw * 1.4).toFixed(1)));
+    return `${dash} ${gap} ${sw} ${gap} ${sw} ${gap}`;
+  }
+  const dash = Math.max(5, Number((sw * 2.8).toFixed(1)));
+  const gap = Math.max(3, Number((sw * 1.8).toFixed(1)));
+  return `${dash} ${gap}`;
+}
+
+export interface ArrowMarkerGeometry {
+  shape: Exclude<MindMapArrowShape, 'none'>;
+  viewBox: string;
+  refX: number;
+  refY: number;
+  markerWidth: number;
+  markerHeight: number;
+  kind: 'path' | 'circle' | 'rect';
+  d?: string;
+  cx?: number;
+  cy?: number;
+  r?: number;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+}
+
+/**
+ * Pure L2 SSOT SVG marker geometry descriptor shared across branch endpoints and relationship endpoints.
+ */
+export function resolveArrowMarkerGeometry(
+  shape?: MindMapArrowShape
+): ArrowMarkerGeometry | null {
+  if (!shape || shape === 'none') return null;
+  switch (shape) {
+    case 'dot':
+      return {
+        shape: 'dot',
+        viewBox: '0 0 10 10',
+        refX: 5,
+        refY: 5,
+        markerWidth: 6.5,
+        markerHeight: 6.5,
+        kind: 'circle',
+        cx: 5,
+        cy: 5,
+        r: 3.4,
+      };
+    case 'diamond':
+      return {
+        shape: 'diamond',
+        viewBox: '0 0 10 10',
+        refX: 8.5,
+        refY: 5,
+        markerWidth: 8,
+        markerHeight: 8,
+        kind: 'path',
+        d: 'M 1 5 L 5 1.5 L 9 5 L 5 8.5 Z',
+      };
+    case 'square':
+      return {
+        shape: 'square',
+        viewBox: '0 0 10 10',
+        refX: 5,
+        refY: 5,
+        markerWidth: 6.5,
+        markerHeight: 6.5,
+        kind: 'rect',
+        x: 2,
+        y: 2,
+        w: 6,
+        h: 6,
+      };
+    case 'spearhead':
+      return {
+        shape: 'spearhead',
+        viewBox: '0 0 10 10',
+        refX: 8.5,
+        refY: 5,
+        markerWidth: 8.5,
+        markerHeight: 8.5,
+        kind: 'path',
+        d: 'M 0.5 1 L 9.5 5 L 0.5 9 L 3 5 Z',
+      };
+    case 'arrow':
+    default:
+      return {
+        shape: 'arrow',
+        viewBox: '0 0 10 10',
+        refX: 8,
+        refY: 5,
+        markerWidth: 7.5,
+        markerHeight: 7.5,
+        kind: 'path',
+        d: 'M 0.5 1.2 L 9 5 L 0.5 8.8 Z',
+      };
+  }
+}
+
+export function clampTopicFixedWidth(raw?: number): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return undefined;
+  return Math.max(80, Math.min(600, Math.round(raw)));
+}
+
+function mergeDefined<T extends object>(base: T, ...overrides: Array<Partial<T> | undefined>): T {
+  const out = { ...base };
+  for (const ov of overrides) {
+    if (!ov) continue;
+    for (const [k, v] of Object.entries(ov)) {
+      if (v !== undefined) {
+        (out as Record<string, unknown>)[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure L2 orthogonal theme composer:
+ * Layer 1: Surface Polarity Baseline (dark | light)
+ * Layer 2: Skeleton Preset (structural shapes, border widths, line styles, typography emphasis)
+ * Layer 3: Color Theme / Custom Theme Role Overrides (palettes, fills, borders, ink colors)
+ */
+export function resolveEffectiveThemeProfile(opts: {
+  skeletonId?: string;
+  themeId?: string;
+  themePreset?: MindMapColorThemePreset;
+  customThemes?: MindMapColorThemePreset[];
+  skeletonCatalog?: readonly MindMapSkeletonPreset[];
+  themeCatalog?: readonly MindMapColorThemePreset[];
+  branchColor?: string;
+  canvasBgColor?: string;
+}): EffectiveThemeProfile {
+  const skeletons = opts.skeletonCatalog ?? MINDMAP_SKELETON_PRESETS;
+  const allThemes = [...(opts.themeCatalog ?? MINDMAP_COLOR_THEMES), ...(opts.customThemes ?? [])];
+  const theme =
+    opts.themePreset ??
+    (opts.themeId ? allThemes.find((t) => t.id === opts.themeId) : undefined);
+  const surfaceMode: MindMapSurfaceMode = theme?.surfaceMode ?? 'dark';
+  const defaultSkeleton = skeletons[0];
+  const requestedSkeletonId = opts.skeletonId ?? theme?.skeletonId ?? defaultSkeleton?.id ?? '';
+  const skeleton: MindMapSkeletonPreset =
+    skeletons.find((s) => s.id === requestedSkeletonId) ?? defaultSkeleton;
+
+  const surface = SURFACE_ROLE_DEFAULTS[surfaceMode];
+  const accent =
+    opts.branchColor ||
+    theme?.branchColor ||
+    (surfaceMode === 'light' ? surface.boundary.borderColor : surface.central.borderColor);
+
+  const centralBase = {
+    ...surface.central,
+    borderColor: surfaceMode === 'dark' ? accent : surface.central.borderColor,
+  };
+
+  return {
+    surfaceMode,
+    skeletonId: skeleton?.id ?? '',
+    themeId: theme?.id ?? '',
+    defaults: {
+      branchStyle: theme?.branchStyle ?? skeleton?.branchStyle,
+      globalBranchLineWidth: theme?.globalBranchLineWidth ?? skeleton?.globalBranchLineWidth,
+      taperedBranch: theme?.taperedBranch ?? skeleton?.taperedBranch,
+    },
+    roles: {
+      central: mergeDefined(centralBase, skeleton?.roles.central, theme?.roleOverrides?.central),
+      main: mergeDefined(surface.main, skeleton?.roles.main, theme?.roleOverrides?.main),
+      sub: mergeDefined(surface.sub, skeleton?.roles.sub, theme?.roleOverrides?.sub),
+      floating: mergeDefined(surface.floating, skeleton?.roles.floating, theme?.roleOverrides?.floating),
+      summary: mergeDefined(surface.summary, skeleton?.roles.summary, theme?.roleOverrides?.summary),
+      boundary: mergeDefined(surface.boundary, skeleton?.roles.boundary, theme?.roleOverrides?.boundary),
+      relationship: mergeDefined(
+        surface.relationship,
+        skeleton?.roles.relationship,
+        theme?.roleOverrides?.relationship
+      ),
+      callout: mergeDefined(surface.callout, skeleton?.roles.callout, theme?.roleOverrides?.callout),
+    },
+  };
+}
+
 export function getRoleBaselineStyle(
   role: MindMapNodeRole,
   branchColor = '#38BDF8',
   globalFontFamily: MindMapFontFamily = 'system'
 ): Omit<ResolvedNodeStyle, 'role' | 'quickStyleId' | 'hasLocalOverride'> {
-  if (role === 'central') {
-    return {
-      shape: 'rounded',
-      background: 'rgba(56,189,248,0.16)',
-      borderColor: branchColor,
-      lineStyle: 'solid',
-      borderWidth: 2,
-      shadow: true,
-      fontFamily: globalFontFamily,
-      fontSize: 15,
-      bold: true,
-      italic: false,
-      strikethrough: false,
-      underline: false,
-      textAlign: 'center',
-      color: '#E0F2FE',
-    };
-  }
-  if (role === 'main') {
-    return {
-      shape: 'rounded',
-      background: 'rgba(255,255,255,0.07)',
-      borderColor: 'rgba(255,255,255,0.18)',
-      lineStyle: 'solid',
-      borderWidth: 1,
-      shadow: false,
-      fontFamily: globalFontFamily,
-      fontSize: 13,
-      bold: true,
-      italic: false,
-      strikethrough: false,
-      underline: false,
-      textAlign: 'center',
-      color: '#F1F5F9',
-    };
-  }
-  if (role === 'floating') {
-    return {
-      shape: 'rounded',
-      background: 'rgba(139,92,246,0.16)',
-      borderColor: 'rgba(167,139,250,0.7)',
-      lineStyle: 'solid',
-      borderWidth: 1,
-      shadow: true,
-      fontFamily: globalFontFamily,
-      fontSize: 12,
-      bold: true,
-      italic: false,
-      strikethrough: false,
-      underline: false,
-      textAlign: 'center',
-      color: '#EDE9FE',
-    };
-  }
-  if (role === 'summary') {
-    return {
-      shape: 'rounded',
-      background: 'rgba(6,182,212,0.14)',
-      borderColor: 'rgba(34,211,238,0.65)',
-      lineStyle: 'solid',
-      borderWidth: 1,
-      shadow: false,
-      fontFamily: globalFontFamily,
-      fontSize: 12,
-      bold: true,
-      italic: false,
-      strikethrough: false,
-      underline: false,
-      textAlign: 'center',
-      color: '#CFFAFE',
-    };
-  }
+  const base = SURFACE_ROLE_DEFAULTS.dark[role];
   return {
-    shape: 'rounded',
-    background: 'rgba(0,0,0,0.40)',
-    borderColor: 'rgba(255,255,255,0.12)',
-    lineStyle: 'solid',
-    borderWidth: 1,
-    shadow: false,
+    shape: base.shape,
+    background: base.background,
+    borderColor: role === 'central' ? branchColor : base.borderColor,
+    lineStyle: base.lineStyle,
+    borderWidth: base.borderWidth,
+    shadow: base.shadow,
     fontFamily: globalFontFamily,
-    fontSize: 12,
-    bold: false,
+    fontSize: base.fontSize,
+    bold: base.bold,
     italic: false,
     strikethrough: false,
     underline: false,
     textAlign: 'center',
-    color: '#CBD5E1',
+    textTransform: 'none',
+    color: base.color,
   };
 }
 
 /**
- * Xmind 四级样式层叠解析器：
- * 1. 全局文档配置 (globalFontFamily / branchColor)
- * 2. 节点角色基线 (central / main / sub / floating / summary)
- * 3. 快速样式预设 (quickStyleId)
- * 4. 节点自身显式局部覆写 (node.style)
+ * Xmind 五级样式层叠解析器：
+ * 1. 全局文档与明暗面配置 (globalFontFamily / branchColor / surfaceMode)
+ * 2. 骨架与颜色主题角色覆写 (Skeleton × ColorTheme / CustomTheme)
+ * 3. 节点角色基线 (central / main / sub / floating / summary)
+ * 4. 快速样式预设 (quickStyleId)
+ * 5. 节点自身显式局部覆写 (node.style)
  */
 export function resolveEffectiveNodeStyle(
   node: MindMapNode,
   ctx: StyleResolutionContext
 ): ResolvedNodeStyle {
   const role = getNodeRole(ctx);
-  const base = getRoleBaselineStyle(
+  const rawBase = getRoleBaselineStyle(
     role,
     ctx.branchColor || '#38BDF8',
     ctx.globalFontFamily ?? 'system'
   );
+  const themeRole = ctx.themeProfile?.roles[role];
+  const base = themeRole ? mergeDefined(rawBase, themeRole) : rawBase;
   const local = node.style ?? {};
   const quickPreset = local.quickStyleId
     ? QUICK_STYLE_PRESETS.find((q) => q.id === local.quickStyleId)?.style
@@ -368,7 +596,7 @@ export function resolveEffectiveNodeStyle(
     background: pick('background', base.background),
     borderColor: pick('borderColor', base.borderColor),
     lineStyle: pick('lineStyle', base.lineStyle),
-    borderWidth: pick('borderWidth', base.borderWidth),
+    borderWidth: Math.max(0, Math.min(6, Math.round(pick('borderWidth', base.borderWidth)))),
     shadow: pick('shadow', base.shadow),
     fontFamily: pick('fontFamily', base.fontFamily),
     fontSize: pick('fontSize', base.fontSize),
@@ -377,13 +605,18 @@ export function resolveEffectiveNodeStyle(
     strikethrough: pick('strikethrough', base.strikethrough),
     underline: pick('underline', base.underline),
     textAlign: pick('textAlign', base.textAlign),
+    textTransform: pick('textTransform', base.textTransform),
+    fixedWidth: clampTopicFixedWidth(local.fixedWidth),
     color: pick('color', base.color),
     branchColor: local.branchColor,
-    branchLineStyle: local.branchLineStyle,
-    branchLineWidth: local.branchLineWidth,
+    branchLineStyle: local.branchLineStyle ?? themeRole?.branchLineStyle,
+    branchLineWidth: local.branchLineWidth ?? themeRole?.branchLineWidth,
+    branchLinePattern: local.branchLinePattern ?? themeRole?.branchLinePattern,
+    branchArrowEnd: local.branchArrowEnd ?? themeRole?.branchArrowEnd,
+    multiBranchColors: local.multiBranchColors,
     quickStyleId: local.quickStyleId,
-    handDrawn: local.handDrawn ?? false,
-    fillPattern: local.fillPattern ?? 'solid',
+    handDrawn: local.handDrawn ?? themeRole?.handDrawn ?? false,
+    fillPattern: local.fillPattern ?? themeRole?.fillPattern ?? 'solid',
     hasLocalOverride: definedKeys.length > 0,
   };
 }
@@ -407,10 +640,15 @@ export function pickVisualStyle(
     'strikethrough',
     'underline',
     'textAlign',
+    'textTransform',
     'shape',
+    'fixedWidth',
     'branchColor',
     'branchLineStyle',
     'branchLineWidth',
+    'branchLinePattern',
+    'branchArrowEnd',
+    'multiBranchColors',
     'quickStyleId',
     'handDrawn',
     'fillPattern',
@@ -551,6 +789,25 @@ export function applyResetNodeStyles(
   });
 }
 
+/**
+ * Pure L2 sibling numbering propagation (Xmind "Apply to Siblings" parity).
+ */
+export function applyNumberingToSiblings(
+  snapshot: MindMapHistorySnapshot,
+  nodeId: string
+): MindMapHistorySnapshot {
+  const hit = findNodeInSnapshot(snapshot, nodeId);
+  if (!hit || hit.isTreeRoot || hit.isSummaryTopic || !hit.parent?.children) {
+    return snapshot;
+  }
+  const siblingIds = hit.parent.children.map((c) => c.id);
+  if (siblingIds.length < 2) return snapshot;
+  const sourceNumbering = hit.node.numbering ? cloneValue(hit.node.numbering) : undefined;
+  return mapSnapshotNodes(snapshot, new Set(siblingIds), (node) => {
+    node.numbering = sourceNumbering ? cloneValue(sourceNumbering) : undefined;
+  });
+}
+
 export interface MultiSelectionFieldState<T> {
   mixed: boolean;
   value: T;
@@ -572,6 +829,8 @@ export interface MultiSelectionStyleSummary {
   strikethrough: MultiSelectionFieldState<boolean>;
   underline: MultiSelectionFieldState<boolean>;
   textAlign: MultiSelectionFieldState<MindMapTextAlign>;
+  textTransform: MultiSelectionFieldState<MindMapTextTransform>;
+  fixedWidth: MultiSelectionFieldState<number | undefined>;
   color: MultiSelectionFieldState<string>;
   localBackground: MultiSelectionFieldState<string | undefined>;
   localBorderColor: MultiSelectionFieldState<string | undefined>;
@@ -615,6 +874,8 @@ export function resolveMultiSelectionStyleSummary(
     strikethrough: summarizeField(resolvedList.map((r) => r.strikethrough)),
     underline: summarizeField(resolvedList.map((r) => r.underline)),
     textAlign: summarizeField(resolvedList.map((r) => r.textAlign)),
+    textTransform: summarizeField(resolvedList.map((r) => r.textTransform)),
+    fixedWidth: summarizeField(resolvedList.map((r) => r.fixedWidth)),
     color: summarizeField(resolvedList.map((r) => r.color)),
     localBackground: summarizeField(nodes.map((n) => n.style?.background)),
     localBorderColor: summarizeField(nodes.map((n) => n.style?.borderColor)),

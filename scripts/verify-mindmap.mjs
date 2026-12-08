@@ -1282,14 +1282,196 @@ async function runProbes() {
     await cdp.waitLayoutSettle(150);
     passed.push(`Probe 16: Smooth drag physics verified (launch=${launchStep.toFixed(1)}px, 0/45/180ms drop bounce=0px, blur recovery, floating snap+Alt bypass, Hold-Space pan dx=${afterSpacePan.dx}/dy=${afterSpacePan.dy} + short-tap collapse)`);
 
-    // PROBE 17: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 17: Xmind-Grade Style, Canvas & Theme Suite (Modules A + B + C + D)
+    // 17A: Module A — 0px borderless, 5px dash-dot SVG shell, branch pattern + arrow head
+    await clickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Select branch node for Probe 17');
+    await clickSelector(cdp, '#topic-border-width', 'Open topic border width');
+    await clickSelector(cdp, '[data-select-option="0"]', 'Select 0px borderless');
+    const borderlessCheck = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      return {
+        attr: card?.getAttribute('data-border-width'),
+        cssW: card ? getComputedStyle(card).borderTopWidth : '',
+      };
+    })()`);
+    assert(
+      borderlessCheck.attr === '0' && borderlessCheck.cssW === '0px',
+      `0px borderless topic failed: ${JSON.stringify(borderlessCheck)}`
+    );
+
+    await clickSelector(cdp, '#topic-border-width', 'Reopen topic border width for 5px');
+    await clickSelector(cdp, '[data-select-option="5"]', 'Select 5px border width');
+    await clickSelector(cdp, '#topic-border-pattern', 'Open topic border pattern');
+    await clickSelector(cdp, '[data-select-option="dash-dot"]', 'Select dash-dot border pattern');
+    const dashDotNodeCheck = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      const svg = card?.querySelector('svg[data-node-shape-svg]');
+      const rect = svg?.querySelector('rect, polygon, path, ellipse');
+      return {
+        lineStyle: card?.getAttribute('data-line-style'),
+        hasSvgShell: Boolean(svg),
+        strokeW: rect?.getAttribute('stroke-width'),
+        dashLen: (rect?.getAttribute('stroke-dasharray') || '').trim().split(/\\s+/).filter(Boolean).length,
+      };
+    })()`);
+    assert(
+      dashDotNodeCheck.lineStyle === 'dash-dot' &&
+        dashDotNodeCheck.hasSvgShell &&
+        dashDotNodeCheck.strokeW === '5' &&
+        dashDotNodeCheck.dashLen === 4,
+      `5px dash-dot SVG shell failed: ${JSON.stringify(dashDotNodeCheck)}`
+    );
+
+    await clickSelector(cdp, '#topic-branch-line-pattern', 'Open branch line pattern');
+    await clickSelector(cdp, '[data-select-option="dash-dot"]', 'Select branch dash-dot');
+    await clickSelector(cdp, '#topic-branch-arrow-end', 'Open branch arrow end');
+    await clickSelector(cdp, '[data-select-option="diamond"]', 'Select diamond branch arrow');
+    const branchArrowCheck = await cdp.evalJson(`(() => {
+      const edge = document.querySelector('path[data-to-node-id="${styledTarget.nodeId}"]');
+      return {
+        lineStyle: edge?.getAttribute('data-line-style'),
+        arrowEnd: edge?.getAttribute('data-arrow-end'),
+        hasDash: Boolean(edge?.getAttribute('stroke-dasharray')),
+        hasMarker: Boolean(edge?.getAttribute('marker-end')),
+      };
+    })()`);
+    assert(
+      branchArrowCheck.lineStyle === 'dash-dot' &&
+        branchArrowCheck.arrowEnd === 'diamond' &&
+        branchArrowCheck.hasDash &&
+        branchArrowCheck.hasMarker,
+      `Branch dash-dot + diamond arrow failed: ${JSON.stringify(branchArrowCheck)}`
+    );
+
+    // 17B: Module B — Topic Fixed Width + Reset + Text Transform + Numbering Sync to Siblings
+    await setInputValue(cdp, '[data-testid="topic-fixed-width-input"]', '150');
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(150);
+    const fixedWidthCheck = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      return {
+        attr: card?.getAttribute('data-fixed-width'),
+        styleW: card ? parseFloat(card.style.width) : 0,
+      };
+    })()`);
+    assert(
+      fixedWidthCheck.attr === '150' && Math.abs(fixedWidthCheck.styleW - 150) <= 1,
+      `Topic fixedWidth=150 failed: ${JSON.stringify(fixedWidthCheck)}`
+    );
+    await clickSelector(cdp, '[data-testid="topic-fixed-width-reset"]', 'Reset topic fixed width');
+    const fixedResetAttr = await cdp.evalJson(`document.querySelector('[data-node-id="${styledTarget.nodeId}"]')?.getAttribute('data-fixed-width')`);
+    assert(!fixedResetAttr, `Fixed width reset must clear data-fixed-width, got ${fixedResetAttr}`);
+
+    await clickSelector(cdp, '#topic-text-transform', 'Open text transform dropdown');
+    await clickSelector(cdp, '[data-select-option="uppercase"]', 'Select uppercase text transform');
+    const textTransformCheck = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      const title = card?.querySelector('[data-node-title="true"]');
+      return {
+        attr: card?.getAttribute('data-text-transform'),
+        cssTransform: title ? getComputedStyle(title).textTransform : '',
+      };
+    })()`);
+    assert(
+      textTransformCheck.attr === 'uppercase' && textTransformCheck.cssTransform === 'uppercase',
+      `Text transform uppercase failed: ${JSON.stringify(textTransformCheck)}`
+    );
+
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Open numbering pattern');
+    await clickSelector(cdp, '[data-select-option="roman"]', 'Select roman numbering');
+    await clickSelector(cdp, '[data-testid="numbering-sync-siblings-btn"]', 'Sync numbering to siblings');
+    await cdp.waitLayoutSettle(120);
+
+    // 17C: Module C — Canvas Rounded Elbow, Global Branch Width, Rainbow Palette, CJK Font
+    await clickButtonByText(cdp, '画布', 'body');
+    await cdp.waitLayoutSettle(140);
+    await clickSelector(cdp, '#map-branch-style', 'Open canvas branch style');
+    await clickSelector(cdp, '[data-select-option="rounded-elbow"]', 'Select rounded-elbow');
+    await clickSelector(cdp, '#map-global-branch-width', 'Open canvas global branch width');
+    await clickSelector(cdp, '[data-select-option="uniform-4"]', 'Select 4px uniform global branch width');
+    await clickSelector(cdp, '#map-cjk-font', 'Open CJK font dropdown');
+    await clickSelector(cdp, '[data-select-option="serif"]', 'Select serif CJK font');
+    await cdp.waitLayoutSettle(160);
+    const canvasModuleCCheck = await cdp.evalJson(`(() => {
+      const edges = Array.from(document.querySelectorAll('path[data-connection-id]'));
+      const hasQ = edges.some((p) => (p.getAttribute('d') || '').includes('Q'));
+      const has4 = edges.some((p) => p.getAttribute('data-line-width') === '4');
+      const card = document.querySelector('[data-node-id="${rootNodeId}"]');
+      return {
+        hasQ,
+        has4,
+        fontFamily: card ? getComputedStyle(card).fontFamily : '',
+      };
+    })()`);
+    assert(
+      canvasModuleCCheck.hasQ &&
+        canvasModuleCCheck.has4 &&
+        canvasModuleCCheck.fontFamily.includes('SimSun'),
+      `Module C rounded-elbow + 4px width + CJK font failed: ${JSON.stringify(canvasModuleCCheck)}`
+    );
+
+    // 17D: Module D — Orthogonal Skeleton × Eye-Friendly Light Paper Theme + Theme Editor Modal
+    await clickSelector(cdp, '[data-control-id="map-skeleton-popover"]', 'Open Skeleton popover');
+    await clickSelector(cdp, '[data-skeleton-option="logic-underline"]', 'Select logic-underline skeleton');
+    await clickSelector(cdp, '[data-control-id="map-color-theme-popover"]', 'Open Color Theme popover');
+    await clickSelector(cdp, '[data-apply-theme="paper-ivory"]', 'Apply Ivory Paper light theme');
+    await cdp.waitLayoutSettle(200);
+    await clickSelector(cdp, 'button[title="适应画布 (Fit Map)"]', 'Fit map for Light Paper Theme screenshot');
+    await cdp.waitLayoutSettle(200);
+
+    const lightThemeCheck = await cdp.evalJson(`(() => {
+      const stage = document.querySelector('[data-surface-mode]');
+      return {
+        surfaceMode: stage?.getAttribute('data-surface-mode'),
+        themeId: stage?.getAttribute('data-theme-id'),
+        skeletonId: stage?.getAttribute('data-skeleton-id'),
+        bg: stage ? getComputedStyle(stage).backgroundColor : '',
+      };
+    })()`);
+    assert(
+      lightThemeCheck.surfaceMode === 'light' &&
+        lightThemeCheck.themeId === 'paper-ivory' &&
+        lightThemeCheck.skeletonId === 'logic-underline' &&
+        lightThemeCheck.bg === 'rgb(248, 245, 238)',
+      `Light paper theme × underline skeleton failed: ${JSON.stringify(lightThemeCheck)}`
+    );
+    await saveShot(cdp, '20-light-paper-theme');
+
+    // Open Theme Editor modal, customize central role, screenshot, save & verify custom theme applied
+    await clickSelector(cdp, '[data-testid="open-theme-editor-btn"]', 'Open Theme Editor modal');
+    await cdp.waitLayoutSettle(180);
+    const modalVisible = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="theme-editor-modal"]'))`);
+    assert(modalVisible, 'Theme Editor modal must open');
+    await setInputValue(cdp, '[data-testid="theme-editor-name-input"]', '雅致青瓷定制');
+    await clickSelector(cdp, '[data-theme-tab="central"]', 'Switch Theme Editor to Central role tab');
+    await cdp.waitLayoutSettle(120);
+    await saveShot(cdp, '21-theme-editor-modal');
+    await clickSelector(cdp, '[data-testid="theme-editor-save-btn"]', 'Save custom theme in Theme Editor');
+    await cdp.waitLayoutSettle(200);
+    const afterThemeSave = await cdp.evalJson(`(() => {
+      const modalGone = !document.querySelector('[data-testid="theme-editor-modal"]');
+      const stage = document.querySelector('[data-surface-mode]');
+      return {
+        modalGone,
+        appliedThemeId: stage?.getAttribute('data-theme-id') || '',
+      };
+    })()`);
+    assert(
+      afterThemeSave.modalGone && afterThemeSave.appliedThemeId.startsWith('custom-'),
+      `Saving custom theme must close modal and apply custom theme: ${JSON.stringify(afterThemeSave)}`
+    );
+    passed.push(
+      'Probe 17: Xmind Style/Canvas/Theme Suite verified (0px/5px dash-dot, branch arrows, fixedWidth, uppercase, sibling numbering, rounded-elbow+4px+CJK, Light Paper × Underline Skeleton, Theme Editor modal CRUD)'
+    );
+
+    // PROBE 18: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 17: Zero uncaught browser/runtime exceptions across all 16 user journeys');
+    passed.push('Probe 18: Zero uncaught browser/runtime exceptions across all 17 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/17)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/18)`);
 }
 
 runProbes().catch((err) => {

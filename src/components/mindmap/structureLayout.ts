@@ -10,6 +10,7 @@
  */
 
 import type {
+  MindMapArrowShape,
   MindMapBranchStyle,
   MindMapNode,
   MindMapNodeLineStyle,
@@ -40,6 +41,7 @@ export interface StructureEdgeSpec {
   color?: string;
   lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
+  arrowEnd?: MindMapArrowShape;
   tapered: boolean;
   isDepthOne: boolean;
   /** Optional explicit spine / group bounds computed from live NodeLayout references */
@@ -60,6 +62,7 @@ export interface StructureTreeConnection {
   color?: string;
   lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
+  arrowEnd?: MindMapArrowShape;
   tapered?: boolean;
   isDepthOne?: boolean;
 }
@@ -68,14 +71,18 @@ export interface InheritedStructureBranchStyle {
   color?: string;
   branchStyle?: MindMapBranchStyle;
   lineWidth?: number;
+  lineStyle?: MindMapNodeLineStyle;
+  arrowEnd?: MindMapArrowShape;
 }
 
 export interface StructureLayoutParams {
   levelGap: number;
   siblingGap: number;
   taperedBranch: boolean;
+  globalBranchLineWidth?: number;
   branchStyle: MindMapBranchStyle;
   palette: string[];
+  subBranchPalette?: string[];
   getNodeDim: (depth: number, title: string, node?: MindMapNode) => { width: number; height: number };
   getAnchorY: (l: Pick<NodeLayout, 'y' | 'height' | 'node'>) => number;
   buildHorizontalBranchPath: (
@@ -174,29 +181,42 @@ function resolveChildBranchCascade(
   parentDepth: number,
   params: StructureLayoutParams,
   inherited: InheritedStructureBranchStyle,
-  isSummaryTopic?: boolean
+  isSummaryTopic?: boolean,
+  parentMultiColors?: boolean
 ): {
   edgeColor?: string;
   edgeBranchStyle: MindMapBranchStyle;
   edgeLineWidth?: number;
+  edgeLineStyle?: MindMapNodeLineStyle;
+  edgeArrowEnd?: MindMapArrowShape;
   childInherited: InheritedStructureBranchStyle;
 } {
+  const localPalette = params.subBranchPalette ?? params.palette;
   const slotRainbow =
     parentDepth === 0 && !isSummaryTopic && params.palette.length > 0
       ? params.palette[index % params.palette.length]
+      : parentMultiColors && localPalette.length > 0
+      ? localPalette[index % localPalette.length]
       : undefined;
-  const edgeColor = child.style?.branchColor ?? inherited.color ?? slotRainbow;
+  const edgeColor =
+    child.style?.branchColor ?? (parentMultiColors ? slotRainbow : inherited.color ?? slotRainbow);
   const cascadedStyle = child.style?.branchLineStyle ?? inherited.branchStyle;
   const edgeBranchStyle = cascadedStyle ?? params.branchStyle;
   const edgeLineWidth = child.style?.branchLineWidth ?? inherited.lineWidth;
+  const edgeLineStyle = child.style?.branchLinePattern ?? inherited.lineStyle;
+  const edgeArrowEnd = child.style?.branchArrowEnd ?? inherited.arrowEnd;
   return {
     edgeColor,
     edgeBranchStyle,
     edgeLineWidth,
+    edgeLineStyle,
+    edgeArrowEnd,
     childInherited: {
       color: edgeColor,
       branchStyle: cascadedStyle,
       lineWidth: edgeLineWidth,
+      lineStyle: edgeLineStyle,
+      arrowEnd: edgeArrowEnd,
     },
   };
 }
@@ -211,6 +231,8 @@ function mergeRootInherited(
     color: inherited.color ?? node.style?.branchColor,
     branchStyle: inherited.branchStyle ?? node.style?.branchLineStyle,
     lineWidth: inherited.lineWidth ?? node.style?.branchLineWidth,
+    lineStyle: inherited.lineStyle ?? node.style?.branchLinePattern,
+    arrowEnd: inherited.arrowEnd ?? node.style?.branchArrowEnd,
   };
 }
 
@@ -266,7 +288,8 @@ function placeHorizontalSide(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = resolveChildStructure(child, effectiveStructure, dir);
     const box = placeSubtreeByStructure(
@@ -289,7 +312,7 @@ function placeHorizontalSide(
   const firstAnchorY = params.getAnchorY(childPacks[0].box.rootLayout);
   const lastAnchorY = params.getAnchorY(childPacks[childPacks.length - 1].box.rootLayout);
   const midY = (firstAnchorY + lastAnchorY) / 2;
-  const anchorOffset = node.style?.shape === 'underline' ? height - 1 : height / 2;
+  const anchorOffset = params.getAnchorY(rootLayout);
   rootLayout.y = midY - anchorOffset;
 
   const layouts: NodeLayout[] = [rootLayout];
@@ -312,7 +335,9 @@ function placeHorizontalSide(
         : 'horizontal-right',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
+      lineStyle: cascade.edgeLineStyle,
       lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch && !isBrace,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       groupSiblings: isBrace && i === 0 ? siblingRoots : undefined,
@@ -371,7 +396,8 @@ function placeOrgChart(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = resolveChildStructure(child, effectiveStructure, 'right');
     const box = placeSubtreeByStructure(
@@ -410,7 +436,9 @@ function placeOrgChart(
       kind: dir === 'up' ? 'org-up' : 'org-down',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
+      lineStyle: cascade.edgeLineStyle,
       lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineY: busY,
@@ -466,7 +494,8 @@ function placeTreeChart(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = resolveChildStructure(child, effectiveStructure, dir);
     const box = placeSubtreeByStructure(
@@ -490,7 +519,9 @@ function placeTreeChart(
       kind: dir === 'left' ? 'tree-left' : 'tree-right',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
+      lineStyle: cascade.edgeLineStyle,
       lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
     });
@@ -546,7 +577,8 @@ function placeTimelineHorizontal(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = resolveChildStructure(child, 'timeline-h', 'right');
     const box = placeSubtreeByStructure(
@@ -571,7 +603,9 @@ function placeTimelineHorizontal(
       kind: 'timeline-h-stem',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
+      lineStyle: cascade.edgeLineStyle,
       lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineY,
@@ -643,7 +677,8 @@ function placeTimelineVertical(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = child.structure ?? side;
     const box = placeSubtreeByStructure(
@@ -668,7 +703,9 @@ function placeTimelineVertical(
       kind: 'timeline-v-stem',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
+      lineStyle: cascade.edgeLineStyle,
       lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineX,
@@ -741,7 +778,8 @@ function placeFishbone(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const subDir: 'right' | 'left' = headSide === 'left' ? 'right' : 'left';
     const childStruct = resolveChildStructure(child, effectiveStructure, subDir);
@@ -767,7 +805,9 @@ function placeFishbone(
       kind: 'fishbone-bone',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
-      lineWidth: cascade.edgeLineWidth ?? 2,
+      lineStyle: cascade.edgeLineStyle,
+      lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       spineY,
@@ -836,7 +876,8 @@ function placeMatrix(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = child.structure ?? 'tree-right';
     const box = placeSubtreeByStructure(
@@ -886,7 +927,9 @@ function placeMatrix(
         kind: 'matrix-link',
         branchStyle: cascade.edgeBranchStyle,
         color: cascade.edgeColor,
+        lineStyle: cascade.edgeLineStyle,
         lineWidth: cascade.edgeLineWidth,
+        arrowEnd: cascade.edgeArrowEnd,
         tapered: params.taperedBranch,
         isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       });
@@ -942,7 +985,8 @@ function placeTreeTable(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     const childStruct = child.structure ?? 'treetable';
     const box = placeSubtreeByStructure(
@@ -965,7 +1009,9 @@ function placeTreeTable(
       kind: 'treetable-link',
       branchStyle: cascade.edgeBranchStyle,
       color: cascade.edgeColor,
+      lineStyle: cascade.edgeLineStyle,
       lineWidth: cascade.edgeLineWidth,
+      arrowEnd: cascade.edgeArrowEnd,
       tapered: params.taperedBranch,
       isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
     });
@@ -1016,7 +1062,8 @@ function placeBalancedBoth(
       depth,
       params,
       selfInherited,
-      extraFlags?.isSummaryTopic
+      extraFlags?.isSummaryTopic,
+      node.style?.multiBranchColors === true
     );
     if (i % 2 === 0) leftItems.push({ child: children[i], cascade });
     else rightItems.push({ child: children[i], cascade });
@@ -1061,7 +1108,7 @@ function placeBalancedBoth(
 
   const rightSide = placeSideList(rightItems, 'right');
   const leftSide = placeSideList(leftItems, 'left');
-  const rootAnchorOffset = node.style?.shape === 'underline' ? height - 1 : height / 2;
+  const rootAnchorOffset = params.getAnchorY(rootLayout);
   const targetAnchorY = Math.max(
     rootAnchorOffset,
     rightSide.boxes.length > 0 ? rightSide.anchorMidY : 0,
@@ -1088,7 +1135,9 @@ function placeBalancedBoth(
         kind: side === 'left' ? 'horizontal-left' : 'horizontal-right',
         branchStyle: cascade.edgeBranchStyle,
         color: cascade.edgeColor,
+        lineStyle: cascade.edgeLineStyle,
         lineWidth: cascade.edgeLineWidth,
+        arrowEnd: cascade.edgeArrowEnd,
         tapered: params.taperedBranch,
         isDepthOne: depth === 0 && !extraFlags?.isSummaryTopic,
       });
@@ -1347,6 +1396,7 @@ export function materializeStructureEdges(
         color: e.color,
         lineStyle: e.lineStyle,
         lineWidth: e.lineWidth,
+        arrowEnd: e.arrowEnd,
         tapered: e.tapered,
         isDepthOne: e.isDepthOne,
       });

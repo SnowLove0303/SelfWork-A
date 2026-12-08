@@ -666,8 +666,12 @@ test('calculateFullDocumentLayout aligns single child center-to-center and gener
   assert.equal(Math.abs((bRoot.y + bRoot.height / 2) - (bLeft.y + bLeft.height / 2)) < 0.01, true);
   assert.equal(Math.abs((bRoot.y + bRoot.height / 2) - (bRight.y + bRight.height / 2)) < 0.01, true);
 
-  const elbowPath = buildBranchPath(100, 100, 180, 180, 'elbow', false);
-  assert.equal(elbowPath.includes(' Q '), true);
+  const sharpElbowPath = buildBranchPath(100, 100, 180, 180, 'elbow', false);
+  assert.equal(sharpElbowPath.includes(' L '), true);
+  assert.equal(sharpElbowPath.includes(' Q '), false);
+
+  const roundedElbowPath = buildBranchPath(100, 100, 180, 180, 'rounded-elbow', false);
+  assert.equal(roundedElbowPath.includes(' Q '), true);
 
   const underlineNode = { id: 'u1', title: 'U', style: { shape: 'underline' } };
   const uLayout = { node: underlineNode, y: 50, height: 32 };

@@ -1,5 +1,9 @@
 import React from 'react';
-import type { MindMapFillPattern, MindMapNodeShape } from '../../types/mindmap.ts';
+import type {
+  MindMapFillPattern,
+  MindMapNodeLineStyle,
+  MindMapNodeShape,
+} from '../../types/mindmap.ts';
 import { buildCloudBoundaryPath } from './layout.ts';
 
 const SVG_SHAPES = new Set<MindMapNodeShape>([
@@ -16,11 +20,18 @@ const SVG_SHAPES = new Set<MindMapNodeShape>([
   'trapezoid',
 ]);
 
-export function usesSvgNodeShell(shape: MindMapNodeShape, handDrawn?: boolean, fillPattern?: MindMapFillPattern): boolean {
+export function usesSvgNodeShell(
+  shape: MindMapNodeShape,
+  handDrawn?: boolean,
+  fillPattern?: MindMapFillPattern,
+  lineStyle?: MindMapNodeLineStyle
+): boolean {
   return (
     SVG_SHAPES.has(shape) ||
     Boolean(handDrawn) ||
-    (Boolean(fillPattern) && fillPattern !== 'solid')
+    (Boolean(fillPattern) && fillPattern !== 'solid') ||
+    lineStyle === 'dash-dot' ||
+    lineStyle === 'dash-dot-dot'
   );
 }
 
@@ -32,6 +43,7 @@ interface NodeShapeSvgProps {
   fill: string;
   stroke: string;
   strokeWidth: number;
+  lineStyle?: MindMapNodeLineStyle;
   dash?: string;
   handDrawn?: boolean;
   fillPattern?: MindMapFillPattern;
@@ -46,17 +58,21 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
   fill,
   stroke,
   strokeWidth,
+  lineStyle,
   dash,
   handDrawn = false,
   fillPattern = 'solid',
   shadow = false,
 }) => {
+  const effectiveStrokeWidth = Math.max(0, Number.isFinite(strokeWidth) ? strokeWidth : 0);
   const safeFill = fill === 'transparent' ? 'none' : fill;
-  const safeStroke = stroke === 'transparent' ? 'none' : stroke;
+  const safeStroke =
+    stroke === 'transparent' || effectiveStrokeWidth <= 0 ? 'none' : stroke;
   const hatchStroke =
     safeStroke === 'none' || safeStroke.startsWith('rgba(255,255,255,0.1')
       ? '#94A3B8'
       : safeStroke;
+  const strokeCap = lineStyle === 'dotted' ? 'round' : undefined;
   const safeId = nodeId.replace(/[^a-zA-Z0-9_-]/g, '');
   const patId = `mm-pat-${safeId}`;
   const sketchFilterId = `mm-sketch-${safeId}`;
@@ -66,14 +82,15 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
   const renderPrimaryShape = () => {
     switch (shape) {
       case 'underline':
+        if (safeStroke === 'none') return null;
         return (
           <path
             d={handDrawn ? `M 0 ${height - 1} Q ${width / 2} ${height + 1.4} ${width} ${height - 1.2}` : `M 0 ${height - 1} L ${width} ${height - 1}`}
             fill="none"
             stroke={safeStroke}
-            strokeWidth={Math.max(2, strokeWidth)}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
-            strokeLinecap="round"
+            strokeLinecap={lineStyle === 'dotted' || !dash ? 'round' : 'butt'}
           />
         );
       case 'none':
@@ -84,8 +101,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             points={`${width / 2},0 ${width},${height / 2} ${width / 2},${height} 0,${height / 2}`}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
             strokeLinejoin="round"
           />
         );
@@ -95,8 +113,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             points={`12,0 ${width},0 ${Math.max(12, width - 12)},${height} 0,${height}`}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
             strokeLinejoin="round"
           />
         );
@@ -106,8 +125,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             points={`12,0 ${Math.max(12, width - 12)},0 ${width},${height / 2} ${Math.max(12, width - 12)},${height} 12,${height} 0,${height / 2}`}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
             strokeLinejoin="round"
           />
         );
@@ -117,8 +137,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             points={`10,0 ${Math.max(10, width - 10)},0 ${width},${height} 0,${height}`}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
             strokeLinejoin="round"
           />
         );
@@ -128,8 +149,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             points={`0,0 ${Math.max(12, width - 12)},0 ${width},${height / 2} ${Math.max(12, width - 12)},${height} 0,${height}`}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
             strokeLinejoin="round"
           />
         );
@@ -139,8 +161,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             points={`0,0 ${width},0 ${Math.max(10, width - 10)},${height / 2} ${width},${height} 0,${height}`}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
             strokeLinejoin="round"
           />
         );
@@ -153,8 +176,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             ry={height / 2}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
           />
         );
       case 'cloud':
@@ -163,8 +187,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             d={buildCloudBoundaryPath(width, height)}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
           />
         );
       case 'card':
@@ -178,10 +203,13 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
               rx={8}
               fill={effectiveFill}
               stroke={safeStroke}
-              strokeWidth={strokeWidth}
+              strokeWidth={effectiveStrokeWidth}
               strokeDasharray={dash}
+              strokeLinecap={strokeCap}
             />
-            <rect x={0} y={0} width={width} height={4} rx={2} fill={safeStroke} />
+            {safeStroke !== 'none' && (
+              <rect x={0} y={0} width={width} height={4} rx={2} fill={safeStroke} />
+            )}
           </>
         );
       case 'database':
@@ -195,8 +223,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
               rx={6}
               fill={effectiveFill}
               stroke={safeStroke}
-              strokeWidth={strokeWidth}
+              strokeWidth={effectiveStrokeWidth}
               strokeDasharray={dash}
+              strokeLinecap={strokeCap}
             />
             <ellipse
               cx={width / 2}
@@ -205,18 +234,20 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
               ry={4.5}
               fill={effectiveFill}
               stroke={safeStroke}
-              strokeWidth={strokeWidth}
+              strokeWidth={effectiveStrokeWidth}
             />
           </>
         );
       case 'bracket':
+        if (safeStroke === 'none') return null;
         return (
           <path
             d={`M 10 0 L 0 0 L 0 ${height} L 10 ${height} M ${width - 10} 0 L ${width} 0 L ${width} ${height} L ${width - 10} ${height}`}
             fill="none"
             stroke={safeStroke}
-            strokeWidth={Math.max(1.8, strokeWidth)}
-            strokeLinecap="round"
+            strokeWidth={effectiveStrokeWidth}
+            strokeDasharray={dash}
+            strokeLinecap={lineStyle === 'dotted' || !dash ? 'round' : 'butt'}
           />
         );
       case 'pill':
@@ -229,8 +260,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             rx={height / 2}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
           />
         );
       case 'rect':
@@ -243,8 +275,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             rx={0}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
           />
         );
       default:
@@ -257,8 +290,9 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             rx={8}
             fill={effectiveFill}
             stroke={safeStroke}
-            strokeWidth={strokeWidth}
+            strokeWidth={effectiveStrokeWidth}
             strokeDasharray={dash}
+            strokeLinecap={strokeCap}
           />
         );
     }
@@ -269,6 +303,7 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
       data-node-shape-svg={shape}
       data-hand-drawn={handDrawn ? 'true' : undefined}
       data-fill-pattern={fillPattern}
+      data-line-style={lineStyle}
       className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
       viewBox={`0 0 ${width} ${height}`}
       style={

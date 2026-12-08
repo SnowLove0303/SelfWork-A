@@ -15,7 +15,11 @@ import {
   ListTree,
   FolderSearch,
 } from 'lucide-react';
-import type { MindMapDocument, MindMapSheet } from '../../types/mindmap.ts';
+import type {
+  MindMapColorThemePreset,
+  MindMapDocument,
+  MindMapSheet,
+} from '../../types/mindmap.ts';
 import {
   pickLocalFileWithDialog,
   printSvgDocument,
@@ -46,6 +50,7 @@ interface MindMapIOModalProps {
   activeSheet?: MindMapSheet | null;
   numberingMap?: ReadonlyMap<string, string>;
   dataMasking?: boolean;
+  customThemes?: MindMapColorThemePreset[];
   onClose: () => void;
   onImportPayload: (payload: ImportedMindMapPayload, replaceMode: 'new-doc' | 'replace-sheet') => void;
 }
@@ -78,6 +83,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
   activeSheet: propSheet,
   numberingMap,
   dataMasking = false,
+  customThemes,
   onClose,
   onImportPayload,
 }) => {
@@ -117,6 +123,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
             sheet,
             numberingMap,
             dataMasking,
+            customThemes,
           }).svg
         );
       } else {
@@ -125,7 +132,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     } else {
       setTextValue('');
     }
-  }, [isOpen, mode, exportTab, activeDoc, sheet, numberingMap, dataMasking]);
+  }, [isOpen, mode, exportTab, activeDoc, sheet, numberingMap, dataMasking, customThemes]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -235,6 +242,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
         sheet,
         numberingMap,
         dataMasking,
+        customThemes,
       });
       const res = await saveSvgAsPng(svg, width, height, `${safeFileName}.png`, 2);
       reportSaveResult(res, `高清 PNG (${width * 2}×${height * 2})`);
@@ -253,6 +261,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
       sheet,
       numberingMap,
       dataMasking,
+      customThemes,
     });
     printSvgDocument(svg, safeFileName);
     setStatusMsg('已唤起系统打印 / 另存为 PDF');

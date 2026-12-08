@@ -13,8 +13,12 @@ import {
   AlignRight,
   RotateCw,
   Maximize,
+  Palette,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import {
+  MindMapArrowShape,
   MindMapBoundary,
   MindMapBoundaryLineStyle,
   MindMapBoundaryShape,
@@ -33,16 +37,29 @@ import {
   MindMapStructureType,
   MindMapSummary,
   MindMapSummaryShape,
+  MindMapTextTransform,
   MindMapZone,
   MINDMAP_COLOR_THEMES,
 } from '../../types/mindmap.ts';
 import {
+  clampTopicFixedWidth,
+  EffectiveThemeProfile,
   FONT_FAMILY_OPTIONS,
   MindMapNodeRole,
+  resolveArrowMarkerGeometry,
   resolveEffectiveNodeStyle,
+  resolveEffectiveThemeProfile,
   resolveMultiSelectionStyleSummary,
   XMIND_NODE_SHAPES,
 } from './styleEngine.ts';
+import {
+  ARROW_SHAPE_SPECS,
+  BORDER_WIDTH_VALUES,
+  LINE_PATTERN_SPECS,
+  LINE_WIDTH_VALUES,
+  MINDMAP_SKELETON_PRESETS,
+  RAINBOW_PALETTE_PRESETS,
+} from './themeCatalog.ts';
 import {
   MINDMAP_MARKER_CATEGORIES,
   MINDMAP_STRUCTURE_SPECS,
@@ -130,30 +147,100 @@ const ROLE_BADGE_MAP: Record<MindMapNodeRole, { label: string; cls: string }> = 
 };
 
 const LineStrokeSvg: React.FC<{ dash?: string; width?: number }> = ({ dash, width = 1.5 }) => (
-  <svg width="24" height="10" viewBox="0 0 24 10" className="text-current">
-    <line
-      x1="1"
-      y1="5"
-      x2="23"
-      y2="5"
-      stroke="currentColor"
-      strokeWidth={width}
-      strokeDasharray={dash}
-      strokeLinecap="round"
-    />
+  <svg width="24" height="10" viewBox="0 0 24 10" className="text-current shrink-0">
+    {width <= 0 ? (
+      <line
+        x1="4"
+        y1="8"
+        x2="20"
+        y2="2"
+        stroke="currentColor"
+        strokeWidth={1.2}
+        strokeOpacity={0.5}
+      />
+    ) : (
+      <line
+        x1="1"
+        y1="5"
+        x2="23"
+        y2="5"
+        stroke="currentColor"
+        strokeWidth={Math.min(4.5, width)}
+        strokeDasharray={dash}
+        strokeLinecap={dash ? 'butt' : 'round'}
+      />
+    )}
   </svg>
 );
 
-const LINE_PATTERN_OPTIONS: Array<SelectDropdownOption<MindMapNodeLineStyle>> = [
-  { value: 'solid', label: '实线', icon: <LineStrokeSvg /> },
-  { value: 'dashed', label: '虚线', icon: <LineStrokeSvg dash="4 3" /> },
-  { value: 'dotted', label: '点线', icon: <LineStrokeSvg dash="1.5 3" /> },
-];
+const ArrowPreviewSvg: React.FC<{ shape: MindMapArrowShape }> = ({ shape }) => {
+  const g = resolveArrowMarkerGeometry(shape);
+  return (
+    <svg width="22" height="12" viewBox="0 0 22 12" className="text-current shrink-0">
+      <line x1="1" y1="6" x2={g ? '14' : '21'} y2="6" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" />
+      {g && (
+        <g transform="translate(11, 1)">
+          {g.kind === 'circle' ? (
+            <circle cx={g.cx} cy={g.cy} r={g.r} fill="currentColor" />
+          ) : g.kind === 'rect' ? (
+            <rect x={g.x} y={g.y} width={g.w} height={g.h} rx={1} fill="currentColor" />
+          ) : (
+            <path d={g.d} fill="currentColor" />
+          )}
+        </g>
+      )}
+    </svg>
+  );
+};
 
-const BORDER_WIDTH_OPTIONS: Array<SelectDropdownOption<number>> = [
-  { value: 1, label: '细 (1px)', icon: <LineStrokeSvg width={1} /> },
-  { value: 2, label: '中 (2px)', icon: <LineStrokeSvg width={2} /> },
-  { value: 3, label: '粗 (3px)', icon: <LineStrokeSvg width={3} /> },
+const RainbowRingSwatch: React.FC<{ colors: readonly string[]; size?: number }> = ({ colors, size = 16 }) => {
+  const stops = colors
+    .map((c, i) => `${c} ${Math.round((i / colors.length) * 360)}deg ${Math.round(((i + 1) / colors.length) * 360)}deg`)
+    .join(', ');
+  return (
+    <span
+      className="inline-block rounded-full shrink-0 border border-white/20"
+      style={{
+        width: size,
+        height: size,
+        background: `conic-gradient(${stops})`,
+      }}
+    />
+  );
+};
+
+const LINE_PATTERN_OPTIONS: Array<SelectDropdownOption<MindMapNodeLineStyle>> =
+  LINE_PATTERN_SPECS.map((p) => ({
+    value: p.id,
+    label: p.label,
+    icon: <LineStrokeSvg dash={p.previewDash} />,
+  }));
+
+const BORDER_WIDTH_OPTIONS: Array<SelectDropdownOption<number>> = BORDER_WIDTH_VALUES.map((w) => ({
+  value: w,
+  label: w === 0 ? '无边框 (0px)' : `${w}px`,
+  icon: <LineStrokeSvg width={w} />,
+}));
+
+const LINE_WIDTH_OPTIONS: Array<SelectDropdownOption<number>> = LINE_WIDTH_VALUES.map((w) => ({
+  value: w,
+  label: `${w}px`,
+  icon: <LineStrokeSvg width={w} />,
+}));
+
+const ARROW_SHAPE_OPTIONS: Array<SelectDropdownOption<MindMapArrowShape>> = ARROW_SHAPE_SPECS.map(
+  (a) => ({
+    value: a.id,
+    label: a.label,
+    icon: <ArrowPreviewSvg shape={a.id} />,
+  })
+);
+
+const TEXT_TRANSFORM_OPTIONS: Array<SelectDropdownOption<MindMapTextTransform>> = [
+  { value: 'none', label: '保持原文' },
+  { value: 'uppercase', label: '全部大写 (ABC)' },
+  { value: 'lowercase', label: '全部小写 (abc)' },
+  { value: 'capitalize', label: '首字母大写 (Abc)' },
 ];
 
 const SHADOW_OPTIONS: Array<SelectDropdownOption<'off' | 'on'>> = [
@@ -167,14 +254,38 @@ const BRANCH_LINE_CLASS_OPTIONS: Array<
   { value: 'inherited', label: '跟随' },
   { value: 'curve', label: '曲线' },
   { value: 'elbow', label: '折线' },
+  { value: 'rounded-elbow', label: '圆角折线' },
   { value: 'straight', label: '直线' },
 ];
 
-const BRANCH_LINE_WIDTH_OPTIONS: Array<SelectDropdownOption<'inherited' | '1.5' | '2' | '3'>> = [
+const BRANCH_LINE_WIDTH_OPTIONS: Array<SelectDropdownOption<string>> = [
   { value: 'inherited', label: '跟随默认' },
-  { value: '1.5', label: '细 (1.5px)', icon: <LineStrokeSvg width={1.5} /> },
-  { value: '2', label: '中 (2px)', icon: <LineStrokeSvg width={2.2} /> },
-  { value: '3', label: '粗 (3px)', icon: <LineStrokeSvg width={3.2} /> },
+  ...LINE_WIDTH_VALUES.map((w) => ({
+    value: String(w),
+    label: `${w}px`,
+    icon: <LineStrokeSvg width={w} />,
+  })),
+];
+
+const BRANCH_LINE_PATTERN_OPTIONS: Array<
+  SelectDropdownOption<'inherited' | MindMapNodeLineStyle>
+> = [
+  { value: 'inherited', label: '跟随默认' },
+  ...LINE_PATTERN_OPTIONS,
+];
+
+const GLOBAL_BRANCH_WIDTH_FUSION_OPTIONS: Array<SelectDropdownOption<string>> = [
+  { value: 'default', label: '默认层级' },
+  ...LINE_WIDTH_VALUES.map((w) => ({
+    value: `uniform-${w}`,
+    label: `${w}px 等宽`,
+    icon: <LineStrokeSvg width={w} />,
+  })),
+  ...LINE_WIDTH_VALUES.map((w) => ({
+    value: `tapered-${w}`,
+    label: `${w}px 渐细`,
+    icon: <LineStrokeSvg width={Math.min(4.5, w + 0.5)} />,
+  })),
 ];
 
 const TOPIC_SHAPE_OPTIONS: Array<ShapeOptionItem<NonNullable<MindMapNodeStyle['shape']>>> =
@@ -199,9 +310,10 @@ const CALLOUT_SHAPE_OPTIONS: Array<ShapeOptionItem<MindMapCalloutShape>> = [
   { value: 'rect', label: '直角', symbol: '□' },
 ];
 
-const REL_STYLE_OPTIONS: Array<ShapeOptionItem<'curve' | 'straight'>> = [
+const REL_STYLE_OPTIONS: Array<ShapeOptionItem<'curve' | 'straight' | 'angled'>> = [
   { value: 'curve', label: '曲线', symbol: '∿' },
   { value: 'straight', label: '直线', symbol: '╱' },
+  { value: 'angled', label: '折线', symbol: '┐' },
 ];
 
 const PANEL_WRAP_CLS =
@@ -233,13 +345,22 @@ interface MindMapStylePanelProps {
   canvasBgColor?: string;
   compactLayout?: boolean;
   taperedBranch?: boolean;
+  globalBranchLineWidth?: number;
   globalFontFamily?: MindMapFontFamily;
+  cjkFontFamily?: MindMapFontFamily;
   rainbowBranch: boolean;
+  rainbowPaletteId?: string;
   branchColor: string;
+  themeId?: string;
+  skeletonId?: string;
+  justifyAlignment?: boolean;
+  autoColorFloating?: boolean;
+  autoColorRelationships?: boolean;
   customThemes?: MindMapColorThemePreset[];
   onUpdateNodeStyle: (nodeId: string, style: Partial<MindMapNodeStyle>) => void;
   onUpdateNodeStructure?: (nodeId: string, structure?: MindMapStructureType) => void;
   onUpdateNodeNumbering?: (nodeId: string, numbering?: MindMapNumberingConfig) => void;
+  onApplyNumberingToSiblings?: (nodeId: string) => void;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
   dataMasking?: boolean;
@@ -302,11 +423,21 @@ interface MindMapStylePanelProps {
   onCanvasBgColorChange?: (color?: string) => void;
   onCompactLayoutChange?: (val: boolean) => void;
   onTaperedBranchChange?: (val: boolean) => void;
+  onGlobalBranchLineWidthChange?: (width?: number) => void;
   onGlobalFontFamilyChange?: (font: MindMapFontFamily) => void;
+  onCjkFontFamilyChange?: (font?: MindMapFontFamily) => void;
   onRainbowBranchChange: (val: boolean) => void;
+  onRainbowPaletteChange?: (paletteId: string) => void;
   onBranchColorChange: (color: string) => void;
+  onSkeletonChange?: (skeletonId: string) => void;
+  onJustifyAlignmentChange?: (val: boolean) => void;
+  onAutoColorFloatingChange?: (val: boolean) => void;
+  onAutoColorRelationshipsChange?: (val: boolean) => void;
   onApplyColorTheme?: (theme: MindMapColorThemePreset) => void;
   onSaveCustomTheme?: (label: string) => void;
+  onOpenThemeEditor?: (theme?: MindMapColorThemePreset | null) => void;
+  onRenameCustomTheme?: (themeId: string, label: string) => void;
+  onDuplicateCustomTheme?: (themeId: string) => void;
   onDeleteCustomTheme?: (themeId: string) => void;
   onResetNodeStyle: (nodeId: string) => void;
 }
@@ -354,6 +485,7 @@ interface MixedState {
   strikethrough?: boolean;
   underline?: boolean;
   textAlign?: boolean;
+  textTransform?: boolean;
   color?: boolean;
 }
 
@@ -361,16 +493,22 @@ const TopicVisualSections: React.FC<{
   representativeNode: MindMapNode;
   role: MindMapNodeRole;
   globalFontFamily: MindMapFontFamily;
+  cjkFontFamily?: MindMapFontFamily;
   branchColor: string;
+  themeProfile: EffectiveThemeProfile;
   showQuickStyle?: boolean;
+  showFixedWidth?: boolean;
   mixed?: MixedState;
   onPatchStyle: (patch: Partial<MindMapNodeStyle>) => void;
 }> = ({
   representativeNode,
   role,
   globalFontFamily,
+  cjkFontFamily,
   branchColor,
+  themeProfile,
   showQuickStyle = true,
+  showFixedWidth = true,
   mixed = {},
   onPatchStyle,
 }) => {
@@ -381,8 +519,29 @@ const TopicVisualSections: React.FC<{
     isFloatingRoot: role === 'floating',
     isSummaryTopic: role === 'summary',
     globalFontFamily,
+    cjkFontFamily,
     branchColor,
+    themeProfile,
   });
+  const [fixedWidthDraft, setFixedWidthDraft] = useState<string>(
+    resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : ''
+  );
+
+  useEffect(() => {
+    setFixedWidthDraft(resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : '');
+  }, [representativeNode.id, resolved.fixedWidth]);
+
+  const commitFixedWidth = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onPatchStyle({ fixedWidth: undefined });
+      return;
+    }
+    const parsed = Number(trimmed);
+    const clamped = clampTopicFixedWidth(parsed);
+    onPatchStyle({ fixedWidth: clamped });
+    setFixedWidthDraft(clamped !== undefined ? String(clamped) : '');
+  };
 
   const fontWeightPreset: 'regular' | 'bold' | 'italic' | 'bold-italic' =
     resolved.bold && resolved.italic
@@ -447,8 +606,8 @@ const TopicVisualSections: React.FC<{
             value={resolved.lineStyle}
             mixed={mixed.lineStyle}
             options={LINE_PATTERN_OPTIONS}
-            widthClass="w-[72px]"
-            popoverWidth={150}
+            widthClass="w-[108px]"
+            popoverWidth={156}
             onChange={(lineStyle) => onPatchStyle({ lineStyle })}
           />
           <ColorWell
@@ -513,6 +672,52 @@ const TopicVisualSections: React.FC<{
             手绘
           </button>
         </div>
+
+        {showFixedWidth && (
+          <XmindFieldRow label="固定宽度">
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                data-testid="topic-fixed-width-input"
+                min={80}
+                max={600}
+                placeholder="自动"
+                value={fixedWidthDraft}
+                onChange={(e) => setFixedWidthDraft(e.target.value)}
+                onBlur={() => commitFixedWidth(fixedWidthDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    commitFixedWidth(fixedWidthDraft);
+                    (e.currentTarget as HTMLInputElement).blur();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFixedWidthDraft(
+                      resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : ''
+                    );
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
+                className="w-[74px] h-7 px-2 rounded-md bg-black/40 border border-white/10 focus:border-sky-400/60 text-[11px] text-slate-200 font-mono tabular-nums outline-none select-text"
+              />
+              <button
+                type="button"
+                data-testid="topic-fixed-width-reset"
+                title="恢复自动宽度"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setFixedWidthDraft('');
+                  onPatchStyle({ fixedWidth: undefined });
+                }}
+                className="h-7 px-2 rounded-md text-[10px] border border-white/10 bg-white/[0.04] hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                自动
+              </button>
+            </div>
+          </XmindFieldRow>
+        )}
       </SectionCollapse>
 
       <DividerLine />
@@ -622,6 +827,19 @@ const TopicVisualSections: React.FC<{
             },
           ]}
         />
+
+        <XmindFieldRow label="大小写">
+          <SelectDropdown
+            id="topic-text-transform"
+            title="英文大小写变换"
+            value={resolved.textTransform}
+            mixed={mixed.textTransform}
+            options={TEXT_TRANSFORM_OPTIONS}
+            widthClass="w-[126px]"
+            popoverWidth={160}
+            onChange={(textTransform) => onPatchStyle({ textTransform })}
+          />
+        </XmindFieldRow>
       </SectionCollapse>
     </>
   );
@@ -646,13 +864,22 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   canvasBgColor,
   compactLayout = false,
   taperedBranch = false,
+  globalBranchLineWidth,
   globalFontFamily = 'system',
+  cjkFontFamily,
   rainbowBranch,
+  rainbowPaletteId = 'vivid',
   branchColor,
+  themeId,
+  skeletonId = 'classic',
+  justifyAlignment = false,
+  autoColorFloating = false,
+  autoColorRelationships = false,
   customThemes = [],
   onUpdateNodeStyle,
   onUpdateNodeStructure,
   onUpdateNodeNumbering,
+  onApplyNumberingToSiblings,
   showTopicCount = false,
   expandAllNotes = false,
   dataMasking = false,
@@ -696,18 +923,38 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onCanvasBgColorChange,
   onCompactLayoutChange,
   onTaperedBranchChange,
+  onGlobalBranchLineWidthChange,
   onGlobalFontFamilyChange,
+  onCjkFontFamilyChange,
   onRainbowBranchChange,
+  onRainbowPaletteChange,
   onBranchColorChange,
+  onSkeletonChange,
+  onJustifyAlignmentChange,
+  onAutoColorFloatingChange,
+  onAutoColorRelationshipsChange,
   onApplyColorTheme,
   onSaveCustomTheme,
+  onOpenThemeEditor,
+  onRenameCustomTheme,
+  onDuplicateCustomTheme,
   onDeleteCustomTheme,
   onResetNodeStyle,
 }) => {
   const [formatView, setFormatView] = useState<'object' | 'map'>('object');
   const [isAddingTheme, setIsAddingTheme] = useState(false);
   const [themeDraftName, setThemeDraftName] = useState('');
+  const [renamingThemeId, setRenamingThemeId] = useState<string | null>(null);
+  const [renameThemeDraft, setRenameThemeDraft] = useState('');
   const imgInputRef = useRef<HTMLInputElement>(null);
+
+  const themeProfile = resolveEffectiveThemeProfile({
+    skeletonId,
+    themeId,
+    customThemes,
+    branchColor,
+    canvasBgColor,
+  });
 
   const selectionSignature =
     selectedNodes.map((n) => n.id).join(',') ||
@@ -851,7 +1098,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
   const renderCanvasMapPanel = () => {
     const allThemes = [...MINDMAP_COLOR_THEMES, ...customThemes];
+    const darkBuiltInThemes = MINDMAP_COLOR_THEMES.filter((t) => (t.surfaceMode ?? 'dark') === 'dark');
+    const lightBuiltInThemes = MINDMAP_COLOR_THEMES.filter((t) => t.surfaceMode === 'light');
     const activeTheme =
+      (themeId ? allThemes.find((t) => t.id === themeId) : undefined) ??
       allThemes.find(
         (theme) =>
           rainbowBranch === theme.rainbowBranch &&
@@ -861,11 +1111,310 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           (!theme.canvasBgColor ||
             !canvasBgColor ||
             canvasBgColor.toLowerCase() === theme.canvasBgColor.toLowerCase())
-      ) ?? allThemes[0];
+      ) ??
+      allThemes[0];
+    const activeSkeleton =
+      MINDMAP_SKELETON_PRESETS.find((s) => s.id === skeletonId) ?? MINDMAP_SKELETON_PRESETS[0];
+    const activeRainbowPalette =
+      RAINBOW_PALETTE_PRESETS.find((p) => p.id === rainbowPaletteId) ?? RAINBOW_PALETTE_PRESETS[0];
+    const fusionWidthKey =
+      !globalBranchLineWidth && !taperedBranch
+        ? 'default'
+        : taperedBranch
+        ? `tapered-${Math.max(1, Math.min(6, Math.round(globalBranchLineWidth ?? 3)))}`
+        : `uniform-${Math.max(1, Math.min(6, Math.round(globalBranchLineWidth ?? 2)))}`;
+
+    const customThemeIdSet = new Set(customThemes.map((t) => t.id));
+    const renderThemeCard = (theme: MindMapColorThemePreset, close: () => void) => {
+      const isCustom = customThemeIdSet.has(theme.id);
+      const isActive = theme.id === activeTheme.id;
+      const isRenaming = renamingThemeId === theme.id;
+      return (
+        <div
+          key={theme.id}
+          data-theme-card={theme.id}
+          className={`relative group rounded-lg border p-2 transition-colors ${
+            isActive
+              ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+              : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/10'
+          }`}
+        >
+          {isRenaming ? (
+            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+              <input
+                autoFocus
+                type="text"
+                value={renameThemeDraft}
+                onChange={(e) => setRenameThemeDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && renameThemeDraft.trim()) {
+                    onRenameCustomTheme?.(theme.id, renameThemeDraft.trim());
+                    setRenamingThemeId(null);
+                  } else if (e.key === 'Escape') {
+                    setRenamingThemeId(null);
+                  }
+                }}
+                className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-black/50 border border-sky-400/60 text-[10px] text-slate-100 outline-none select-text"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (renameThemeDraft.trim()) {
+                    onRenameCustomTheme?.(theme.id, renameThemeDraft.trim());
+                  }
+                  setRenamingThemeId(null);
+                }}
+                className="p-0.5 rounded text-sky-300 hover:bg-white/10 cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-apply-theme={theme.id}
+              onClick={() => {
+                if (onApplyColorTheme) {
+                  onApplyColorTheme(theme);
+                } else {
+                  onRainbowBranchChange(theme.rainbowBranch);
+                  if (!theme.rainbowBranch) onBranchColorChange(theme.branchColor);
+                  onCanvasBgChange(theme.canvasBg);
+                }
+                close();
+              }}
+              className="w-full text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-1 mb-1">
+                {theme.swatches.slice(0, 4).map((sw, idx) => (
+                  <span
+                    key={`${theme.id}-${idx}`}
+                    className="w-2.5 h-2.5 rounded-[2px] border border-white/15 shrink-0"
+                    style={{ backgroundColor: sw }}
+                  />
+                ))}
+              </div>
+              <div className="text-[10px] font-medium truncate">{theme.label}</div>
+            </button>
+          )}
+          {isCustom && !isRenaming && (
+            <div className="mt-1 pt-1 border-t border-white/10 flex items-center justify-end gap-1">
+              {onOpenThemeEditor && (
+                <button
+                  type="button"
+                  title="在主题编辑器中编辑"
+                  data-edit-theme={theme.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    close();
+                    onOpenThemeEditor(theme);
+                  }}
+                  className="p-0.5 rounded text-slate-400 hover:text-sky-300 cursor-pointer"
+                >
+                  <Palette className="w-2.5 h-2.5" />
+                </button>
+              )}
+              {onRenameCustomTheme && (
+                <button
+                  type="button"
+                  title="重命名主题"
+                  data-rename-theme={theme.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRenamingThemeId(theme.id);
+                    setRenameThemeDraft(theme.label);
+                  }}
+                  className="p-0.5 rounded text-slate-400 hover:text-amber-300 cursor-pointer"
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                </button>
+              )}
+              {onDuplicateCustomTheme && (
+                <button
+                  type="button"
+                  title="复制主题"
+                  data-duplicate-theme={theme.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDuplicateCustomTheme(theme.id);
+                  }}
+                  className="p-0.5 rounded text-slate-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  <Copy className="w-2.5 h-2.5" />
+                </button>
+              )}
+              {onDeleteCustomTheme && (
+                <button
+                  type="button"
+                  title="删除自定义主题"
+                  data-delete-theme={theme.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteCustomTheme(theme.id);
+                  }}
+                  className="p-0.5 rounded text-slate-400 hover:text-rose-300 cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    };
 
     return (
       <>
-        <SectionCollapse title="骨架与分支">
+        <SectionCollapse title="骨架与主题">
+          {onSkeletonChange && (
+            <XmindFieldRow label="骨架样式">
+              <CompactTriggerPopover
+                id="map-skeleton-popover"
+                popoverWidth={228}
+                maxHeight={300}
+                className="w-[132px] h-7 px-2"
+                label={<span className="text-[11px] truncate">{activeSkeleton.label}</span>}
+              >
+                {(close) => (
+                  <div className="p-2 space-y-1">
+                    <div className="text-[10px] text-slate-400 px-1">正交骨架风格（与颜色主题自由组合）</div>
+                    {MINDMAP_SKELETON_PRESETS.map((sk) => {
+                      const active = sk.id === activeSkeleton.id;
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          data-skeleton-option={sk.id}
+                          onClick={() => {
+                            onSkeletonChange(sk.id);
+                            close();
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                              : 'bg-white/[0.03] border-white/10 text-slate-200 hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="text-[11px] font-medium">{sk.label}</div>
+                          <div className="text-[10px] text-slate-400">{sk.description}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </CompactTriggerPopover>
+            </XmindFieldRow>
+          )}
+
+          <CompactTriggerPopover
+            id="map-color-theme-popover"
+            popoverWidth={248}
+            maxHeight={400}
+            className="w-full h-10 px-2.5"
+            label={
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-0.5 shrink-0">
+                  {activeTheme.swatches.slice(0, 4).map((sw, idx) => (
+                    <span
+                      key={idx}
+                      className="w-2.5 h-2.5 rounded-[2px] border border-white/15"
+                      style={{ backgroundColor: sw }}
+                    />
+                  ))}
+                </div>
+                <span className="text-[11px] truncate">{activeTheme.label}</span>
+              </div>
+            }
+          >
+            {(close) => (
+              <div className="p-2.5 space-y-2.5">
+                <div className="space-y-1.5">
+                  <div className="text-[10px] text-slate-400 px-0.5">深色主题</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {darkBuiltInThemes.map((t) => renderThemeCard(t, close))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-[10px] text-slate-400 px-0.5">浅色纸感主题</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {lightBuiltInThemes.map((t) => renderThemeCard(t, close))}
+                  </div>
+                </div>
+                {customThemes.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] text-slate-400 px-0.5">我的主题</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {customThemes.map((t) => renderThemeCard(t, close))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </CompactTriggerPopover>
+
+          <div className="flex items-center gap-1.5">
+            {onOpenThemeEditor && (
+              <button
+                type="button"
+                data-testid="open-theme-editor-btn"
+                onClick={() => onOpenThemeEditor(null)}
+                className="flex-1 h-7 rounded-md text-[10px] bg-sky-500/15 border border-sky-400/40 hover:bg-sky-500/25 text-sky-200 flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Palette className="w-3 h-3" />
+                <span>主题编辑器</span>
+              </button>
+            )}
+            {onSaveCustomTheme && !isAddingTheme && (
+              <button
+                type="button"
+                onClick={() => setIsAddingTheme(true)}
+                className="h-7 px-2.5 rounded-md text-[10px] border border-dashed border-white/15 hover:border-sky-400/50 text-slate-300 hover:text-sky-200 flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>速存</span>
+              </button>
+            )}
+          </div>
+
+          {onSaveCustomTheme && isAddingTheme && (
+            <div className="flex gap-1">
+              <input
+                autoFocus
+                type="text"
+                value={themeDraftName}
+                onChange={(e) => setThemeDraftName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && themeDraftName.trim()) {
+                    onSaveCustomTheme(themeDraftName.trim());
+                    setThemeDraftName('');
+                    setIsAddingTheme(false);
+                  } else if (e.key === 'Escape') {
+                    setIsAddingTheme(false);
+                  }
+                }}
+                placeholder="主题名称"
+                className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-sky-400/60 text-[10px] text-slate-100 outline-none select-text"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (themeDraftName.trim()) {
+                    onSaveCustomTheme(themeDraftName.trim());
+                    setThemeDraftName('');
+                  }
+                  setIsAddingTheme(false);
+                }}
+                className="px-2 py-1 rounded text-[10px] bg-sky-500/20 border border-sky-400/50 text-sky-200 cursor-pointer"
+              >
+                保存
+              </button>
+            </div>
+          )}
+        </SectionCollapse>
+
+        <DividerLine />
+
+        <SectionCollapse title="结构与分支">
           <XmindFieldRow label="结构">
             <SelectDropdown
               id="map-layout-direction"
@@ -874,7 +1423,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 value: s.id,
                 label: s.label,
               }))}
-              widthClass="w-[120px]"
+              widthClass="w-[126px]"
               popoverWidth={168}
               onChange={onLayoutDirectionChange}
             />
@@ -887,19 +1436,101 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               options={[
                 { value: 'curve', label: '曲线' },
                 { value: 'elbow', label: '折线' },
+                { value: 'rounded-elbow', label: '圆角折线' },
                 { value: 'straight', label: '直线' },
               ]}
-              widthClass="w-[120px]"
-              popoverWidth={140}
+              widthClass="w-[126px]"
+              popoverWidth={148}
               onChange={onBranchStyleChange}
             />
           </XmindFieldRow>
+
+          {onGlobalBranchLineWidthChange && (
+            <XmindFieldRow label="全局线宽">
+              <SelectDropdown
+                id="map-global-branch-width"
+                title="全局分支线宽与渐细融合控制"
+                value={fusionWidthKey}
+                options={GLOBAL_BRANCH_WIDTH_FUSION_OPTIONS}
+                widthClass="w-[126px]"
+                popoverWidth={168}
+                onChange={(key) => {
+                  if (key === 'default') {
+                    onGlobalBranchLineWidthChange(undefined);
+                    onTaperedBranchChange?.(false);
+                  } else if (key.startsWith('tapered-')) {
+                    const n = Number(key.slice('tapered-'.length));
+                    onGlobalBranchLineWidthChange(n);
+                    onTaperedBranchChange?.(true);
+                  } else if (key.startsWith('uniform-')) {
+                    const n = Number(key.slice('uniform-'.length));
+                    onGlobalBranchLineWidthChange(n);
+                    onTaperedBranchChange?.(false);
+                  }
+                }}
+              />
+            </XmindFieldRow>
+          )}
 
           <PanelField label="彩虹分支" inline>
             <Toggle checked={rainbowBranch} onChange={onRainbowBranchChange} />
           </PanelField>
 
-          {!rainbowBranch && (
+          {rainbowBranch ? (
+            onRainbowPaletteChange && (
+              <XmindFieldRow label="彩虹色盘">
+                <CompactTriggerPopover
+                  id="map-rainbow-palette-popover"
+                  popoverWidth={216}
+                  maxHeight={280}
+                  className="w-[126px] h-7 px-2"
+                  label={
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <RainbowRingSwatch colors={activeRainbowPalette.colors} size={14} />
+                      <span className="text-[11px] truncate">{activeRainbowPalette.label}</span>
+                    </div>
+                  }
+                >
+                  {(close) => (
+                    <div className="p-2 space-y-1">
+                      <div className="text-[10px] text-slate-400 px-1">选择彩虹色环</div>
+                      {RAINBOW_PALETTE_PRESETS.map((pal) => {
+                        const active = pal.id === activeRainbowPalette.id;
+                        return (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            data-rainbow-palette={pal.id}
+                            onClick={() => {
+                              onRainbowPaletteChange(pal.id);
+                              close();
+                            }}
+                            className={`w-full px-2 py-1.5 rounded-md border flex items-center gap-2 cursor-pointer ${
+                              active
+                                ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                                : 'bg-white/[0.03] border-white/10 text-slate-200 hover:bg-white/10'
+                            }`}
+                          >
+                            <RainbowRingSwatch colors={pal.colors} size={16} />
+                            <span className="text-[11px] flex-1 text-left">{pal.label}</span>
+                            <div className="flex gap-0.5">
+                              {pal.colors.slice(0, 4).map((c, idx) => (
+                                <span
+                                  key={idx}
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: c }}
+                                />
+                              ))}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </CompactTriggerPopover>
+              </XmindFieldRow>
+            )
+          ) : (
             <XmindFieldRow label="分支主色">
               <ColorWell
                 id="map-branch-color"
@@ -911,14 +1542,29 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             </XmindFieldRow>
           )}
 
+          {onTaperedBranchChange && (
+            <PanelField label="分支渐细" inline>
+              <Toggle checked={taperedBranch} onChange={onTaperedBranchChange} />
+            </PanelField>
+          )}
           {onCompactLayoutChange && (
             <PanelField label="紧凑导图" inline>
               <Toggle checked={compactLayout} onChange={onCompactLayoutChange} />
             </PanelField>
           )}
-          {onTaperedBranchChange && (
-            <PanelField label="分支渐细" inline>
-              <Toggle checked={taperedBranch} onChange={onTaperedBranchChange} />
+          {onJustifyAlignmentChange && (
+            <PanelField label="按层级齐行" inline>
+              <Toggle checked={justifyAlignment} onChange={onJustifyAlignmentChange} />
+            </PanelField>
+          )}
+          {onAutoColorFloatingChange && (
+            <PanelField label="自由主题自动配色" inline>
+              <Toggle checked={autoColorFloating} onChange={onAutoColorFloatingChange} />
+            </PanelField>
+          )}
+          {onAutoColorRelationshipsChange && (
+            <PanelField label="联系线自动配色" inline>
+              <Toggle checked={autoColorRelationships} onChange={onAutoColorRelationshipsChange} />
             </PanelField>
           )}
           {onShowTopicCountChange && (
@@ -940,145 +1586,37 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
         <DividerLine />
 
-        <SectionCollapse title="颜色主题">
-          <CompactTriggerPopover
-            id="map-color-theme-popover"
-            popoverWidth={240}
-            maxHeight={340}
-            className="w-full h-10 px-2.5"
-            label={
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-0.5">
-                  {activeTheme.swatches.slice(0, 4).map((sw, idx) => (
-                    <span
-                      key={idx}
-                      className="w-2.5 h-2.5 rounded-[2px] border border-white/15"
-                      style={{ backgroundColor: sw }}
-                    />
-                  ))}
-                </div>
-                <span className="text-[11px] truncate">{activeTheme.label}</span>
-              </div>
-            }
-          >
-            {(close) => (
-              <div className="p-2.5 space-y-2">
-                <div className="text-[10px] text-slate-400 px-0.5">导图配色主题</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {allThemes.map((theme) => {
-                    const isCustom = theme.id.startsWith('custom-');
-                    const isActive = theme.id === activeTheme.id;
-                    return (
-                      <div
-                        key={theme.id}
-                        className={`relative group rounded-lg border p-2 transition-colors ${
-                          isActive
-                            ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
-                            : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onApplyColorTheme) {
-                              onApplyColorTheme(theme);
-                            } else {
-                              onRainbowBranchChange(theme.rainbowBranch);
-                              if (!theme.rainbowBranch) onBranchColorChange(theme.branchColor);
-                              onCanvasBgChange(theme.canvasBg);
-                            }
-                            close();
-                          }}
-                          className="w-full text-left cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1 mb-1">
-                            {theme.swatches.slice(0, 4).map((sw, idx) => (
-                              <span
-                                key={`${theme.id}-${idx}`}
-                                className="w-2.5 h-2.5 rounded-[2px] border border-white/15 shrink-0"
-                                style={{ backgroundColor: sw }}
-                              />
-                            ))}
-                          </div>
-                          <div className="text-[10px] font-medium truncate">{theme.label}</div>
-                        </button>
-                        {isCustom && onDeleteCustomTheme && (
-                          <button
-                            type="button"
-                            title="删除自定义主题"
-                            onClick={() => onDeleteCustomTheme(theme.id)}
-                            className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-rose-300 cursor-pointer"
-                          >
-                            <X className="w-2.5 h-2.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </CompactTriggerPopover>
-
-          {onSaveCustomTheme &&
-            (isAddingTheme ? (
-              <div className="flex gap-1">
-                <input
-                  autoFocus
-                  type="text"
-                  value={themeDraftName}
-                  onChange={(e) => setThemeDraftName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && themeDraftName.trim()) {
-                      onSaveCustomTheme(themeDraftName.trim());
-                      setThemeDraftName('');
-                      setIsAddingTheme(false);
-                    } else if (e.key === 'Escape') {
-                      setIsAddingTheme(false);
-                    }
-                  }}
-                  placeholder="主题名称"
-                  className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-sky-400/60 text-[10px] text-slate-100 outline-none select-text"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (themeDraftName.trim()) {
-                      onSaveCustomTheme(themeDraftName.trim());
-                      setThemeDraftName('');
-                    }
-                    setIsAddingTheme(false);
-                  }}
-                  className="px-2 py-1 rounded text-[10px] bg-sky-500/20 border border-sky-400/50 text-sky-200 cursor-pointer"
-                >
-                  保存
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setIsAddingTheme(true)}
-                className="w-full h-7 rounded-md text-[10px] border border-dashed border-white/15 hover:border-sky-400/50 text-slate-400 hover:text-sky-200 flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-                <span>存为自定义主题</span>
-              </button>
-            ))}
-        </SectionCollapse>
-
-        <DividerLine />
-
-        <SectionCollapse title="全局与背景">
+        <SectionCollapse title="字体与画布">
           <XmindFieldRow label="全局字体">
             <SelectDropdown
               id="map-global-font"
               value={globalFontFamily}
               options={FONT_FAMILY_OPTIONS.map((f) => ({ value: f.id, label: f.label }))}
-              widthClass="w-[120px]"
+              widthClass="w-[126px]"
               popoverWidth={160}
               onChange={(f) => onGlobalFontFamilyChange?.(f)}
             />
           </XmindFieldRow>
+
+          {onCjkFontFamilyChange && (
+            <XmindFieldRow label="中文字体">
+              <SelectDropdown
+                id="map-cjk-font"
+                title="中文字体独立搭配"
+                value={cjkFontFamily ?? 'system'}
+                options={[
+                  { value: 'system', label: '跟随全局' },
+                  ...FONT_FAMILY_OPTIONS.filter((f) => f.id !== 'system').map((f) => ({
+                    value: f.id,
+                    label: f.label,
+                  })),
+                ]}
+                widthClass="w-[126px]"
+                popoverWidth={160}
+                onChange={(f) => onCjkFontFamilyChange(f === 'system' ? undefined : f)}
+              />
+            </XmindFieldRow>
+          )}
 
           <XmindFieldRow label="背景">
             <SelectDropdown
@@ -1105,10 +1643,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   '#131620',
                   '#18181B',
                   '#0B1E1A',
-                  '#111827',
-                  '#1E1B4B',
-                  '#172554',
-                  '#09090B',
+                  '#111014',
+                  '#FAF7F0',
+                  '#FFFFFF',
+                  '#EEF3EC',
                 ]}
                 onChange={(val) => onCanvasBgColorChange(val)}
               />
@@ -1182,17 +1720,13 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           >
             <div className="flex items-center gap-2">
               <SelectDropdown
-                id="summary-line-width"
-                title="括号线宽"
-                value={curWidth}
-                options={[
-                  { value: 1.5, label: '细 (1.5px)', icon: <LineStrokeSvg width={1.5} /> },
-                  { value: 2, label: '中 (2px)', icon: <LineStrokeSvg width={2.2} /> },
-                  { value: 3, label: '粗 (3px)', icon: <LineStrokeSvg width={3.2} /> },
-                ]}
+                id="summary-line-pattern"
+                title="括号线型"
+                value={summary.lineStyle ?? 'solid'}
+                options={LINE_PATTERN_OPTIONS}
                 widthClass="flex-1 min-w-0"
-                popoverWidth={160}
-                onChange={(lineWidth) => onUpdateSummary?.(hostNodeId, summary.id, { lineWidth })}
+                popoverWidth={152}
+                onChange={(lineStyle) => onUpdateSummary?.(hostNodeId, summary.id, { lineStyle })}
               />
               <ColorWell
                 id="summary-color"
@@ -1204,6 +1738,15 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 }
               />
             </div>
+            <SelectDropdown
+              id="summary-line-width"
+              title="括号线宽"
+              value={Math.max(1, Math.min(6, Math.round(curWidth)))}
+              options={LINE_WIDTH_OPTIONS}
+              widthClass="w-full"
+              popoverWidth={160}
+              onChange={(lineWidth) => onUpdateSummary?.(hostNodeId, summary.id, { lineWidth })}
+            />
           </SectionCollapse>
 
           <div className="mt-auto px-5 py-3 border-t border-white/[0.08] space-y-2 shrink-0">
@@ -1233,15 +1776,19 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     if (selectedRelationship && !selectedNode) {
       const relLineStyle: MindMapNodeLineStyle =
         selectedRelationship.lineStyle ??
-        (selectedRelationship.dashed === false ? 'solid' : 'dashed');
-      const relWidth = selectedRelationship.lineWidth ?? 1.8;
-      const arrowKey: 'end' | 'both' | 'none' =
-        (selectedRelationship.arrowStart ?? 'none') === 'arrow' &&
-        (selectedRelationship.arrowEnd ?? 'arrow') === 'arrow'
-          ? 'both'
-          : (selectedRelationship.arrowEnd ?? 'arrow') === 'none'
-            ? 'none'
-            : 'end';
+        (selectedRelationship.dashed === false
+          ? 'solid'
+          : selectedRelationship.dashed === true
+          ? 'dashed'
+          : themeProfile.roles.relationship.lineStyle);
+      const relWidth = Math.max(
+        1,
+        Math.min(6, Math.round(selectedRelationship.lineWidth ?? themeProfile.roles.relationship.lineWidth))
+      );
+      const arrowStartShape: MindMapArrowShape =
+        selectedRelationship.arrowStart ?? themeProfile.roles.relationship.arrowStart;
+      const arrowEndShape: MindMapArrowShape =
+        selectedRelationship.arrowEnd ?? themeProfile.roles.relationship.arrowEnd;
 
       return (
         <>
@@ -1251,10 +1798,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               <ShapeGroupPopover
                 id="rel-shape"
                 title="连线路径"
-                value={selectedRelationship.style ?? 'curve'}
+                value={selectedRelationship.style ?? themeProfile.roles.relationship.style}
                 options={REL_STYLE_OPTIONS}
-                columns={2}
-                popoverWidth={160}
+                columns={3}
+                popoverWidth={198}
                 onChange={(style) => onUpdateRelationship?.(selectedRelationship.id, { style })}
               />
             }
@@ -1266,7 +1813,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 value={relLineStyle}
                 options={LINE_PATTERN_OPTIONS}
                 widthClass="flex-1 min-w-0"
-                popoverWidth={148}
+                popoverWidth={152}
                 onChange={(lineStyle) =>
                   onUpdateRelationship?.(selectedRelationship.id, {
                     lineStyle,
@@ -1274,52 +1821,56 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   })
                 }
               />
-              <SelectDropdown
-                id="rel-arrow-mode"
-                title="箭头"
-                value={arrowKey}
-                options={[
-                  { value: 'end', label: '单向 →' },
-                  { value: 'both', label: '双向 ↔' },
-                  { value: 'none', label: '无箭头' },
-                ]}
-                widthClass="w-[82px]"
-                popoverWidth={136}
-                onChange={(k) =>
-                  onUpdateRelationship?.(selectedRelationship.id, {
-                    arrowStart: k === 'both' ? 'arrow' : 'none',
-                    arrowEnd: k === 'none' ? 'none' : 'arrow',
-                  })
-                }
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
-              <SelectDropdown
-                id="rel-line-width"
-                title="线宽"
-                value={relWidth}
-                options={[
-                  { value: 1.5, label: '细 (1.5px)', icon: <LineStrokeSvg width={1.5} /> },
-                  { value: 2, label: '中 (2px)', icon: <LineStrokeSvg width={2.2} /> },
-                  { value: 3, label: '粗 (3px)', icon: <LineStrokeSvg width={3.2} /> },
-                ]}
-                widthClass="flex-1 min-w-0"
-                popoverWidth={156}
-                onChange={(lineWidth) =>
-                  onUpdateRelationship?.(selectedRelationship.id, { lineWidth })
-                }
-              />
               <ColorWell
                 id="rel-color"
                 title="联系线颜色"
                 allowClear={false}
-                value={selectedRelationship.color || '#F59E0B'}
+                value={selectedRelationship.color || themeProfile.roles.relationship.color}
                 onChange={(val) =>
                   val && onUpdateRelationship?.(selectedRelationship.id, { color: val })
                 }
               />
             </div>
+
+            <SelectDropdown
+              id="rel-line-width"
+              title="线宽"
+              value={relWidth}
+              options={LINE_WIDTH_OPTIONS}
+              widthClass="w-full"
+              popoverWidth={156}
+              onChange={(lineWidth) =>
+                onUpdateRelationship?.(selectedRelationship.id, { lineWidth })
+              }
+            />
+
+            <XmindFieldRow label="起点箭头">
+              <SelectDropdown
+                id="rel-arrow-start"
+                title="起点箭头样式"
+                value={arrowStartShape}
+                options={ARROW_SHAPE_OPTIONS}
+                widthClass="w-[126px]"
+                popoverWidth={164}
+                onChange={(arrowStart) =>
+                  onUpdateRelationship?.(selectedRelationship.id, { arrowStart })
+                }
+              />
+            </XmindFieldRow>
+
+            <XmindFieldRow label="终点箭头">
+              <SelectDropdown
+                id="rel-arrow-end"
+                title="终点箭头样式"
+                value={arrowEndShape}
+                options={ARROW_SHAPE_OPTIONS}
+                widthClass="w-[126px]"
+                popoverWidth={164}
+                onChange={(arrowEnd) =>
+                  onUpdateRelationship?.(selectedRelationship.id, { arrowEnd })
+                }
+              />
+            </XmindFieldRow>
           </SectionCollapse>
 
           <DividerLine />
@@ -1387,13 +1938,19 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     // 3. 外框
     if (selectedBoundary && !selectedNode) {
       const { hostNodeId, boundary } = selectedBoundary;
-      const curShape: MindMapBoundaryShape = boundary.shape ?? 'rounded';
+      const bRole = themeProfile.roles.boundary;
+      const curShape: MindMapBoundaryShape = boundary.shape ?? bRole.shape;
       const curLineStyle: MindMapBoundaryLineStyle =
-        boundary.lineStyle ?? (boundary.dashed === false ? 'solid' : 'dashed');
-      const curLineWidth = boundary.lineWidth ?? 2;
-      const curBorderColor = boundary.borderColor || '#38BDF8';
+        boundary.lineStyle ??
+        (boundary.dashed === false
+          ? 'solid'
+          : boundary.dashed === true
+          ? 'dashed'
+          : bRole.lineStyle);
+      const curLineWidth = boundary.lineWidth ?? bRole.lineWidth;
+      const curBorderColor = boundary.borderColor || bRole.borderColor;
       const curFill =
-        boundary.background !== undefined ? boundary.background : `${curBorderColor}14`;
+        boundary.background !== undefined ? boundary.background : bRole.background;
 
       return (
         <>
@@ -1467,8 +2024,8 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="边框线型"
                 value={curLineStyle}
                 options={LINE_PATTERN_OPTIONS}
-                widthClass="w-[72px]"
-                popoverWidth={148}
+                widthClass="w-[108px]"
+                popoverWidth={156}
                 onChange={(lineStyle) =>
                   onUpdateBoundary?.(hostNodeId, boundary.id, {
                     lineStyle,
@@ -1590,16 +2147,18 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             />
             <div className="flex items-center gap-2">
               <SelectDropdown
-                id="zone-border-dashed"
+                id="zone-border-pattern"
                 title="边框线型"
-                value={selectedZone.dashed ? 'dashed' : 'solid'}
-                options={[
-                  { value: 'solid', label: '实线', icon: <LineStrokeSvg /> },
-                  { value: 'dashed', label: '虚线', icon: <LineStrokeSvg dash="4 3" /> },
-                ]}
+                value={selectedZone.lineStyle ?? (selectedZone.dashed ? 'dashed' : 'solid')}
+                options={LINE_PATTERN_OPTIONS}
                 widthClass="flex-1 min-w-0"
-                popoverWidth={140}
-                onChange={(v) => onUpdateZone?.(selectedZone.id, { dashed: v === 'dashed' })}
+                popoverWidth={152}
+                onChange={(lineStyle) =>
+                  onUpdateZone?.(selectedZone.id, {
+                    lineStyle,
+                    dashed: lineStyle !== 'solid',
+                  })
+                }
               />
               <SelectDropdown
                 id="zone-fill-opacity"
@@ -1615,6 +2174,15 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 onChange={(fillOpacity) => onUpdateZone?.(selectedZone.id, { fillOpacity })}
               />
             </div>
+            <SelectDropdown
+              id="zone-border-width"
+              title="边框线宽"
+              value={selectedZone.lineWidth ?? 2}
+              options={BORDER_WIDTH_OPTIONS}
+              widthClass="w-full"
+              popoverWidth={160}
+              onChange={(lineWidth) => onUpdateZone?.(selectedZone.id, { lineWidth })}
+            />
           </SectionCollapse>
 
           <DividerLine />
@@ -1725,7 +2293,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     // 5. 标注气泡
     if (selectedCallout && !selectedNode) {
       const { hostNodeId, callout } = selectedCallout;
-      const calShape: MindMapCalloutShape = callout.shape ?? 'pill';
+      const calShape: MindMapCalloutShape = callout.shape ?? themeProfile.roles.callout.shape;
       return (
         <>
           <SectionCollapse
@@ -1744,23 +2312,27 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           >
             <XmindFieldRow label="边框">
               <SelectDropdown
-                id="callout-border-dashed"
-                value={callout.dashed ? 'dashed' : 'solid'}
-                options={[
-                  { value: 'solid', label: '实线', icon: <LineStrokeSvg /> },
-                  { value: 'dashed', label: '虚线', icon: <LineStrokeSvg dash="4 3" /> },
-                ]}
-                widthClass="w-[72px]"
-                popoverWidth={136}
-                onChange={(v) =>
-                  onUpdateCallout?.(hostNodeId, callout.id, { dashed: v === 'dashed' })
+                id="callout-border-pattern"
+                title="边框线型"
+                value={
+                  callout.lineStyle ??
+                  (callout.dashed ? 'dashed' : themeProfile.roles.callout.lineStyle)
+                }
+                options={LINE_PATTERN_OPTIONS}
+                widthClass="w-[108px]"
+                popoverWidth={156}
+                onChange={(lineStyle) =>
+                  onUpdateCallout?.(hostNodeId, callout.id, {
+                    lineStyle,
+                    dashed: lineStyle !== 'solid',
+                  })
                 }
               />
               <ColorWell
                 id="callout-color"
                 title="标注配色"
                 allowClear={false}
-                value={callout.borderColor || '#F59E0B'}
+                value={callout.borderColor || themeProfile.roles.callout.borderColor}
                 onChange={(val) =>
                   val &&
                   onUpdateCallout?.(hostNodeId, callout.id, {
@@ -1775,13 +2347,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             <SelectDropdown
               id="callout-line-width"
               title="边框粗细"
-              value={callout.lineWidth ?? 1}
-              options={[
-                { value: 1, label: '细 (1px)', icon: <LineStrokeSvg width={1} /> },
-                { value: 2, label: '粗 (2px)', icon: <LineStrokeSvg width={2.2} /> },
-              ]}
+              value={callout.lineWidth ?? themeProfile.roles.callout.lineWidth}
+              options={BORDER_WIDTH_OPTIONS}
               widthClass="w-full"
-              popoverWidth={144}
+              popoverWidth={160}
               onChange={(lineWidth) =>
                 onUpdateCallout?.(hostNodeId, callout.id, { lineWidth })
               }
@@ -1867,7 +2436,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           isFloatingRoot: nodeRole === 'floating',
           isSummaryTopic: nodeRole === 'summary',
           globalFontFamily,
+          cjkFontFamily,
           branchColor,
+          themeProfile,
         };
       });
       const mixedState: MixedState = summary
@@ -1886,6 +2457,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             strikethrough: summary.strikethrough.mixed,
             underline: summary.underline.mixed,
             textAlign: summary.textAlign.mixed,
+            textTransform: summary.textTransform.mixed,
             color: summary.localColor.mixed || summary.color.mixed,
           }
         : {};
@@ -1930,7 +2502,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             representativeNode={selectedNodes[0]}
             role={resolveMultiNodeRole(selectedNodes[0])}
             globalFontFamily={globalFontFamily}
+            cjkFontFamily={cjkFontFamily}
             branchColor={branchColor}
+            themeProfile={themeProfile}
+            showFixedWidth={false}
             mixed={mixedState}
             onPatchStyle={(s) => onBatchUpdateNodeStyle?.(targetIds, s)}
           />
@@ -2038,14 +2613,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
       const sameDepthCount = selectedNodeMeta?.sameDepthIds.length ?? 0;
       const relatedSummary = selectedNodeMeta?.relatedSummary ?? null;
 
-      const branchWidthVal: 'inherited' | '1.5' | '2' | '3' =
-        style.branchLineWidth === 1.5
-          ? '1.5'
-          : style.branchLineWidth === 2
-            ? '2'
-            : style.branchLineWidth === 3
-              ? '3'
-              : 'inherited';
+      const branchWidthVal =
+        typeof style.branchLineWidth === 'number' && style.branchLineWidth > 0
+          ? String(Math.max(1, Math.min(6, Math.round(style.branchLineWidth))))
+          : 'inherited';
 
       return (
         <>
@@ -2086,7 +2657,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             representativeNode={selectedNode}
             role={role}
             globalFontFamily={globalFontFamily}
+            cjkFontFamily={cjkFontFamily}
             branchColor={branchColor}
+            themeProfile={themeProfile}
             showQuickStyle={role !== 'central'}
             onPatchStyle={patch}
           />
@@ -2157,6 +2730,34 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                     onChange={(val) => patch({ branchColor: val })}
                   />
                 </div>
+                <div className="flex items-center gap-2">
+                  <SelectDropdown
+                    id="topic-branch-line-pattern"
+                    title="分支线型"
+                    value={style.branchLinePattern ?? 'inherited'}
+                    options={BRANCH_LINE_PATTERN_OPTIONS}
+                    widthClass="flex-1 min-w-0"
+                    popoverWidth={156}
+                    onChange={(val) =>
+                      patch({
+                        branchLinePattern: val === 'inherited' ? undefined : val,
+                      })
+                    }
+                  />
+                  <SelectDropdown
+                    id="topic-branch-arrow-end"
+                    title="分支末端箭头"
+                    value={style.branchArrowEnd ?? 'none'}
+                    options={ARROW_SHAPE_OPTIONS}
+                    widthClass="w-[108px]"
+                    popoverWidth={164}
+                    onChange={(val) =>
+                      patch({
+                        branchArrowEnd: val === 'none' ? undefined : val,
+                      })
+                    }
+                  />
+                </div>
                 {onUpdateNodeStructure && (
                   <XmindFieldRow label="分支结构">
                     <SelectDropdown
@@ -2178,6 +2779,12 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                     />
                   </XmindFieldRow>
                 )}
+                <PanelField label="局部多彩分支" inline>
+                  <Toggle
+                    checked={Boolean(style.multiBranchColors)}
+                    onChange={(v) => patch({ multiBranchColors: v || undefined })}
+                  />
+                </PanelField>
               </SectionCollapse>
             </>
           )}
@@ -2224,7 +2831,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           {selectedNode.image && (
             <>
               <DividerLine />
-              <SectionCollapse title="图片尺寸">
+              <SectionCollapse title="图片样式与尺寸">
                 <div className="grid grid-cols-2 gap-1.5 text-[10px]">
                   <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-md px-2 py-1">
                     <span className="text-slate-500">W</span>
@@ -2254,6 +2861,86 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                       className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
                     />
                   </label>
+                </div>
+                <XmindFieldRow label="图片边框">
+                  <SelectDropdown
+                    id="image-border-pattern"
+                    title="图片边框线型"
+                    value={selectedNode.image.borderStyle ?? 'solid'}
+                    options={LINE_PATTERN_OPTIONS}
+                    widthClass="w-[82px]"
+                    popoverWidth={150}
+                    onChange={(borderStyle) =>
+                      onUpdateImage?.(nodeId, {
+                        ...selectedNode.image!,
+                        borderStyle,
+                        borderWidth: selectedNode.image!.borderWidth || 2,
+                      })
+                    }
+                  />
+                  <ColorWell
+                    id="image-border-color"
+                    title="图片边框色"
+                    value={selectedNode.image.borderColor || '#38BDF8'}
+                    onChange={(val) =>
+                      onUpdateImage?.(nodeId, {
+                        ...selectedNode.image!,
+                        borderColor: val,
+                        borderWidth: selectedNode.image!.borderWidth || 2,
+                      })
+                    }
+                  />
+                </XmindFieldRow>
+                <div className="flex items-center gap-2">
+                  <SelectDropdown
+                    id="image-border-width"
+                    title="图片边框粗细"
+                    value={selectedNode.image.borderWidth ?? 0}
+                    options={BORDER_WIDTH_OPTIONS}
+                    widthClass="flex-1 min-w-0"
+                    popoverWidth={156}
+                    onChange={(borderWidth) =>
+                      onUpdateImage?.(nodeId, { ...selectedNode.image!, borderWidth })
+                    }
+                  />
+                  <button
+                    type="button"
+                    data-testid="image-shadow-toggle"
+                    onClick={() =>
+                      onUpdateImage?.(nodeId, {
+                        ...selectedNode.image!,
+                        shadow: !selectedNode.image!.shadow,
+                      })
+                    }
+                    className={`h-7 px-2 rounded-md text-[10px] border cursor-pointer shrink-0 ${
+                      selectedNode.image.shadow
+                        ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                        : 'bg-white/5 border-white/10 text-slate-300'
+                    }`}
+                  >
+                    投影
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-slate-400 shrink-0">不透明度</span>
+                  <input
+                    type="range"
+                    data-testid="image-opacity-slider"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={Math.round((selectedNode.image.opacity ?? 1) * 100)}
+                    onChange={(e) =>
+                      onUpdateImage?.(nodeId, {
+                        ...selectedNode.image!,
+                        opacity: Math.max(0.1, Math.min(1, Number(e.target.value) / 100)),
+                      })
+                    }
+                    className="flex-1 accent-sky-400 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-mono tabular-nums text-slate-300 w-8 text-right">
+                    {Math.round((selectedNode.image.opacity ?? 1) * 100)}%
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
@@ -2386,6 +3073,16 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                         }
                       />
                     </PanelField>
+                    {onApplyNumberingToSiblings && siblingCount >= 2 && (
+                      <button
+                        type="button"
+                        data-testid="numbering-sync-siblings-btn"
+                        onClick={() => onApplyNumberingToSiblings(nodeId)}
+                        className="w-full h-7 rounded-md text-[10px] border border-sky-400/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 cursor-pointer"
+                      >
+                        应用编号到所有同级 ({siblingCount})
+                      </button>
+                    )}
                   </>
                 )}
               </SectionCollapse>

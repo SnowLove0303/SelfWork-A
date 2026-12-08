@@ -1,4 +1,4 @@
-export type MindMapBranchStyle = 'curve' | 'elbow' | 'straight';
+export type MindMapBranchStyle = 'curve' | 'elbow' | 'rounded-elbow' | 'straight';
 export type MindMapCanvasBg = 'dots' | 'grid' | 'plain';
 
 export type MindMapStructureType =
@@ -36,7 +36,10 @@ export type MindMapNodeShape =
   | 'arrow-right'
   | 'trapezoid';
 
-export type MindMapNodeLineStyle = 'solid' | 'dashed' | 'dotted';
+export type MindMapNodeLineStyle = 'solid' | 'dashed' | 'dotted' | 'dash-dot' | 'dash-dot-dot';
+export type MindMapArrowShape = 'none' | 'arrow' | 'dot' | 'diamond' | 'square' | 'spearhead';
+export type MindMapTextTransform = 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+export type MindMapSurfaceMode = 'dark' | 'light';
 export type MindMapFontFamily = 'system' | 'sans' | 'serif' | 'mono' | 'hand';
 export type MindMapTextAlign = 'left' | 'center' | 'right';
 export type MindMapFillPattern = 'solid' | 'hand-drawn' | 'diagonal';
@@ -96,13 +99,96 @@ export const MINDMAP_MARKER_PRESETS: MindMapMarkerPreset[] = [
   { id: 'star', label: '★', color: '#FACC15', category: 'star', symbol: '★', xmindId: 'star-yellow' },
 ];
 
+export interface MindMapRoleStyleOverride {
+  shape?: MindMapNodeShape;
+  background?: string;
+  borderColor?: string;
+  lineStyle?: MindMapNodeLineStyle;
+  borderWidth?: number;
+  shadow?: boolean;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  color?: string;
+  handDrawn?: boolean;
+  fillPattern?: MindMapFillPattern;
+  branchLineStyle?: MindMapBranchStyle;
+  branchLineWidth?: number;
+  branchLinePattern?: MindMapNodeLineStyle;
+  branchArrowEnd?: MindMapArrowShape;
+}
+
+export interface MindMapBoundaryThemeOverride {
+  shape?: MindMapBoundaryShape;
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
+  borderColor?: string;
+  background?: string;
+  titleColor?: string;
+}
+
+export interface MindMapRelationshipThemeOverride {
+  style?: 'curve' | 'straight' | 'angled';
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
+  color?: string;
+  arrowStart?: MindMapArrowShape;
+  arrowEnd?: MindMapArrowShape;
+}
+
+export interface MindMapSummaryThemeOverride {
+  bracketShape?: MindMapSummaryShape;
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
+  borderColor?: string;
+}
+
+export interface MindMapCalloutThemeOverride {
+  shape?: MindMapCalloutShape;
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
+  borderColor?: string;
+  background?: string;
+  color?: string;
+}
+
+export interface MindMapThemeRoleOverrides {
+  central?: MindMapRoleStyleOverride;
+  main?: MindMapRoleStyleOverride;
+  sub?: MindMapRoleStyleOverride;
+  floating?: MindMapRoleStyleOverride;
+  summary?: MindMapRoleStyleOverride;
+  boundary?: MindMapBoundaryThemeOverride;
+  relationship?: MindMapRelationshipThemeOverride;
+  callout?: MindMapCalloutThemeOverride;
+}
+
+export interface MindMapSkeletonPreset {
+  id: string;
+  label: string;
+  description: string;
+  branchStyle?: MindMapBranchStyle;
+  globalBranchLineWidth?: number;
+  taperedBranch?: boolean;
+  roles: MindMapThemeRoleOverrides;
+}
+
 export interface MindMapColorThemePreset {
   id: string;
   label: string;
+  surfaceMode?: MindMapSurfaceMode;
   rainbowBranch: boolean;
+  rainbowPaletteId?: string;
   branchColor: string;
   canvasBg: MindMapCanvasBg;
   canvasBgColor?: string;
+  skeletonId?: string;
+  branchStyle?: MindMapBranchStyle;
+  globalBranchLineWidth?: number;
+  taperedBranch?: boolean;
+  globalFontFamily?: MindMapFontFamily;
+  cjkFontFamily?: MindMapFontFamily;
+  roleOverrides?: MindMapThemeRoleOverrides;
   swatches: string[];
 }
 
@@ -110,6 +196,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
   {
     id: 'midnight',
     label: '极夜蓝',
+    surfaceMode: 'dark',
     rainbowBranch: false,
     branchColor: '#4F87FF',
     canvasBg: 'dots',
@@ -119,7 +206,9 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
   {
     id: 'vivid',
     label: '活力彩',
+    surfaceMode: 'dark',
     rainbowBranch: true,
+    rainbowPaletteId: 'vivid',
     branchColor: '#4F87FF',
     canvasBg: 'dots',
     canvasBgColor: '#111622',
@@ -128,7 +217,9 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
   {
     id: 'cyber',
     label: '网格紫',
+    surfaceMode: 'dark',
     rainbowBranch: true,
+    rainbowPaletteId: 'neon',
     branchColor: '#C77DFF',
     canvasBg: 'grid',
     canvasBgColor: '#121024',
@@ -137,6 +228,7 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
   {
     id: 'emerald',
     label: '翡翠净',
+    surfaceMode: 'dark',
     rainbowBranch: false,
     branchColor: '#10B981',
     canvasBg: 'plain',
@@ -146,11 +238,126 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
   {
     id: 'amber',
     label: '琥珀暖',
+    surfaceMode: 'dark',
     rainbowBranch: false,
     branchColor: '#F59E0B',
     canvasBg: 'dots',
     canvasBgColor: '#1C1712',
     swatches: ['#1E1B18', '#F59E0B', '#FBBF24'],
+  },
+  {
+    id: 'obsidian-gold',
+    label: '黑金商务',
+    surfaceMode: 'dark',
+    rainbowBranch: false,
+    branchColor: '#D4A853',
+    canvasBg: 'grid',
+    canvasBgColor: '#101014',
+    roleOverrides: {
+      central: {
+        background: 'rgba(212,168,83,0.18)',
+        borderColor: '#D4A853',
+        color: '#FEF3C7',
+      },
+      main: {
+        background: 'rgba(255,255,255,0.06)',
+        borderColor: 'rgba(212,168,83,0.45)',
+        color: '#F8FAFC',
+      },
+    },
+    swatches: ['#101014', '#D4A853', '#F5D08A', '#F8FAFC'],
+  },
+  {
+    id: 'paper-ivory',
+    label: '象牙纸感',
+    surfaceMode: 'light',
+    rainbowBranch: true,
+    rainbowPaletteId: 'morandi',
+    branchColor: '#3B6E8C',
+    canvasBg: 'dots',
+    canvasBgColor: '#F8F5EE',
+    roleOverrides: {
+      central: {
+        background: '#1E3A5F',
+        borderColor: '#1E3A5F',
+        color: '#FFFFFF',
+      },
+      main: {
+        background: '#FFFFFF',
+        borderColor: '#CBD5E1',
+        color: '#1E293B',
+      },
+      sub: {
+        background: 'rgba(255,255,255,0.82)',
+        borderColor: '#D6D3CD',
+        color: '#334155',
+      },
+      floating: {
+        background: '#F3EEFF',
+        borderColor: '#8B5CF6',
+        color: '#4C1D95',
+      },
+      summary: {
+        background: '#ECFEFF',
+        borderColor: '#0891B2',
+        color: '#164E63',
+      },
+    },
+    swatches: ['#F8F5EE', '#1E3A5F', '#6B9080', '#C97B63'],
+  },
+  {
+    id: 'snow-minimal',
+    label: '极简雪白',
+    surfaceMode: 'light',
+    rainbowBranch: false,
+    branchColor: '#2563EB',
+    canvasBg: 'plain',
+    canvasBgColor: '#F8FAFC',
+    roleOverrides: {
+      central: {
+        background: '#0F172A',
+        borderColor: '#0F172A',
+        color: '#F8FAFC',
+      },
+      main: {
+        background: '#EFF6FF',
+        borderColor: '#93C5FD',
+        color: '#1E3A8A',
+      },
+      sub: {
+        background: '#FFFFFF',
+        borderColor: '#CBD5E1',
+        color: '#1E293B',
+      },
+    },
+    swatches: ['#F8FAFC', '#0F172A', '#2563EB', '#93C5FD'],
+  },
+  {
+    id: 'sage-paper',
+    label: '雾绿纸笺',
+    surfaceMode: 'light',
+    rainbowBranch: false,
+    branchColor: '#2F6F5E',
+    canvasBg: 'grid',
+    canvasBgColor: '#F1F6F3',
+    roleOverrides: {
+      central: {
+        background: '#1F4E43',
+        borderColor: '#1F4E43',
+        color: '#F0FDF4',
+      },
+      main: {
+        background: '#FFFFFF',
+        borderColor: '#86B8A8',
+        color: '#14382F',
+      },
+      sub: {
+        background: 'rgba(255,255,255,0.86)',
+        borderColor: '#C5DCD4',
+        color: '#1E3A34',
+      },
+    },
+    swatches: ['#F1F6F3', '#1F4E43', '#2F6F5E', '#86B8A8'],
   },
 ];
 
@@ -168,10 +375,15 @@ export interface MindMapNodeStyle {
   strikethrough?: boolean;
   underline?: boolean;
   textAlign?: MindMapTextAlign;
+  textTransform?: MindMapTextTransform;
   shape?: MindMapNodeShape;
+  fixedWidth?: number;
   branchColor?: string;
   branchLineStyle?: MindMapBranchStyle;
   branchLineWidth?: number;
+  branchLinePattern?: MindMapNodeLineStyle;
+  branchArrowEnd?: MindMapArrowShape;
+  multiBranchColors?: boolean;
   quickStyleId?: MindMapQuickStyleId;
   handDrawn?: boolean;
   fillPattern?: MindMapFillPattern;
@@ -197,6 +409,11 @@ export interface MindMapNodeImage {
   height: number;
   name?: string;
   rotation?: number;
+  borderStyle?: MindMapNodeLineStyle;
+  borderWidth?: number;
+  borderColor?: string;
+  shadow?: boolean;
+  opacity?: number;
 }
 
 export interface MindMapAttachment {
@@ -214,6 +431,7 @@ export interface MindMapCallout {
   borderColor?: string;
   color?: string;
   dashed?: boolean;
+  lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
   fontSize?: number;
   bold?: boolean;
@@ -228,11 +446,12 @@ export interface MindMapSummary {
   topic: MindMapNode;
   borderColor?: string;
   bracketShape?: MindMapSummaryShape;
+  lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
 }
 
 export type MindMapBoundaryShape = 'rounded' | 'rect' | 'pill' | 'cloud';
-export type MindMapBoundaryLineStyle = 'dashed' | 'dotted' | 'solid';
+export type MindMapBoundaryLineStyle = MindMapNodeLineStyle;
 
 export interface MindMapBoundary {
   id: string;
@@ -257,13 +476,13 @@ export interface MindMapRelationship {
   sourceId: string;
   targetId: string;
   label?: string;
-  style?: 'curve' | 'straight';
+  style?: 'curve' | 'straight' | 'angled';
   dashed?: boolean;
   lineStyle?: MindMapNodeLineStyle;
   lineWidth?: number;
   fontSize?: number;
-  arrowStart?: 'arrow' | 'none';
-  arrowEnd?: 'arrow' | 'none';
+  arrowStart?: MindMapArrowShape;
+  arrowEnd?: MindMapArrowShape;
   color?: string;
   controlOffset?: { dx: number; dy: number };
   control2Offset?: { dx: number; dy: number };
@@ -287,6 +506,8 @@ export interface MindMapZone {
   title?: string;
   color?: string;
   dashed?: boolean;
+  lineStyle?: MindMapNodeLineStyle;
+  lineWidth?: number;
   fillOpacity?: number;
   folded?: boolean;
   zIndex?: number;
@@ -351,13 +572,20 @@ export interface MindMapSheet {
   zones?: MindMapZone[];
   layout?: MindMapStructureType;
   branchStyle?: MindMapBranchStyle;
+  globalBranchLineWidth?: number;
   rainbowBranch?: boolean;
+  rainbowPaletteId?: string;
   branchColor?: string;
   canvasBg?: MindMapCanvasBg;
   canvasBgColor?: string;
   compactLayout?: boolean;
   taperedBranch?: boolean;
+  justifyAlignment?: boolean;
+  autoColorFloating?: boolean;
+  autoColorRelationships?: boolean;
   globalFontFamily?: MindMapFontFamily;
+  cjkFontFamily?: MindMapFontFamily;
+  skeletonId?: string;
   themeId?: string;
   rootOffset?: { x: number; y: number };
   showTopicCount?: boolean;
@@ -388,13 +616,20 @@ export interface MindMapDocument {
   deletedAt?: number;
   layout?: MindMapStructureType;
   branchStyle?: MindMapBranchStyle;
+  globalBranchLineWidth?: number;
   rainbowBranch?: boolean;
+  rainbowPaletteId?: string;
   branchColor?: string;
   canvasBg?: MindMapCanvasBg;
   canvasBgColor?: string;
   compactLayout?: boolean;
   taperedBranch?: boolean;
+  justifyAlignment?: boolean;
+  autoColorFloating?: boolean;
+  autoColorRelationships?: boolean;
   globalFontFamily?: MindMapFontFamily;
+  cjkFontFamily?: MindMapFontFamily;
+  skeletonId?: string;
   themeId?: string;
   rootOffset?: { x: number; y: number };
   showTopicCount?: boolean;

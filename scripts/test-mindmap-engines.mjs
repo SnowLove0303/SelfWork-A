@@ -21,7 +21,10 @@ import {
   normalizeDocumentSheets,
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
-import { calculateFullDocumentLayout } from '../src/components/mindmap/layout.ts';
+import {
+  buildBranchPath,
+  calculateFullDocumentLayout,
+} from '../src/components/mindmap/layout.ts';
 import {
   computeNodeNumberingMap,
   evaluateFilterSpotlight,
@@ -76,11 +79,25 @@ import {
   MINDMAP_TEMPLATES,
 } from '../src/components/mindmap/catalogs.ts';
 import {
+  applyNumberingToSiblings,
   buildQuickStylePatch,
+  clampTopicFixedWidth,
+  composeFontStack,
   findSameDepthNodeIds,
   FONT_FAMILY_OPTIONS,
   mergeNodeStylePatch,
+  resolveArrowMarkerGeometry,
+  resolveBranchStrokeWidth,
+  resolveEffectiveNodeStyle,
+  resolveEffectiveThemeProfile,
+  resolveStrokeDashArray,
 } from '../src/components/mindmap/styleEngine.ts';
+import {
+  MINDMAP_SKELETON_PRESETS,
+  RAINBOW_PALETTE_PRESETS,
+  resolveRainbowPalette,
+} from '../src/components/mindmap/themeCatalog.ts';
+import { MINDMAP_COLOR_THEMES } from '../src/types/mindmap.ts';
 
 let passed = 0;
 async function test(name, fn) {
@@ -1273,6 +1290,377 @@ await test('canvasTools: computeContinuousDragDelta launches smoothly without de
   assert.equal(safeBadZoom.active, true);
   assert.equal(safeBadZoom.dx, 20);
   assert.equal(safeBadZoom.dy, 0);
+});
+
+await test('styleEngine: resolveStrokeDashArray & resolveArrowMarkerGeometry cover all 5 line patterns and 6 arrow shapes with defensive guards', async () => {
+  assert.equal(resolveStrokeDashArray('solid', 2), undefined);
+  assert.equal(resolveStrokeDashArray(undefined, 2), undefined);
+  const dashed = resolveStrokeDashArray('dashed', 2);
+  const dotted = resolveStrokeDashArray('dotted', 2);
+  const dashDot = resolveStrokeDashArray('dash-dot', 3);
+  const dashDotDot = resolveStrokeDashArray('dash-dot-dot', 3);
+  assert.ok(dashed && dashed.split(' ').length === 2, `dashed must have 2 tokens: ${dashed}`);
+  assert.ok(dotted && dotted.split(' ').length === 2, `dotted must have 2 tokens: ${dotted}`);
+  assert.ok(dashDot && dashDot.split(' ').length === 4, `dash-dot must have 4 tokens: ${dashDot}`);
+  assert.ok(dashDotDot && dashDotDot.split(' ').length === 6, `dash-dot-dot must have 6 tokens: ${dashDotDot}`);
+  assert.notEqual(dashed, dotted);
+  assert.notEqual(dashDot, dashDotDot);
+  // Defensive: NaN / 0 strokeWidth never yields NaN tokens
+  const safeNaN = resolveStrokeDashArray('dash-dot', Number.NaN);
+  assert.ok(safeNaN && !safeNaN.includes('NaN'));
+
+  assert.equal(resolveArrowMarkerGeometry('none'), null);
+  assert.equal(resolveArrowMarkerGeometry(undefined), null);
+  for (const shape of ['arrow', 'dot', 'diamond', 'square', 'spearhead']) {
+    const geom = resolveArrowMarkerGeometry(shape);
+    assert.ok(geom && geom.shape === shape, `Expected geometry for ${shape}`);
+    assert.ok(geom.markerWidth > 0 && geom.markerHeight > 0);
+  }
+});
+
+await test('styleEngine: composeFontStack separates Latin+CJK cleanly and clampTopicFixedWidth enforces [80, 600]', async () => {
+  assert.equal(composeFontStack('system', undefined), 'inherit');
+  assert.equal(composeFontStack('sans', 'sans'), composeFontStack('sans', undefined));
+  const systemCjk = composeFontStack('system', 'serif');
+  assert.ok(systemCjk.includes('Inter') && systemCjk.includes('SimSun'), `system+CJK must preserve Latin prefix + CJK stack, got ${systemCjk}`);
+  const paired = composeFontStack('mono', 'serif');
+  assert.ok(paired.includes('JetBrains Mono') && paired.includes('SimSun'), `Expected Latin+CJK stack, got ${paired}`);
+  assert.equal(clampTopicFixedWidth(undefined), undefined);
+  assert.equal(clampTopicFixedWidth(0), undefined);
+  assert.equal(clampTopicFixedWidth(-40), undefined);
+  assert.equal(clampTopicFixedWidth(30), 80);
+  assert.equal(clampTopicFixedWidth(999), 600);
+  assert.equal(clampTopicFixedWidth(185.6), 186);
+});
+
+await test('styleEngine: orthogonal resolveEffectiveThemeProfile composes Surface × Skeleton × ColorTheme × Custom overrides', async () => {
+  assert.equal(MINDMAP_SKELETON_PRESETS.length, 5);
+  assert.equal(RAINBOW_PALETTE_PRESETS.length, 6);
+  const lightThemes = MINDMAP_COLOR_THEMES.filter((t) => t.surfaceMode === 'light');
+  assert.ok(lightThemes.length >= 3, 'Must ship >= 3 eye-friendly light/paper themes');
+
+  const ivoryUnderline = resolveEffectiveThemeProfile({
+    skeletonId: 'logic-underline',
+    themeId: 'paper-ivory',
+  });
+  assert.equal(ivoryUnderline.surfaceMode, 'light');
+  assert.equal(ivoryUnderline.roles.sub.shape, 'underline');
+  assert.equal(ivoryUnderline.roles.main.color, '#1E293B');
+
+  const customOverride = {
+    id: 'custom-test-1',
+    label: '测试自定义',
+    surfaceMode: 'light',
+    skeletonId: 'editorial-pill',
+    rainbowBranch: false,
+    branchColor: '#0D9488',
+    canvasBg: 'plain',
+    canvasBgColor: '#FAF7F0',
+    swatches: ['#FAF7F0', '#0D9488', '#1E293B', '#0F766E'],
+    roleOverrides: {
+      central: { borderWidth: 4, lineStyle: 'dash-dot', borderColor: '#0D9488' },
+    },
+  };
+  const customProfile = resolveEffectiveThemeProfile({
+    themeId: customOverride.id,
+    customThemes: [customOverride],
+  });
+  assert.equal(customProfile.roles.central.borderWidth, 4);
+  assert.equal(customProfile.roles.central.lineStyle, 'dash-dot');
+  assert.equal(customProfile.roles.main.shape, 'pill');
+
+  // Local 0px borderWidth override must beat theme/skeleton default cleanly, and out-of-range widths clamp to [0, 6]
+  const resolvedZeroBorder = resolveEffectiveNodeStyle(
+    { id: 'n0', title: '无边框节点', style: { borderWidth: 0, textTransform: 'uppercase' } },
+    { depth: 1, themeProfile: customProfile }
+  );
+  assert.equal(resolvedZeroBorder.borderWidth, 0);
+  assert.equal(resolvedZeroBorder.textTransform, 'uppercase');
+  assert.equal(
+    resolveEffectiveNodeStyle({ id: 'n-neg', title: 'X', style: { borderWidth: -5 } }, { depth: 1 }).borderWidth,
+    0
+  );
+  assert.equal(
+    resolveEffectiveNodeStyle({ id: 'n-big', title: 'X', style: { borderWidth: 99 } }, { depth: 1 }).borderWidth,
+    6
+  );
+
+  // Zero-Source-Diff heterogeneous schema swap: custom skeleton/theme catalogs with zero built-in IDs
+  const swappedProfile = resolveEffectiveThemeProfile({
+    skeletonId: 'corp-skel',
+    themeId: 'corp-paper',
+    skeletonCatalog: [
+      {
+        id: 'corp-skel',
+        label: 'Corp',
+        description: 'Custom',
+        branchStyle: 'elbow',
+        globalBranchLineWidth: 3,
+        taperedBranch: true,
+        roles: { sub: { shape: 'underline' } },
+      },
+    ],
+    themeCatalog: [
+      {
+        id: 'corp-paper',
+        label: 'Corp Paper',
+        surfaceMode: 'light',
+        rainbowBranch: false,
+        branchColor: '#0F766E',
+        canvasBg: 'plain',
+        swatches: ['#F8F5EE', '#0F766E'],
+      },
+    ],
+  });
+  assert.equal(swappedProfile.skeletonId, 'corp-skel');
+  assert.equal(swappedProfile.themeId, 'corp-paper');
+  assert.equal(swappedProfile.defaults.branchStyle, 'elbow');
+  assert.equal(swappedProfile.defaults.taperedBranch, true);
+  assert.equal(swappedProfile.roles.sub.shape, 'underline');
+});
+
+await test('layout: fixedWidth wraps height, applyJustifyLevelAlignment aligns columns, rounded-elbow generates Q, and rainbow palettes + multiBranchColors cascade', async () => {
+  const longNode = {
+    id: 'fw-1',
+    title: '这是一段很长的思维导图节点文本用于验证固定宽度自动折行高度增长',
+    style: { fixedWidth: 140 },
+  };
+  const autoNode = { id: 'fw-auto', title: '短节点' };
+  const tree = {
+    id: 'r-adv',
+    title: '中心',
+    isRoot: true,
+    children: [
+      {
+        id: 'm1',
+        title: '长主分支名称测试对齐',
+        style: {
+          multiBranchColors: true,
+          branchLinePattern: 'dash-dot',
+          branchArrowEnd: 'diamond',
+        },
+        children: [longNode, autoNode],
+      },
+      {
+        id: 'm2',
+        title: '短',
+        children: [{ id: 's2', title: '二级子主题' }],
+      },
+    ],
+  };
+
+  const res = calculateFullDocumentLayout({
+    root: tree,
+    layout: 'right',
+    branchStyle: 'rounded-elbow',
+    globalBranchLineWidth: 4,
+    rainbowBranch: true,
+    rainbowPaletteId: 'morandi',
+    justifyAlignment: true,
+  });
+
+  const lLong = res.layouts.find((l) => l.node.id === 'fw-1');
+  const lM1 = res.layouts.find((l) => l.node.id === 'm1');
+  const lM2 = res.layouts.find((l) => l.node.id === 'm2');
+  const lS2 = res.layouts.find((l) => l.node.id === 's2');
+  assert.equal(lLong?.width, 140, 'fixedWidth must lock exact node width');
+  assert.ok(lLong && lLong.height > 44, `fixedWidth long text must wrap vertically, got h=${lLong?.height}`);
+  assert.equal(lM1?.x, lM2?.x, 'justifyAlignment must align same-depth column start X');
+  assert.equal(lLong?.x, lS2?.x, 'justifyAlignment must align depth=2 column X across uneven depth=1 widths');
+
+  const morandi = resolveRainbowPalette('morandi');
+  const connM1 = res.connections.find((c) => c.to.node.id === 'm1');
+  const connFw1 = res.connections.find((c) => c.to.node.id === 'fw-1');
+  const connAuto = res.connections.find((c) => c.to.node.id === 'fw-auto');
+  assert.equal(connM1?.color, morandi[0]);
+  // conn.lineWidth stays undefined when no local override so globalBranchLineWidth + taperedBranch scales per depth
+  assert.equal(connM1?.lineWidth, undefined);
+  assert.equal(
+    resolveBranchStrokeWidth({ localWidth: connM1?.lineWidth, globalWidth: 4, tapered: false, depth: 1 }),
+    4
+  );
+  const taperD1 = resolveBranchStrokeWidth({ localWidth: connM1?.lineWidth, globalWidth: 4, tapered: true, depth: 1 });
+  const taperD2 = resolveBranchStrokeWidth({ localWidth: connFw1?.lineWidth, globalWidth: 4, tapered: true, depth: 2 });
+  const taperD3 = resolveBranchStrokeWidth({ localWidth: undefined, globalWidth: 4, tapered: true, depth: 3 });
+  assert.ok(taperD1 > taperD2 && taperD2 > taperD3, `Tapered globalBranchLineWidth=4 must taper strictly across depths (${taperD1} > ${taperD2} > ${taperD3})`);
+  assert.equal(connM1?.lineStyle, 'dash-dot');
+  assert.equal(connM1?.arrowEnd, 'diamond');
+  assert.notEqual(connFw1?.color, connAuto?.color, 'multiBranchColors must color direct children distinctly');
+  assert.ok(buildBranchPath(0, 0, 100, 60, 'rounded-elbow', false).includes(' Q '));
+  assert.equal(buildBranchPath(0, 0, 100, 60, 'elbow', false).includes(' Q '), false);
+
+  // Regression: multiBranchColors MUST work across structureLayout structures (left, org-down, timeline-h, fishbone-l)
+  for (const st of ['left', 'org-down', 'timeline-h', 'fishbone-l']) {
+    const stRes = calculateFullDocumentLayout({
+      root: tree,
+      layout: st,
+      rainbowBranch: false,
+      rainbowPaletteId: 'ocean',
+    });
+    const c1 = stRes.connections.find((c) => c.to.node.id === 'fw-1');
+    const c2 = stRes.connections.find((c) => c.to.node.id === 'fw-auto');
+    assert.ok(c1?.color && c2?.color && c1.color !== c2.color, `${st}: multiBranchColors must color direct children distinctly (${c1?.color} vs ${c2?.color})`);
+  }
+
+  // Regression: Skeleton underline shape anchors branch path to bottom underline (y + height - 1) across right & left+justifyAlignment
+  const underlineProfile = resolveEffectiveThemeProfile({ skeletonId: 'logic-underline', themeId: 'paper-ivory' });
+  const underlineLay = calculateFullDocumentLayout({
+    root: { id: 'ur', title: '根', isRoot: true, children: [{ id: 'um', title: '主分支' }] },
+    layout: 'right',
+    branchStyle: 'straight',
+    themeProfile: underlineProfile,
+  });
+  const umLayout = underlineLay.layouts.find((l) => l.node.id === 'um');
+  const umConn = underlineLay.connections[0];
+  assert.ok(umLayout && umConn.path.endsWith(`${umLayout.y + umLayout.height - 1}`), `logic-underline skeleton must anchor edge to bottom underline (${umConn.path})`);
+
+  const leftJustifyUnderline = calculateFullDocumentLayout({
+    root: {
+      id: 'ulr',
+      title: '根',
+      isRoot: true,
+      children: [{ id: 'ulm', title: '左主分支', children: [{ id: 'uls', title: '左子主题' }] }],
+    },
+    layout: 'left',
+    branchStyle: 'straight',
+    justifyAlignment: true,
+    themeProfile: underlineProfile,
+  });
+  const ulsLayout = leftJustifyUnderline.layouts.find((l) => l.node.id === 'uls');
+  const ulsConn = leftJustifyUnderline.connections.find((c) => c.to.node.id === 'uls');
+  assert.ok(
+    ulsLayout && ulsConn?.path.endsWith(`${ulsLayout.y + ulsLayout.height - 1}`),
+    `left + justifyAlignment + logic-underline must preserve bottom underline anchor (${ulsConn?.path})`
+  );
+
+  // Regression: fishbone bone edges must NOT pre-bake lineWidth=2 so globalBranchLineWidth/taperedBranch work
+  const fbRes = calculateFullDocumentLayout({
+    root: { id: 'fbr', title: '鱼头', isRoot: true, children: [{ id: 'fb1', title: '主骨' }] },
+    layout: 'fishbone-l',
+    globalBranchLineWidth: 4,
+  });
+  const fbBone = fbRes.connections.find((c) => c.to.node.id === 'fb1');
+  assert.equal(fbBone?.lineWidth, undefined, 'fishbone bone must leave lineWidth undefined when no local override');
+});
+
+await test('styleEngine: applyNumberingToSiblings propagates sibling numbering cleanly and no-ops on root/single child', async () => {
+  const snap = {
+    root: {
+      id: 'nr',
+      title: '根',
+      isRoot: true,
+      children: [
+        { id: 'na', title: 'A', numbering: { pattern: 'roman', tiered: true } },
+        { id: 'nb', title: 'B' },
+        { id: 'nc', title: 'C' },
+      ],
+    },
+    floatingTopics: [],
+    relationships: [],
+    zones: [],
+  };
+  const synced = applyNumberingToSiblings(snap, 'na');
+  assert.equal(synced.root.children[1].numbering?.pattern, 'roman');
+  assert.equal(synced.root.children[2].numbering?.tiered, true);
+  // Original snapshot remains unmutated
+  assert.equal(snap.root.children[1].numbering, undefined);
+  // Root no-op safety
+  const rootNoop = applyNumberingToSiblings(snap, 'nr');
+  assert.equal(rootNoop, snap);
+});
+
+await test('xmindCodec: preserves 5 line patterns, 6 arrow shapes, rounded-elbow, borderWidth=0, fixedWidth, textTransform, and light-theme SVG fidelity', async () => {
+  const doc = {
+    id: 'doc-xmind-v2',
+    partitionId: 'p1',
+    title: '全量样式互通',
+    createdAt: 1,
+    updatedAt: 1,
+    layout: 'right',
+    branchStyle: 'rounded-elbow',
+    globalBranchLineWidth: 4,
+    rainbowBranch: true,
+    rainbowPaletteId: 'ocean',
+    themeId: 'paper-ivory',
+    skeletonId: 'logic-underline',
+    justifyAlignment: true,
+    canvasBg: 'dots',
+    canvasBgColor: '#FAF7F0',
+    branchColor: '#2563EB',
+    root: {
+      id: 'r2',
+      title: 'Root Title',
+      isRoot: true,
+      children: [
+        {
+          id: 'c2',
+          title: 'hello world',
+          image: {
+            dataUrl: TINY_PNG_DATA_URL,
+            width: 120,
+            height: 80,
+            rotation: 90,
+            borderStyle: 'dash-dot',
+            borderWidth: 3,
+            borderColor: '#10B981',
+            shadow: true,
+            opacity: 0.75,
+          },
+          style: {
+            borderWidth: 0,
+            lineStyle: 'dash-dot-dot',
+            fixedWidth: 160,
+            textTransform: 'uppercase',
+            branchLinePattern: 'dash-dot',
+            branchArrowEnd: 'spearhead',
+          },
+        },
+      ],
+    },
+    relationships: [
+      {
+        id: 'rel-ang',
+        sourceId: 'r2',
+        targetId: 'c2',
+        style: 'angled',
+        lineStyle: 'dash-dot',
+        lineWidth: 3,
+        arrowStart: 'dot',
+        arrowEnd: 'diamond',
+      },
+    ],
+  };
+
+  const bytes = await exportDocumentToXmindBytes(doc);
+  const imported = await importXmindBytesToDocument(bytes, 'roundtrip.xmind');
+  assert.equal(imported.ok, true);
+  const sh = imported.value.sheets[0];
+  assert.equal(sh.branchStyle, 'rounded-elbow');
+  assert.equal(sh.globalBranchLineWidth, 4);
+  assert.equal(sh.rainbowPaletteId, 'ocean');
+  assert.equal(sh.themeId, 'paper-ivory');
+  assert.equal(sh.skeletonId, 'logic-underline');
+  assert.equal(sh.justifyAlignment, true);
+  const child = sh.root.children[0];
+  assert.equal(child.style?.borderWidth, 0);
+  assert.equal(child.style?.lineStyle, 'dash-dot-dot');
+  assert.equal(child.style?.fixedWidth, 160);
+  assert.equal(child.style?.textTransform, 'uppercase');
+  assert.equal(child.style?.branchArrowEnd, 'spearhead');
+  assert.equal(child.image?.borderStyle, 'dash-dot');
+  assert.equal(child.image?.borderWidth, 3);
+  assert.equal(child.image?.borderColor, '#10B981');
+  assert.equal(child.image?.shadow, true);
+  assert.equal(child.image?.opacity, 0.75);
+  assert.equal(sh.relationships[0].style, 'angled');
+  assert.equal(sh.relationships[0].arrowStart, 'dot');
+  assert.equal(sh.relationships[0].arrowEnd, 'diamond');
+
+  const { svg } = buildHighFidelitySvg({ sheet: sh });
+  assert.ok(svg.includes('#FAF7F0'), 'SVG export must use light paper canvas background');
+  assert.ok(svg.includes('HELLO WORLD'), 'SVG export must apply textTransform uppercase');
+  assert.ok(svg.includes('marker-end='), 'SVG export must emit arrow markers');
+  assert.ok(svg.includes('opacity="0.75"') && svg.includes('stroke="#10B981"'), 'SVG export must render image border & opacity');
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);
