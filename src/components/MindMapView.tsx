@@ -12,6 +12,8 @@ import {
   Plus,
   Maximize2,
   Focus,
+  Download,
+  Upload,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -27,7 +29,9 @@ import {
   MindMapNodeImage,
   MindMapNodeStyle,
   MindMapRelationship,
+  MindMapSheet,
   MindMapStorageData,
+  MindMapStructureType,
   MindMapSummary,
   MindMapTask,
   MindMapZone,
@@ -52,6 +56,20 @@ import {
 } from './mindmap/MindMapStylePanel.tsx';
 import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
 import { MindMapPopoverKind, MindMapPopovers } from './mindmap/MindMapPopovers.tsx';
+import { MindMapIOModal } from './mindmap/MindMapIOModal.tsx';
+import { MindMapSheetTabs } from './mindmap/MindMapSheetTabs.tsx';
+import {
+  getActiveSheet,
+  normalizeDocumentSheets,
+  syncActiveSheetToDocFields,
+} from './mindmap/catalogs.ts';
+import {
+  ImportedMindMapPayload,
+  importDocumentFromJson,
+  importXmindBytesToDocument,
+  markdownToTree,
+  opmlToSheet,
+} from './mindmap/xmindCodec.ts';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
 import {
   applyCreateRelationship,
@@ -196,6 +214,10 @@ export const MindMapView: React.FC = () => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isOutlineOpen, setIsOutlineOpen] = useState(false);
   const [isZenMode, setIsZenMode] = useState(false);
+  const [ioModal, setIoModal] = useState<{ open: boolean; mode: 'import' | 'export' }>({
+    open: false,
+    mode: 'export',
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIdx, setSearchMatchIdx] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -243,35 +265,41 @@ export const MindMapView: React.FC = () => {
 
   const activeDocument = useMemo(() => {
     if (!activeDocId) return null;
-    return storage.documents.find((d) => d.id === activeDocId) || null;
+    const raw = storage.documents.find((d) => d.id === activeDocId);
+    return raw ? normalizeDocumentSheets(raw) : null;
   }, [storage.documents, activeDocId]);
 
-  const activeSnapshot = useMemo<MindMapHistorySnapshot | null>(() => {
+  const activeSheet = useMemo(() => {
     if (!activeDocument) return null;
-    return {
-      root: activeDocument.root,
-      relationships: activeDocument.relationships ?? [],
-      floatingTopics: activeDocument.floatingTopics ?? [],
-      zones: activeDocument.zones ?? [],
-      rootOffset: activeDocument.rootOffset,
-    };
+    return getActiveSheet(activeDocument);
   }, [activeDocument]);
 
-  const layoutDirection: 'right' | 'both' = activeDocument?.layout ?? 'right';
-  const branchStyle: MindMapBranchStyle = activeDocument?.branchStyle ?? 'curve';
-  const rainbowBranch: boolean = activeDocument?.rainbowBranch ?? false;
-  const branchColor: string = activeDocument?.branchColor ?? '#4F87FF';
-  const canvasBg: MindMapCanvasBg = activeDocument?.canvasBg ?? 'dots';
-  const canvasBgColor: string | undefined = activeDocument?.canvasBgColor;
-  const compactLayout: boolean = activeDocument?.compactLayout ?? false;
-  const taperedBranch: boolean = activeDocument?.taperedBranch ?? false;
-  const globalFontFamily: MindMapFontFamily = activeDocument?.globalFontFamily ?? 'system';
+  const activeSnapshot = useMemo<MindMapHistorySnapshot | null>(() => {
+    if (!activeSheet) return null;
+    return {
+      root: activeSheet.root,
+      relationships: activeSheet.relationships ?? [],
+      floatingTopics: activeSheet.floatingTopics ?? [],
+      zones: activeSheet.zones ?? [],
+      rootOffset: activeSheet.rootOffset,
+    };
+  }, [activeSheet]);
+
+  const layoutDirection: MindMapStructureType = activeSheet?.layout ?? 'right';
+  const branchStyle: MindMapBranchStyle = activeSheet?.branchStyle ?? 'curve';
+  const rainbowBranch: boolean = activeSheet?.rainbowBranch ?? false;
+  const branchColor: string = activeSheet?.branchColor ?? '#4F87FF';
+  const canvasBg: MindMapCanvasBg = activeSheet?.canvasBg ?? 'dots';
+  const canvasBgColor: string | undefined = activeSheet?.canvasBgColor;
+  const compactLayout: boolean = activeSheet?.compactLayout ?? false;
+  const taperedBranch: boolean = activeSheet?.taperedBranch ?? false;
+  const globalFontFamily: MindMapFontFamily = activeSheet?.globalFontFamily ?? 'system';
 
   const updateActiveDocConfig = useCallback(
     (
       patch: Partial<
         Pick<
-          MindMapDocument,
+          MindMapSheet,
           | 'layout'
           | 'branchStyle'
           | 'rainbowBranch'
@@ -282,15 +310,25 @@ export const MindMapView: React.FC = () => {
           | 'taperedBranch'
           | 'globalFontFamily'
           | 'themeId'
+          | 'showTopicCount'
+          | 'expandAllNotes'
+          | 'dataMasking'
         >
       >
     ) => {
       if (!activeDocId) return;
       setStorage((prev) => ({
         ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === activeDocId ? { ...d, ...patch, updatedAt: Date.now() } : d
-        ),
+        documents: prev.documents.map((rawDoc) => {
+          if (rawDoc.id !== activeDocId) return rawDoc;
+          const norm = normalizeDocumentSheets(rawDoc);
+          const curSheet = getActiveSheet(norm);
+          const nextSheet: MindMapSheet = { ...curSheet, ...patch };
+          return {
+            ...syncActiveSheetToDocFields(norm, nextSheet),
+            updatedAt: Date.now(),
+          };
+        }),
       }));
     },
     [activeDocId]
@@ -457,19 +495,23 @@ export const MindMapView: React.FC = () => {
         }
         return {
           ...prev,
-          documents: prev.documents.map((d) =>
-            d.id === currentDoc.id
-              ? {
-                  ...d,
-                  root: nextSnap.root,
-                  relationships: nextSnap.relationships,
-                  floatingTopics: nextSnap.floatingTopics,
-                  zones: nextSnap.zones,
-                  rootOffset: nextSnap.rootOffset,
-                  updatedAt: Date.now(),
-                }
-              : d
-          ),
+          documents: prev.documents.map((d) => {
+            if (d.id !== currentDoc.id) return d;
+            const norm = normalizeDocumentSheets(d);
+            const curSheet = getActiveSheet(norm);
+            const nextSheet: MindMapSheet = {
+              ...curSheet,
+              root: nextSnap.root,
+              relationships: nextSnap.relationships,
+              floatingTopics: nextSnap.floatingTopics,
+              zones: nextSnap.zones,
+              rootOffset: nextSnap.rootOffset,
+            };
+            return {
+              ...syncActiveSheetToDocFields(norm, nextSheet),
+              updatedAt: Date.now(),
+            };
+          }),
         };
       });
     },
@@ -494,19 +536,23 @@ export const MindMapView: React.FC = () => {
     redoStackRef.current.push(createSnapshotFromDoc(activeDocument));
     setStorage((prev) => ({
       ...prev,
-      documents: prev.documents.map((d) =>
-        d.id === activeDocument.id
-          ? {
-              ...d,
-              root: prevSnap.root,
-              relationships: prevSnap.relationships,
-              floatingTopics: prevSnap.floatingTopics,
-              zones: prevSnap.zones,
-              rootOffset: prevSnap.rootOffset,
-              updatedAt: Date.now(),
-            }
-          : d
-      ),
+      documents: prev.documents.map((d) => {
+        if (d.id !== activeDocument.id) return d;
+        const norm = normalizeDocumentSheets(d);
+        const curSheet = getActiveSheet(norm);
+        const nextSheet: MindMapSheet = {
+          ...curSheet,
+          root: prevSnap.root,
+          relationships: prevSnap.relationships,
+          floatingTopics: prevSnap.floatingTopics,
+          zones: prevSnap.zones,
+          rootOffset: prevSnap.rootOffset,
+        };
+        return {
+          ...syncActiveSheetToDocFields(norm, nextSheet),
+          updatedAt: Date.now(),
+        };
+      }),
     }));
   }, [activeDocument]);
 
@@ -516,19 +562,23 @@ export const MindMapView: React.FC = () => {
     undoStackRef.current.push(createSnapshotFromDoc(activeDocument));
     setStorage((prev) => ({
       ...prev,
-      documents: prev.documents.map((d) =>
-        d.id === activeDocument.id
-          ? {
-              ...d,
-              root: nextSnap.root,
-              relationships: nextSnap.relationships,
-              floatingTopics: nextSnap.floatingTopics,
-              zones: nextSnap.zones,
-              rootOffset: nextSnap.rootOffset,
-              updatedAt: Date.now(),
-            }
-          : d
-      ),
+      documents: prev.documents.map((d) => {
+        if (d.id !== activeDocument.id) return d;
+        const norm = normalizeDocumentSheets(d);
+        const curSheet = getActiveSheet(norm);
+        const nextSheet: MindMapSheet = {
+          ...curSheet,
+          root: nextSnap.root,
+          relationships: nextSnap.relationships,
+          floatingTopics: nextSnap.floatingTopics,
+          zones: nextSnap.zones,
+          rootOffset: nextSnap.rootOffset,
+        };
+        return {
+          ...syncActiveSheetToDocFields(norm, nextSheet),
+          updatedAt: Date.now(),
+        };
+      }),
     }));
   }, [activeDocument]);
 
@@ -582,7 +632,7 @@ export const MindMapView: React.FC = () => {
           ? storage.activePartitionId
           : DEFAULT_PARTITION_ID;
 
-      const newDoc: MindMapDocument = {
+      const newDoc: MindMapDocument = normalizeDocumentSheets({
         id: newDocId,
         partitionId: targetPartitionId,
         title: '未命名导图',
@@ -592,7 +642,7 @@ export const MindMapView: React.FC = () => {
         zones: [],
         createdAt: now,
         updatedAt: now,
-      };
+      });
 
       setStorage((prev) => ({
         ...prev,
@@ -1627,6 +1677,274 @@ export const MindMapView: React.FC = () => {
     if (newPan) setPan(newPan);
   }, []);
 
+  // ==================== 多画布 (Multi-Sheet) 与 导入/导出 ====================
+
+  const handleSelectSheet = useCallback(
+    (sheetId: string) => {
+      if (!activeDocId) return;
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((raw) => {
+          if (raw.id !== activeDocId) return raw;
+          const norm = normalizeDocumentSheets(raw);
+          const target = (norm.sheets ?? []).find((s) => s.id === sheetId);
+          if (!target) return norm;
+          return syncActiveSheetToDocFields(norm, target);
+        }),
+      }));
+      const targetSheet = activeDocument?.sheets?.find((s) => s.id === sheetId);
+      if (targetSheet) selectOnlyNodes([targetSheet.root.id]);
+      setEditingId(null);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [activeDocId, activeDocument, selectOnlyNodes]
+  );
+
+  const handleAddSheet = useCallback(() => {
+    if (!activeDocId) return;
+    const newId = uid('sheet');
+    const nextIdx = (activeDocument?.sheets?.length ?? 1) + 1;
+    const newRoot: MindMapNode = {
+      ...cloneValue(INITIAL_MINDMAP),
+      id: uid('root'),
+      title: `中心主题 ${nextIdx}`,
+      isRoot: true,
+    };
+    const newSheet: MindMapSheet = {
+      id: newId,
+      title: `画布 ${nextIdx}`,
+      root: newRoot,
+      relationships: [],
+      floatingTopics: [],
+      zones: [],
+      layout: activeSheet?.layout ?? 'both',
+      branchStyle: activeSheet?.branchStyle ?? 'curve',
+      rainbowBranch: activeSheet?.rainbowBranch ?? true,
+      branchColor: activeSheet?.branchColor ?? '#4F87FF',
+      canvasBg: activeSheet?.canvasBg ?? 'dots',
+    };
+    setStorage((prev) => ({
+      ...prev,
+      documents: prev.documents.map((raw) => {
+        if (raw.id !== activeDocId) return raw;
+        const norm = normalizeDocumentSheets(raw);
+        const withNew = { ...norm, sheets: [...(norm.sheets ?? []), newSheet] };
+        return { ...syncActiveSheetToDocFields(withNew, newSheet), updatedAt: Date.now() };
+      }),
+    }));
+    selectOnlyNodes([newRoot.id]);
+    setEditingId(null);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+  }, [activeDocId, activeDocument, activeSheet, selectOnlyNodes]);
+
+  const handleRenameSheet = useCallback(
+    (sheetId: string, title: string) => {
+      if (!activeDocId) return;
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((raw) => {
+          if (raw.id !== activeDocId) return raw;
+          const norm = normalizeDocumentSheets(raw);
+          const nextSheets = (norm.sheets ?? []).map((s) =>
+            s.id === sheetId ? { ...s, title } : s
+          );
+          const cur = nextSheets.find((s) => s.id === norm.activeSheetId) ?? nextSheets[0];
+          return {
+            ...syncActiveSheetToDocFields({ ...norm, sheets: nextSheets }, cur),
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+    },
+    [activeDocId]
+  );
+
+  const handleDuplicateSheet = useCallback(
+    (sheetId: string) => {
+      if (!activeDocId || !activeDocument) return;
+      const source = (activeDocument.sheets ?? []).find((s) => s.id === sheetId);
+      if (!source) return;
+      const clonedRoot = { ...deepCloneWithNewIds(source.root), isRoot: true };
+      const dupSheet: MindMapSheet = {
+        ...cloneValue(source),
+        id: uid('sheet'),
+        title: `${source.title} 副本`,
+        root: clonedRoot,
+        relationships: [],
+      };
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((raw) => {
+          if (raw.id !== activeDocId) return raw;
+          const norm = normalizeDocumentSheets(raw);
+          const withDup = { ...norm, sheets: [...(norm.sheets ?? []), dupSheet] };
+          return { ...syncActiveSheetToDocFields(withDup, dupSheet), updatedAt: Date.now() };
+        }),
+      }));
+      selectOnlyNodes([clonedRoot.id]);
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [activeDocId, activeDocument, selectOnlyNodes]
+  );
+
+  const handleDeleteSheet = useCallback(
+    (sheetId: string) => {
+      if (!activeDocId) return;
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((raw) => {
+          if (raw.id !== activeDocId) return raw;
+          const norm = normalizeDocumentSheets(raw);
+          const curList = norm.sheets ?? [];
+          if (curList.length <= 1) return norm;
+          const nextSheets = curList.filter((s) => s.id !== sheetId);
+          const nextActive =
+            norm.activeSheetId === sheetId
+              ? nextSheets[0]
+              : nextSheets.find((s) => s.id === norm.activeSheetId) ?? nextSheets[0];
+          return {
+            ...syncActiveSheetToDocFields({ ...norm, sheets: nextSheets }, nextActive),
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [activeDocId]
+  );
+
+  const handleNewSheetFromTopic = useCallback(() => {
+    if (!activeDocId || !selectedNode || selectedNode.isRoot || !activeSheet) return;
+    const clonedRoot = { ...deepCloneWithNewIds(selectedNode), isRoot: true };
+    const newSheet: MindMapSheet = {
+      id: uid('sheet'),
+      title: selectedNode.title || '分支画布',
+      root: clonedRoot,
+      relationships: [],
+      floatingTopics: [],
+      zones: [],
+      layout: selectedNode.structure ?? activeSheet.layout ?? 'both',
+      branchStyle: activeSheet.branchStyle ?? 'curve',
+      rainbowBranch: activeSheet.rainbowBranch ?? true,
+      branchColor: activeSheet.branchColor ?? '#4F87FF',
+      canvasBg: activeSheet.canvasBg ?? 'dots',
+    };
+    setStorage((prev) => ({
+      ...prev,
+      documents: prev.documents.map((raw) => {
+        if (raw.id !== activeDocId) return raw;
+        const norm = normalizeDocumentSheets(raw);
+        const withNew = { ...norm, sheets: [...(norm.sheets ?? []), newSheet] };
+        return { ...syncActiveSheetToDocFields(withNew, newSheet), updatedAt: Date.now() };
+      }),
+    }));
+    selectOnlyNodes([clonedRoot.id]);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+  }, [activeDocId, selectedNode, activeSheet, selectOnlyNodes]);
+
+  const handleImportPayload = useCallback(
+    (payload: ImportedMindMapPayload, replaceMode: 'new-doc' | 'replace-sheet') => {
+      if (!payload.sheets || payload.sheets.length === 0) return;
+      const firstSheet = payload.sheets[0];
+
+      if (replaceMode === 'replace-sheet' && activeDocId && currentView === 'canvas') {
+        setStorage((prev) => ({
+          ...prev,
+          documents: prev.documents.map((raw) => {
+            if (raw.id !== activeDocId) return raw;
+            const norm = normalizeDocumentSheets(raw);
+            if (payload.sheets.length > 1) {
+              const withAll = { ...norm, sheets: payload.sheets };
+              return { ...syncActiveSheetToDocFields(withAll, firstSheet), updatedAt: Date.now() };
+            }
+            const nextSheets = (norm.sheets ?? []).map((s) =>
+              s.id === norm.activeSheetId ? { ...firstSheet, id: s.id } : s
+            );
+            const activeUpdated =
+              nextSheets.find((s) => s.id === norm.activeSheetId) ?? nextSheets[0];
+            return {
+              ...syncActiveSheetToDocFields({ ...norm, sheets: nextSheets }, activeUpdated),
+              updatedAt: Date.now(),
+            };
+          }),
+        }));
+        selectOnlyNodes([firstSheet.root.id]);
+        setEditingId(null);
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        return;
+      }
+
+      const now = Date.now();
+      const newDocId = uid('doc');
+      const targetPartitionId =
+        storage.activePartitionId !== RECYCLE_BIN_PARTITION_ID
+          ? storage.activePartitionId
+          : DEFAULT_PARTITION_ID;
+      const baseDoc: MindMapDocument = syncActiveSheetToDocFields(
+        {
+          id: newDocId,
+          partitionId: targetPartitionId,
+          title: payload.title || firstSheet.root.title || '导入导图',
+          root: firstSheet.root,
+          sheets: payload.sheets,
+          activeSheetId: firstSheet.id,
+          createdAt: now,
+          updatedAt: now,
+        },
+        firstSheet
+      );
+      setStorage((prev) => ({
+        ...prev,
+        documents: [baseDoc, ...prev.documents],
+        activeDocumentId: newDocId,
+        activePartitionId: targetPartitionId,
+      }));
+      setActiveDocId(newDocId);
+      selectOnlyNodes([firstSheet.root.id]);
+      setEditingId(null);
+      setCurrentView('canvas');
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    },
+    [activeDocId, currentView, storage.activePartitionId, selectOnlyNodes]
+  );
+
+  const handleCanvasFileDrop = useCallback(
+    async (file: File) => {
+      const lower = file.name.toLowerCase();
+      const baseName = file.name.replace(/\.[^.]+$/, '') || '导入导图';
+      if (lower.endsWith('.xmind') || lower.endsWith('.zip')) {
+        const res = await importXmindBytesToDocument(new Uint8Array(await file.arrayBuffer()), baseName);
+        if (res.ok) handleImportPayload(res.value, 'new-doc');
+        return;
+      }
+      const text = await file.text();
+      if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
+        const res = opmlToSheet(text);
+        if (res.ok) handleImportPayload({ title: res.value.title || baseName, sheets: [res.value] }, 'new-doc');
+      } else if (lower.endsWith('.json')) {
+        const res = importDocumentFromJson(text);
+        if (res.ok) handleImportPayload(res.value, 'new-doc');
+      } else if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
+        const root = markdownToTree(text);
+        handleImportPayload(
+          {
+            title: root.title || baseName,
+            sheets: [{ id: uid('sheet'), title: root.title || baseName, root, relationships: [], floatingTopics: [], zones: [], layout: 'right', branchStyle: 'curve' }],
+          },
+          'new-doc'
+        );
+      }
+    },
+    [handleImportPayload]
+  );
+
   const handleDropNode = useCallback(
     (draggedId: string, targetId: string, position: NodeDropPosition) => {
       if (!activeDocument) return;
@@ -1636,16 +1954,20 @@ export const MindMapView: React.FC = () => {
       pushUndoSnapshot(activeDocument);
       setStorage((prev) => ({
         ...prev,
-        documents: prev.documents.map((d) =>
-          d.id === activeDocument.id
-            ? {
-                ...d,
-                root: res.value.root,
-                floatingTopics: res.value.floatingTopics,
-                updatedAt: Date.now(),
-              }
-            : d
-        ),
+        documents: prev.documents.map((d) => {
+          if (d.id !== activeDocument.id) return d;
+          const norm = normalizeDocumentSheets(d);
+          const curSheet = getActiveSheet(norm);
+          const nextSheet: MindMapSheet = {
+            ...curSheet,
+            root: res.value.root,
+            floatingTopics: res.value.floatingTopics,
+          };
+          return {
+            ...syncActiveSheetToDocFields(norm, nextSheet),
+            updatedAt: Date.now(),
+          };
+        }),
       }));
       selectOnlyNodes([draggedId]);
       setEditingId(null);
@@ -1862,6 +2184,16 @@ export const MindMapView: React.FC = () => {
         return;
       }
 
+      if ((e.key === 'PageUp' || e.key === 'PageDown') && mod && activeDocument?.sheets && activeDocument.sheets.length > 1) {
+        e.preventDefault();
+        const sheets = activeDocument.sheets;
+        const idx = sheets.findIndex((s) => s.id === activeDocument.activeSheetId);
+        const step = e.key === 'PageDown' ? 1 : -1;
+        const nextSheet = sheets[(idx + step + sheets.length) % sheets.length];
+        if (nextSheet) handleSelectSheet(nextSheet.id);
+        return;
+      }
+
       const activeEl = document.activeElement;
       const isInInput =
         activeEl &&
@@ -2059,6 +2391,8 @@ export const MindMapView: React.FC = () => {
     handleCreateFloatingTopic,
     handleToggleTodoPresence,
     handleSetPriority,
+    activeDocument,
+    handleSelectSheet,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -2085,6 +2419,15 @@ export const MindMapView: React.FC = () => {
           onRestoreDocument={handleRestoreDocument}
           onPermanentDeleteDocument={handlePermanentDeleteDocument}
           onEmptyRecycleBin={handleEmptyRecycleBin}
+          onOpenImport={() => setIoModal({ open: true, mode: 'import' })}
+        />
+        <MindMapIOModal
+          isOpen={ioModal.open}
+          mode={ioModal.mode}
+          document={null}
+          activeSheet={null}
+          onClose={() => setIoModal((s) => ({ ...s, open: false }))}
+          onImportPayload={handleImportPayload}
         />
       </div>
     );
@@ -2093,6 +2436,16 @@ export const MindMapView: React.FC = () => {
   return (
     <div
       key="view-canvas"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const f = e.dataTransfer.files?.[0];
+        if (f && /\.(xmind|opml|xml|md|markdown|json)$/i.test(f.name)) {
+          e.preventDefault();
+          void handleCanvasFileDrop(f);
+        }
+      }}
       className="animate-canvas-fade flex-1 flex flex-col h-full w-full overflow-hidden relative select-none min-w-0"
     >
       {/* 隐藏本地图片选择器 */}
@@ -2225,6 +2578,25 @@ export const MindMapView: React.FC = () => {
                   }`}
                 >
                   <ListTree className="w-3.5 h-3.5" />
+                </button>
+                <div className="w-px h-4 bg-border-default shrink-0" />
+                <button
+                  type="button"
+                  data-testid="mindmap-import-btn"
+                  onClick={() => setIoModal({ open: true, mode: 'import' })}
+                  title="导入 (.xmind / OPML / MD / JSON)"
+                  className="h-7 w-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="mindmap-export-btn"
+                  onClick={() => setIoModal({ open: true, mode: 'export' })}
+                  title="导出 (.xmind / PNG / SVG / PDF / OPML / MD)"
+                  className="h-7 w-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
                 </button>
                 <div className="w-px h-4 bg-border-default hidden xl:block shrink-0" />
                 <div className="hidden xl:flex items-center gap-1.5 text-[12px] text-fg-muted pr-1 min-w-0">
@@ -2573,6 +2945,19 @@ export const MindMapView: React.FC = () => {
             </div>
           )}
 
+          {/* 左下角多画布标签栏 (Multi-Sheet Tabs) */}
+          {!isZenMode && activeDocument.sheets && activeDocument.activeSheetId && (
+            <MindMapSheetTabs
+              sheets={activeDocument.sheets}
+              activeSheetId={activeDocument.activeSheetId}
+              onSelectSheet={handleSelectSheet}
+              onAddSheet={handleAddSheet}
+              onRenameSheet={handleRenameSheet}
+              onDuplicateSheet={handleDuplicateSheet}
+              onDeleteSheet={handleDeleteSheet}
+            />
+          )}
+
           {/* 右下角 Xmind 风格计数、缩放步进、适应画布与专注模式 HUD */}
           <div className="absolute bottom-3.5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
             <span className="px-1 text-fg-muted">主题 {allNodeOptions.length}</span>
@@ -2823,9 +3208,20 @@ export const MindMapView: React.FC = () => {
           onCopyStyle={handleCopyStyle}
           onPasteStyle={handlePasteStyle}
           onSyncStyleToSiblings={handleSyncStyleToSiblings}
+          onNewSheetFromTopic={handleNewSheetFromTopic}
           onClose={() => setContextMenuTarget(null)}
         />
       )}
+
+      {/* 导入 / 导出弹窗 (.xmind / OPML / Markdown / JSON / SVG / PNG / PDF) */}
+      <MindMapIOModal
+        isOpen={ioModal.open}
+        mode={ioModal.mode}
+        document={activeDocument}
+        activeSheet={activeSheet}
+        onClose={() => setIoModal((s) => ({ ...s, open: false }))}
+        onImportPayload={handleImportPayload}
+      />
 
       {/* 笔记 / 标签 / 内链 / 网页链接 / 公式 / 任务 / 附件 就地浮层编辑器 */}
       <MindMapPopovers

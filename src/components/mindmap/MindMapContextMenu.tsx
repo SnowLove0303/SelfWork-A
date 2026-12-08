@@ -28,6 +28,7 @@ import {
   LayoutGrid,
   Maximize2,
   ChevronsUpDown,
+  FilePlus2,
 } from 'lucide-react';
 import type {
   MindMapNode,
@@ -122,6 +123,7 @@ interface MindMapContextMenuProps {
   onCopyStyle?: () => void;
   onPasteStyle?: () => void;
   onSyncStyleToSiblings?: () => void;
+  onNewSheetFromTopic?: () => void;
   onClose: () => void;
 }
 
@@ -232,6 +234,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onCopyStyle,
   onPasteStyle,
   onSyncStyleToSiblings,
+  onNewSheetFromTopic,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -465,6 +468,14 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         disabled={disableSiblingAndOrder}
         onClick={() => run(onDuplicate)}
       />
+      {onNewSheetFromTopic && (
+        <MenuItem
+          icon={<FilePlus2 className="w-3.5 h-3.5 text-cyan-400" />}
+          label="从分支新建画布"
+          disabled={isMainRoot}
+          onClick={() => run(onNewSheetFromTopic)}
+        />
+      )}
 
       <div className="my-1.5 h-px bg-white/10" />
 

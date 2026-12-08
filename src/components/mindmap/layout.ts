@@ -598,7 +598,7 @@ function decorateTreesWithOverlays(
         const startIdx = Math.max(0, Math.min(s.rangeStart, children.length - 1));
         const endIdx = Math.max(startIdx, Math.min(s.rangeEnd, children.length - 1));
         const firstChildLayout = byId.get(children[startIdx].id);
-        const dir: 'right' | 'left' = firstChildLayout?.side ?? 'right';
+        const dir: 'right' | 'left' = firstChildLayout?.side === 'left' ? 'left' : 'right';
 
         const covered: NodeLayout[] = [];
         for (let i = startIdx; i <= endIdx; i++) {

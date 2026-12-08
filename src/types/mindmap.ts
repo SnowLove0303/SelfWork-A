@@ -1,5 +1,23 @@
 export type MindMapBranchStyle = 'curve' | 'elbow' | 'straight';
 export type MindMapCanvasBg = 'dots' | 'grid' | 'plain';
+
+export type MindMapStructureType =
+  | 'right'
+  | 'left'
+  | 'both'
+  | 'org-down'
+  | 'org-up'
+  | 'tree-right'
+  | 'tree-left'
+  | 'brace-right'
+  | 'brace-left'
+  | 'timeline-h'
+  | 'timeline-v'
+  | 'fishbone-l'
+  | 'fishbone-r'
+  | 'matrix'
+  | 'treetable';
+
 export type MindMapNodeShape =
   | 'rounded'
   | 'rect'
@@ -7,10 +25,21 @@ export type MindMapNodeShape =
   | 'underline'
   | 'none'
   | 'parallelogram'
-  | 'diamond';
+  | 'diamond'
+  | 'hexagon'
+  | 'ellipse'
+  | 'cloud'
+  | 'card'
+  | 'database'
+  | 'bracket'
+  | 'flag'
+  | 'arrow-right'
+  | 'trapezoid';
+
 export type MindMapNodeLineStyle = 'solid' | 'dashed' | 'dotted';
 export type MindMapFontFamily = 'system' | 'sans' | 'serif' | 'mono' | 'hand';
 export type MindMapTextAlign = 'left' | 'center' | 'right';
+export type MindMapFillPattern = 'solid' | 'hand-drawn' | 'diagonal';
 export type MindMapQuickStyleId =
   | 'very-important'
   | 'important'
@@ -20,19 +49,51 @@ export type MindMapQuickStyleId =
 export type MindMapSummaryShape = 'brace' | 'square' | 'straight';
 export type MindMapCalloutShape = 'rounded' | 'rect' | 'pill';
 
+export type MindMapNumberingPattern =
+  | 'none'
+  | 'arabic'
+  | 'upper-alpha'
+  | 'lower-alpha'
+  | 'roman';
+
+export interface MindMapNumberingConfig {
+  pattern: MindMapNumberingPattern;
+  tiered?: boolean;
+  startsHere?: boolean;
+  prefix?: string;
+  suffix?: string;
+}
+
+export type MindMapViewMode = 'map' | 'outliner' | 'gantt' | 'pitch';
+
+export interface MindMapFilterCriteria {
+  markers?: string[];
+  labels?: string[];
+  taskStatus?: Array<'todo' | 'doing' | 'done' | 'overdue'>;
+  priorities?: number[];
+  hasNote?: boolean;
+  hasLink?: boolean;
+  hasTodo?: 'any' | 'checked' | 'unchecked';
+  hasMedia?: boolean;
+}
+
 export interface MindMapMarkerPreset {
   id: string;
   label: string;
   color: string;
+  category?: string;
+  symbol?: string;
+  progress?: number;
+  xmindId?: string;
 }
 
 export const MINDMAP_MARKER_PRESETS: MindMapMarkerPreset[] = [
-  { id: 'p0', label: 'P0', color: '#F43F5E' },
-  { id: 'p1', label: 'P1', color: '#F59E0B' },
-  { id: 'p2', label: 'P2', color: '#38BDF8' },
-  { id: 'doing', label: '进行', color: '#A855F7' },
-  { id: 'done', label: '完成', color: '#10B981' },
-  { id: 'star', label: '★', color: '#FACC15' },
+  { id: 'p0', label: 'P0', color: '#F43F5E', category: 'priority', xmindId: 'priority-1' },
+  { id: 'p1', label: 'P1', color: '#F59E0B', category: 'priority', xmindId: 'priority-2' },
+  { id: 'p2', label: 'P2', color: '#38BDF8', category: 'priority', xmindId: 'priority-3' },
+  { id: 'doing', label: '进行', color: '#A855F7', category: 'progress', progress: 50, xmindId: 'task-half' },
+  { id: 'done', label: '完成', color: '#10B981', category: 'progress', progress: 100, xmindId: 'task-done' },
+  { id: 'star', label: '★', color: '#FACC15', category: 'star', symbol: '★', xmindId: 'star-yellow' },
 ];
 
 export interface MindMapColorThemePreset {
@@ -106,6 +167,8 @@ export interface MindMapNodeStyle {
   branchLineStyle?: MindMapBranchStyle;
   branchLineWidth?: number;
   quickStyleId?: MindMapQuickStyleId;
+  handDrawn?: boolean;
+  fillPattern?: MindMapFillPattern;
 }
 
 export interface MindMapTodo {
@@ -119,6 +182,7 @@ export interface MindMapTask {
   startDate?: string;
   endDate?: string;
   assignee?: string;
+  syncedTaskId?: string;
 }
 
 export interface MindMapNodeImage {
@@ -126,6 +190,7 @@ export interface MindMapNodeImage {
   width: number;
   height: number;
   name?: string;
+  rotation?: number;
 }
 
 export interface MindMapAttachment {
@@ -217,6 +282,8 @@ export interface MindMapZone {
   color?: string;
   dashed?: boolean;
   fillOpacity?: number;
+  folded?: boolean;
+  zIndex?: number;
 }
 
 export interface MindMapHistorySnapshot {
@@ -233,6 +300,9 @@ export interface MindMapNode {
   children?: MindMapNode[];
   isRoot?: boolean;
   collapsed?: boolean;
+  structure?: MindMapStructureType;
+  numbering?: MindMapNumberingConfig;
+  masked?: boolean;
   style?: MindMapNodeStyle;
   markers?: string[];
   link?: string;
@@ -261,7 +331,32 @@ export interface NodeLayout {
   isSummaryTopic?: boolean;
   isFloatingRoot?: boolean;
   floatingId?: string;
-  side?: 'left' | 'right';
+  side?: 'left' | 'right' | 'top' | 'bottom';
+  effectiveStructure?: MindMapStructureType;
+  cellBorder?: boolean;
+}
+
+export interface MindMapSheet {
+  id: string;
+  title: string;
+  root: MindMapNode;
+  relationships?: MindMapRelationship[];
+  floatingTopics?: MindMapFloatingNode[];
+  zones?: MindMapZone[];
+  layout?: MindMapStructureType;
+  branchStyle?: MindMapBranchStyle;
+  rainbowBranch?: boolean;
+  branchColor?: string;
+  canvasBg?: MindMapCanvasBg;
+  canvasBgColor?: string;
+  compactLayout?: boolean;
+  taperedBranch?: boolean;
+  globalFontFamily?: MindMapFontFamily;
+  themeId?: string;
+  rootOffset?: { x: number; y: number };
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
+  dataMasking?: boolean;
 }
 
 export interface MindMapPartition {
@@ -279,11 +374,13 @@ export interface MindMapDocument {
   relationships?: MindMapRelationship[];
   floatingTopics?: MindMapFloatingNode[];
   zones?: MindMapZone[];
+  sheets?: MindMapSheet[];
+  activeSheetId?: string;
   createdAt: number;
   updatedAt: number;
   isDeleted?: boolean;
   deletedAt?: number;
-  layout?: 'right' | 'both';
+  layout?: MindMapStructureType;
   branchStyle?: MindMapBranchStyle;
   rainbowBranch?: boolean;
   branchColor?: string;
@@ -294,6 +391,9 @@ export interface MindMapDocument {
   globalFontFamily?: MindMapFontFamily;
   themeId?: string;
   rootOffset?: { x: number; y: number };
+  showTopicCount?: boolean;
+  expandAllNotes?: boolean;
+  dataMasking?: boolean;
 }
 
 export interface MindMapStorageData {

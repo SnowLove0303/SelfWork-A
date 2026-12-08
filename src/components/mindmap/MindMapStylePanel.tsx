@@ -27,6 +27,7 @@ import {
   MindMapNodeLineStyle,
   MindMapNodeStyle,
   MindMapRelationship,
+  MindMapStructureType,
   MindMapSummary,
   MindMapSummaryShape,
   MindMapZone,
@@ -40,6 +41,7 @@ import {
   resolveMultiSelectionStyleSummary,
   XMIND_NODE_SHAPES,
 } from './styleEngine.ts';
+import { MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
 import {
   ColorWell,
   CompactTriggerPopover,
@@ -218,7 +220,7 @@ interface MindMapStylePanelProps {
   selectedCallout?: { hostNodeId: string; callout: MindMapCallout } | null;
   canGroupSelectionAsOverlay?: boolean;
   copiedStyle?: MindMapNodeStyle | null;
-  layoutDirection: 'right' | 'both';
+  layoutDirection: MindMapStructureType;
   branchStyle: MindMapBranchStyle;
   canvasBg: MindMapCanvasBg;
   canvasBgColor?: string;
@@ -272,7 +274,7 @@ interface MindMapStylePanelProps {
     patch: Partial<MindMapCallout>
   ) => void;
   onDeleteCallout?: (hostNodeId: string, calloutId: string) => void;
-  onLayoutDirectionChange: (dir: 'right' | 'both') => void;
+  onLayoutDirectionChange: (dir: MindMapStructureType) => void;
   onBranchStyleChange: (style: MindMapBranchStyle) => void;
   onCanvasBgChange: (bg: MindMapCanvasBg) => void;
   onCanvasBgColorChange?: (color?: string) => void;
@@ -773,16 +775,16 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     return (
       <>
         <SectionCollapse title="骨架与分支">
-          <XmindFieldRow label="导图方向">
+          <XmindFieldRow label="结构">
             <SelectDropdown
               id="map-layout-direction"
               value={layoutDirection}
-              options={[
-                { value: 'right', label: '向右导图' },
-                { value: 'both', label: '双向平衡' },
-              ]}
+              options={MINDMAP_STRUCTURE_SPECS.map((s) => ({
+                value: s.id,
+                label: s.label,
+              }))}
               widthClass="w-[120px]"
-              popoverWidth={152}
+              popoverWidth={168}
               onChange={onLayoutDirectionChange}
             />
           </XmindFieldRow>
@@ -1881,12 +1883,12 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   <SelectDropdown
                     id="central-layout-dir"
                     value={layoutDirection}
-                    options={[
-                      { value: 'right', label: '向右导图' },
-                      { value: 'both', label: '双向平衡' },
-                    ]}
-                    widthClass="w-[92px]"
-                    popoverWidth={144}
+                    options={MINDMAP_STRUCTURE_SPECS.map((s) => ({
+                      value: s.id,
+                      label: s.label,
+                    }))}
+                    widthClass="w-[104px]"
+                    popoverWidth={168}
                     onChange={onLayoutDirectionChange}
                   />
                 }

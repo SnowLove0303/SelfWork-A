@@ -17,6 +17,7 @@ import {
   MindMapStorageData,
   DEFAULT_PARTITION_ID,
 } from '../types/mindmap.ts';
+import { normalizeDocumentSheets } from '../components/mindmap/catalogs.ts';
 import {
   LauncherStorageData,
   INITIAL_LAUNCHER_STORAGE,
@@ -348,6 +349,15 @@ export async function saveAppearanceSettings(
 
 // ==================== 思维导图多分区架构 (MindMap V2) 服务 ====================
 
+export function normalizeMindMapStorage(raw: MindMapStorageData): MindMapStorageData {
+  return {
+    ...raw,
+    documents: Array.isArray(raw.documents)
+      ? raw.documents.map((doc) => normalizeDocumentSheets(doc))
+      : [],
+  };
+}
+
 export function createDefaultMindMapStorage(): MindMapStorageData {
   const defaultPartition: MindMapPartition = {
     id: DEFAULT_PARTITION_ID,
@@ -356,14 +366,14 @@ export function createDefaultMindMapStorage(): MindMapStorageData {
     isDefault: true,
   };
 
-  const initialDocument: MindMapDocument = {
+  const initialDocument: MindMapDocument = normalizeDocumentSheets({
     id: 'default-mindmap-doc-1',
     partitionId: DEFAULT_PARTITION_ID,
     title: '工作台核心架构导图',
     root: JSON.parse(JSON.stringify(INITIAL_MINDMAP)),
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  };
+  });
 
   return {
     partitions: [defaultPartition],
@@ -404,7 +414,7 @@ export async function loadMindMapStorage(): Promise<MindMapStorageData> {
         } catch (_e) {
           // ignore
         }
-        return parsed as MindMapStorageData;
+        return normalizeMindMapStorage(parsed as MindMapStorageData);
       }
     }
   } catch (_err) {
@@ -421,8 +431,9 @@ export async function loadMindMapStorage(): Promise<MindMapStorageData> {
         Array.isArray(parsed.documents) &&
         parsed.partitions.length > 0
       ) {
-        saveMindMapStorage(parsed);
-        return parsed as MindMapStorageData;
+        const normalized = normalizeMindMapStorage(parsed as MindMapStorageData);
+        saveMindMapStorage(normalized);
+        return normalized;
       }
     }
   } catch (_e) {

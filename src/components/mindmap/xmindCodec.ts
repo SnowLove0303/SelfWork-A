@@ -1,0 +1,1311 @@
+/**
+ * L2 Bidirectional MindMap I/O Codec:
+ * - Native `.xmind` ZIP (multi-sheet content.json + metadata.json + manifest.json + resources/*)
+ * - OPML 2.0 XML
+ * - Rich Markdown (H1..H6 + nested lists + todos + notes + labels + links)
+ * - Full-Document JSON (all sheets + overlays)
+ * - High-Fidelity SVG Renderer (all 16 shapes, markers, numbering, tasks, images, overlays, crop/mask)
+ */
+
+import type {
+  MindMapBoundary,
+  MindMapBranchStyle,
+  MindMapCallout,
+  MindMapDocument,
+  MindMapFloatingNode,
+  MindMapNode,
+  MindMapNodeShape,
+  MindMapNumberingPattern,
+  MindMapRelationship,
+  MindMapSheet,
+  MindMapStructureType,
+  MindMapSummary,
+  MindMapZone,
+} from '../../types/mindmap.ts';
+import {
+  MARKER_BY_ID,
+  MARKER_BY_XMIND_ID,
+  MINDMAP_STRUCTURE_SPECS,
+  normalizeDocumentSheets,
+  VALID_STRUCTURE_SET,
+} from './catalogs.ts';
+import {
+  buildCloudBoundaryPath,
+  calculateFullDocumentLayout,
+  type MindMapLayoutResult,
+} from './layout.ts';
+import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
+
+export type CodecResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export interface ImportedMindMapPayload {
+  title: string;
+  sheets: MindMapSheet[];
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8');
+
+const STRUCTURE_TO_XMIND = new Map<MindMapStructureType, string>(
+  MINDMAP_STRUCTURE_SPECS.map((s) => [s.id, s.xmindClass])
+);
+
+function mapXmindClassToStructure(cls?: string): MindMapStructureType {
+  if (!cls) return 'both';
+  const exact = MINDMAP_STRUCTURE_SPECS.find((s) => s.xmindClass === cls);
+  if (exact) return exact.id;
+  if (cls.includes('logic') && cls.includes('left')) return 'left';
+  if (cls.includes('logic')) return 'right';
+  if (cls.includes('brace') && cls.includes('left')) return 'brace-left';
+  if (cls.includes('brace')) return 'brace-right';
+  if (cls.includes('org-chart') && cls.includes('up')) return 'org-up';
+  if (cls.includes('org-chart')) return 'org-down';
+  if (cls.includes('tree') && cls.includes('left')) return 'tree-left';
+  if (cls.includes('tree')) return 'tree-right';
+  if (cls.includes('timeline') && cls.includes('vertical')) return 'timeline-v';
+  if (cls.includes('timeline')) return 'timeline-h';
+  if (cls.includes('fishbone') && cls.includes('right')) return 'fishbone-r';
+  if (cls.includes('fishbone')) return 'fishbone-l';
+  if (cls.includes('treetable')) return 'treetable';
+  if (cls.includes('spreadsheet') || cls.includes('grid')) return 'matrix';
+  return 'both';
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function parseDataUrl(dataUrl: string): { mime: string; ext: string; bytes: Uint8Array } | null {
+  const match = /^data:([^;]+);base64,(.+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext =
+    mime.includes('png')
+      ? 'png'
+      : mime.includes('jpeg') || mime.includes('jpg')
+      ? 'jpg'
+      : mime.includes('webp')
+      ? 'webp'
+      : mime.includes('svg')
+      ? 'svg'
+      : 'bin';
+  try {
+    return { mime, ext, bytes: base64ToBytes(match[2]) };
+  } catch {
+    return null;
+  }
+}
+
+function mimeFromExt(pathName: string): string {
+  const lower = pathName.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  return 'application/octet-stream';
+}
+
+// ==================== Native .xmind Codec ====================
+
+interface XmindTopicJson {
+  id: string;
+  class?: string;
+  title: string;
+  structureClass?: string;
+  branch?: 'folded';
+  position?: { x: number; y: number };
+  notes?: { plain?: { content: string } };
+  labels?: string[];
+  markers?: Array<{ markerId: string }>;
+  href?: string;
+  image?: { src: string; width?: number; height?: number };
+  children?: {
+    attached?: XmindTopicJson[];
+    detached?: XmindTopicJson[];
+    callout?: XmindTopicJson[];
+    summary?: XmindTopicJson[];
+  };
+  summaries?: Array<{ id: string; range: string; topicId: string }>;
+  boundaries?: Array<{ id: string; range: string; title?: string }>;
+  extensions?: Array<{ provider: string; content: unknown }>;
+  style?: { properties?: Record<string, string> };
+}
+
+interface XmindRelationshipJson {
+  id: string;
+  end1Id: string;
+  end2Id: string;
+  title?: string;
+}
+
+interface XmindSheetJson {
+  id: string;
+  class: 'sheet';
+  title: string;
+  rootTopic: XmindTopicJson;
+  relationships?: XmindRelationshipJson[];
+}
+
+function parseXmindRange(range: string): { start: number; end: number; isMaster: boolean } {
+  const trimmed = (range || '').trim();
+  if (trimmed === '(master)' || trimmed === 'master') {
+    return { start: 0, end: 0, isMaster: true };
+  }
+  const m = /\((\d+)\s*,\s*(\d+)\)/.exec(trimmed);
+  if (m) {
+    const start = Number(m[1]);
+    const end = Math.max(start, Number(m[2]));
+    return { start, end, isMaster: false };
+  }
+  return { start: 0, end: 0, isMaster: false };
+}
+
+function serializeNodeToXmind(
+  node: MindMapNode,
+  resources: Map<string, Uint8Array>,
+  fallbackStructure?: MindMapStructureType,
+  detachedList?: XmindTopicJson[]
+): XmindTopicJson {
+  const out: XmindTopicJson = {
+    id: node.id,
+    class: 'topic',
+    title: node.title || '',
+  };
+
+  const struct = node.structure ?? fallbackStructure;
+  if (struct) {
+    out.structureClass = STRUCTURE_TO_XMIND.get(struct) ?? 'org.xmind.ui.map.clockwise';
+  }
+  if (node.collapsed) out.branch = 'folded';
+  if (node.note && node.note.trim()) {
+    out.notes = { plain: { content: node.note } };
+  }
+  if (node.labels && node.labels.length > 0) {
+    out.labels = [...node.labels];
+  }
+  if (node.markers && node.markers.length > 0) {
+    out.markers = node.markers.map((id) => ({
+      markerId: MARKER_BY_ID.get(id)?.xmindId ?? id,
+    }));
+  }
+  if (node.link && node.link.trim()) {
+    out.href = node.link.trim();
+  } else if (node.topicLinkId) {
+    out.href = `xmind:#${node.topicLinkId}`;
+  }
+
+  if (node.image?.dataUrl) {
+    const parsed = parseDataUrl(node.image.dataUrl);
+    if (parsed) {
+      const resPath = `resources/${node.id}.${parsed.ext}`;
+      resources.set(resPath, parsed.bytes);
+      out.image = {
+        src: `xap:${resPath}`,
+        width: Math.round(node.image.width),
+        height: Math.round(node.image.height),
+      };
+    }
+  }
+
+  const extensions: Array<{ provider: string; content: unknown }> = [];
+  if (node.numbering && node.numbering.pattern !== 'none') {
+    extensions.push({ provider: 'org.xmind.ui.numbering', content: node.numbering });
+  }
+  if (node.task) {
+    extensions.push({ provider: 'org.xmind.ui.task', content: node.task });
+  }
+  if (node.todo) {
+    extensions.push({ provider: 'selfwork.todo', content: node.todo });
+  }
+  if (node.equation && node.equation.trim()) {
+    extensions.push({ provider: 'org.xmind.ui.mathJax', content: [{ name: 'content', content: node.equation }] });
+  }
+  if (node.style && Object.keys(node.style).length > 0) {
+    extensions.push({ provider: 'selfwork.style', content: node.style });
+  }
+  if (node.attachments && node.attachments.length > 0) {
+    extensions.push({ provider: 'selfwork.attachments', content: node.attachments });
+  }
+  if (node.image?.rotation) {
+    extensions.push({ provider: 'selfwork.imageMeta', content: { rotation: node.image.rotation, name: node.image.name } });
+  }
+  if (extensions.length > 0) out.extensions = extensions;
+
+  const attached = (node.children ?? []).map((c) => serializeNodeToXmind(c, resources));
+  const calloutTopics: XmindTopicJson[] = (node.callouts ?? []).map((cal) => ({
+    id: cal.id,
+    class: 'topic',
+    title: cal.title,
+    position:
+      cal.offsetX !== undefined || cal.offsetY !== undefined
+        ? { x: cal.offsetX ?? 0, y: cal.offsetY ?? 0 }
+        : undefined,
+    extensions: [{ provider: 'selfwork.callout', content: cal }],
+  }));
+  const summaryTopics: XmindTopicJson[] = (node.summaries ?? []).map((sum) =>
+    serializeNodeToXmind(sum.topic, resources)
+  );
+
+  if (
+    attached.length > 0 ||
+    calloutTopics.length > 0 ||
+    summaryTopics.length > 0 ||
+    (detachedList && detachedList.length > 0)
+  ) {
+    out.children = {};
+    if (attached.length > 0) out.children.attached = attached;
+    if (detachedList && detachedList.length > 0) out.children.detached = detachedList;
+    if (calloutTopics.length > 0) out.children.callout = calloutTopics;
+    if (summaryTopics.length > 0) out.children.summary = summaryTopics;
+  }
+
+  if (node.summaries && node.summaries.length > 0) {
+    out.summaries = node.summaries.map((sum) => ({
+      id: sum.id,
+      range: `(${sum.rangeStart},${sum.rangeEnd})`,
+      topicId: sum.topic.id,
+    }));
+  }
+
+  if (node.boundaries && node.boundaries.length > 0) {
+    out.boundaries = node.boundaries.map((b) => ({
+      id: b.id,
+      range: b.rangeType === 'parent' ? '(master)' : `(${b.rangeStart},${b.rangeEnd})`,
+      title: b.title,
+    }));
+  }
+
+  return out;
+}
+
+function deserializeXmindTopic(
+  raw: XmindTopicJson,
+  resources: Map<string, Uint8Array>,
+  isRoot = false
+): { node: MindMapNode; detached: MindMapFloatingNode[] } {
+  const node: MindMapNode = {
+    id: raw.id || `xm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    ...(isRoot ? { isRoot: true } : {}),
+  };
+
+  if (!isRoot && raw.structureClass) {
+    node.structure = mapXmindClassToStructure(raw.structureClass);
+  }
+  if (raw.branch === 'folded') node.collapsed = true;
+  if (raw.notes?.plain?.content) node.note = raw.notes.plain.content;
+  if (Array.isArray(raw.labels) && raw.labels.length > 0) {
+    node.labels = raw.labels.filter((l): l is string => typeof l === 'string' && l.length > 0);
+  }
+  if (Array.isArray(raw.markers) && raw.markers.length > 0) {
+    node.markers = raw.markers
+      .map((m) => {
+        const hit = MARKER_BY_XMIND_ID.get(m.markerId);
+        return hit ? hit.id : MARKER_BY_ID.has(m.markerId) ? m.markerId : null;
+      })
+      .filter((id): id is string => Boolean(id));
+  }
+  if (typeof raw.href === 'string' && raw.href.trim()) {
+    if (raw.href.startsWith('xmind:#')) {
+      node.topicLinkId = raw.href.slice('xmind:#'.length);
+    } else {
+      node.link = raw.href;
+    }
+  }
+
+  let imageRotation: number | undefined;
+  let imageName: string | undefined;
+
+  if (Array.isArray(raw.extensions)) {
+    for (const ext of raw.extensions) {
+      if (ext.provider === 'org.xmind.ui.numbering' && ext.content && typeof ext.content === 'object') {
+        const cfg = ext.content as Record<string, unknown>;
+        const pattern = cfg.pattern;
+        if (
+          pattern === 'arabic' ||
+          pattern === 'upper-alpha' ||
+          pattern === 'lower-alpha' ||
+          pattern === 'roman' ||
+          pattern === 'none'
+        ) {
+          node.numbering = {
+            pattern: pattern as MindMapNumberingPattern,
+            tiered: Boolean(cfg.tiered),
+            startsHere: Boolean(cfg.startsHere),
+            prefix: typeof cfg.prefix === 'string' ? cfg.prefix : undefined,
+            suffix: typeof cfg.suffix === 'string' ? cfg.suffix : undefined,
+          };
+        }
+      } else if (ext.provider === 'org.xmind.ui.task' && ext.content && typeof ext.content === 'object') {
+        const t = ext.content as Record<string, unknown>;
+        const status =
+          t.status === 'done' || t.status === 'doing' || t.status === 'todo'
+            ? t.status
+            : 'todo';
+        node.task = {
+          status,
+          priority: typeof t.priority === 'number' ? (Math.min(7, Math.max(1, t.priority)) as 1 | 2 | 3 | 4 | 5 | 6 | 7) : undefined,
+          progress: typeof t.progress === 'number' ? t.progress : undefined,
+          startDate: typeof t.startDate === 'string' ? t.startDate : undefined,
+          endDate: typeof t.endDate === 'string' ? t.endDate : undefined,
+          assignee: typeof t.assignee === 'string' ? t.assignee : undefined,
+        };
+      } else if (ext.provider === 'selfwork.todo' && ext.content && typeof ext.content === 'object') {
+        node.todo = { checked: Boolean((ext.content as Record<string, unknown>).checked) };
+      } else if (ext.provider === 'org.xmind.ui.mathJax') {
+        if (Array.isArray(ext.content)) {
+          const item = ext.content.find((c: unknown) => typeof c === 'object' && c !== null && 'content' in c) as
+            | { content?: string }
+            | undefined;
+          if (item?.content) node.equation = String(item.content);
+        } else if (typeof ext.content === 'string') {
+          node.equation = ext.content;
+        }
+      } else if (ext.provider === 'selfwork.style' && ext.content && typeof ext.content === 'object') {
+        node.style = ext.content as MindMapNode['style'];
+      } else if (ext.provider === 'selfwork.attachments' && Array.isArray(ext.content)) {
+        node.attachments = ext.content as MindMapNode['attachments'];
+      } else if (ext.provider === 'selfwork.imageMeta' && ext.content && typeof ext.content === 'object') {
+        const im = ext.content as Record<string, unknown>;
+        if (typeof im.rotation === 'number') imageRotation = im.rotation;
+        if (typeof im.name === 'string') imageName = im.name;
+      }
+    }
+  }
+
+  if (raw.image?.src) {
+    const key = raw.image.src.replace(/^xap:/, '').replace(/^\/+/, '');
+    const resBytes = resources.get(key);
+    if (resBytes) {
+      const mime = mimeFromExt(key);
+      node.image = {
+        dataUrl: `data:${mime};base64,${bytesToBase64(resBytes)}`,
+        width: raw.image.width ?? 140,
+        height: raw.image.height ?? 90,
+        rotation: imageRotation,
+        name: imageName ?? key.split('/').pop(),
+      };
+    }
+  }
+
+  if (Array.isArray(raw.children?.attached) && raw.children.attached.length > 0) {
+    node.children = raw.children.attached.map((c) => deserializeXmindTopic(c, resources, false).node);
+  }
+
+  if (Array.isArray(raw.children?.callout) && raw.children.callout.length > 0) {
+    node.callouts = raw.children.callout.map((calTopic): MindMapCallout => {
+      const extCallout = calTopic.extensions?.find((e) => e.provider === 'selfwork.callout')?.content;
+      if (extCallout && typeof extCallout === 'object') {
+        return { ...(extCallout as MindMapCallout), id: calTopic.id, title: calTopic.title };
+      }
+      return {
+        id: calTopic.id || `cal-${Math.random().toString(36).slice(2, 7)}`,
+        title: calTopic.title || '标注',
+        offsetX: calTopic.position?.x,
+        offsetY: calTopic.position?.y,
+      };
+    });
+  }
+
+  if (Array.isArray(raw.summaries) && raw.summaries.length > 0) {
+    const sumTopicMap = new Map<string, MindMapNode>();
+    for (const st of raw.children?.summary ?? []) {
+      const parsed = deserializeXmindTopic(st, resources, false).node;
+      sumTopicMap.set(parsed.id, parsed);
+    }
+    const builtSummaries: MindMapSummary[] = [];
+    for (const s of raw.summaries) {
+      const parsedRange = parseXmindRange(s.range);
+      const topic = sumTopicMap.get(s.topicId) ?? {
+        id: s.topicId || `sum-t-${Math.random().toString(36).slice(2, 6)}`,
+        title: '概要',
+      };
+      builtSummaries.push({
+        id: s.id || `sum-${Math.random().toString(36).slice(2, 6)}`,
+        rangeStart: parsedRange.start,
+        rangeEnd: parsedRange.end,
+        topic,
+      });
+    }
+    if (builtSummaries.length > 0) node.summaries = builtSummaries;
+  }
+
+  if (Array.isArray(raw.boundaries) && raw.boundaries.length > 0) {
+    node.boundaries = raw.boundaries.map((b): MindMapBoundary => {
+      const r = parseXmindRange(b.range);
+      return {
+        id: b.id || `bnd-${Math.random().toString(36).slice(2, 6)}`,
+        rangeStart: r.start,
+        rangeEnd: r.end,
+        rangeType: r.isMaster ? 'parent' : 'children',
+        title: b.title,
+      };
+    });
+  }
+
+  const detached: MindMapFloatingNode[] = [];
+  if (isRoot && Array.isArray(raw.children?.detached)) {
+    raw.children.detached.forEach((dt, idx) => {
+      const parsed = deserializeXmindTopic(dt, resources, false).node;
+      detached.push({
+        id: `flt-${parsed.id}`,
+        x: dt.position?.x ?? 520 + idx * 40,
+        y: dt.position?.y ?? 240 + idx * 90,
+        node: parsed,
+      });
+    });
+  }
+
+  return { node, detached };
+}
+
+interface SelfWorkXmindMeta {
+  version: number;
+  title: string;
+  sheets: Record<
+    string,
+    {
+      layout?: MindMapStructureType;
+      branchStyle?: MindMapBranchStyle;
+      rainbowBranch?: boolean;
+      branchColor?: string;
+      canvasBg?: MindMapSheet['canvasBg'];
+      canvasBgColor?: string;
+      compactLayout?: boolean;
+      taperedBranch?: boolean;
+      globalFontFamily?: MindMapSheet['globalFontFamily'];
+      themeId?: string;
+      zones?: MindMapZone[];
+      relationships?: MindMapRelationship[];
+      showTopicCount?: boolean;
+      expandAllNotes?: boolean;
+      dataMasking?: boolean;
+    }
+  >;
+}
+
+export async function exportDocumentToXmindBytes(doc: MindMapDocument): Promise<Uint8Array> {
+  const normalized = normalizeDocumentSheets(doc);
+  const sheets = normalized.sheets ?? [];
+  const resources = new Map<string, Uint8Array>();
+  const xmindSheets: XmindSheetJson[] = [];
+  const swMeta: SelfWorkXmindMeta = { version: 1, title: normalized.title, sheets: {} };
+
+  for (const sheet of sheets) {
+    const detachedTopics: XmindTopicJson[] = (sheet.floatingTopics ?? []).map((ft) => {
+      const t = serializeNodeToXmind(ft.node, resources);
+      t.position = { x: Math.round(ft.x), y: Math.round(ft.y) };
+      return t;
+    });
+
+    const rootTopic = serializeNodeToXmind(
+      sheet.root,
+      resources,
+      sheet.layout ?? 'both',
+      detachedTopics
+    );
+
+    const relationships: XmindRelationshipJson[] = (sheet.relationships ?? []).map((r) => ({
+      id: r.id,
+      end1Id: r.sourceId,
+      end2Id: r.targetId,
+      ...(r.label ? { title: r.label } : {}),
+    }));
+
+    xmindSheets.push({
+      id: sheet.id,
+      class: 'sheet',
+      title: sheet.title || sheet.root.title || '画布',
+      rootTopic,
+      ...(relationships.length > 0 ? { relationships } : {}),
+    });
+
+    swMeta.sheets[sheet.id] = {
+      layout: sheet.layout,
+      branchStyle: sheet.branchStyle,
+      rainbowBranch: sheet.rainbowBranch,
+      branchColor: sheet.branchColor,
+      canvasBg: sheet.canvasBg,
+      canvasBgColor: sheet.canvasBgColor,
+      compactLayout: sheet.compactLayout,
+      taperedBranch: sheet.taperedBranch,
+      globalFontFamily: sheet.globalFontFamily,
+      themeId: sheet.themeId,
+      zones: sheet.zones,
+      relationships: sheet.relationships,
+      showTopicCount: sheet.showTopicCount,
+      expandAllNotes: sheet.expandAllNotes,
+      dataMasking: sheet.dataMasking,
+    };
+  }
+
+  const manifestEntries: Record<string, Record<string, unknown>> = {
+    'content.json': {},
+    'metadata.json': {},
+    'selfwork-meta.json': {},
+  };
+  for (const key of resources.keys()) {
+    manifestEntries[key] = {};
+  }
+
+  const metadata = {
+    creator: { name: 'SelfWork MindMap', version: '2.0.0' },
+    activeSheetId: normalized.activeSheetId ?? sheets[0]?.id,
+  };
+
+  const zipEntries: ZipEntryInput[] = [
+    { name: 'content.json', data: textEncoder.encode(JSON.stringify(xmindSheets, null, 2)) },
+    { name: 'metadata.json', data: textEncoder.encode(JSON.stringify(metadata, null, 2)) },
+    { name: 'manifest.json', data: textEncoder.encode(JSON.stringify({ 'file-entries': manifestEntries }, null, 2)) },
+    { name: 'selfwork-meta.json', data: textEncoder.encode(JSON.stringify(swMeta, null, 2)) },
+  ];
+
+  for (const [resPath, resData] of resources.entries()) {
+    zipEntries.push({ name: resPath, data: resData });
+  }
+
+  return encodeZip(zipEntries);
+}
+
+export async function importXmindBytesToDocument(
+  bytes: Uint8Array,
+  fallbackTitle = '导入的 Xmind 导图'
+): Promise<CodecResult<ImportedMindMapPayload>> {
+  const decoded = await decodeZip(bytes);
+  if (!decoded.ok) {
+    return { ok: false, error: decoded.error };
+  }
+
+  const contentBytes = decoded.entries.get('content.json');
+  if (!contentBytes) {
+    return { ok: false, error: 'MISSING_XMIND_CONTENT_JSON' };
+  }
+
+  let parsedSheets: unknown;
+  try {
+    parsedSheets = JSON.parse(textDecoder.decode(contentBytes));
+  } catch {
+    return { ok: false, error: 'INVALID_XMIND_CONTENT_JSON' };
+  }
+
+  if (!Array.isArray(parsedSheets) || parsedSheets.length === 0) {
+    return { ok: false, error: 'EMPTY_XMIND_WORKBOOK' };
+  }
+
+  let swMeta: SelfWorkXmindMeta | null = null;
+  const swMetaBytes = decoded.entries.get('selfwork-meta.json');
+  if (swMetaBytes) {
+    try {
+      swMeta = JSON.parse(textDecoder.decode(swMetaBytes)) as SelfWorkXmindMeta;
+    } catch {
+      swMeta = null;
+    }
+  }
+
+  const sheets: MindMapSheet[] = [];
+  for (let i = 0; i < parsedSheets.length; i++) {
+    const rawSheet = parsedSheets[i] as Partial<XmindSheetJson>;
+    if (!rawSheet || !rawSheet.rootTopic || typeof rawSheet.rootTopic !== 'object') {
+      continue;
+    }
+    const sheetId = rawSheet.id || `sheet-${i + 1}`;
+    const { node: root, detached } = deserializeXmindTopic(
+      rawSheet.rootTopic,
+      decoded.entries,
+      true
+    );
+    const meta = swMeta?.sheets?.[sheetId];
+
+    const baseRels: MindMapRelationship[] = (rawSheet.relationships ?? [])
+      .filter((r) => Boolean(r.end1Id && r.end2Id))
+      .map((r) => ({
+        id: r.id || `rel-${Math.random().toString(36).slice(2, 7)}`,
+        sourceId: r.end1Id,
+        targetId: r.end2Id,
+        label: r.title,
+        style: 'curve',
+        arrowEnd: 'arrow',
+      }));
+
+    sheets.push({
+      id: sheetId,
+      title: rawSheet.title || root.title || `画布 ${i + 1}`,
+      root,
+      floatingTopics: detached,
+      relationships: meta?.relationships ?? baseRels,
+      zones: meta?.zones ?? [],
+      layout: meta?.layout ?? mapXmindClassToStructure(rawSheet.rootTopic.structureClass),
+      branchStyle: meta?.branchStyle ?? 'curve',
+      rainbowBranch: meta?.rainbowBranch ?? true,
+      branchColor: meta?.branchColor ?? '#4F87FF',
+      canvasBg: meta?.canvasBg ?? 'dots',
+      canvasBgColor: meta?.canvasBgColor,
+      compactLayout: meta?.compactLayout ?? false,
+      taperedBranch: meta?.taperedBranch ?? false,
+      globalFontFamily: meta?.globalFontFamily ?? 'system',
+      themeId: meta?.themeId,
+      showTopicCount: meta?.showTopicCount ?? false,
+      expandAllNotes: meta?.expandAllNotes ?? false,
+      dataMasking: meta?.dataMasking ?? false,
+    });
+  }
+
+  if (sheets.length === 0) {
+    return { ok: false, error: 'NO_VALID_XMIND_SHEETS' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      title: swMeta?.title || sheets[0].root.title || fallbackTitle,
+      sheets,
+    },
+  };
+}
+
+// ==================== OPML 2.0 Codec ====================
+
+export function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function unescapeXml(str: string): string {
+  return str
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&');
+}
+
+export function sheetToOpml(sheet: MindMapSheet): string {
+  const renderOutline = (node: MindMapNode, indent: string): string => {
+    const attrs: string[] = [`text="${escapeXml(node.title)}"`];
+    if (node.note && node.note.trim()) attrs.push(`_note="${escapeXml(node.note)}"`);
+    if (node.link && node.link.trim()) attrs.push(`url="${escapeXml(node.link)}"`);
+    if (node.todo) attrs.push(`_status="${node.todo.checked ? 'checked' : 'unchecked'}"`);
+    const children = node.children ?? [];
+    if (children.length === 0) {
+      return `${indent}<outline ${attrs.join(' ')} />`;
+    }
+    const inner = children.map((c) => renderOutline(c, `${indent}  `)).join('\n');
+    return `${indent}<outline ${attrs.join(' ')}>\n${inner}\n${indent}</outline>`;
+  };
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<opml version="2.0">',
+    '  <head>',
+    `    <title>${escapeXml(sheet.title || sheet.root.title)}</title>`,
+    '  </head>',
+    '  <body>',
+    renderOutline(sheet.root, '    '),
+    '  </body>',
+    '</opml>',
+  ].join('\n');
+}
+
+function parseXmlAttributes(attrText: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const regex = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(attrText)) !== null) {
+    attrs[m[1]] = unescapeXml(m[2] ?? m[3] ?? '');
+  }
+  return attrs;
+}
+
+export function opmlToSheet(xmlText: string): CodecResult<MindMapSheet> {
+  const trimmed = xmlText.trim();
+  if (!trimmed || !/<opml[\s>]/i.test(trimmed)) {
+    return { ok: false, error: 'INVALID_OPML_DOCUMENT' };
+  }
+
+  const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(trimmed);
+  if (!bodyMatch) {
+    return { ok: false, error: 'MISSING_OPML_BODY' };
+  }
+
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(trimmed);
+  const docTitle = titleMatch ? unescapeXml(titleMatch[1].trim()) : 'OPML 导入导图';
+
+  const bodyContent = bodyMatch[1];
+  const tagRegex = /<\/outline\s*>|<outline\b([^>]*?)(\/?)>/gi;
+  const topNodes: MindMapNode[] = [];
+  const stack: MindMapNode[] = [];
+  let seq = 1;
+  let m: RegExpExecArray | null;
+
+  while ((m = tagRegex.exec(bodyContent)) !== null) {
+    const full = m[0];
+    if (full.startsWith('</')) {
+      if (stack.length === 0) return { ok: false, error: 'UNBALANCED_OPML_OUTLINE' };
+      stack.pop();
+      continue;
+    }
+    const attrs = parseXmlAttributes(m[1] || '');
+    const selfClosing = m[2] === '/';
+    const node: MindMapNode = {
+      id: `opml-${Date.now()}-${seq++}`,
+      title: attrs.text || attrs.title || '未命名节点',
+      ...(attrs._note ? { note: attrs._note } : {}),
+      ...(attrs.url || attrs.htmlUrl ? { link: attrs.url || attrs.htmlUrl } : {}),
+      ...(attrs._status === 'checked' || attrs._status === 'unchecked'
+        ? { todo: { checked: attrs._status === 'checked' } }
+        : {}),
+    };
+    if (stack.length > 0) {
+      const parent = stack[stack.length - 1];
+      if (!parent.children) parent.children = [];
+      parent.children.push(node);
+    } else {
+      topNodes.push(node);
+    }
+    if (!selfClosing) {
+      stack.push(node);
+    }
+  }
+
+  if (stack.length !== 0 || topNodes.length === 0) {
+    return { ok: false, error: 'MALFORMED_OR_EMPTY_OPML' };
+  }
+
+  const root: MindMapNode =
+    topNodes.length === 1
+      ? { ...topNodes[0], isRoot: true }
+      : { id: `opml-root-${Date.now()}`, title: docTitle, isRoot: true, children: topNodes };
+
+  return {
+    ok: true,
+    value: {
+      id: `sheet-opml-${Date.now()}`,
+      title: root.title || docTitle,
+      root,
+      relationships: [],
+      floatingTopics: [],
+      zones: [],
+      layout: 'right',
+      branchStyle: 'curve',
+    },
+  };
+}
+
+// ==================== Complete Markdown Codec ====================
+
+export function treeToMarkdown(node: MindMapNode, depth = 0): string {
+  const todoPrefix = node.todo ? (node.todo.checked ? '[x] ' : '[ ] ') : '';
+  const tagsSuffix =
+    node.labels && node.labels.length > 0
+      ? ` (${node.labels.map((l) => `#${l}`).join(' ')})`
+      : '';
+  const titleBody =
+    node.link && node.link.trim()
+      ? `[${node.title}](${node.link.trim()})`
+      : node.title;
+
+  let line = '';
+  if (depth === 0) {
+    line = `# ${todoPrefix}${titleBody}${tagsSuffix}\n`;
+  } else if (depth === 1) {
+    line = `## ${todoPrefix}${titleBody}${tagsSuffix}\n`;
+  } else {
+    const indent = '  '.repeat(depth - 2);
+    line = `${indent}- ${todoPrefix}${titleBody}${tagsSuffix}\n`;
+  }
+
+  let res = line;
+  if (node.note && node.note.trim()) {
+    const noteIndent = depth >= 2 ? '  '.repeat(depth - 1) : '  ';
+    res += `${noteIndent}> ${node.note.trim().replace(/\n/g, `\n${noteIndent}> `)}\n`;
+  }
+  if (node.children && node.children.length > 0) {
+    for (const child of node.children) {
+      res += treeToMarkdown(child, depth + 1);
+    }
+  }
+  if (node.summaries && node.summaries.length > 0) {
+    for (const sum of node.summaries) {
+      res += treeToMarkdown(sum.topic, Math.max(2, depth + 1));
+    }
+  }
+  return res;
+}
+
+function parseMarkdownDecoratedTitle(raw: string): Pick<MindMapNode, 'title' | 'todo' | 'labels' | 'link'> {
+  let rest = raw.trim();
+  let todo: MindMapNode['todo'];
+  const todoMatch = /^\[([ xX])\]\s+/.exec(rest);
+  if (todoMatch) {
+    todo = { checked: todoMatch[1].toLowerCase() === 'x' };
+    rest = rest.slice(todoMatch[0].length);
+  }
+
+  let labels: string[] | undefined;
+  const tagGroup = /\s+\(((?:#[^\s#)]+\s*)+)\)$/.exec(rest);
+  if (tagGroup) {
+    labels = tagGroup[1]
+      .split(/\s+/)
+      .map((s) => s.replace(/^#/, '').trim())
+      .filter(Boolean);
+    rest = rest.slice(0, tagGroup.index).trim();
+  }
+
+  let link: string | undefined;
+  const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(rest);
+  if (linkMatch) {
+    rest = linkMatch[1];
+    link = linkMatch[2];
+  }
+
+  return {
+    title: rest || '未命名节点',
+    ...(todo ? { todo } : {}),
+    ...(labels && labels.length > 0 ? { labels } : {}),
+    ...(link ? { link } : {}),
+  };
+}
+
+export function markdownToTree(mdText: string): MindMapNode {
+  const lines = mdText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 0) {
+    return { id: `node-${Date.now()}`, title: '中心主题', isRoot: true };
+  }
+
+  let seq = 1;
+  const root: MindMapNode = {
+    id: `root-${Date.now()}`,
+    title: '中心主题',
+    isRoot: true,
+    children: [],
+  };
+  const stack: Array<{ node: MindMapNode; depth: number }> = [{ node: root, depth: 0 }];
+  let lastCreated: MindMapNode = root;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (trimmed.startsWith('> ')) {
+      const noteLine = trimmed.slice(2);
+      lastCreated.note = lastCreated.note ? `${lastCreated.note}\n${noteLine}` : noteLine;
+      continue;
+    }
+
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1].length - 1;
+      const meta = parseMarkdownDecoratedTitle(headingMatch[2]);
+      if (level === 0) {
+        Object.assign(root, meta);
+        stack.length = 0;
+        stack.push({ node: root, depth: 0 });
+        lastCreated = root;
+        continue;
+      }
+      const node: MindMapNode = {
+        id: `md-${Date.now()}-${seq++}`,
+        ...meta,
+        children: [],
+      };
+      while (stack.length > 0 && stack[stack.length - 1].depth >= level) {
+        stack.pop();
+      }
+      const parent = stack[stack.length - 1]?.node ?? root;
+      if (!parent.children) parent.children = [];
+      parent.children.push(node);
+      stack.push({ node, depth: level });
+      lastCreated = node;
+      continue;
+    }
+
+    const listMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(trimmed);
+    if (listMatch) {
+      const leadingSpaces = rawLine.search(/\S|$/);
+      const listDepth = Math.max(2, 2 + Math.floor(leadingSpaces / 2));
+      const meta = parseMarkdownDecoratedTitle(listMatch[1]);
+      const node: MindMapNode = {
+        id: `md-${Date.now()}-${seq++}`,
+        ...meta,
+        children: [],
+      };
+      while (stack.length > 0 && stack[stack.length - 1].depth >= listDepth) {
+        stack.pop();
+      }
+      const parent = stack[stack.length - 1]?.node ?? root;
+      if (!parent.children) parent.children = [];
+      parent.children.push(node);
+      stack.push({ node, depth: listDepth });
+      lastCreated = node;
+    }
+  }
+
+  return root;
+}
+
+// ==================== Full-Document JSON Codec ====================
+
+export function exportDocumentToJson(doc: MindMapDocument): string {
+  const normalized = normalizeDocumentSheets(doc);
+  return JSON.stringify(
+    {
+      format: 'selfwork-mindmap-v2',
+      title: normalized.title,
+      activeSheetId: normalized.activeSheetId,
+      sheets: normalized.sheets,
+    },
+    null,
+    2
+  );
+}
+
+export function importDocumentFromJson(jsonText: string): CodecResult<ImportedMindMapPayload> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: 'INVALID_JSON_SYNTAX' };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'INVALID_JSON_PAYLOAD' };
+  }
+  const obj = parsed as Record<string, unknown>;
+
+  if (Array.isArray(obj.sheets) && obj.sheets.length > 0) {
+    const validSheets = obj.sheets.filter(
+      (s): s is MindMapSheet =>
+        Boolean(s && typeof s === 'object' && 'root' in s && typeof (s as MindMapSheet).root?.title === 'string')
+    );
+    if (validSheets.length === 0) {
+      return { ok: false, error: 'EMPTY_SHEETS_IN_JSON' };
+    }
+    return {
+      ok: true,
+      value: {
+        title: typeof obj.title === 'string' && obj.title.trim() ? obj.title : validSheets[0].root.title,
+        sheets: validSheets.map((s, idx) => ({
+          ...s,
+          id: s.id || `sheet-${idx + 1}`,
+          layout: s.layout && VALID_STRUCTURE_SET.has(s.layout) ? s.layout : 'right',
+        })),
+      },
+    };
+  }
+
+  if (typeof obj.title === 'string') {
+    const node = parsed as MindMapNode;
+    return {
+      ok: true,
+      value: {
+        title: node.title || 'JSON 导入导图',
+        sheets: [
+          {
+            id: `sheet-json-${Date.now()}`,
+            title: node.title || '画布 1',
+            root: { ...node, id: node.id || `root-${Date.now()}`, isRoot: true },
+            relationships: [],
+            floatingTopics: [],
+            zones: [],
+            layout: 'right',
+            branchStyle: 'curve',
+          },
+        ],
+      },
+    };
+  }
+
+  return { ok: false, error: 'UNRECOGNIZED_MINDMAP_JSON' };
+}
+
+// ==================== High-Fidelity SVG Renderer ====================
+
+function buildShapeSvg(
+  shape: MindMapNodeShape,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: string,
+  stroke: string,
+  strokeWidth: number,
+  dashAttr: string
+): string {
+  const f = escapeXml(fill);
+  const s = escapeXml(stroke);
+  switch (shape) {
+    case 'underline':
+      return `<line x1="${x}" y1="${y + h}" x2="${x + w}" y2="${y + h}" stroke="${s}" stroke-width="${Math.max(2, strokeWidth)}" ${dashAttr} />`;
+    case 'none':
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="none" />`;
+    case 'pill':
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'rect':
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'ellipse':
+      return `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'diamond':
+      return `<polygon points="${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'parallelogram':
+      return `<polygon points="${x + 12},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'hexagon':
+      return `<polygon points="${x + 12},${y} ${x + w - 12},${y} ${x + w},${y + h / 2} ${x + w - 12},${y + h} ${x + 12},${y + h} ${x},${y + h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'trapezoid':
+      return `<polygon points="${x + 10},${y} ${x + w - 10},${y} ${x + w},${y + h} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'arrow-right':
+      return `<polygon points="${x},${y} ${x + w - 12},${y} ${x + w},${y + h / 2} ${x + w - 12},${y + h} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'flag':
+      return `<polygon points="${x},${y} ${x + w},${y} ${x + w - 10},${y + h / 2} ${x + w},${y + h} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'cloud':
+      return `<g transform="translate(${x}, ${y})"><path d="${buildCloudBoundaryPath(w, h)}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /></g>`;
+    case 'card':
+      return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><rect x="${x}" y="${y}" width="${w}" height="4" rx="2" fill="${s}" /></g>`;
+    case 'database':
+      return `<g><rect x="${x}" y="${y + 4}" width="${w}" height="${Math.max(8, h - 8)}" rx="6" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" /><ellipse cx="${x + w / 2}" cy="${y + 5}" rx="${w / 2}" ry="5" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" /></g>`;
+    case 'bracket':
+      return `<path d="M ${x + 10} ${y} L ${x} ${y} L ${x} ${y + h} L ${x + 10} ${y + h} M ${x + w - 10} ${y} L ${x + w} ${y} L ${x + w} ${y + h} L ${x + w - 10} ${y + h}" fill="none" stroke="${s}" stroke-width="${Math.max(1.8, strokeWidth)}" />`;
+    default:
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+  }
+}
+
+export interface HighFidelitySvgOptions {
+  sheet: MindMapSheet;
+  numberingMap?: ReadonlyMap<string, string>;
+  dataMasking?: boolean;
+  cropRect?: { x: number; y: number; width: number; height: number };
+  layoutResult?: MindMapLayoutResult;
+}
+
+export function buildHighFidelitySvg(
+  options: HighFidelitySvgOptions
+): { svg: string; width: number; height: number } {
+  const { sheet, numberingMap, dataMasking = false, cropRect } = options;
+  const result =
+    options.layoutResult ??
+    calculateFullDocumentLayout({
+      root: sheet.root,
+      floatingTopics: sheet.floatingTopics,
+      layout: sheet.layout ?? 'right',
+      branchStyle: sheet.branchStyle ?? 'curve',
+      rainbowBranch: sheet.rainbowBranch ?? false,
+      rootOffset: sheet.rootOffset,
+      compactLayout: sheet.compactLayout,
+      taperedBranch: sheet.taperedBranch,
+    });
+
+  const padding = 48;
+  const bounds = { ...result.bounds };
+  for (const z of sheet.zones ?? []) {
+    bounds.minX = Math.min(bounds.minX, z.x);
+    bounds.minY = Math.min(bounds.minY, z.y);
+    bounds.maxX = Math.max(bounds.maxX, z.x + z.width);
+    bounds.maxY = Math.max(bounds.maxY, z.y + (z.folded ? 34 : z.height));
+  }
+  bounds.width = Math.max(200, bounds.maxX - bounds.minX);
+  bounds.height = Math.max(200, bounds.maxY - bounds.minY);
+
+  const viewMinX = cropRect ? cropRect.x : bounds.minX - padding;
+  const viewMinY = cropRect ? cropRect.y : bounds.minY - padding;
+  const svgW = Math.max(240, Math.ceil(cropRect ? cropRect.width : bounds.width + padding * 2));
+  const svgH = Math.max(160, Math.ceil(cropRect ? cropRect.height : bounds.height + padding * 2));
+
+  const bgColor = sheet.canvasBgColor || '#0B111E';
+  const layoutById = new Map(result.layouts.map((l) => [l.node.id, l]));
+
+  const zonesSvg = [...(sheet.zones ?? [])]
+    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+    .map((z) => {
+      const zh = z.folded ? 34 : z.height;
+      const stroke = z.color || '#38BDF8';
+      const dash = z.dashed === false ? '' : 'stroke-dasharray="6 4"';
+      const titleSvg = z.title
+        ? `<text x="${z.x + 12}" y="${z.y + 18}" fill="${escapeXml(stroke)}" font-size="11" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(z.title)}</text>`
+        : '';
+      return `<g><rect x="${z.x}" y="${z.y}" width="${z.width}" height="${zh}" rx="12" fill="${escapeXml(stroke)}" fill-opacity="${z.fillOpacity ?? 0.08}" stroke="${escapeXml(stroke)}" stroke-width="1.5" ${dash} />${titleSvg}</g>`;
+    })
+    .join('\n    ');
+
+  const boundariesSvg = result.boundaries
+    .map((b) => {
+      const stroke = b.boundary.borderColor || '#38BDF8';
+      const fill = b.boundary.background || 'rgba(56,189,248,0.08)';
+      const dash =
+        b.boundary.lineStyle === 'solid' || b.boundary.dashed === false
+          ? ''
+          : b.boundary.lineStyle === 'dotted'
+          ? 'stroke-dasharray="2 4"'
+          : 'stroke-dasharray="6 4"';
+      const shapeSvg =
+        b.boundary.shape === 'cloud'
+          ? `<g transform="translate(${b.x}, ${b.y})"><path d="${buildCloudBoundaryPath(b.width, b.height)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${b.boundary.lineWidth ?? 1.8}" ${dash} /></g>`
+          : `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${b.boundary.shape === 'rect' ? 0 : b.boundary.shape === 'pill' ? Math.min(b.width, b.height) / 2 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${b.boundary.lineWidth ?? 1.8}" ${dash} />`;
+      const titleSvg = b.boundary.title
+        ? `<text x="${b.x + 12}" y="${b.y + 14}" fill="${escapeXml(b.boundary.titleColor || stroke)}" font-size="${b.boundary.titleFontSize ?? 11}" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(b.boundary.title)}</text>`
+        : '';
+      return `<g>${shapeSvg}${titleSvg}</g>`;
+    })
+    .join('\n    ');
+
+  const connSvg = result.connections
+    .map((c) => {
+      const stroke = sheet.rainbowBranch
+        ? (c.color ?? sheet.branchColor ?? '#4F87FF')
+        : (c.color ?? sheet.branchColor ?? '#4F87FF');
+      const sw = c.lineWidth ?? (c.tapered && c.isDepthOne ? 3.2 : 2);
+      const dash =
+        c.lineStyle === 'dashed'
+          ? 'stroke-dasharray="6 4"'
+          : c.lineStyle === 'dotted'
+          ? 'stroke-dasharray="2 4"'
+          : '';
+      return `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${sw}" stroke-linecap="round" ${dash} />`;
+    })
+    .join('\n    ');
+
+  const summariesSvg = result.summaries
+    .map(
+      (s) =>
+        `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="${s.lineWidth}" stroke-linecap="round" />`
+    )
+    .join('\n    ');
+
+  const relationshipsSvg = (sheet.relationships ?? [])
+    .map((rel) => {
+      const src = layoutById.get(rel.sourceId);
+      const dst = layoutById.get(rel.targetId);
+      if (!src || !dst) return '';
+      const sx = src.x + src.width / 2;
+      const sy = src.y + src.height / 2;
+      const tx = dst.x + dst.width / 2;
+      const ty = dst.y + dst.height / 2;
+      const mx = (sx + tx) / 2 + (rel.controlOffset?.dx ?? 0);
+      const my = (sy + ty) / 2 - 40 + (rel.controlOffset?.dy ?? 0);
+      const path =
+        rel.style === 'straight'
+          ? `M ${sx} ${sy} L ${tx} ${ty}`
+          : `M ${sx} ${sy} Q ${mx} ${my} ${tx} ${ty}`;
+      const color = rel.color || '#F59E0B';
+      const dash =
+        rel.lineStyle === 'solid' || rel.dashed === false ? '' : 'stroke-dasharray="5 4"';
+      const labelSvg = rel.label
+        ? `<text x="${mx}" y="${my - 4}" fill="${escapeXml(color)}" font-size="${rel.fontSize ?? 11}" text-anchor="middle" font-family="system-ui, sans-serif">${escapeXml(rel.label)}</text>`
+        : '';
+      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${rel.lineWidth ?? 1.8}" ${dash} marker-end="${rel.arrowEnd === 'none' ? '' : 'url(#mm-arrow)'}" />${labelSvg}</g>`;
+    })
+    .join('\n    ');
+
+  const calloutsSvg = result.callouts
+    .map((c) => {
+      const bg = c.callout.background || 'rgba(245,158,11,0.22)';
+      const border = c.callout.borderColor || '#F59E0B';
+      const color = c.callout.color || '#FEF3C7';
+      const rx = c.callout.shape === 'rect' ? 0 : c.callout.shape === 'pill' ? c.height / 2 : 7;
+      return `<g><path d="${c.tailPath}" fill="${escapeXml(border)}" /><rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${rx}" fill="${escapeXml(bg)}" stroke="${escapeXml(border)}" stroke-width="${c.callout.lineWidth ?? 1.2}" /><text x="${c.x + c.width / 2}" y="${c.y + c.height / 2}" fill="${escapeXml(color)}" font-size="${c.callout.fontSize ?? 11}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, sans-serif">${escapeXml(c.callout.title)}</text></g>`;
+    })
+    .join('\n    ');
+
+  const nodesSvg = result.layouts
+    .map((l) => {
+      const st = l.node.style ?? {};
+      const isRoot = l.depth === 0 && !l.isFloatingRoot;
+      const isMain = l.depth === 1;
+      const fill =
+        st.background && st.background !== 'transparent'
+          ? st.background
+          : isRoot
+          ? '#0E3A53'
+          : isMain
+          ? '#1E293B'
+          : '#0F172A';
+      const stroke =
+        st.borderColor && st.borderColor !== 'transparent'
+          ? st.borderColor
+          : isRoot
+          ? '#38BDF8'
+          : '#475569';
+      const textColor =
+        st.color || (isRoot ? '#E0F2FE' : isMain ? '#F1F5F9' : '#CBD5E1');
+      const fontSize = st.fontSize ?? (isRoot ? 14 : 12);
+      const fontWeight = st.bold ?? l.depth <= 1 ? '700' : '400';
+      const fontStyle = st.italic ? 'italic' : 'normal';
+      const dash =
+        st.lineStyle === 'dashed'
+          ? 'stroke-dasharray="5 3"'
+          : st.lineStyle === 'dotted'
+          ? 'stroke-dasharray="2 3"'
+          : '';
+      const shape = st.shape ?? 'rounded';
+      const shapeEl = buildShapeSvg(shape, l.x, l.y, l.width, l.height, fill, stroke, st.borderWidth ?? 1.4, dash);
+
+      const numLabel = numberingMap?.get(l.node.id);
+      const rawTitle = dataMasking || l.node.masked ? '••••••' : l.node.title;
+      const markerPrefix = (l.node.markers ?? [])
+        .map((id) => MARKER_BY_ID.get(id)?.symbol || MARKER_BY_ID.get(id)?.label)
+        .filter(Boolean)
+        .join(' ');
+      const todoPrefix = l.node.todo ? (l.node.todo.checked ? '☑ ' : '☐ ') : '';
+      const fullTitle = `${todoPrefix}${numLabel ? `${numLabel} ` : ''}${markerPrefix ? `${markerPrefix} ` : ''}${rawTitle}`;
+      const lines = fullTitle.split('\n');
+      const cx = l.x + l.width / 2;
+      const hasImage = Boolean(l.node.image?.dataUrl);
+      const imgH = l.node.image ? Math.min(130, Math.max(36, l.node.image.height)) : 0;
+      const textBaseY = hasImage ? l.y + 18 : l.y + l.height / 2 - ((lines.length - 1) * (fontSize + 3)) / 2;
+
+      const textSvg = lines
+        .map(
+          (line, idx) =>
+            `<text x="${cx}" y="${textBaseY + idx * (fontSize + 3)}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central">${escapeXml(line)}</text>`
+        )
+        .join('');
+
+      const imageSvg = l.node.image?.dataUrl
+        ? `<image href="${escapeXml(l.node.image.dataUrl)}" x="${l.x + (l.width - Math.min(200, l.node.image.width)) / 2}" y="${l.y + 30}" width="${Math.min(200, l.node.image.width)}" height="${imgH}" preserveAspectRatio="xMidYMid meet" />`
+        : '';
+
+      const eqSvg = l.node.equation
+        ? `<text x="${cx}" y="${l.y + l.height - 10}" fill="#93C5FD" font-size="10" font-family="monospace" text-anchor="middle">${escapeXml(l.node.equation)}</text>`
+        : '';
+
+      return `<g data-node-id="${escapeXml(l.node.id)}">${shapeEl}${textSvg}${imageSvg}${eqSvg}</g>`;
+    })
+    .join('\n    ');
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="${viewMinX} ${viewMinY} ${svgW} ${svgH}">
+  <defs>
+    <marker id="mm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#F59E0B" />
+    </marker>
+  </defs>
+  <rect x="${viewMinX}" y="${viewMinY}" width="${svgW}" height="${svgH}" fill="${escapeXml(bgColor)}" />
+  <g>
+    ${zonesSvg}
+    ${boundariesSvg}
+    ${connSvg}
+    ${summariesSvg}
+    ${relationshipsSvg}
+    ${calloutsSvg}
+    ${nodesSvg}
+  </g>
+</svg>`;
+
+  return { svg, width: svgW, height: svgH };
+}

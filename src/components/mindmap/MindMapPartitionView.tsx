@@ -13,6 +13,7 @@ import {
   X,
   Check,
   RotateCcw,
+  Upload,
 } from 'lucide-react';
 import {
   MindMapPartition,
@@ -37,7 +38,7 @@ const MINDMAP_HEADER_COUNT_POLICY: readonly ToolbarDensityTier<'visible' | 'hidd
   { mode: 'visible', minWidth: 520 },
 ];
 
-const MINDMAP_SEARCH_SLOT_POLICY = { reserved: 340, min: 112, max: 208 } as const;
+const MINDMAP_SEARCH_SLOT_POLICY = { reserved: 420, min: 96, max: 196 } as const;
 
 interface MindMapPartitionViewProps {
   partitions: MindMapPartition[];
@@ -55,6 +56,7 @@ interface MindMapPartitionViewProps {
   onRestoreDocument?: (id: string) => void;
   onPermanentDeleteDocument?: (id: string) => void;
   onEmptyRecycleBin?: () => void;
+  onOpenImport?: () => void;
 }
 
 // 计算单份思维导图的总节点数
@@ -208,6 +210,7 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
   onRestoreDocument,
   onPermanentDeleteDocument,
   onEmptyRecycleBin,
+  onOpenImport,
 }) => {
   // 搜索关键字
   const [searchQuery, setSearchQuery] = useState('');
@@ -571,6 +574,19 @@ export const MindMapPartitionView: React.FC<MindMapPartitionViewProps> = ({
                 </button>
               )}
             </div>
+
+            {!isViewingRecycleBin && onOpenImport && (
+              <button
+                type="button"
+                data-testid="partition-import-btn"
+                onClick={onOpenImport}
+                title="导入 .xmind / OPML / Markdown / JSON"
+                className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default shrink-0 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                {!isCompactStageHeader && <span>导入</span>}
+              </button>
+            )}
 
             {!isViewingRecycleBin && (
               <button

@@ -9,35 +9,38 @@ import {
   Code2,
   Image as ImageIcon,
   FolderOpen,
+  FileArchive,
+  Printer,
+  ListTree,
 } from 'lucide-react';
-import { MindMapBranchStyle, MindMapNode } from '../../types/mindmap.ts';
+import type { MindMapDocument, MindMapSheet } from '../../types/mindmap.ts';
+import { getActiveSheet } from './catalogs.ts';
 import {
-  calculateFullDocumentLayout,
-} from './layout.ts';
+  buildHighFidelitySvg,
+  exportDocumentToJson,
+  exportDocumentToXmindBytes,
+  ImportedMindMapPayload,
+  importDocumentFromJson,
+  importXmindBytesToDocument,
+  markdownToTree,
+  opmlToSheet,
+  sheetToOpml,
+  treeToMarkdown,
+} from './xmindCodec.ts';
 
 interface MindMapIOModalProps {
   isOpen: boolean;
   mode: 'import' | 'export';
-  root: MindMapNode;
-  documentTitle?: string;
-  layoutDirection?: 'right' | 'both';
-  branchStyle?: MindMapBranchStyle;
-  rainbowBranch?: boolean;
-  branchColor?: string;
+  document?: MindMapDocument | null;
+  activeSheet?: MindMapSheet | null;
+  numberingMap?: ReadonlyMap<string, string>;
+  dataMasking?: boolean;
   onClose: () => void;
-  onImportTree: (imported: MindMapNode) => void;
+  onImportPayload: (payload: ImportedMindMapPayload, replaceMode: 'new-doc' | 'replace-sheet') => void;
 }
 
-type IOFormatTab = 'markdown' | 'json' | 'svg';
-
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
+type ExportFormatTab = 'xmind' | 'svg' | 'markdown' | 'opml' | 'json';
+type ImportFormatTab = 'file' | 'markdown' | 'opml' | 'json';
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -50,264 +53,142 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function buildMindMapSvgString(
-  root: MindMapNode,
-  options: {
-    layoutDirection: 'right' | 'both';
-    branchStyle: MindMapBranchStyle;
-    rainbowBranch: boolean;
-    branchColor: string;
-  }
-): { svg: string; width: number; height: number } {
-  const result = calculateFullDocumentLayout({
-    root,
-    layout: options.layoutDirection,
-    branchStyle: options.branchStyle,
-    rainbowBranch: options.rainbowBranch,
-  });
-
-  const padding = 48;
-  const { minX, minY, width: bW, height: bH } = result.bounds;
-  const svgW = Math.max(320, Math.ceil(bW + padding * 2));
-  const svgH = Math.max(200, Math.ceil(bH + padding * 2));
-  const offsetX = padding - minX;
-  const offsetY = padding - minY;
-
-  const boundariesSvg = (result.boundaries ?? [])
-    .map((b) => {
-      const stroke = b.boundary.borderColor || '#38BDF8';
-      const fill = b.boundary.background || 'rgba(56,189,248,0.08)';
-      const dash = b.boundary.dashed === false ? '' : 'stroke-dasharray="6 4"';
-      return `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="12" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.6" ${dash} />`;
-    })
-    .join('\n    ');
-
-  const connSvg = result.connections
-    .map((c) => {
-      const stroke = options.rainbowBranch
-        ? (c.color ?? '#4F87FF')
-        : (options.branchColor || '#4F87FF');
-      return `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="2" stroke-linecap="round" />`;
-    })
-    .join('\n    ');
-
-  const summariesSvg = (result.summaries ?? [])
-    .map(
-      (s) =>
-        `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="2" stroke-linecap="round" />`
-    )
-    .join('\n    ');
-
-  const nodesSvg = result.layouts
-    .map((l) => {
-      const st = l.node.style ?? {};
-      const isRoot = l.depth === 0;
-      const isMain = l.depth === 1;
-      const fill =
-        st.background && st.background !== 'transparent'
-          ? st.background
-          : isRoot
-          ? '#0E3A53'
-          : isMain
-          ? '#1E293B'
-          : '#0F172A';
-      const stroke =
-        st.borderColor && st.borderColor !== 'transparent'
-          ? st.borderColor
-          : isRoot
-          ? '#38BDF8'
-          : '#475569';
-      const textColor =
-        st.color || (isRoot ? '#E0F2FE' : isMain ? '#F1F5F9' : '#CBD5E1');
-      const fontSize = st.fontSize ?? (isRoot ? 14 : 12);
-      const fontWeight = st.bold ?? l.depth <= 1 ? '700' : '400';
-      const fontStyle = st.italic ? 'italic' : 'normal';
-      const rx =
-        st.shape === 'rect' ? 0 : st.shape === 'pill' ? l.height / 2 : 8;
-      const cx = l.x + l.width / 2;
-      const cy = l.y + l.height / 2;
-
-      return `<g>
-      <rect x="${l.x}" y="${l.y}" width="${l.width}" height="${l.height}" rx="${rx}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.4" />
-      <text x="${cx}" y="${cy}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central">${escapeXml(l.node.title)}</text>
-    </g>`;
-    })
-    .join('\n    ');
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}">
-  <rect width="100%" height="100%" fill="#0B111E" />
-  <g transform="translate(${offsetX}, ${offsetY})">
-    ${boundariesSvg}
-    ${connSvg}
-    ${summariesSvg}
-    ${nodesSvg}
-  </g>
-</svg>`;
-
-  return { svg, width: svgW, height: svgH };
-}
-
-// 导出为层级 Markdown 大纲
-export function treeToMarkdown(node: MindMapNode, depth = 0): string {
-  const todoPrefix = node.todo ? (node.todo.checked ? '[x] ' : '[ ] ') : '';
-  const tagsSuffix =
-    node.labels && node.labels.length > 0
-      ? ` (${node.labels.map((l) => `#${l}`).join(' ')})`
-      : '';
-  let line = '';
-  if (depth === 0) {
-    line = `# ${todoPrefix}${node.title}${tagsSuffix}\n`;
-  } else if (depth === 1) {
-    line = `## ${todoPrefix}${node.title}${tagsSuffix}\n`;
-  } else {
-    const indent = '  '.repeat(depth - 2);
-    line = `${indent}- ${todoPrefix}${node.title}${tagsSuffix}\n`;
-  }
-
-  let res = line;
-  if (node.note && node.note.trim()) {
-    const noteIndent = depth >= 2 ? '  '.repeat(depth - 1) : '  ';
-    res += `${noteIndent}> ${node.note.trim().replace(/\n/g, `\n${noteIndent}> `)}\n`;
-  }
-  if (node.children && node.children.length > 0) {
-    for (const child of node.children) {
-      res += treeToMarkdown(child, depth + 1);
-    }
-  }
-  if (node.summaries && node.summaries.length > 0) {
-    for (const sum of node.summaries) {
-      res += treeToMarkdown(sum.topic, Math.max(2, depth + 1));
-    }
-  }
-  return res;
-}
-
-// 从 Markdown 大纲解析重构 MindMapNode 树
-export function markdownToTree(mdText: string): MindMapNode {
-  const lines = mdText.split('\n').filter((l) => l.trim().length > 0);
-  if (lines.length === 0) {
-    return { id: `node-${Date.now()}`, title: '中心主题', isRoot: true };
-  }
-
-  const root: MindMapNode = {
-    id: `root-${Date.now()}`,
-    title: '中心主题',
-    isRoot: true,
-    children: [],
-  };
-
-  const stack: Array<{ node: MindMapNode; depth: number }> = [];
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-
-    if (trimmed.startsWith('# ')) {
-      root.title = trimmed.slice(2).trim();
-      stack.length = 0;
-      stack.push({ node: root, depth: 0 });
-      continue;
-    }
-
-    if (trimmed.startsWith('## ')) {
-      const child: MindMapNode = {
-        id: `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: trimmed.slice(3).trim(),
-        children: [],
-      };
-      if (!root.children) root.children = [];
-      root.children.push(child);
-
-      stack.length = 0;
-      stack.push({ node: root, depth: 0 });
-      stack.push({ node: child, depth: 1 });
-      continue;
-    }
-
-    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      const title = trimmed.slice(2).trim();
-      const leadingSpaces = rawLine.search(/\S|$/);
-      const listDepth = Math.max(2, 2 + Math.floor(leadingSpaces / 2));
-
-      const child: MindMapNode = {
-        id: `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title,
-        children: [],
-      };
-
-      while (stack.length > 0 && stack[stack.length - 1].depth >= listDepth) {
-        stack.pop();
+export function exportSvgAsPng(svg: string, width: number, height: number, filename: string, scale = 2): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        URL.revokeObjectURL(url);
+        reject(new Error('CANVAS_CONTEXT_UNAVAILABLE'));
+        return;
       }
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0);
+      canvas.toBlob((pngBlob) => {
+        URL.revokeObjectURL(url);
+        if (!pngBlob) {
+          reject(new Error('PNG_ENCODE_FAILED'));
+          return;
+        }
+        triggerBlobDownload(pngBlob, filename);
+        resolve();
+      }, 'image/png');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('SVG_RENDER_FAILED'));
+    };
+    img.src = url;
+  });
+}
 
-      const parentEntry =
-        stack.length > 0 ? stack[stack.length - 1] : { node: root, depth: 0 };
-      if (!parentEntry.node.children) parentEntry.node.children = [];
-      parentEntry.node.children.push(child);
-      stack.push({ node: child, depth: listDepth });
-    }
+export function printSvgToPdf(svg: string, title: string): void {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    return;
   }
-
-  return root;
+  doc.open();
+  doc.write(`<!DOCTYPE html><html><head><title>${title.replace(/</g, '&lt;')}</title><style>@page{margin:10mm;size:landscape;}html,body{margin:0;padding:0;background:#0b111e;display:flex;align-items:center;justify-content:center;width:100%;height:100%;}svg{max-width:100%;max-height:100vh;height:auto;}</style></head><body>${svg}</body></html>`);
+  doc.close();
+  setTimeout(() => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    }, 1000);
+  }, 120);
 }
 
 export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
   isOpen,
   mode,
-  root,
-  documentTitle = 'mindmap',
-  layoutDirection = 'right',
-  branchStyle = 'curve',
-  rainbowBranch = false,
-  branchColor = '#4F87FF',
+  document: activeDoc,
+  activeSheet: propSheet,
+  numberingMap,
+  dataMasking = false,
   onClose,
-  onImportTree,
+  onImportPayload,
 }) => {
-  const [activeTab, setActiveTab] = useState<IOFormatTab>('markdown');
-  const [textValue, setTextValue] = useState<string>('');
-  const [copied, setCopied] = useState<boolean>(false);
+  const [exportTab, setExportTab] = useState<ExportFormatTab>('xmind');
+  const [importTab, setImportTab] = useState<ImportFormatTab>('file');
+  const [textValue, setTextValue] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [replaceMode, setReplaceMode] = useState<'new-doc' | 'replace-sheet'>(
+    activeDoc ? 'replace-sheet' : 'new-doc'
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const sheet: MindMapSheet | null = propSheet ?? (activeDoc ? getActiveSheet(activeDoc) : null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
+    setStatusMsg(null);
     setCopied(false);
+    setReplaceMode(activeDoc ? 'replace-sheet' : 'new-doc');
 
-    if (mode === 'import' && activeTab === 'svg') {
-      setActiveTab('markdown');
-      return;
-    }
-
-    if (mode === 'export') {
-      if (activeTab === 'markdown') {
-        setTextValue(treeToMarkdown(root));
-      } else if (activeTab === 'json') {
-        setTextValue(JSON.stringify(root, null, 2));
-      } else {
+    if (mode === 'export' && activeDoc && sheet) {
+      if (exportTab === 'markdown') {
+        setTextValue(treeToMarkdown(sheet.root));
+      } else if (exportTab === 'opml') {
+        setTextValue(sheetToOpml(sheet));
+      } else if (exportTab === 'json') {
+        setTextValue(exportDocumentToJson(activeDoc));
+      } else if (exportTab === 'svg') {
         setTextValue(
-          buildMindMapSvgString(root, {
-            layoutDirection,
-            branchStyle,
-            rainbowBranch,
-            branchColor,
+          buildHighFidelitySvg({
+            sheet,
+            numberingMap,
+            dataMasking,
           }).svg
         );
+      } else {
+        setTextValue('');
       }
     } else {
       setTextValue('');
     }
-  }, [isOpen, mode, activeTab, root, layoutDirection, branchStyle, rainbowBranch, branchColor]);
+  }, [isOpen, mode, exportTab, activeDoc, sheet, numberingMap, dataMasking]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const safeFileName = (documentTitle || root.title || 'mindmap')
+  const safeFileName = (activeDoc?.title || sheet?.root.title || 'mindmap')
     .replace(/[\\/:*?"<>|]/g, '_')
     .trim() || 'mindmap';
 
   const handleCopy = async () => {
+    if (!textValue) return;
     try {
       await navigator.clipboard.writeText(textValue);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
     } catch {
       const ta = document.createElement('textarea');
       ta.value = textValue;
@@ -315,267 +196,480 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
       ta.select();
       document.execCommand('copy');
       document.body.removeChild(ta);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const handleDownloadXmind = async () => {
+    if (!activeDoc) return;
+    setErrorMsg(null);
+    try {
+      const bytes = await exportDocumentToXmindBytes(activeDoc);
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      triggerBlobDownload(new Blob([buffer], { type: 'application/vnd.xmind.workbook' }), `${safeFileName}.xmind`);
+      setStatusMsg(`已导出 ${safeFileName}.xmind`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '导出 .xmind 失败');
     }
   };
 
-  const handleDownloadFile = () => {
-    const ext = activeTab === 'markdown' ? 'md' : activeTab === 'json' ? 'json' : 'svg';
+  const handleDownloadText = () => {
+    const ext =
+      exportTab === 'markdown'
+        ? 'md'
+        : exportTab === 'opml'
+        ? 'opml'
+        : exportTab === 'json'
+        ? 'json'
+        : 'svg';
     const mime =
-      activeTab === 'svg'
+      exportTab === 'svg'
         ? 'image/svg+xml;charset=utf-8'
-        : activeTab === 'json'
+        : exportTab === 'json'
         ? 'application/json;charset=utf-8'
+        : exportTab === 'opml'
+        ? 'text/xml;charset=utf-8'
         : 'text/markdown;charset=utf-8';
     triggerBlobDownload(new Blob([textValue], { type: mime }), `${safeFileName}.${ext}`);
+    setStatusMsg(`已下载 ${safeFileName}.${ext}`);
   };
 
-  const handleDownloadPng = () => {
+  const handleDownloadPng = async () => {
+    if (!sheet) return;
     setErrorMsg(null);
-    const { svg, width, height } = buildMindMapSvgString(root, {
-      layoutDirection,
-      branchStyle,
-      rainbowBranch,
-      branchColor,
+    try {
+      const { svg, width, height } = buildHighFidelitySvg({
+        sheet,
+        numberingMap,
+        dataMasking,
+      });
+      await exportSvgAsPng(svg, width, height, `${safeFileName}.png`, 2);
+      setStatusMsg(`已导出高清 PNG (${width * 2}×${height * 2})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'PNG 导出失败');
+    }
+  };
+
+  const handlePrintPdf = () => {
+    if (!sheet) return;
+    const { svg } = buildHighFidelitySvg({
+      sheet,
+      numberingMap,
+      dataMasking,
     });
-    const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
-    const img = new Image();
-    img.onload = () => {
-      const scale = 2;
-      const canvas = document.createElement('canvas');
-      canvas.width = width * scale;
-      canvas.height = height * scale;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.scale(scale, scale);
-        ctx.drawImage(img, 0, 0);
-        canvas.toBlob((pngBlob) => {
-          if (pngBlob) {
-            triggerBlobDownload(pngBlob, `${safeFileName}.png`);
-          }
-          URL.revokeObjectURL(url);
-        }, 'image/png');
-      } else {
-        URL.revokeObjectURL(url);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      setErrorMsg('PNG 渲染失败');
-    };
-    img.src = url;
+    printSvgToPdf(svg, safeFileName);
+    setStatusMsg('已唤起打印 / 另存为 PDF');
   };
 
-  const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = typeof reader.result === 'string' ? reader.result : '';
-      if (file.name.toLowerCase().endsWith('.json')) {
-        setActiveTab('json');
-      } else {
-        setActiveTab('markdown');
-      }
-      setTextValue(content);
-      setErrorMsg(null);
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
-
-  const handleExecuteImport = () => {
+  const handleImportBinaryOrTextFile = async (file: File) => {
     setErrorMsg(null);
-    const trimmed = textValue.trim();
-    if (!trimmed) {
-      setErrorMsg('请输入需要导入的内容');
+    setStatusMsg(null);
+    const lower = file.name.toLowerCase();
+    const baseName = file.name.replace(/\.[^.]+$/, '') || '导入导图';
+
+    if (lower.endsWith('.xmind') || lower.endsWith('.zip')) {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const res = await importXmindBytesToDocument(buf, baseName);
+      if (!res.ok) {
+        setErrorMsg(`无法解析 Xmind 文件：${res.error}`);
+        return;
+      }
+      onImportPayload(res.value, replaceMode);
+      onClose();
       return;
     }
 
-    try {
-      if (activeTab === 'json') {
-        const parsed = JSON.parse(trimmed);
-        if (!parsed || typeof parsed !== 'object' || !parsed.id || !parsed.title) {
-          throw new Error('无效的 JSON 脑图树结构（必须包含 id 和 title 属性）');
-        }
-        onImportTree(parsed as MindMapNode);
-        onClose();
-      } else {
-        const parsed = markdownToTree(trimmed);
-        onImportTree(parsed);
-        onClose();
+    const text = await file.text();
+    if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
+      const res = opmlToSheet(text);
+      if (!res.ok) {
+        setErrorMsg(`OPML 格式无效：${res.error}`);
+        return;
       }
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : '导入数据格式解析失败，请检查输入';
-      setErrorMsg(msg);
+      onImportPayload({ title: res.value.title || baseName, sheets: [res.value] }, replaceMode);
+      onClose();
+      return;
     }
+
+    if (lower.endsWith('.json')) {
+      const res = importDocumentFromJson(text);
+      if (!res.ok) {
+        setErrorMsg(`JSON 格式无效：${res.error}`);
+        return;
+      }
+      onImportPayload(res.value, replaceMode);
+      onClose();
+      return;
+    }
+
+    const root = markdownToTree(text);
+    onImportPayload(
+      {
+        title: root.title || baseName,
+        sheets: [
+          {
+            id: `sheet-md-${Date.now()}`,
+            title: root.title || baseName,
+            root,
+            relationships: [],
+            floatingTopics: [],
+            zones: [],
+            layout: 'right',
+            branchStyle: 'curve',
+          },
+        ],
+      },
+      replaceMode
+    );
+    onClose();
   };
 
+  const handleConfirmTextImport = () => {
+    setErrorMsg(null);
+    const trimmed = textValue.trim();
+    if (!trimmed) {
+      setErrorMsg('请输入或选择导入内容');
+      return;
+    }
+    if (importTab === 'json') {
+      const res = importDocumentFromJson(trimmed);
+      if (!res.ok) {
+        setErrorMsg(`JSON 格式无效：${res.error}`);
+        return;
+      }
+      onImportPayload(res.value, replaceMode);
+      onClose();
+      return;
+    }
+    if (importTab === 'opml') {
+      const res = opmlToSheet(trimmed);
+      if (!res.ok) {
+        setErrorMsg(`OPML 格式无效：${res.error}`);
+        return;
+      }
+      onImportPayload({ title: res.value.title, sheets: [res.value] }, replaceMode);
+      onClose();
+      return;
+    }
+    const root = markdownToTree(trimmed);
+    onImportPayload(
+      {
+        title: root.title || 'Markdown 导入导图',
+        sheets: [
+          {
+            id: `sheet-md-${Date.now()}`,
+            title: root.title || '画布 1',
+            root,
+            relationships: [],
+            floatingTopics: [],
+            zones: [],
+            layout: 'right',
+            branchStyle: 'curve',
+          },
+        ],
+      },
+      replaceMode
+    );
+    onClose();
+  };
+
+  const exportTabs: Array<{ id: ExportFormatTab; label: string; icon: React.ReactNode }> = [
+    { id: 'xmind', label: 'Xmind', icon: <FileArchive className="w-3.5 h-3.5" /> },
+    { id: 'svg', label: '图像/PDF', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+    { id: 'markdown', label: 'Markdown', icon: <FileText className="w-3.5 h-3.5" /> },
+    { id: 'opml', label: 'OPML', icon: <ListTree className="w-3.5 h-3.5" /> },
+    { id: 'json', label: 'JSON', icon: <Code2 className="w-3.5 h-3.5" /> },
+  ];
+
+  const importTabs: Array<{ id: ImportFormatTab; label: string; icon: React.ReactNode }> = [
+    { id: 'file', label: '文件导入', icon: <FolderOpen className="w-3.5 h-3.5" /> },
+    { id: 'markdown', label: 'Markdown', icon: <FileText className="w-3.5 h-3.5" /> },
+    { id: 'opml', label: 'OPML', icon: <ListTree className="w-3.5 h-3.5" /> },
+    { id: 'json', label: 'JSON', icon: <Code2 className="w-3.5 h-3.5" /> },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in select-none">
-      <div className="w-full max-w-xl rounded-xl border border-white/[0.12] bg-[#0D1422] shadow-[0_8px_32px_rgba(0,0,0,0.7)] flex flex-col overflow-hidden max-h-[85vh]">
-        {/* 顶部标题栏 */}
-        <div className="h-11 px-4 flex items-center justify-between border-b border-border-default shrink-0 bg-white/[0.02]">
+    <div
+      data-testid="mindmap-io-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px] select-none"
+      onMouseDown={onClose}
+    >
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl rounded-[12px] vk-surface-modal overflow-hidden flex flex-col max-h-[82vh]"
+      >
+        {/* Header */}
+        <div className="h-11 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar shrink-0">
           <div className="flex items-center gap-2">
             {mode === 'export' ? (
               <Download className="w-4 h-4 text-brand-primary" />
             ) : (
-              <Upload className="w-4 h-4 text-emerald-400" />
+              <Upload className="w-4 h-4 text-brand-primary" />
             )}
-            <h3 className="text-xs font-semibold text-fg-primary tracking-tight font-mono">
-              {mode === 'export' ? '导出' : '导入'}
-            </h3>
+            <span className="text-[13px] font-semibold text-fg-primary">
+              {mode === 'export' ? '导出导图' : '导入导图'}
+            </span>
           </div>
-
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded text-fg-muted hover:text-fg-primary hover:bg-white/[0.06] transition-colors tactile-btn"
+            aria-label="关闭"
+            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 格式切换 Tabs */}
-        <div className="px-4 pt-3 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1 bg-black/30 p-0.5 rounded-lg border border-white/[0.06]">
-            <button
-              type="button"
-              onClick={() => setActiveTab('markdown')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors tactile-btn ${
-                activeTab === 'markdown'
-                  ? 'bg-white/[0.12] text-fg-primary shadow-sm border border-white/[0.10]'
-                  : 'text-fg-muted hover:text-fg-secondary'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Markdown</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('json')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors tactile-btn ${
-                activeTab === 'json'
-                  ? 'bg-white/[0.12] text-fg-primary shadow-sm border border-white/[0.10]'
-                  : 'text-fg-muted hover:text-fg-secondary'
-              }`}
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              <span>JSON</span>
-            </button>
-            {mode === 'export' && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('svg')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors tactile-btn ${
-                  activeTab === 'svg'
-                    ? 'bg-white/[0.12] text-fg-primary shadow-sm border border-white/[0.10]'
-                    : 'text-fg-muted hover:text-fg-secondary'
-                }`}
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>SVG</span>
-              </button>
-            )}
+        {/* Format Tabs */}
+        <div className="px-4 py-2.5 border-b border-border-subtle flex items-center justify-between gap-2 bg-canvas-default shrink-0">
+          <div className="flex items-center gap-1 flex-wrap">
+            {(mode === 'export' ? exportTabs : importTabs).map((t) => {
+              const active = mode === 'export' ? exportTab === t.id : importTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-io-tab={t.id}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStatusMsg(null);
+                    if (mode === 'export') setExportTab(t.id as ExportFormatTab);
+                    else setImportTab(t.id as ImportFormatTab);
+                  }}
+                  className={`h-7 px-2.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                    active
+                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border'
+                      : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
+                  }`}
+                >
+                  {t.icon}
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {mode === 'export' ? (
-            <div className="flex items-center gap-1.5">
+          {mode === 'import' && activeDoc && (
+            <div className="flex items-center gap-1 text-[11px]">
               <button
                 type="button"
-                onClick={handleCopy}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium transition-colors tactile-btn ${
-                  copied
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-white/[0.06] hover:bg-white/[0.12] text-fg-primary border border-white/[0.10]'
+                onClick={() => setReplaceMode('replace-sheet')}
+                className={`px-2 py-1 rounded-[5px] transition-colors ${
+                  replaceMode === 'replace-sheet'
+                    ? 'bg-brand-subtle text-[#69aeee]'
+                    : 'text-fg-muted hover:text-fg-primary'
                 }`}
               >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? '已复制' : '复制'}</span>
+                覆盖当前
               </button>
               <button
                 type="button"
-                onClick={handleDownloadFile}
-                className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-white/[0.06] hover:bg-white/[0.12] text-fg-primary border border-white/[0.10] transition-colors tactile-btn"
+                onClick={() => setReplaceMode('new-doc')}
+                className={`px-2 py-1 rounded-[5px] transition-colors ${
+                  replaceMode === 'new-doc'
+                    ? 'bg-brand-subtle text-[#69aeee]'
+                    : 'text-fg-muted hover:text-fg-primary'
+                }`}
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>.{activeTab === 'markdown' ? 'md' : activeTab}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadPng}
-                className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 transition-colors tactile-btn"
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>PNG</span>
-              </button>
-            </div>
-          ) : (
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".md,.markdown,.txt,.json"
-                onChange={handleFileImport}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-white/[0.06] hover:bg-white/[0.12] text-fg-primary border border-white/[0.10] transition-colors tactile-btn"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span>读取文件</span>
+                新建文档
               </button>
             </div>
           )}
         </div>
 
-        {/* 文本输入/展示区 */}
-        <div className="p-4 flex-1 flex flex-col min-h-0">
+        {/* Body */}
+        <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-3 min-h-[260px]">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xmind,.opml,.xml,.md,.markdown,.json,.txt"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleImportBinaryOrTextFile(f);
+              e.target.value = '';
+            }}
+          />
+
+          {mode === 'export' && exportTab === 'xmind' && activeDoc && (
+            <div className="flex-1 flex flex-col items-center justify-center gap-4 py-6">
+              <div className="w-12 h-12 rounded-[12px] bg-brand-subtle border border-brand-border flex items-center justify-center">
+                <FileArchive className="w-6 h-6 text-[#69aeee]" />
+              </div>
+              <div className="text-center space-y-1">
+                <div className="text-sm font-semibold text-fg-primary">
+                  {safeFileName}.xmind
+                </div>
+                <div className="text-xs text-fg-muted tabular-nums">
+                  {(activeDoc.sheets?.length ?? 1)} 个画布 · 兼容 Xmind 桌面端与无损回导
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="export-xmind-btn"
+                onClick={() => void handleDownloadXmind()}
+                className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>导出 .xmind</span>
+              </button>
+            </div>
+          )}
+
+          {mode === 'export' && exportTab === 'svg' && sheet && (
+            <div className="flex flex-col gap-3 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  data-testid="export-png-btn"
+                  onClick={() => void handleDownloadPng()}
+                  className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>高清 PNG (2x)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-svg-btn"
+                  onClick={handleDownloadText}
+                  className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>矢量 SVG</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-pdf-btn"
+                  onClick={handlePrintPdf}
+                  className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>打印 / PDF</span>
+                </button>
+              </div>
+              <div
+                className="flex-1 min-h-[200px] max-h-[300px] rounded-[8px] border border-border-default bg-[#0B111E] overflow-auto flex items-center justify-center p-2"
+                dangerouslySetInnerHTML={{ __html: textValue }}
+              />
+            </div>
+          )}
+
+          {mode === 'export' &&
+            (exportTab === 'markdown' || exportTab === 'opml' || exportTab === 'json') && (
+              <textarea
+                readOnly
+                value={textValue}
+                rows={12}
+                className="w-full flex-1 p-3 rounded-[8px] bg-black/35 border border-border-default text-xs font-mono text-fg-primary focus:outline-none select-text resize-none"
+              />
+            )}
+
+          {mode === 'import' && importTab === 'file' && (
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const f = e.dataTransfer.files?.[0];
+                if (f) void handleImportBinaryOrTextFile(f);
+              }}
+              className="flex-1 flex flex-col items-center justify-center gap-3 py-8 rounded-[10px] border border-dashed border-border-default bg-white/[0.02]"
+            >
+              <FolderOpen className="w-8 h-8 text-brand-primary" />
+              <div className="text-xs text-fg-secondary">
+                拖入或选择 `.xmind` / `.opml` / `.md` / `.json` 文件
+              </div>
+              <button
+                type="button"
+                data-testid="import-file-picker-btn"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>选择文件</span>
+              </button>
+            </div>
+          )}
+
+          {mode === 'import' && importTab !== 'file' && (
+            <textarea
+              value={textValue}
+              onChange={(e) => setTextValue(e.target.value)}
+              rows={12}
+              placeholder={
+                importTab === 'markdown'
+                  ? '# 中心主题\n## 分支 1\n- [ ] 待办要点 (#标签)\n  > 节点备注'
+                  : importTab === 'opml'
+                  ? '<?xml version="1.0"?><opml version="2.0"><body><outline text="中心主题" /></body></opml>'
+                  : '{"format":"selfwork-mindmap-v2","sheets":[...]}'
+              }
+              className="w-full flex-1 p-3 rounded-[8px] bg-black/35 border border-border-default text-xs font-mono text-fg-primary placeholder:text-fg-muted focus:outline-none focus:border-brand-primary select-text resize-none"
+            />
+          )}
+
           {errorMsg && (
-            <div className="mb-2 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-mono">
+            <div
+              data-testid="io-error-banner"
+              className="px-3 py-2 rounded-[6px] bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200"
+            >
               {errorMsg}
             </div>
           )}
-
-          <textarea
-            value={textValue}
-            onChange={(e) => setTextValue(e.target.value)}
-            readOnly={mode === 'export'}
-            placeholder={
-              mode === 'import'
-                ? activeTab === 'markdown'
-                  ? '# 根主题\n## 分支 1\n  - 子分支 1.1\n## 分支 2'
-                  : '{\n  "id": "root",\n  "title": "中心主题",\n  "children": []\n}'
-                : ''
-            }
-            className="flex-1 w-full p-3 rounded-lg bg-black/40 border border-white/[0.08] text-xs font-mono text-fg-primary placeholder:text-fg-muted/40 focus:outline-none focus:border-brand-primary/50 focus:ring-1 focus:ring-brand-primary/30 resize-none select-text"
-            rows={12}
-          />
+          {statusMsg && (
+            <div
+              data-testid="io-status-banner"
+              className="px-3 py-2 rounded-[6px] bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200"
+            >
+              {statusMsg}
+            </div>
+          )}
         </div>
 
-        {/* 底部按钮栏 */}
-        <div className="h-12 px-4 border-t border-border-default flex items-center justify-end gap-2 shrink-0 bg-white/[0.01]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded text-xs text-fg-muted hover:text-fg-primary hover:bg-white/[0.06] transition-colors tactile-btn"
-          >
-            {mode === 'export' ? '关闭' : '取消'}
-          </button>
-
-          {mode === 'import' && (
+        {/* Footer */}
+        <div className="px-4 py-2.5 border-t border-border-subtle flex items-center justify-between bg-canvas-sidebar shrink-0">
+          <div className="flex items-center gap-2">
+            {mode === 'export' && exportTab !== 'xmind' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="h-7 px-2.5 rounded-[6px] text-xs vk-btn-ghost border border-border-default flex items-center gap-1"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copied ? '已复制' : '复制'}</span>
+                </button>
+                {exportTab !== 'svg' && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadText}
+                    className="h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>下载文件</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleExecuteImport}
-              className="px-3.5 py-1.5 rounded text-xs font-medium bg-brand-primary/20 hover:bg-brand-primary/30 text-brand-primary border border-brand-primary/40 transition-colors tactile-btn"
+              onClick={onClose}
+              className="h-7 px-3 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
             >
-              导入并覆盖
+              {mode === 'export' ? '关闭' : '取消'}
             </button>
-          )}
+            {mode === 'import' && importTab !== 'file' && (
+              <button
+                type="button"
+                data-testid="import-confirm-btn"
+                onClick={handleConfirmTextImport}
+                className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-primary"
+              >
+                导入
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

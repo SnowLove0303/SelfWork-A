@@ -22,6 +22,7 @@ import {
   MindMapNodeImage,
   MindMapRelAnchorSide,
   MindMapRelationship,
+  MindMapStructureType,
   MindMapZone,
   MINDMAP_MARKER_PRESETS,
   NodeLayout,
@@ -156,7 +157,7 @@ interface MindMapCanvasProps {
   onPanChange: (newPan: { x: number; y: number }) => void;
   zoom?: number;
   onZoomChange?: (newZoom: number, newPan?: { x: number; y: number }) => void;
-  layoutDirection?: 'right' | 'both';
+  layoutDirection?: MindMapStructureType;
   branchStyle?: MindMapBranchStyle;
   canvasBg?: MindMapCanvasBg;
   canvasBgColor?: string;

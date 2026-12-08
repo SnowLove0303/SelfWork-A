@@ -1,0 +1,296 @@
+/**
+ * L2 MindMap Engines Comprehensive Regression Suite (Positive + >=30% Negative/Adversarial Cases).
+ */
+
+import assert from 'node:assert/strict';
+import { crc32, decodeZip, encodeZip } from '../src/components/mindmap/zipCodec.ts';
+import {
+  buildHighFidelitySvg,
+  exportDocumentToJson,
+  exportDocumentToXmindBytes,
+  importDocumentFromJson,
+  importXmindBytesToDocument,
+  markdownToTree,
+  opmlToSheet,
+  sheetToOpml,
+  treeToMarkdown,
+} from '../src/components/mindmap/xmindCodec.ts';
+import {
+  getActiveSheet,
+  normalizeDocumentSheets,
+  syncActiveSheetToDocFields,
+} from '../src/components/mindmap/catalogs.ts';
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  console.log(`PASS: ${name}`);
+  passed += 1;
+}
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+
+function makeRichDocument() {
+  const sheet1 = {
+    id: 'sheet-main',
+    title: '架构总览',
+    layout: 'both',
+    branchStyle: 'curve',
+    rainbowBranch: true,
+    branchColor: '#4F87FF',
+    canvasBg: 'dots',
+    root: {
+      id: 'root-1',
+      title: '玄枢导图',
+      isRoot: true,
+      numbering: { pattern: 'arabic', tiered: true },
+      children: [
+        {
+          id: 'b-1',
+          title: '核心引擎',
+          markers: ['p0', 'doing'],
+          labels: ['架构', 'L2'],
+          note: '这是第一行备注\n这是第二行备注',
+          link: 'https://example.com/spec',
+          todo: { checked: false },
+          task: {
+            status: 'doing',
+            priority: 1,
+            progress: 50,
+            startDate: '2026-12-01',
+            endDate: '2026-12-20',
+            assignee: 'Snow',
+          },
+          equation: 'E = mc^2',
+          image: { dataUrl: TINY_PNG_DATA_URL, width: 80, height: 60, rotation: 90, name: 'pixel.png' },
+          callouts: [{ id: 'cal-1', title: '重点标注', offsetX: 12, offsetY: -8 }],
+          children: [
+            { id: 'c-1', title: '布局器', todo: { checked: true } },
+            { id: 'c-2', title: '编解码器', topicLinkId: 'b-2' },
+          ],
+          summaries: [
+            {
+              id: 'sum-1',
+              rangeStart: 0,
+              rangeEnd: 1,
+              topic: { id: 'sum-t-1', title: '双核能力' },
+              bracketShape: 'brace',
+            },
+          ],
+          boundaries: [
+            {
+              id: 'bnd-1',
+              rangeStart: 0,
+              rangeEnd: 1,
+              rangeType: 'children',
+              title: '核心域',
+              shape: 'cloud',
+            },
+          ],
+        },
+        {
+          id: 'b-2',
+          title: '交互表现',
+          structure: 'timeline-h',
+          markers: ['star'],
+        },
+      ],
+    },
+    relationships: [
+      { id: 'rel-1', sourceId: 'c-1', targetId: 'b-2', label: '驱动', style: 'curve', arrowEnd: 'arrow' },
+    ],
+    floatingTopics: [
+      { id: 'flt-w-1', x: 640, y: 120, node: { id: 'flt-1', title: '独立灵感' } },
+    ],
+    zones: [
+      { id: 'zone-1', x: 580, y: 80, width: 220, height: 140, title: '灵感区', color: '#38BDF8' },
+    ],
+  };
+
+  const sheet2 = {
+    id: 'sheet-sub',
+    title: '排期画布',
+    layout: 'org-down',
+    branchStyle: 'elbow',
+    root: {
+      id: 'root-2',
+      title: '里程碑',
+      isRoot: true,
+      children: [{ id: 'm-1', title: 'Phase 1' }],
+    },
+    relationships: [],
+    floatingTopics: [],
+    zones: [],
+  };
+
+  return syncActiveSheetToDocFields(
+    {
+      id: 'doc-rich',
+      partitionId: 'default-partition-all',
+      title: '玄枢测试全量文档',
+      root: sheet1.root,
+      sheets: [sheet1, sheet2],
+      activeSheetId: sheet1.id,
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    sheet1
+  );
+}
+
+// === Wave 1 Tests: PKZIP, Xmind, OPML, Markdown, JSON, High-Fidelity SVG, Multi-Sheet ===
+
+await test('zipCodec round-trips UTF-8 filenames and compressible + tiny binary payloads with CRC32 verification', async () => {
+  const enc = new TextEncoder();
+  const largeText = 'SelfWork MindMap ZIP payload '.repeat(200);
+  const packed = await encodeZip([
+    { name: 'content.json', data: enc.encode(largeText) },
+    { name: 'resources/中文图标.bin', data: new Uint8Array([1, 2, 3, 4, 5]) },
+  ]);
+  assert.ok(packed.byteLength < largeText.length, 'Deflate should shrink compressible content');
+  const decoded = await decodeZip(packed);
+  assert.equal(decoded.ok, true);
+  if (!decoded.ok) return;
+  assert.equal(new TextDecoder().decode(decoded.entries.get('content.json')), largeText);
+  assert.deepEqual([...decoded.entries.get('resources/中文图标.bin')], [1, 2, 3, 4, 5]);
+  assert.equal(crc32(enc.encode('123456789')), 0xcbf43926);
+});
+
+await test('zipCodec negative: rejects corrupt buffer, CRC tampering, and path traversal entries', async () => {
+  const bad1 = await decodeZip(new Uint8Array([0, 1, 2, 3]));
+  assert.equal(bad1.ok, false);
+  if (!bad1.ok) assert.equal(bad1.error, 'INVALID_ZIP_ARCHIVE');
+
+  const packed = await encodeZip([{ name: 'a.txt', data: new TextEncoder().encode('hello world') }]);
+  const tampered = new Uint8Array(packed);
+  tampered[35] ^= 0xff;
+  const bad2 = await decodeZip(tampered);
+  assert.equal(bad2.ok, false);
+
+  const traversal = await encodeZip([{ name: '../evil.txt', data: new Uint8Array([65]) }]);
+  const bad3 = await decodeZip(traversal);
+  assert.equal(bad3.ok, false);
+  if (!bad3.ok) assert.equal(bad3.error, 'UNSAFE_ZIP_ENTRY_PATH');
+});
+
+await test('xmindCodec round-trips multi-sheet .xmind archive preserving overlays, markers, tasks, images, zones', async () => {
+  const doc = makeRichDocument();
+  const bytes = await exportDocumentToXmindBytes(doc);
+  const imported = await importXmindBytesToDocument(bytes);
+  assert.equal(imported.ok, true);
+  if (!imported.ok) return;
+
+  assert.equal(imported.value.sheets.length, 2);
+  const s1 = imported.value.sheets[0];
+  assert.equal(s1.title, '架构总览');
+  assert.equal(s1.layout, 'both');
+  assert.equal(s1.relationships?.length, 1);
+  assert.equal(s1.relationships?.[0].label, '驱动');
+  assert.equal(s1.floatingTopics?.length, 1);
+  assert.equal(s1.zones?.length, 1);
+
+  const b1 = s1.root.children[0];
+  assert.deepEqual(b1.markers, ['p0', 'doing']);
+  assert.deepEqual(b1.labels, ['架构', 'L2']);
+  assert.equal(b1.note, '这是第一行备注\n这是第二行备注');
+  assert.equal(b1.equation, 'E = mc^2');
+  assert.equal(b1.task?.progress, 50);
+  assert.equal(b1.image?.dataUrl, TINY_PNG_DATA_URL);
+  assert.equal(b1.image?.rotation, 90);
+  assert.equal(b1.callouts?.[0].title, '重点标注');
+  assert.equal(b1.summaries?.[0].topic.title, '双核能力');
+  assert.equal(b1.boundaries?.[0].rangeStart, 0);
+  assert.equal(s1.root.children[1].structure, 'timeline-h');
+  assert.equal(imported.value.sheets[1].layout, 'org-down');
+});
+
+await test('xmindCodec negative: rejects non-xmind ZIP without content.json and malformed JSON', async () => {
+  const emptyZip = await encodeZip([{ name: 'readme.txt', data: new TextEncoder().encode('nope') }]);
+  const r1 = await importXmindBytesToDocument(emptyZip);
+  assert.equal(r1.ok, false);
+  if (!r1.ok) assert.equal(r1.error, 'MISSING_XMIND_CONTENT_JSON');
+
+  const brokenJsonZip = await encodeZip([{ name: 'content.json', data: new TextEncoder().encode('{broken') }]);
+  const r2 = await importXmindBytesToDocument(brokenJsonZip);
+  assert.equal(r2.ok, false);
+  if (!r2.ok) assert.equal(r2.error, 'INVALID_XMIND_CONTENT_JSON');
+});
+
+await test('OPML 2.0 round-trip preserves hierarchy, notes, links, todos and rejects malformed XML', async () => {
+  const doc = makeRichDocument();
+  const xml = sheetToOpml(getActiveSheet(doc));
+  assert.ok(xml.includes('<opml version="2.0">'));
+  const parsed = opmlToSheet(xml);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.value.root.title, '玄枢导图');
+  assert.equal(parsed.value.root.children?.[0].note, '这是第一行备注\n这是第二行备注');
+  assert.equal(parsed.value.root.children?.[0].link, 'https://example.com/spec');
+  assert.equal(parsed.value.root.children?.[0].todo?.checked, false);
+
+  const badOpml = opmlToSheet('<notopml></notopml>');
+  assert.equal(badOpml.ok, false);
+});
+
+await test('Markdown round-trip preserves headings, todos, labels, links, and multiline notes', async () => {
+  const doc = makeRichDocument();
+  const md = treeToMarkdown(doc.root);
+  const parsed = markdownToTree(md);
+  assert.equal(parsed.title, '玄枢导图');
+  const b1 = parsed.children[0];
+  assert.equal(b1.title, '核心引擎');
+  assert.equal(b1.todo?.checked, false);
+  assert.deepEqual(b1.labels, ['架构', 'L2']);
+  assert.equal(b1.link, 'https://example.com/spec');
+  assert.equal(b1.note, '这是第一行备注\n这是第二行备注');
+});
+
+await test('Full-Document JSON round-trip preserves multi-sheet and rejects invalid JSON', async () => {
+  const doc = makeRichDocument();
+  const json = exportDocumentToJson(doc);
+  const res = importDocumentFromJson(json);
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.value.sheets.length, 2);
+  assert.equal(res.value.sheets[0].zones?.length, 1);
+
+  const bad = importDocumentFromJson('{not json');
+  assert.equal(bad.ok, false);
+});
+
+await test('High-Fidelity SVG renders zones, relationships, callouts, boundaries, images, equations, and data masking', async () => {
+  const doc = makeRichDocument();
+  const sheet = getActiveSheet(doc);
+  const numMap = new Map([['b-1', '1.'], ['c-1', '1.1.']]);
+  const full = buildHighFidelitySvg({ sheet, numberingMap: numMap, dataMasking: false });
+  assert.ok(full.svg.includes('灵感区'), 'SVG must render zone titles');
+  assert.ok(full.svg.includes('驱动'), 'SVG must render relationship labels');
+  assert.ok(full.svg.includes('重点标注'), 'SVG must render callouts');
+  assert.ok(full.svg.includes('核心域'), 'SVG must render boundary titles');
+  assert.ok(full.svg.includes('E = mc^2'), 'SVG must render equations');
+  assert.ok(full.svg.includes('data:image/png;base64'), 'SVG must embed node images');
+  assert.ok(full.svg.includes('1. '), 'SVG must render hierarchical numbering');
+
+  const masked = buildHighFidelitySvg({ sheet, dataMasking: true });
+  assert.ok(masked.svg.includes('••••••'), 'Masked SVG must redact titles');
+  assert.ok(!masked.svg.includes('核心引擎'), 'Masked SVG must not leak raw node title');
+});
+
+await test('Multi-sheet normalization hydrates legacy single-sheet MindMapDocument without data loss', async () => {
+  const legacyDoc = {
+    id: 'legacy-1',
+    partitionId: 'default-partition-all',
+    title: '旧版单画布',
+    root: { id: 'r1', title: '根节点', isRoot: true, children: [{ id: 'c1', title: '子节点' }] },
+    relationships: [{ id: 'rel-legacy', sourceId: 'r1', targetId: 'c1' }],
+    createdAt: 1,
+    updatedAt: 2,
+  };
+  const norm = normalizeDocumentSheets(legacyDoc);
+  assert.equal(norm.sheets?.length, 1);
+  assert.equal(norm.activeSheetId, 'sheet-1');
+  assert.equal(norm.sheets?.[0].relationships?.length, 1);
+});
+
+console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);
