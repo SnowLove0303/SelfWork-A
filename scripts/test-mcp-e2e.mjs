@@ -83,7 +83,7 @@ async function run() {
   assert.equal(toolsList.result.tools.length, 24, 'Expected exactly 24 MCP tools');
 
   const resourcesList = await rpc('resources/list');
-  assert.equal(resourcesList.result.resources.length, 3);
+  assert.equal(resourcesList.result.resources.length, 4);
   const resRead = await rpc('resources/read', { uri: 'selfwork://graph/overview' });
   assert.ok(JSON.parse(resRead.result.contents[0].text).domains.length === 12);
 
@@ -253,8 +253,131 @@ async function run() {
   assert.equal(restored.isError, false);
   const afterRestore = await callTool('mindmap_get_outline', { docId });
   assert.ok(!afterRestore.data.outline.includes('Agent 协同层'), 'Restored doc must revert added nodes');
+  assert.ok(afterRestore.data.rootId, 'mindmap_get_outline must expose top-level rootId');
 
-  console.log('[test-mcp-e2e] ALL 9 END-TO-END MCP STDIO CHECKS PASSED!');
+  // 10. [ISSUE-01..05] MCP Ergonomics: 1-call full graph, 2-call empty create + atomic design/balance/alias self-healing, actionable errors & dryRun isolation
+  const fullOverview = await callTool('mindmap_graph_overview', { includeOperations: true, includeRecipes: true });
+  assert.equal(fullOverview.isError, false);
+  assert.equal(fullOverview.data.operations.length, 38, '1-call overview must return all 38 operations without truncation');
+  assert.ok(fullOverview.data.recipes.length >= 4, '1-call overview must return all recipes');
+
+  const fullGraphRes = await rpc('resources/read', { uri: 'selfwork://graph/full' });
+  const fullGraphPayload = JSON.parse(fullGraphRes.result.contents[0].text);
+  assert.equal(fullGraphPayload.operations.length, 38, 'selfwork://graph/full resource must include all 38 operations');
+
+  const domainOnly = await callTool('mindmap_graph_discover', { domain: 'structure' });
+  assert.equal(domainOnly.isError, false);
+  assert.ok(domainOnly.data.matchedOperations.length >= 5, 'discover with domain only (no intent) must list all domain operations');
+
+  // [ISSUE-01] Empty document creation returns unified docId/sheetId/rootId with 0 placeholder children
+  const emptyDoc = await callTool('mindmap_manage_workspace', {
+    action: 'create_document',
+    title: '极速空白导图',
+    empty: true,
+  });
+  assert.equal(emptyDoc.isError, false);
+  assert.ok(emptyDoc.data.docId && emptyDoc.data.sheetId && emptyDoc.data.rootId, 'create_document must return unified docId/sheetId/rootId');
+  const emptyHealth = await callTool('mindmap_analyze_structure', { docId: emptyDoc.data.docId });
+  assert.equal(emptyHealth.data.totalNodes, 1, 'empty: true must produce exactly 1 root node with zero placeholder children');
+
+  // [ISSUE-03 & ISSUE-04] dryRun isolation with sheetDesign + autoBalance + focusInDesktop
+  const revBeforeDry = emptyDoc.data.revision;
+  const dryOneShot = await callTool('mindmap_batch_mutate', {
+    docId: emptyDoc.data.docId,
+    sheetId: emptyDoc.data.sheetId,
+    dryRun: true,
+    sheetDesign: { structure: 'balanced', branchStyle: 'bezier', rainbowBranch: true },
+    autoBalance: true,
+    focusInDesktop: true,
+    ops: [
+      {
+        op: 'add_subtree',
+        parentId: emptyDoc.data.rootId,
+        subtree: { id: 'erg-a', title: '分支A', style: { shape: 'rounded-rect' } },
+      },
+    ],
+  });
+  assert.equal(dryOneShot.isError, false);
+  assert.equal(dryOneShot.data.dryRun, true);
+  assert.equal(dryOneShot.data.revision, revBeforeDry, 'dryRun must not increment revision');
+  assert.equal(dryOneShot.data.viewFocused, false, 'dryRun must not focus desktop viewport');
+  assert.ok(Array.isArray(dryOneShot.data.normalizedNotes) && dryOneShot.data.normalizedNotes.length >= 3, 'L3 normalizer must report alias mappings');
+
+  // [ISSUE-03 & ISSUE-04] Real 1-shot commit with alias self-healing + sheetDesign (structure->layout) + focusInDesktop (CRIT-01 & CRIT-02 regression!)
+  const realOneShot = await callTool('mindmap_batch_mutate', {
+    docId: emptyDoc.data.docId,
+    sheetId: emptyDoc.data.sheetId,
+    sheetDesign: { structure: 'org', branchStyle: 'bezier', themeId: 'midnight', rainbowBranch: true },
+    focusInDesktop: true,
+    ops: [
+      {
+        op: 'add_subtree',
+        parentId: emptyDoc.data.rootId,
+        nodes: [
+          { id: 'erg-1', title: '架构层', style: { shape: 'rect' } },
+          { id: 'erg-2', title: '协议层', style: { shape: 'stadium' } },
+        ],
+      },
+      {
+        op: 'upsert_relationship',
+        relationship: { fromId: 'erg-1', toId: 'erg-2', label: '驱动' },
+      },
+      {
+        type: 'style_nodes',
+        selector: { role: 'root' },
+        style: { shape: 'rounded-rect', fontSize: 18 },
+      },
+    ],
+  });
+  assert.equal(realOneShot.isError, false);
+  assert.equal(realOneShot.data.revision, revBeforeDry + 1, '1-shot build+design+focus must increment revision exactly once');
+  assert.equal(realOneShot.data.rootId, emptyDoc.data.rootId);
+  assert.equal(typeof realOneShot.data.viewFocused, 'boolean', 'real focusInDesktop must invoke sendViewCommand without crashing');
+  assert.ok(realOneShot.data.normalizedNotes.length >= 4);
+
+  const outlineAfterDesign = await callTool('mindmap_get_outline', { docId: emptyDoc.data.docId });
+  assert.equal(outlineAfterDesign.data.layout, 'org-down', 'sheetDesign { structure: "org" } must persist canonical layout="org-down"');
+
+  const afterHealth = await callTool('mindmap_analyze_structure', { docId: emptyDoc.data.docId });
+  assert.equal(afterHealth.data.totalNodes, 3, 'analyze_structure must expose top-level totalNodes');
+  assert.equal(afterHealth.data.maxDepth, 1, 'analyze_structure must expose top-level maxDepth');
+  assert.ok(Array.isArray(afterHealth.data.warnings), 'analyze_structure must expose top-level warnings array');
+
+  // [ISSUE-03] Negative: invalid enum in batch_mutate, batch_style_nodes, sheetDesign & unknown tool must return actionable hints
+  const badShape = await callTool('mindmap_batch_mutate', {
+    docId: emptyDoc.data.docId,
+    ops: [{ type: 'style_nodes', selector: { role: ['central'] }, style: { shape: 'banana' } }],
+  });
+  assert.equal(badShape.isError, true);
+  assert.ok(badShape.data.error.includes('Valid shapes:'), 'Invalid shape error must include valid shape list');
+
+  const badStyleTool = await callTool('mindmap_batch_style_nodes', {
+    docId: emptyDoc.data.docId,
+    selector: { role: ['central'] },
+    style: { shape: 'banana' },
+  });
+  assert.equal(badStyleTool.isError, true);
+  assert.ok(badStyleTool.data.error.includes('Valid shapes:'), 'batch_style_nodes must reject invalid shape with hint');
+
+  const badDesign = await callTool('mindmap_apply_sheet_design', {
+    docId: emptyDoc.data.docId,
+    design: { branchStyle: 'zigzag' },
+  });
+  assert.equal(badDesign.isError, true);
+  assert.ok(badDesign.data.error.includes('Valid branchStyles:'), 'apply_sheet_design must reject invalid branchStyle with hint');
+
+  const badOpType = await callTool('mindmap_batch_mutate', {
+    docId: emptyDoc.data.docId,
+    ops: [{ type: 'nonexistent_op' }],
+  });
+  assert.equal(badOpType.isError, true);
+  assert.ok(badOpType.data.error.includes('Valid batch op "type" values:'), 'Invalid op type must include valid op list');
+
+  const badTool = await callTool('mindmap_get_capability_graph', {});
+  assert.equal(badTool.isError, true);
+  assert.ok(badTool.data.error.includes('Closest tools:') && badTool.data.error.includes('mindmap_graph_overview'), 'Unknown tool error must suggest closest real tools');
+
+  console.log('[test-mcp-e2e] ALL 10 END-TO-END MCP STDIO CHECKS PASSED!');
 }
 
 run()

@@ -1293,7 +1293,7 @@ export type WorkspaceMutationPayload =
   | { action: 'create_partition'; name: string }
   | { action: 'rename_partition'; partitionId: string; name: string }
   | { action: 'delete_partition'; partitionId: string }
-  | { action: 'create_document'; title?: string; partitionId?: string; templateId?: string }
+  | { action: 'create_document'; title?: string; partitionId?: string; templateId?: string; empty?: boolean }
   | { action: 'rename_document'; docId: string; title: string }
   | { action: 'move_document'; docId: string; partitionId: string }
   | { action: 'soft_delete_document'; docId: string }
@@ -1304,7 +1304,16 @@ export type WorkspaceMutationPayload =
 export function executeWorkspaceMutation(
   storage: MindMapStorageData,
   payload: WorkspaceMutationPayload
-): { ok: true; storage: MindMapStorageData; createdId?: string; summary: string } | { ok: false; error: string } {
+):
+  | {
+      ok: true;
+      storage: MindMapStorageData;
+      createdId?: string;
+      sheetId?: string;
+      rootId?: string;
+      summary: string;
+    }
+  | { ok: false; error: string } {
   const next = cloneDeep(storage);
   const now = Date.now();
   switch (payload.action) {
@@ -1335,8 +1344,13 @@ export function executeWorkspaceMutation(
       const tpl = payload.templateId
         ? MINDMAP_TEMPLATES.find((t) => t.id === payload.templateId)
         : undefined;
-      const root = tpl ? cloneDeep(tpl.root) : cloneDeep(INITIAL_MINDMAP);
       const title = payload.title?.trim() || tpl?.title || '未命名思维导图';
+      const root: MindMapNode =
+        payload.empty && !tpl
+          ? { id: 'root-mindmap-topic', title, isRoot: true, children: [] }
+          : tpl
+            ? cloneDeep(tpl.root)
+            : cloneDeep(INITIAL_MINDMAP);
       root.title = title;
       const doc = normalizeDocumentSheets({
         id,
@@ -1355,7 +1369,15 @@ export function executeWorkspaceMutation(
       });
       next.documents.unshift(doc);
       next.activeDocumentId = id;
-      return { ok: true, storage: next, createdId: id, summary: `Created document "${title}"` };
+      const activeSheetId = doc.activeSheetId ?? doc.sheets?.[0]?.id;
+      return {
+        ok: true,
+        storage: next,
+        createdId: id,
+        sheetId: activeSheetId,
+        rootId: doc.root.id,
+        summary: `Created document "${title}"`,
+      };
     }
     case 'rename_document': {
       const d = next.documents.find((x) => x.id === payload.docId);

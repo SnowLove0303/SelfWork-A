@@ -83,6 +83,15 @@ import {
   normalizeTasksStorage,
 } from '../src/utils/tasksEngine.ts';
 import { SelfWorkMindMapBridge } from './bridge.ts';
+import {
+  enhanceMindMapValidationError,
+  normalizeBatchOps,
+  normalizeNodeSelector,
+  normalizeNodeStyle,
+  normalizeSheetDesignPatch,
+  suggestClosestTools,
+  validateSheetDesignPatch,
+} from './normalizer.ts';
 
 export interface McpToolDefinition {
   name: string;
@@ -112,20 +121,25 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'mindmap_graph_overview',
     description:
-      'Return the complete 12-domain MindMap Capability Graph overview, operation counts, recommended entry points, and recipe index. Call this first when exploring SelfWork MindMap capabilities.',
-    inputSchema: { type: 'object', properties: {} },
+      'Return the 12-domain MindMap Capability Graph overview, operation counts, and tool list. Pass includeOperations=true and/or includeRecipes=true to fetch the complete compact capability catalog in a single call.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeOperations: { type: 'boolean', description: 'Include all 38 operations in compact form' },
+        includeRecipes: { type: 'boolean', description: 'Include all Agent workflow recipes' },
+      },
+    },
   },
   {
     name: 'mindmap_graph_discover',
     description:
-      'Discover exact MindMap capabilities, prerequisite dependency chain, valid catalog IDs, and golden recipes matching a natural-language intent (Chinese or English).',
+      'Discover exact MindMap capabilities, prerequisite dependency chain, valid catalog IDs, and golden recipes matching a natural-language intent (Chinese or English), or omit intent with a domain filter to enumerate all operations in that domain.',
     inputSchema: {
       type: 'object',
-      required: ['intent'],
       properties: {
-        intent: { type: 'string', description: 'Natural language intent, e.g. "重构分支 中文编号 外框 看图"' },
+        intent: { type: 'string', description: 'Optional natural language intent, e.g. "重构分支 中文编号 外框 看图" (omit to list all in domain)' },
         domain: { type: 'string', description: 'Optional domain filter ID' },
-        limit: { type: 'number', description: 'Max matched operations (default 8)' },
+        limit: { type: 'number', description: 'Max matched operations (default 8 with intent, or full domain/graph when intent is empty)' },
       },
     },
   },
@@ -253,6 +267,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         name: { type: 'string' },
         title: { type: 'string' },
         templateId: { type: 'string' },
+        empty: { type: 'boolean', description: 'When action="create_document", create a clean root with children=[] (no placeholder branches)' },
         expectedRevision: { type: 'number' },
       },
     },
@@ -272,6 +287,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         sheetId: { type: 'string' },
         title: { type: 'string' },
+        empty: { type: 'boolean', description: 'When action="add", create a clean root with children=[] (no placeholder branches)' },
         sourceNodeId: { type: 'string' },
         expectedRevision: { type: 'number' },
       },
@@ -297,7 +313,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'mindmap_batch_mutate',
     description:
-      'Execute an atomic all-or-nothing batch of deep MindMap mutations (add_subtree, add_sibling, insert_parent, update_node, delete_nodes, move_node, reorder_sibling, duplicate_node, sort_children, auto_balance, fold_level, keep_text_only, set_labels, toggle_marker, set_todo, set_task, style_nodes, reset_style, set_numbering, upsert/delete boundary/summary/callout/relationship/zone, floating topics, replace_text) with automatic pre-mutation snapshot & optimistic revision lock.',
+      'Execute an atomic all-or-nothing batch of MindMap mutations (each op uses discriminator "type": add_subtree{parentId,nodes}, add_sibling, insert_parent, update_node{nodeId,title,note,sticker}, delete_nodes{nodeIds}, move_node, reorder_sibling, duplicate_node, sort_children, fold_to_level, keep_text_only, set_labels{nodeIds,mode,labels}, toggle_marker, set_todo, set_task, style_nodes{selector,style}, reset_node_styles, set_numbering, upsert_boundary{hostNodeId,boundary}, upsert_summary, upsert_callout, upsert_relationship{relationship:{sourceId,targetId,label}}, upsert_zone, floating topics, replace_text). Optionally applies sheetDesign, autoBalance, and post-commit focusInDesktop in ONE atomic revision & snapshot.',
     inputSchema: {
       type: 'object',
       required: ['docId', 'ops'],
@@ -307,8 +323,15 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         expectedRevision: { type: 'number', description: 'Optional optimistic lock revision from latest read' },
         snapshotLabel: { type: 'string', description: 'Label for automatic pre-edit snapshot (created by default unless skipSnapshot=true)' },
         skipSnapshot: { type: 'boolean' },
-        dryRun: { type: 'boolean', description: 'Validate and preview diff without saving' },
-        ops: { type: 'array', items: { type: 'object' } },
+        dryRun: { type: 'boolean', description: 'Validate and preview diff without saving or changing desktop viewport' },
+        sheetDesign: { type: 'object', description: 'Optional sheet design patch (layout [alias: structure], themeId, skeletonId, rainbowBranch, branchStyle, taperedBranch, showMarkerLegend) applied atomically in the same transaction' },
+        autoBalance: { type: 'boolean', description: 'Optional: auto-balance main branches across left/right sides in the same transaction' },
+        focusInDesktop: { type: 'boolean', description: 'Optional: after non-dryRun commit, open & fit this sheet in the running SelfWork Desktop window' },
+        ops: {
+          type: 'array',
+          description: 'Ordered array of atomic ops; each item MUST have "type" (e.g. { "type": "add_subtree", "parentId": "root-mindmap-topic", "nodes": [{ "title": "Branch" }] })',
+          items: { type: 'object' },
+        },
       },
     },
   },
@@ -489,7 +512,13 @@ export const MCP_RESOURCES: readonly McpResourceDefinition[] = [
   {
     uri: 'selfwork://graph/overview',
     name: 'MindMap Capability Graph Overview',
-    description: 'Complete 12-domain capability map, operation index, and best-practice recipes.',
+    description: 'Compact 12-domain capability map summary and tool index.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'selfwork://graph/full',
+    name: 'MindMap Full Capability Graph',
+    description: 'Complete 12 domains, 38 operations, and all Agent workflow recipes in one JSON payload.',
     mimeType: 'application/json',
   },
   {
@@ -633,6 +662,19 @@ export class MindMapMcpToolExecutor {
         text: JSON.stringify(getCapabilityOverview(MINDMAP_CAPABILITY_GRAPH), null, 2),
       };
     }
+    if (uri === 'selfwork://graph/full') {
+      return {
+        mimeType: 'application/json',
+        text: JSON.stringify(
+          getCapabilityOverview(MINDMAP_CAPABILITY_GRAPH, {
+            includeOperations: true,
+            includeRecipes: true,
+          }),
+          null,
+          2,
+        ),
+      };
+    }
     if (uri === 'selfwork://catalogs') {
       const env = await this.bridge.loadStorage();
       return {
@@ -735,14 +777,17 @@ export class MindMapMcpToolExecutor {
   ): Promise<unknown> {
     switch (toolName) {
       case 'mindmap_graph_overview': {
-        return getCapabilityOverview(MINDMAP_CAPABILITY_GRAPH);
+        return getCapabilityOverview(MINDMAP_CAPABILITY_GRAPH, {
+          includeOperations: Boolean(args.includeOperations),
+          includeRecipes: Boolean(args.includeRecipes),
+        });
       }
 
       case 'mindmap_graph_discover': {
-        const intent = String(args.intent ?? '').trim();
-        if (!intent) throw new Error('mindmap_graph_discover requires non-empty "intent".');
+        const intent = typeof args.intent === 'string' ? args.intent.trim() : '';
+        const domain = typeof args.domain === 'string' && args.domain.trim() ? args.domain.trim() : undefined;
         return discoverCapabilities(MINDMAP_CAPABILITY_GRAPH, intent, {
-          domain: typeof args.domain === 'string' ? (args.domain as never) : undefined,
+          domain: domain as never,
           limit: typeof args.limit === 'number' ? args.limit : undefined,
         });
       }
@@ -781,10 +826,13 @@ export class MindMapMcpToolExecutor {
           typeof args.sheetId === 'string' ? args.sheetId : undefined,
         );
         return {
+          ok: true,
           docId: doc.id,
           docTitle: doc.title,
           sheetId: sheet.id,
           sheetTitle: sheet.title,
+          rootId: sheet.root.id,
+          mode: env.mode,
           revision: env.revision,
           layout: sheet.layout ?? 'right',
           themeId: sheet.themeId ?? null,
@@ -792,7 +840,7 @@ export class MindMapMcpToolExecutor {
           nodeCount: countSubtreeNodes(sheet.root),
           outline: renderCompactOutline(
             sheet,
-            typeof args.maxDepth === 'number' ? args.maxDepth : undefined,
+            typeof args.maxDepth === 'number' ? { maxDepth: args.maxDepth } : {},
           ),
         };
       }
@@ -890,11 +938,19 @@ export class MindMapMcpToolExecutor {
           String(args.docId ?? ''),
           typeof args.sheetId === 'string' ? args.sheetId : undefined,
         );
+        const health = analyzeMindMapHealth(sheet);
         return {
+          ok: true,
           docId: doc.id,
           sheetId: sheet.id,
+          rootId: sheet.root.id,
+          mode: env.mode,
           revision: env.revision,
-          health: analyzeMindMapHealth(sheet),
+          totalNodes: health.totalNodes,
+          maxDepth: health.maxDepth,
+          imbalanceRatio: health.imbalanceRatio,
+          warnings: health.suggestions,
+          health,
         };
       }
 
@@ -914,10 +970,14 @@ export class MindMapMcpToolExecutor {
           name: typeof args.name === 'string' ? args.name : undefined,
           title: typeof args.title === 'string' ? args.title : undefined,
           templateId: typeof args.templateId === 'string' ? args.templateId : undefined,
+          empty: Boolean(args.empty),
         });
         if (!res.ok) {
           throw new Error(`Workspace mutation failed: ${res.error}`);
         }
+        const affectedDocId = normalizedAction.includes('document')
+          ? (res.createdId ?? String(args.docId ?? ''))
+          : null;
         const commit = await this.bridge.commitStorage({
           storage: res.storage,
           expectedRevision: typeof args.expectedRevision === 'number' ? args.expectedRevision : undefined,
@@ -929,7 +989,10 @@ export class MindMapMcpToolExecutor {
         return {
           ok: true,
           summary: res.summary,
-          affectedDocId: normalizedAction.includes('document') ? (res.createdId ?? String(args.docId ?? '')) : null,
+          docId: affectedDocId,
+          sheetId: res.sheetId ?? null,
+          rootId: res.rootId ?? null,
+          affectedDocId,
           affectedPartitionId: normalizedAction.includes('partition') ? (res.createdId ?? String(args.partitionId ?? '')) : null,
           revision: commit.revision,
           mode: commit.mode,
@@ -954,7 +1017,10 @@ export class MindMapMcpToolExecutor {
           summary = `Switched active sheet to "${sheet.title}"`;
         } else if (action === 'add') {
           const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : `画布 ${sheets.length + 1}`;
-          const created = createDefaultMindMapSheet(title);
+          const emptyRoot: MindMapNode | undefined = args.empty
+            ? { id: 'root-mindmap-topic', title, isRoot: true, children: [] }
+            : undefined;
+          const created = createDefaultMindMapSheet(title, emptyRoot);
           nextDoc.sheets = [...sheets, created];
           nextDoc.activeSheetId = created.id;
           nextDoc.root = created.root;
@@ -1015,10 +1081,16 @@ export class MindMapMcpToolExecutor {
           snapshotDocJson: JSON.stringify(doc),
           snapshotSummary: `${countSubtreeNodes(sheet.root)} 节点 · 画布变更前`,
         });
+        const activeSheetAfter =
+          (nextDoc.sheets ?? []).find((s) => s.id === nextDoc.activeSheetId) ?? nextDoc.sheets?.[0];
         return {
           ok: true,
+          mode: commit.mode,
           docId: doc.id,
+          sheetId: nextDoc.activeSheetId,
           activeSheetId: nextDoc.activeSheetId,
+          rootId: activeSheetAfter?.root.id ?? nextDoc.root.id,
+          defaultChildIds: (activeSheetAfter?.root.children ?? []).map((c) => c.id),
           sheets: (nextDoc.sheets ?? []).map((s) => ({ id: s.id, title: s.title, nodeCount: countSubtreeNodes(s.root) })),
           summary,
           revision: commit.revision,
@@ -1140,10 +1212,25 @@ export class MindMapMcpToolExecutor {
       }
 
       case 'mindmap_batch_mutate': {
-        const ops = Array.isArray(args.ops) ? (args.ops as MindMapBatchOp[]) : [];
-        const validation = validateBatchOps(ops);
-        if (!validation.valid) {
-          throw new Error(`Batch validation failed:\n${validation.errors.map((e) => `- op[${e.index}]: ${e.message}`).join('\n')}`);
+        const normOps = normalizeBatchOps(args.ops);
+        const normDesign =
+          args.sheetDesign && typeof args.sheetDesign === 'object'
+            ? normalizeSheetDesignPatch(args.sheetDesign)
+            : { design: null as MindMapSheetDesignPatch | null, normalizedNotes: [] as string[] };
+        const normalizedNotes = [...normOps.normalizedNotes, ...normDesign.normalizedNotes];
+        const hasSheetDesign = Boolean(normDesign.design && Object.keys(normDesign.design).length > 0);
+        const wantAutoBalance = Boolean(args.autoBalance);
+
+        const ops = normOps.ops;
+        if (ops.length > 0 || (!hasSheetDesign && !wantAutoBalance)) {
+          const validation = validateBatchOps(ops);
+          if (!validation.valid) {
+            throw new Error(
+              enhanceMindMapValidationError(
+                `Batch validation failed:\n${validation.errors.map((e) => `- op[${e.index}]: ${e.message}`).join('\n')}`,
+              ),
+            );
+          }
         }
         const env = await this.bridge.loadStorage();
         const { docIndex, doc, sheetIndex, sheet } = locateDocAndSheet(
@@ -1151,13 +1238,61 @@ export class MindMapMcpToolExecutor {
           String(args.docId ?? ''),
           typeof args.sheetId === 'string' ? args.sheetId : undefined,
         );
-        const execResult = executeMindMapBatchOps(sheet, ops, {
-          dryRun: Boolean(args.dryRun),
-        });
-        if (!execResult.ok) {
-          throw new Error(
-            `Atomic batch rolled back at op[${execResult.failedOpIndex}]: ${execResult.error}`,
+
+        let workingSheet = sheet;
+        let appliedCount = 0;
+        let createdNodeIds: string[] = [];
+        let affectedNodeIds: string[] = [];
+
+        if (ops.length > 0) {
+          const execResult = executeMindMapBatchOps(workingSheet, ops, {
+            dryRun: Boolean(args.dryRun),
+          });
+          if (!execResult.ok) {
+            throw new Error(
+              enhanceMindMapValidationError(
+                `Atomic batch rolled back at op[${execResult.failedOpIndex}]: ${execResult.error}`,
+              ),
+            );
+          }
+          workingSheet = execResult.sheet;
+          appliedCount = execResult.appliedCount;
+          createdNodeIds = execResult.createdNodeIds;
+          affectedNodeIds = execResult.affectedNodeIds;
+        }
+
+        if (hasSheetDesign && normDesign.design) {
+          const designCheck = validateSheetDesignPatch(normDesign.design);
+          if (!designCheck.valid) {
+            throw new Error(
+              enhanceMindMapValidationError(
+                `Sheet design validation failed: ${designCheck.errors.join('; ')}`,
+              ),
+            );
+          }
+          workingSheet = applySheetDesignPatch(
+            workingSheet,
+            normDesign.design,
+            env.storage.customThemes ?? [],
           );
+          appliedCount += 1;
+        }
+
+        if (wantAutoBalance) {
+          const balanced = autoBalanceMainBranches({
+            root: workingSheet.root,
+            relationships: workingSheet.relationships ?? [],
+            floatingTopics: workingSheet.floatingTopics ?? [],
+            zones: workingSheet.zones ?? [],
+            rootOffset: workingSheet.rootOffset,
+          });
+          const explicitLayout = normDesign.design?.layout;
+          workingSheet = {
+            ...workingSheet,
+            root: balanced.root,
+            layout: explicitLayout && explicitLayout !== 'both' ? explicitLayout : 'both',
+          };
+          appliedCount += 1;
         }
 
         const { nextStorage, nextDoc } = replaceSheetInStorage(
@@ -1165,7 +1300,7 @@ export class MindMapMcpToolExecutor {
           docIndex,
           doc,
           sheetIndex,
-          execResult.sheet,
+          workingSheet,
         );
         const diff = computeDocumentDiff(doc, nextDoc);
 
@@ -1173,11 +1308,17 @@ export class MindMapMcpToolExecutor {
           return {
             ok: true,
             dryRun: true,
-            appliedCount: execResult.appliedCount,
-            createdNodeIds: execResult.createdNodeIds,
-            affectedNodeIds: execResult.affectedNodeIds,
+            docId: doc.id,
+            sheetId: sheet.id,
+            rootId: workingSheet.root.id,
+            mode: env.mode,
+            appliedCount,
+            createdNodeIds,
+            affectedNodeIds,
             diff,
             revision: env.revision,
+            viewFocused: false,
+            ...(normalizedNotes.length > 0 ? { normalizedNotes } : {}),
           };
         }
 
@@ -1185,31 +1326,45 @@ export class MindMapMcpToolExecutor {
           ? undefined
           : typeof args.snapshotLabel === 'string' && args.snapshotLabel.trim()
             ? args.snapshotLabel.trim()
-            : `Agent 批量编辑 (${execResult.appliedCount} ops)`;
+            : `Agent 批量编辑 (${appliedCount} ops)`;
 
         const commit = await this.bridge.commitStorage({
           storage: nextStorage,
           expectedRevision: typeof args.expectedRevision === 'number' ? args.expectedRevision : undefined,
           toolName: 'mindmap_batch_mutate',
           docId: doc.id,
-          summary: `Applied ${execResult.appliedCount} ops (${diff.summary})`,
-          opsCount: execResult.appliedCount,
+          summary: `Applied ${appliedCount} ops (${diff.summary})`,
+          opsCount: appliedCount,
           snapshotLabel,
           snapshotDocJson: snapshotLabel ? JSON.stringify(doc) : undefined,
           snapshotSummary: snapshotLabel ? `${countSubtreeNodes(sheet.root)} 节点 · ${diff.summary}` : undefined,
         });
 
+        let viewFocused: boolean | undefined;
+        if (args.focusInDesktop) {
+          const ctrl = await this.bridge.sendViewCommand({
+            docId: doc.id,
+            sheetId: sheet.id,
+            fitMap: true,
+            viewMode: 'map',
+          });
+          viewFocused = ctrl.delivered;
+        }
+
         return {
           ok: true,
           docId: doc.id,
           sheetId: sheet.id,
-          appliedCount: execResult.appliedCount,
-          createdNodeIds: execResult.createdNodeIds,
-          affectedNodeIds: execResult.affectedNodeIds,
+          rootId: workingSheet.root.id,
+          appliedCount,
+          createdNodeIds,
+          affectedNodeIds,
           diff,
           revision: commit.revision,
           snapshotId: commit.snapshotId ?? null,
           mode: commit.mode,
+          ...(viewFocused !== undefined ? { viewFocused } : {}),
+          ...(normalizedNotes.length > 0 ? { normalizedNotes } : {}),
         };
       }
 
@@ -1355,7 +1510,15 @@ export class MindMapMcpToolExecutor {
           String(args.docId ?? ''),
           typeof args.sheetId === 'string' ? args.sheetId : undefined,
         );
-        const patch = (args.design ?? {}) as MindMapSheetDesignPatch;
+        const { design: patch, normalizedNotes } = normalizeSheetDesignPatch(args.design);
+        const designCheck = validateSheetDesignPatch(patch);
+        if (!designCheck.valid) {
+          throw new Error(
+            enhanceMindMapValidationError(
+              `Sheet design validation failed: ${designCheck.errors.join('; ')}`,
+            ),
+          );
+        }
         const nextSheet = applySheetDesignPatch(sheet, patch, env.storage.customThemes ?? []);
         const { nextStorage } = replaceSheetInStorage(env.storage, docIndex, doc, sheetIndex, nextSheet);
         const commit = await this.bridge.commitStorage({
@@ -1371,11 +1534,14 @@ export class MindMapMcpToolExecutor {
         });
         return {
           ok: true,
+          mode: commit.mode,
           docId: doc.id,
           sheetId: sheet.id,
+          rootId: nextSheet.root.id,
           appliedKeys: Object.keys(patch),
           revision: commit.revision,
           snapshotId: commit.snapshotId ?? null,
+          ...(normalizedNotes.length > 0 ? { normalizedNotes } : {}),
         };
       }
 
@@ -1386,19 +1552,29 @@ export class MindMapMcpToolExecutor {
           String(args.docId ?? ''),
           typeof args.sheetId === 'string' ? args.sheetId : undefined,
         );
-        const selector = (args.selector ?? {}) as MindMapNodeSelector;
+        const normalizedNotes: string[] = [];
+        const selector = normalizeNodeSelector(args.selector, 'selector', normalizedNotes);
+        const stylePatch = normalizeNodeStyle(args.style, 'style', normalizedNotes);
         const matchedIds = resolveSemanticNodeSelector(sheet, selector);
         const op: MindMapBatchOp = args.reset
           ? { type: 'reset_node_styles', selector }
           : {
               type: 'style_nodes',
               selector,
-              style: (args.style ?? {}) as Partial<MindMapNodeStyle>,
+              style: stylePatch,
               replaceAll: Boolean(args.replaceAll),
             };
+        const validation = validateBatchOps([op]);
+        if (!validation.valid) {
+          throw new Error(
+            enhanceMindMapValidationError(
+              `Style validation failed: ${validation.errors.map((e) => e.message).join('; ')}`,
+            ),
+          );
+        }
         const execResult = executeMindMapBatchOps(sheet, [op]);
         if (!execResult.ok) {
-          throw new Error(execResult.error);
+          throw new Error(enhanceMindMapValidationError(execResult.error));
         }
         const matchedCount = matchedIds.length;
         const { nextStorage } = replaceSheetInStorage(
@@ -1421,11 +1597,14 @@ export class MindMapMcpToolExecutor {
         });
         return {
           ok: true,
+          mode: commit.mode,
           docId: doc.id,
           sheetId: sheet.id,
+          rootId: execResult.sheet.root.id,
           matchedCount,
           revision: commit.revision,
           snapshotId: commit.snapshotId ?? null,
+          ...(normalizedNotes.length > 0 ? { normalizedNotes } : {}),
         };
       }
 
@@ -1706,8 +1885,15 @@ export class MindMapMcpToolExecutor {
         };
       }
 
-      default:
-        throw new Error(`Unknown MindMap MCP tool "${toolName}". Call mindmap_graph_overview to inspect available tools.`);
+      default: {
+        const suggestions = suggestClosestTools(
+          toolName,
+          MCP_TOOL_DEFINITIONS.map((t) => t.name),
+        );
+        throw new Error(
+          `Unknown MindMap MCP tool "${toolName}". Closest tools: ${suggestions.join(', ')}. Call mindmap_graph_overview to inspect all ${MCP_TOOL_DEFINITIONS.length} tools.`,
+        );
+      }
     }
   }
 }

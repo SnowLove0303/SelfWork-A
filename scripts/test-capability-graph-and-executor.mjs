@@ -26,6 +26,19 @@ import {
   treeToMermaidMindmap,
 } from '../src/components/mindmap/richExportCodec.ts';
 import { decodeZip } from '../src/components/mindmap/zipCodec.ts';
+import {
+  BRANCH_STYLE_ALIAS_MAP,
+  enhanceMindMapValidationError,
+  normalizeBatchOps,
+  normalizeSheetDesignPatch,
+  SHAPE_ALIAS_MAP,
+  STRUCTURE_ALIAS_MAP,
+  suggestClosestTools,
+  validateSheetDesignPatch,
+} from '../mcp-server/normalizer.ts';
+import { MINDMAP_STRUCTURE_SPECS } from '../src/components/mindmap/catalogs.ts';
+import { XMIND_NODE_SHAPES } from '../src/components/mindmap/styleEngine.ts';
+import { BRANCH_STYLE_SPECS } from '../src/components/mindmap/themeCatalog.ts';
 import { MINDMAP_CAPABILITY_GRAPH } from '../src/components/mindmap/mindmapCapabilityGraph.ts';
 import {
   buildCapabilityCatalogBundle,
@@ -414,6 +427,72 @@ await test('Wave 3: Excel BOM CSV (with leading-space formula guard), Mermaid ed
   assert.equal(parsedFm.value.children[0].note, '重要说明');
   assert.equal(parsedFm.value.children[0].children[0].title, '富文本子节点');
   assert.equal(freemindXmlToTree('<invalid/>').ok, false);
+});
+
+await test('MCP Ergonomics: L2 empty doc + full overview/discover & L3 alias normalizer + actionable errors', () => {
+  const fullOv = getCapabilityOverview(MINDMAP_CAPABILITY_GRAPH, {
+    includeOperations: true,
+    includeRecipes: true,
+  });
+  assert.equal(fullOv.operations?.length, MINDMAP_CAPABILITY_GRAPH.operations.length);
+  assert.equal(fullOv.recipes?.length, MINDMAP_CAPABILITY_GRAPH.recipes.length);
+
+  const allDisc = discoverCapabilities(MINDMAP_CAPABILITY_GRAPH, '');
+  assert.equal(allDisc.matchedOperations.length, MINDMAP_CAPABILITY_GRAPH.operations.length);
+  assert.equal(allDisc.matchedRecipes.length, MINDMAP_CAPABILITY_GRAPH.recipes.length);
+
+  const emptyDocRes = executeWorkspaceMutation(
+    {
+      partitions: [{ id: DEFAULT_PARTITION_ID, name: '默认分区', isDefault: true, createdAt: 1 }],
+      documents: [],
+      activePartitionId: DEFAULT_PARTITION_ID,
+      activeDocumentId: null,
+    },
+    { action: 'create_document', title: '空白导图', empty: true },
+  );
+  assert.equal(emptyDocRes.ok, true);
+  assert.ok(emptyDocRes.createdId && emptyDocRes.sheetId && emptyDocRes.rootId);
+  assert.equal(emptyDocRes.storage.documents[0].root.children?.length ?? 0, 0);
+
+  const norm = normalizeBatchOps([
+    { op: 'add_subtree', parentId: 'root', subtree: { title: 'A', style: { shape: 'rounded-rect' } } },
+    { op: 'upsert_relationship', relationship: { fromId: 'a', toId: 'b', label: 'link' } },
+    { type: 'style_nodes', selector: { role: 'ROOT' }, style: { shape: 'rect' } },
+    { type: 'style_nodes', selector: { role: ['central'] }, style: { shape: 'toString' } },
+  ]);
+  assert.equal(norm.ops[0].type, 'add_subtree');
+  assert.equal(norm.ops[0].nodes[0].style.shape, 'rounded');
+  assert.equal(norm.ops[1].relationship.sourceId, 'a');
+  assert.equal(norm.ops[1].relationship.targetId, 'b');
+  assert.deepEqual(norm.ops[2].selector.role, ['central']);
+  assert.equal(norm.ops[2].style.shape, 'rect', 'Canonical "rect" must remain untouched');
+  assert.equal(norm.ops[3].style.shape, 'toString', 'Object.prototype keys must NOT resolve as aliases');
+  assert.ok(norm.normalizedNotes.length >= 5);
+
+  // Verify every alias target in all L3 Maps is a canonical L1 catalog member
+  const validShapes = new Set(XMIND_NODE_SHAPES.map((s) => s.v));
+  const validStructures = new Set(MINDMAP_STRUCTURE_SPECS.map((s) => s.id));
+  const validBranchStyles = new Set(BRANCH_STYLE_SPECS.map((s) => s.id));
+  for (const [, target] of SHAPE_ALIAS_MAP) assert.ok(validShapes.has(target), `Invalid shape alias target: ${target}`);
+  for (const [, target] of STRUCTURE_ALIAS_MAP) assert.ok(validStructures.has(target), `Invalid structure alias target: ${target}`);
+  for (const [, target] of BRANCH_STYLE_ALIAS_MAP) assert.ok(validBranchStyles.has(target), `Invalid branchStyle alias target: ${target}`);
+
+  const normDesign = normalizeSheetDesignPatch({ structure: 'org', branchStyle: 'bezier' });
+  assert.equal(normDesign.design.layout, 'org-down', 'structure alias must normalize to canonical layout');
+  assert.equal(normDesign.design.branchStyle, 'curve');
+  assert.equal(validateSheetDesignPatch(normDesign.design).valid, true);
+  assert.equal(validateSheetDesignPatch({ layout: 'banana' }).valid, false);
+
+  const errHint = enhanceMindMapValidationError('Invalid shape "banana"');
+  assert.ok(errHint.includes('Valid shapes:') && errHint.includes('rounded'));
+  const opErrHint = enhanceMindMapValidationError('Unsupported batch operation type "foo"');
+  assert.ok(opErrHint.includes('Valid batch op "type" values:') && opErrHint.includes('add_subtree'));
+  const suggestions = suggestClosestTools('mindmap_get_capability_graph', [
+    'mindmap_graph_overview',
+    'mindmap_graph_discover',
+    'mindmap_export',
+  ]);
+  assert.equal(suggestions[0], 'mindmap_graph_overview');
 });
 
 console.log(`[test-capability-graph-and-executor] ALL ${passed} TESTS PASSED!`);

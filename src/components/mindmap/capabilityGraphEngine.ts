@@ -138,10 +138,27 @@ export interface CapabilityOverviewResult {
     operationCount: number;
     mcpTools: string[];
   }>;
+  operations?: Array<{
+    id: string;
+    domain: CapabilityDomainId;
+    summary: string;
+    mcpTool: string;
+    batchOpType?: string;
+  }>;
+  recipes?: Array<{
+    id: string;
+    title: string;
+    goal: string;
+    stepCount: number;
+    steps: string[];
+  }>;
   quickStartHint: string;
 }
 
-export function getCapabilityOverview(graph: MindMapCapabilityGraph): CapabilityOverviewResult {
+export function getCapabilityOverview(
+  graph: MindMapCapabilityGraph,
+  options: { includeOperations?: boolean; includeRecipes?: boolean } = {}
+): CapabilityOverviewResult {
   const toolSet = new Set<string>();
   const domains = graph.domains.map((d) => {
     const ops = graph.operations.filter((op) => op.domain === d.id);
@@ -162,8 +179,30 @@ export function getCapabilityOverview(graph: MindMapCapabilityGraph): Capability
     totalRecipes: graph.recipes.length,
     distinctMcpTools: Array.from(toolSet).sort(),
     domains,
+    ...(options.includeOperations
+      ? {
+          operations: graph.operations.map((op) => ({
+            id: op.id,
+            domain: op.domain,
+            summary: op.summary,
+            mcpTool: op.binding.mcpTool,
+            ...(op.binding.batchOpType ? { batchOpType: op.binding.batchOpType } : {}),
+          })),
+        }
+      : {}),
+    ...(options.includeRecipes
+      ? {
+          recipes: graph.recipes.map((r) => ({
+            id: r.id,
+            title: r.title,
+            goal: r.goal,
+            stepCount: r.steps.length,
+            steps: r.steps.map((s) => s.opId),
+          })),
+        }
+      : {}),
     quickStartHint:
-      'Call mindmap_graph_discover(intent) to retrieve relevant tools, prerequisites, valid catalog IDs, and golden call payloads before mutating.',
+      'Call mindmap_graph_discover(intent/domain) or pass includeOperations=true / read selfwork://graph/full for complete capabilities, valid catalog IDs, and golden recipes.',
   };
 }
 
@@ -218,8 +257,10 @@ export function discoverCapabilities(
   intent: string,
   options: { domain?: CapabilityDomainId; limit?: number } = {}
 ): CapabilityDiscoveryResult {
-  const limit = Math.max(1, Math.min(24, Math.floor(options.limit ?? 8)));
+  const maxCeiling = Math.max(24, graph.operations.length);
   const tokens = tokenizeIntent(intent);
+  const defaultLimit = tokens.length === 0 ? maxCeiling : 8;
+  const limit = Math.max(1, Math.min(maxCeiling, Math.floor(options.limit ?? defaultLimit)));
   const opById = new Map(graph.operations.map((o) => [o.id, o]));
   const domainById = new Map(graph.domains.map((d) => [d.id, d]));
 
@@ -276,7 +317,7 @@ export function discoverCapabilities(
     }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
+    .slice(0, tokens.length === 0 ? graph.recipes.length : 4)
     .map((item) => item.recipe);
 
   return {
