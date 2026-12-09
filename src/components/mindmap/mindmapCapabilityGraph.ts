@@ -357,6 +357,7 @@ export const MINDMAP_CAPABILITY_OPERATIONS: readonly CapabilityOperationNode[] =
         'handleGanttAddTaskNode',
         'handleMatrixAddRow',
         'handleMatrixAddCol',
+        'handleQuickEntryCapture',
       ],
     },
     requires: ['analysis.get_outline'],

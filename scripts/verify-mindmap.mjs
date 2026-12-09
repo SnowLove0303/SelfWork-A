@@ -2125,14 +2125,106 @@ async function runProbes() {
       'Probe 20: Hierarchical numbering clarity & adjustable spacing verified (single + multi-selected non-root branches default to 当前同级, explicit 下级子主题 child override, proportional circled/CJK badge sizing, 8 formats, 240px centered card tight 4px gap with ZERO chasm, live 0/4/12px DOM gap verification, Central Topic whole-map numbering)'
     );
 
-    // PROBE 21: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 21: Wave 1-3 Full Suite (Snapshots, Agent MCP & Capability Graph Map, Vector Stickers, Quick Entry, Pitch Windowed Presenter, Rich Export)
+    // 21A: Snapshots modal -> create manual snapshot
+    await clickSelector(cdp, '[data-testid="mindmap-snapshots-btn"]', 'Open History Snapshots modal');
+    await cdp.waitLayoutSettle(150);
+    const snapOpen = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mindmap-snapshot-modal"]'))`);
+    assert(snapOpen, 'Snapshots modal must open cleanly');
+    await clickSelector(cdp, '[data-testid="mindmap-snapshot-create-btn"]', 'Create manual snapshot');
+    await cdp.waitLayoutSettle(160);
+    const snapCount = await cdp.evalJson(`document.querySelectorAll('[data-testid^="mindmap-snapshot-item-"]').length`);
+    assert(snapCount >= 1, `Expected >=1 saved snapshot item, got ${snapCount}`);
+    await clickSelector(cdp, '[data-testid="mindmap-snapshot-modal"] button[title="关闭"]', 'Close Snapshots modal');
+    await cdp.waitLayoutSettle(100);
+
+    // 21B: Agent MCP modal -> Generate Capability Graph MindMap
+    await clickSelector(cdp, '[data-testid="mindmap-agent-mcp-btn"]', 'Open Agent MCP Center modal');
+    await cdp.waitLayoutSettle(150);
+    const mcpModalInfo = await cdp.evalJson(`(() => {
+      const m = document.querySelector('[data-testid="mindmap-agent-mcp-modal"]');
+      return { open: Boolean(m), text: m?.textContent || '' };
+    })()`);
+    assert(
+      mcpModalInfo.open && mcpModalInfo.text.includes('12 域') && mcpModalInfo.text.includes('MCP Tools'),
+      `Agent MCP modal must display dynamic capability graph stats: ${JSON.stringify(mcpModalInfo)}`
+    );
+    await clickSelector(cdp, '[data-testid="mindmap-generate-graph-map-btn"]', 'Generate Capability Graph MindMap');
+    await cdp.waitLayoutSettle(260);
+    const graphNodeCount = await cdp.evalJson(`document.querySelectorAll('[data-node-id]').length`);
+    assert(graphNodeCount >= 13, `Generated Capability Graph MindMap must render >=13 nodes, got ${graphNodeCount}`);
+    await saveShot(cdp, '28-capability-graph-mindmap');
+
+    // 21C: Vector Sticker picker -> attach stk-rocket sticker to selected root node
+    await clickSelector(cdp, 'button[title="展开标记面板"], button[title="收起标记面板"]', 'Open Marker & Sticker inspector panel');
+    await cdp.waitLayoutSettle(140);
+    const stickerGridCount = await cdp.evalJson(`document.querySelectorAll('[data-testid="mindmap-sticker-grid"] [data-sticker-btn]').length`);
+    assert(stickerGridCount === 16, `Sticker picker must render 16 vector stickers, got ${stickerGridCount}`);
+    await clickSelector(cdp, '[data-sticker-btn="stk-rocket"]', 'Apply stk-rocket vector sticker');
+    await cdp.waitLayoutSettle(140);
+    const renderedSticker = await cdp.evalJson(`Boolean(document.querySelector('[data-node-id] svg[data-mindmap-sticker="stk-rocket"]'))`);
+    assert(renderedSticker, 'Selected node must render stk-rocket vector sticker glyph on canvas');
+
+    // 21D: Quick Entry modal -> capture 2 lines into mindmap
+    const beforeQeCount = await cdp.evalJson(`document.querySelectorAll('[data-node-id]').length`);
+    await clickSelector(cdp, '[data-testid="mindmap-quick-entry-btn"]', 'Open Quick Entry modal');
+    await cdp.waitLayoutSettle(120);
+    await cdp.evalJson(`(() => {
+      const ta = document.querySelector('[data-testid="mindmap-quick-entry-textarea"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '- 速记灵感一\\n- 速记灵感二');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await cdp.waitLayoutSettle(80);
+    await clickSelector(cdp, '[data-testid="mindmap-quick-entry-submit"]', 'Submit Quick Entry lines');
+    await cdp.waitLayoutSettle(200);
+    const afterQeCount = await cdp.evalJson(`document.querySelectorAll('[data-node-id]').length`);
+    assert(afterQeCount === beforeQeCount + 2, `Quick Entry must add 2 nodes (${beforeQeCount} -> ${afterQeCount})`);
+
+    // 21E: Pitch Mode windowed + Presenter Notes dual-pane
+    await clickSelector(cdp, '[data-view-mode="pitch"]', 'Enter Pitch Mode');
+    await cdp.waitLayoutSettle(180);
+    await clickSelector(cdp, '[data-testid="pitch-windowed-toggle-btn"]', 'Toggle Windowed Pitch Mode');
+    await clickSelector(cdp, '[data-testid="pitch-notes-toggle-btn"]', 'Open Presenter Notes Dual-Pane');
+    await cdp.waitLayoutSettle(160);
+    const pitchState = await cdp.evalJson(`({
+      windowed: document.querySelector('[data-testid="mindmap-pitch-overlay"]')?.getAttribute('data-pitch-windowed'),
+      hasDrawer: Boolean(document.querySelector('[data-testid="pitch-notes-drawer"]')),
+      hasTimer: Boolean(document.querySelector('[data-testid="pitch-presenter-timer"]')),
+    })`);
+    assert(
+      pitchState.windowed === 'true' && pitchState.hasDrawer && pitchState.hasTimer,
+      `Pitch Mode windowed & presenter dual-pane must render cleanly: ${JSON.stringify(pitchState)}`
+    );
+    await saveShot(cdp, '29-pitch-windowed-presenter');
+    await clickSelector(cdp, '[data-testid="pitch-exit-btn"]', 'Exit Pitch Mode');
+    await cdp.waitLayoutSettle(120);
+
+    // 21F: Rich Export modal (Word/PPT, Mermaid, Excel CSV tabs)
+    await clickSelector(cdp, '[data-testid="mindmap-export-btn"]', 'Open Rich Export modal');
+    await cdp.waitLayoutSettle(140);
+    const richTabs = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-io-tab]')).map((b) => b.getAttribute('data-io-tab'))`);
+    assert(
+      richTabs.includes('office') && richTabs.includes('mermaid') && richTabs.includes('csv'),
+      `Export modal must expose office/mermaid/csv tabs, got ${JSON.stringify(richTabs)}`
+    );
+    await clickSelector(cdp, '[data-io-tab="office"]', 'Switch to Word/PPT export tab');
+    await cdp.waitLayoutSettle(100);
+    await saveShot(cdp, '30-rich-export-modal');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(80);
+    passed.push(
+      'Probe 21: Wave 1-3 E2E UI verified (Snapshots, Agent MCP & 12-domain Capability Graph Map, 16 Vector Stickers, Quick Entry, Windowed Pitch Presenter, Word/PPT/Mermaid/CSV Export)'
+    );
+
+    // PROBE 22: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 21: Zero uncaught browser/runtime exceptions across all 20 user journeys');
+    passed.push('Probe 22: Zero uncaught browser/runtime exceptions across all 21 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/21)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/22)`);
 }
 
 runProbes().catch((err) => {

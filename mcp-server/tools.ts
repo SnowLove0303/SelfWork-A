@@ -67,6 +67,14 @@ import {
   treeToMarkdown,
 } from '../src/components/mindmap/xmindCodec.ts';
 import {
+  exportSheetToCsvTasks,
+  exportSheetToDocxBytes,
+  exportSheetToPptxBytes,
+  freemindXmlToTree,
+  mermaidMindmapToTree,
+  treeToMermaidMindmap,
+} from '../src/components/mindmap/richExportCodec.ts';
+import {
   pullWorkbenchTasksToMindMapRoot,
   pushMindMapTasksToWorkbenchData,
 } from '../src/components/mindmap/taskSyncEngine.ts';
@@ -272,7 +280,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'mindmap_import_content',
     description:
-      'Import Markdown, OPML, JSON, or a local .xmind file into a new MindMap document or replace a sheet in an existing document.',
+      'Import Markdown, OPML, JSON, Mermaid mindmap, FreeMind (.mm), or a local .xmind file into a new MindMap document or replace a sheet in an existing document.',
     inputSchema: {
       type: 'object',
       required: ['format', 'content'],
@@ -392,7 +400,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'mindmap_export',
     description:
-      'Export a MindMap document or sheet to markdown, opml, json, svg, or xmind (writes to outputPath if provided, or returns text/summary).',
+      'Export a MindMap document or sheet to markdown, opml, json, svg, xmind, mermaid, csv_tasks, docx, or pptx (writes to outputPath if provided, or returns text/summary).',
     inputSchema: {
       type: 'object',
       required: ['docId', 'format'],
@@ -1041,6 +1049,16 @@ export class MindMapMcpToolExecutor {
           if (!parsed.ok) throw new Error(`JSON import failed: ${parsed.error}`);
           importedTitle = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : parsed.value.title || fallbackTitle;
           importedSheets = parsed.value.sheets;
+        } else if (format === 'mermaid') {
+          const parsed = mermaidMindmapToTree(content);
+          if (!parsed.ok) throw new Error(`Mermaid mindmap parse failed: ${parsed.error}`);
+          importedTitle = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : parsed.value.title || fallbackTitle;
+          importedSheets = [createDefaultMindMapSheet('画布 1', parsed.value)];
+        } else if (format === 'freemind') {
+          const parsed = freemindXmlToTree(content);
+          if (!parsed.ok) throw new Error(`FreeMind .mm parse failed: ${parsed.error}`);
+          importedTitle = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : parsed.value.title || fallbackTitle;
+          importedSheets = [createDefaultMindMapSheet('画布 1', parsed.value)];
         } else if (format === 'xmind_file') {
           const filePath = path.resolve(content);
           if (!fs.existsSync(filePath)) throw new Error(`.xmind file not found: ${filePath}`);
@@ -1518,8 +1536,16 @@ export class MindMapMcpToolExecutor {
             customThemes: env.storage.customThemes,
             dataMasking: Boolean(args.dataMasking),
           }).svg;
+        } else if (format === 'mermaid') {
+          textOutput = treeToMermaidMindmap(sheet.root);
+        } else if (format === 'csv_tasks') {
+          textOutput = exportSheetToCsvTasks(sheet);
         } else if (format === 'xmind') {
           binaryOutput = await exportDocumentToXmindBytes(doc);
+        } else if (format === 'docx') {
+          binaryOutput = await exportSheetToDocxBytes(sheet, doc.title);
+        } else if (format === 'pptx') {
+          binaryOutput = await exportSheetToPptxBytes(sheet, doc.title);
         } else {
           throw new Error(`Export format "${format}" is not enabled yet in this build.`);
         }

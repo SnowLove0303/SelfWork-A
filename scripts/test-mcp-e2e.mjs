@@ -221,6 +221,29 @@ async function run() {
   const svgText = fs.readFileSync(svgOutPath, 'utf-8');
   assert.ok(svgText.includes('<svg') && svgText.includes('Agent 协同层'));
 
+  // 8b. Wave 3 MCP export/import codecs (docx, pptx, csv_tasks, mermaid, freemind)
+  const docxPath = path.join(tmpDir, 'out.docx');
+  const pptxPath = path.join(tmpDir, 'out.pptx');
+  const expDocx = await callTool('mindmap_export', { docId, format: 'docx', outputPath: docxPath });
+  assert.equal(expDocx.isError, false);
+  assert.ok(fs.existsSync(docxPath) && fs.statSync(docxPath).size > 400);
+
+  const expPptx = await callTool('mindmap_export', { docId, format: 'pptx', outputPath: pptxPath });
+  assert.equal(expPptx.isError, false);
+  assert.ok(fs.existsSync(pptxPath) && fs.statSync(pptxPath).size > 500);
+
+  const expMmd = await callTool('mindmap_export', { docId, format: 'mermaid' });
+  assert.equal(expMmd.isError, false);
+  assert.ok(String(expMmd.data.content).startsWith('mindmap'));
+
+  const impFm = await callTool('mindmap_import_content', {
+    format: 'freemind',
+    title: 'FreeMind MCP 导入',
+    content: '<map version="1.0.1"><node TEXT="FreeMind 根"><node TEXT="分支一"/></node></map>',
+  });
+  assert.equal(impFm.isError, false);
+  assert.ok(impFm.data.docId);
+
   // 9. Diff snapshot & restore snapshot
   const diffRes = await callTool('mindmap_diff_snapshots', { docId, snapshotId: snapId });
   assert.equal(diffRes.isError, false);

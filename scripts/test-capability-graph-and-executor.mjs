@@ -17,6 +17,15 @@ import {
   exportDocumentToXmindBytes,
   importXmindBytesToDocument,
 } from '../src/components/mindmap/xmindCodec.ts';
+import {
+  exportSheetToCsvTasks,
+  exportSheetToDocxBytes,
+  exportSheetToPptxBytes,
+  freemindXmlToTree,
+  mermaidMindmapToTree,
+  treeToMermaidMindmap,
+} from '../src/components/mindmap/richExportCodec.ts';
+import { decodeZip } from '../src/components/mindmap/zipCodec.ts';
 import { MINDMAP_CAPABILITY_GRAPH } from '../src/components/mindmap/mindmapCapabilityGraph.ts';
 import {
   buildCapabilityCatalogBundle,
@@ -333,6 +342,78 @@ await test('Wave 2: 16 vector stickers + 8 new shapes render in SVG and round-tr
   for (let i = 0; i < newShapes.length; i += 1) {
     assert.equal(rtRoot.children[i].style?.shape, newShapes[i]);
   }
+});
+
+await test('Wave 3: OOXML .docx & .pptx generate valid PKZIP packages with ECMA-376 theme/rels & XML 1.0 sanitization', async () => {
+  const sheet = makeTestSheet();
+  sheet.root.labels = ['战略'];
+  sheet.root.children[0].note = '第一阶段设计备注\u0000\u000B\n第二行备注';
+  sheet.root.children[0].task = { status: 'doing', priority: 1, progress: 60, assignee: 'Alice' };
+
+  const docxBytes = await exportSheetToDocxBytes(sheet, '架构规划\u0007');
+  const docxDecoded = await decodeZip(docxBytes);
+  assert.equal(docxDecoded.ok, true);
+  const docxMap = docxDecoded.entries;
+  assert.ok(docxMap.has('[Content_Types].xml'));
+  assert.ok(docxMap.has('word/document.xml'));
+  const docXml = new TextDecoder().decode(docxMap.get('word/document.xml'));
+  assert.ok(docXml.includes('架构规划') && docXml.includes('战略') && docXml.includes('第一阶段设计备注') && docXml.includes('Alice'));
+  assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(docXml), 'XML 1.0 illegal control chars must be stripped');
+  const stylesXml = new TextDecoder().decode(docxMap.get('word/styles.xml'));
+  assert.ok(stylesXml.includes('w:styleId="Normal"'));
+
+  const pptxBytes = await exportSheetToPptxBytes(sheet, '年度汇报\n副标题\u0008');
+  const pptxDecoded = await decodeZip(pptxBytes);
+  assert.equal(pptxDecoded.ok, true);
+  const pptxMap = pptxDecoded.entries;
+  assert.ok(pptxMap.has('[Content_Types].xml'));
+  assert.ok(pptxMap.has('ppt/presentation.xml'));
+  assert.ok(pptxMap.has('ppt/theme/theme1.xml'));
+  assert.ok(pptxMap.has('ppt/slideLayouts/_rels/slideLayout1.xml.rels'));
+  assert.ok(pptxMap.has('ppt/slides/slide1.xml'));
+  const masterXml = new TextDecoder().decode(pptxMap.get('ppt/slideMasters/slideMaster1.xml'));
+  assert.ok(masterXml.includes('<p:clrMap '));
+  const slide1Xml = new TextDecoder().decode(pptxMap.get('ppt/slides/slide1.xml'));
+  assert.ok(slide1Xml.includes('年度汇报') && slide1Xml.includes('副标题'));
+  assert.ok(!slide1Xml.includes('\u0008') && !/<a:t>[^<]*\n/.test(slide1Xml), 'PPTX <a:t> must not contain raw newlines or control chars');
+});
+
+await test('Wave 3: Excel BOM CSV (with leading-space formula guard), Mermaid edge cases & FreeMind linear XML scanner', async () => {
+  const sheet = makeTestSheet();
+  sheet.root.children[0].title = '  =CMD()危险公式';
+  sheet.root.children[1].title = '-42.5';
+  sheet.root.children[0].task = { status: 'doing', priority: 1, progress: 50 };
+  const csv = exportSheetToCsvTasks(sheet);
+  assert.ok(csv.startsWith('\uFEFF'), 'CSV must start with UTF-8 BOM for Excel');
+  assert.ok(csv.includes("'  =CMD()危险公式"), 'Leading-whitespace formula injection must be neutralized');
+  assert.ok(csv.includes(',-42.5,'), 'Plain signed numbers must remain unquoted');
+
+  const mmdSheet = makeTestSheet();
+  mmdSheet.root.children[0].title = '%% 注释风格标题';
+  const mmd = treeToMermaidMindmap(mmdSheet.root);
+  assert.ok(mmd.startsWith('mindmap\n'));
+  const parsedMmd = mermaidMindmapToTree(mmd);
+  assert.equal(parsedMmd.ok, true);
+  assert.equal(parsedMmd.value.title, '中心主题');
+  assert.equal(parsedMmd.value.children.length, 3);
+  assert.equal(parsedMmd.value.children[0].title, '%% 注释风格标题');
+  const parsedBangAndQuoted = mermaidMindmapToTree('mindmap\n  root(("主标题 (2026)"))\n    ))紧急告警((\n    id["方括号引号"]');
+  assert.equal(parsedBangAndQuoted.ok, true);
+  assert.equal(parsedBangAndQuoted.value.title, '主标题 (2026)');
+  assert.equal(parsedBangAndQuoted.value.children[0].title, '紧急告警');
+  assert.equal(parsedBangAndQuoted.value.children[1].title, '方括号引号');
+  assert.equal(mermaidMindmapToTree('   %% empty comment only\n').ok, false);
+
+  const mmXml = `<map version="1.0.1"><node ID="dup" TEXT="项目蓝图"><node ID="dup" TEXT="A -> B &amp; 接口 &#x110000;" LINK="https://example.com"><richcontent TYPE="NOTE"><html><body><p>重要说明</p></body></html></richcontent><node><richcontent TYPE="NODE"><html><body><p>富文本子节点</p></body></html></richcontent></node></node></node></map>`;
+  const parsedFm = freemindXmlToTree(mmXml);
+  assert.equal(parsedFm.ok, true);
+  assert.equal(parsedFm.value.title, '项目蓝图');
+  assert.notEqual(parsedFm.value.id, parsedFm.value.children[0].id, 'Duplicate FreeMind IDs must be deduplicated');
+  assert.equal(parsedFm.value.children[0].title, 'A -> B & 接口 ');
+  assert.equal(parsedFm.value.children[0].link, 'https://example.com');
+  assert.equal(parsedFm.value.children[0].note, '重要说明');
+  assert.equal(parsedFm.value.children[0].children[0].title, '富文本子节点');
+  assert.equal(freemindXmlToTree('<invalid/>').ok, false);
 });
 
 console.log(`[test-capability-graph-and-executor] ALL ${passed} TESTS PASSED!`);

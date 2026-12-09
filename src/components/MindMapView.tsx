@@ -24,6 +24,7 @@ import {
   Hand,
   Clock,
   Bot,
+  Sparkles,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -85,6 +86,7 @@ import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
 import { MindMapSnapshotModal } from './mindmap/MindMapSnapshotModal.tsx';
 import { MindMapAgentMcpModal } from './mindmap/MindMapAgentMcpModal.tsx';
 import { MindMapMarkerLegend } from './mindmap/MindMapMarkerLegend.tsx';
+import { MindMapQuickEntryModal } from './mindmap/MindMapQuickEntryModal.tsx';
 import { useMindMapExternalSync } from './mindmap/useMindMapExternalSync.ts';
 import { MINDMAP_CAPABILITY_GRAPH } from './mindmap/mindmapCapabilityGraph.ts';
 import { exportCapabilityGraphAsMindMap } from './mindmap/capabilityGraphEngine.ts';
@@ -363,6 +365,7 @@ export const MindMapView: React.FC = () => {
   const [isHydrated, setIsHydrated] = useState(false);
   const [isSnapshotModalOpen, setIsSnapshotModalOpen] = useState(false);
   const [isAgentMcpModalOpen, setIsAgentMcpModalOpen] = useState(false);
+  const [isQuickEntryOpen, setIsQuickEntryOpen] = useState(false);
   const [storageRevision, setStorageRevision] = useState(0);
   const suppressNextSaveRef = useRef(false);
 
@@ -3328,6 +3331,64 @@ export const MindMapView: React.FC = () => {
     setIoNotice({ kind: 'success', text: '已生成「玄枢思维导图能力图谱」交互导图' });
   }, [storage.activePartitionId, selectOnlyNodes]);
 
+  const handleQuickEntryCapture = useCallback(
+    (payload: { targetSheetId: string; targetParentId: string; lines: string[] }) => {
+      if (!activeDocument || payload.lines.length === 0) return;
+      const normDoc = normalizeDocumentSheets(activeDocument);
+      const currentActiveSheetId = normDoc.activeSheetId ?? normDoc.sheets?.[0]?.id;
+      const isSameSheet = payload.targetSheetId === currentActiveSheetId;
+      // Undo stack is scoped per active sheet — only snapshot when mutating the active sheet
+      if (isSameSheet) {
+        pushUndoSnapshot(activeDocument);
+      }
+      const targetSheetTitle =
+        normDoc.sheets?.find((s) => s.id === payload.targetSheetId)?.title ?? '';
+      const createdNodes: MindMapNode[] = payload.lines.map((line) => ({
+        id: uid('qe'),
+        title: line,
+      }));
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => {
+          if (d.id !== activeDocument.id) return d;
+          const norm = normalizeDocumentSheets(d);
+          const nextSheets = (norm.sheets ?? []).map((s) => {
+            if (s.id !== payload.targetSheetId) return s;
+            const snapCopy: MindMapHistorySnapshot = {
+              root: cloneValue(s.root),
+              relationships: cloneValue(s.relationships ?? []),
+              floatingTopics: cloneValue(s.floatingTopics ?? []),
+              zones: cloneValue(s.zones ?? []),
+              rootOffset: s.rootOffset,
+            };
+            const hit = findNodeInSnapshot(snapCopy, payload.targetParentId);
+            const targetParent = hit?.node ?? snapCopy.root;
+            targetParent.children = [...(targetParent.children ?? []), ...createdNodes];
+            targetParent.collapsed = false;
+            return { ...s, root: snapCopy.root, floatingTopics: snapCopy.floatingTopics };
+          });
+          const activeAfter =
+            nextSheets.find((s) => s.id === (norm.activeSheetId ?? nextSheets[0]?.id)) ??
+            nextSheets[0];
+          return {
+            ...norm,
+            sheets: nextSheets,
+            root: activeAfter.root,
+            floatingTopics: activeAfter.floatingTopics,
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+      setIoNotice({
+        kind: 'success',
+        text: isSameSheet
+          ? `速记已写入 ${createdNodes.length} 个新主题`
+          : `速记已写入画布「${targetSheetTitle || '目标画布'}」(${createdNodes.length} 个新主题)`,
+      });
+    },
+    [activeDocument, pushUndoSnapshot]
+  );
+
   // 监听 Rust Local HTTP API 广播的外部 Agent 实时热更新与视口控制事件（独立内聚 Hook）
   useMindMapExternalSync({
     activeDocId,
@@ -3393,6 +3454,21 @@ export const MindMapView: React.FC = () => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const keyLower = e.key.toLowerCase();
+      if (mod && e.shiftKey && keyLower === 'm') {
+        if (
+          themeEditorState.isOpen ||
+          isTemplateModalOpen ||
+          ioModal.open ||
+          isSnapshotModalOpen ||
+          isAgentMcpModalOpen ||
+          Boolean(lightboxNodeId)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setIsQuickEntryOpen((v) => !v);
+        return;
+      }
 
       if (keyLower === 'f' && mod && !e.shiftKey) {
         e.preventDefault();
@@ -3735,6 +3811,8 @@ export const MindMapView: React.FC = () => {
     themeEditorState.isOpen,
     isTemplateModalOpen,
     ioModal.open,
+    isSnapshotModalOpen,
+    isAgentMcpModalOpen,
     lightboxNodeId,
     handleCancelEdit,
   ]);
@@ -4632,6 +4710,15 @@ export const MindMapView: React.FC = () => {
             </button>
             <button
               type="button"
+              data-testid="mindmap-quick-entry-btn"
+              onClick={() => setIsQuickEntryOpen(true)}
+              title="灵感速记 Quick Entry (Ctrl+Shift+M)"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-amber-300 hover:bg-mist-hover transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               data-testid="mindmap-snapshots-btn"
               onClick={() => setIsSnapshotModalOpen(true)}
               title="历史快照与差异对比"
@@ -5080,6 +5167,17 @@ export const MindMapView: React.FC = () => {
         activeDocId={activeDocument.id}
         onGenerateCapabilityGraphMap={handleGenerateCapabilityGraphMap}
         onClose={() => setIsAgentMcpModalOpen(false)}
+      />
+
+      {/* 灵感速记弹窗 (Quick Entry, Ctrl+Shift+M) */}
+      <MindMapQuickEntryModal
+        open={isQuickEntryOpen}
+        sheets={activeDocument.sheets ?? (activeSheet ? [activeSheet] : [])}
+        activeSheetId={activeDocument.activeSheetId ?? activeSheet?.id ?? ''}
+        selectedNodeId={selectedId}
+        selectedNodeTitle={selectedNode?.title}
+        onCaptureLines={handleQuickEntryCapture}
+        onClose={() => setIsQuickEntryOpen(false)}
       />
 
       {/* 主题编辑器（实时预览 + 全角色自定义） */}

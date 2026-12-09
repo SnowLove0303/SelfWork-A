@@ -4,8 +4,11 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerLeftUp,
+  Maximize2,
+  Minimize2,
   SkipForward,
   StickyNote,
+  Timer,
   X,
 } from 'lucide-react';
 import type { MindMapNode } from '../../types/mindmap.ts';
@@ -62,9 +65,21 @@ export const MindMapPitchOverlay: React.FC<MindMapPitchOverlayProps> = ({
   const [slideIdx, setSlideIdx] = useState(0);
   const [themeId, setThemeId] = useState<PitchThemeId>('obsidian');
   const [showNotes, setShowNotes] = useState(false);
+  const [isWindowed, setIsWindowed] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const formattedTimer = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(
+    elapsedSec % 60
+  ).padStart(2, '0')}`;
 
   const safeIdx = Math.min(slides.length - 1, Math.max(0, slideIdx));
   const slide = slides[safeIdx];
+  const nextSlide = safeIdx + 1 < slides.length ? slides[safeIdx + 1] : null;
   const theme = THEME_STYLES[themeId];
 
   useEffect(() => {
@@ -106,8 +121,22 @@ export const MindMapPitchOverlay: React.FC<MindMapPitchOverlayProps> = ({
     <div
       data-testid="mindmap-pitch-overlay"
       data-pitch-slide-idx={safeIdx}
-      className={`fixed inset-0 z-50 flex flex-col select-none transition-colors duration-200 ${theme.bg}`}
+      data-pitch-windowed={isWindowed ? 'true' : 'false'}
+      className={
+        isWindowed
+          ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 select-none'
+          : `fixed inset-0 z-50 flex flex-col select-none transition-colors duration-200 ${theme.bg}`
+      }
     >
+      <div
+        role={isWindowed ? 'dialog' : undefined}
+        aria-modal={isWindowed ? true : undefined}
+        className={
+          isWindowed
+            ? `w-full max-w-5xl h-[82vh] rounded-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col transition-colors duration-200 ${theme.bg}`
+            : 'flex-1 min-h-0 flex flex-col'
+        }
+      >
       {/* Top Progress Bar */}
       <div className="h-1 w-full bg-black/20 shrink-0">
         <div
@@ -116,7 +145,8 @@ export const MindMapPitchOverlay: React.FC<MindMapPitchOverlayProps> = ({
         />
       </div>
 
-      {/* Main Slide Canvas */}
+      {/* Main Slide Canvas (+ Optional Presenter Dual-Pane) */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
       <div className="flex-1 flex flex-col items-center justify-center px-12 py-10 overflow-y-auto">
         {slide.kind === 'cover' ? (
           <div className="max-w-3xl text-center flex flex-col items-center gap-6">
@@ -212,15 +242,108 @@ export const MindMapPitchOverlay: React.FC<MindMapPitchOverlayProps> = ({
         )}
       </div>
 
-      {/* Optional Speaker Notes Strip */}
+      {/* Presenter Dual-Pane Notes & Next-Slide Preview */}
       {showNotes && (
-        <div
+        <aside
           data-testid="pitch-notes-drawer"
-          className="px-8 py-3 border-t border-white/10 bg-black/35 text-xs text-slate-200 max-h-32 overflow-y-auto shrink-0"
+          className={`w-80 shrink-0 border-l p-4 flex flex-col gap-4 overflow-y-auto text-xs ${
+            themeId === 'editorial'
+              ? 'border-slate-200 bg-slate-100 text-slate-800'
+              : 'border-white/10 bg-black/40 text-slate-200'
+          }`}
         >
-          {slide.note?.trim() || '当前节点无演讲备注'}
-        </div>
+          <div
+            className={`flex items-center justify-between border-b pb-2 ${
+              themeId === 'editorial' ? 'border-slate-200' : 'border-white/10'
+            }`}
+          >
+            <span
+              className={`font-semibold flex items-center gap-1.5 ${
+                themeId === 'editorial' ? 'text-amber-700' : 'text-amber-300'
+              }`}
+            >
+              <StickyNote className="w-3.5 h-3.5" />
+              <span>演讲者控制台</span>
+            </span>
+            <span
+              data-testid="pitch-presenter-timer"
+              className={`font-mono tabular-nums text-[11px] flex items-center gap-1 ${
+                themeId === 'editorial' ? 'text-slate-600' : 'text-slate-300'
+              }`}
+            >
+              <Timer className={`w-3 h-3 ${themeId === 'editorial' ? 'text-sky-600' : 'text-sky-400'}`} />
+              {formattedTimer}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div
+              className={`text-[10px] uppercase tracking-wider ${
+                themeId === 'editorial' ? 'text-slate-500' : 'text-slate-400'
+              }`}
+            >
+              当前页演讲备注
+            </div>
+            <div
+              className={`p-2.5 rounded-lg border whitespace-pre-wrap leading-relaxed min-h-[84px] ${
+                themeId === 'editorial'
+                  ? 'bg-white border-slate-200 text-slate-800'
+                  : 'bg-black/35 border-white/10 text-slate-200'
+              }`}
+            >
+              {slide.note?.trim() || '当前节点无演讲备注'}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div
+              className={`text-[10px] uppercase tracking-wider ${
+                themeId === 'editorial' ? 'text-slate-500' : 'text-slate-400'
+              }`}
+            >
+              下一页预览
+            </div>
+            {nextSlide ? (
+              <div
+                className={`p-2.5 rounded-lg border space-y-1 ${
+                  themeId === 'editorial'
+                    ? 'bg-white border-slate-200'
+                    : 'bg-white/5 border-white/10'
+                }`}
+              >
+                <div
+                  className={`font-semibold truncate ${
+                    themeId === 'editorial' ? 'text-slate-900' : 'text-white'
+                  }`}
+                >
+                  {nextSlide.title}
+                </div>
+                {nextSlide.bullets.slice(0, 3).map((b) => (
+                  <div
+                    key={b.id}
+                    className={`text-[11px] truncate ${
+                      themeId === 'editorial' ? 'text-slate-600' : 'text-slate-400'
+                    }`}
+                  >
+                    • {b.title}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                className={`p-2.5 rounded-lg border ${
+                  themeId === 'editorial'
+                    ? 'bg-white border-slate-200 text-slate-500'
+                    : 'bg-white/5 border-white/10 text-slate-500'
+                }`}
+              >
+                已是最后一页
+              </div>
+            )}
+          </div>
+        </aside>
       )}
+      </div>
 
       {/* Bottom Presenter Control Dock */}
       <div className="h-14 px-6 border-t border-white/10 flex items-center justify-between shrink-0 bg-black/25">
@@ -288,13 +411,26 @@ export const MindMapPitchOverlay: React.FC<MindMapPitchOverlayProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            data-testid="pitch-windowed-toggle-btn"
+            onClick={() => setIsWindowed((v) => !v)}
+            title={isWindowed ? '切换全屏演说' : '切换窗口化演说'}
+            className={`h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1 ${
+              isWindowed ? 'bg-sky-500/25 text-sky-200' : 'bg-white/10 hover:bg-white/20'
+            }`}
+          >
+            {isWindowed ? <Maximize2 className="w-3.5 h-3.5" /> : <Minimize2 className="w-3.5 h-3.5" />}
+            <span>{isWindowed ? '全屏' : '窗口'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="pitch-notes-toggle-btn"
             onClick={() => setShowNotes((v) => !v)}
             className={`h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1 ${
               showNotes ? 'bg-amber-500/25 text-amber-200' : 'bg-white/10 hover:bg-white/20'
             }`}
           >
             <StickyNote className="w-3.5 h-3.5" />
-            <span>备注</span>
+            <span>演讲者视图</span>
           </button>
           <button
             type="button"
@@ -306,6 +442,7 @@ export const MindMapPitchOverlay: React.FC<MindMapPitchOverlayProps> = ({
             <span>退出</span>
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

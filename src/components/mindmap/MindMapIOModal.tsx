@@ -14,6 +14,9 @@ import {
   Printer,
   ListTree,
   FolderSearch,
+  FileSpreadsheet,
+  Presentation,
+  GitBranch,
 } from 'lucide-react';
 import type {
   MindMapColorThemePreset,
@@ -43,6 +46,14 @@ import {
   sheetToOpml,
   treeToMarkdown,
 } from './xmindCodec.ts';
+import {
+  exportSheetToCsvTasks,
+  exportSheetToDocxBytes,
+  exportSheetToPptxBytes,
+  freemindXmlToTree,
+  mermaidMindmapToTree,
+  treeToMermaidMindmap,
+} from './richExportCodec.ts';
 
 interface MindMapIOModalProps {
   isOpen: boolean;
@@ -57,8 +68,8 @@ interface MindMapIOModalProps {
   onImportPayload: (payload: ImportedMindMapPayload, replaceMode: 'new-doc' | 'replace-sheet') => void;
 }
 
-type ExportFormatTab = 'xmind' | 'svg' | 'markdown' | 'opml' | 'json';
-type ImportFormatTab = 'file' | 'markdown' | 'opml' | 'json';
+type ExportFormatTab = 'xmind' | 'office' | 'svg' | 'markdown' | 'mermaid' | 'csv' | 'opml' | 'json';
+type ImportFormatTab = 'file' | 'markdown' | 'mermaid' | 'freemind' | 'opml' | 'json';
 
 export const exportSvgAsPng = saveSvgAsPng;
 export const printSvgToPdf = printSvgDocument;
@@ -116,6 +127,10 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     if (mode === 'export' && activeDoc && sheet) {
       if (exportTab === 'markdown') {
         setTextValue(treeToMarkdown(sheet.root));
+      } else if (exportTab === 'mermaid') {
+        setTextValue(treeToMermaidMindmap(sheet.root));
+      } else if (exportTab === 'csv') {
+        setTextValue(exportSheetToCsvTasks(sheet));
       } else if (exportTab === 'opml') {
         setTextValue(sheetToOpml(sheet));
       } else if (exportTab === 'json') {
@@ -205,6 +220,40 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     }
   };
 
+  const handleDownloadOffice = async (kind: 'docx' | 'pptx') => {
+    if (!sheet || isExporting) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setSavedNativePath(null);
+    setIsExporting(true);
+    try {
+      const bytes =
+        kind === 'docx'
+          ? await exportSheetToDocxBytes(sheet, activeDoc?.title)
+          : await exportSheetToPptxBytes(sheet, activeDoc?.title);
+      const isDocx = kind === 'docx';
+      const res = await saveBinaryFile({
+        defaultName: `${safeFileName}.${kind}`,
+        bytes,
+        mime: isDocx
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        filters: [
+          {
+            name: isDocx ? 'Word 文档 (.docx)' : 'PowerPoint 演示文稿 (.pptx)',
+            extensions: [kind],
+          },
+        ],
+        title: isDocx ? '导出 Word 文档' : '导出 PowerPoint 演示文稿',
+      });
+      reportSaveResult(res, `.${kind}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `导出 .${kind} 失败`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleDownloadText = async () => {
     if (isExporting) return;
     setErrorMsg(null);
@@ -214,6 +263,10 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     const meta =
       exportTab === 'markdown'
         ? { ext: 'md', mime: 'text/markdown;charset=utf-8', label: 'Markdown 文档' }
+        : exportTab === 'mermaid'
+        ? { ext: 'mmd', mime: 'text/plain;charset=utf-8', label: 'Mermaid 导图' }
+        : exportTab === 'csv'
+        ? { ext: 'csv', mime: 'text/csv;charset=utf-8', label: 'Excel 任务表 (CSV)' }
         : exportTab === 'opml'
         ? { ext: 'opml', mime: 'text/xml;charset=utf-8', label: 'OPML 大纲' }
         : exportTab === 'json'
@@ -292,6 +345,62 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     }
 
     const text = new TextDecoder('utf-8').decode(rawBytes).replace(/^\uFEFF/, '');
+    if (lower.endsWith('.mm')) {
+      const res = freemindXmlToTree(text);
+      if (!res.ok) {
+        setErrorMsg(`FreeMind (.mm) 格式无效：${res.error}`);
+        return;
+      }
+      onImportPayload(
+        {
+          title: res.value.title || baseName,
+          sheets: [
+            {
+              id: `sheet-mm-${Date.now()}`,
+              title: res.value.title || baseName,
+              root: res.value,
+              relationships: [],
+              floatingTopics: [],
+              zones: [],
+              layout: 'both',
+              branchStyle: 'curve',
+            },
+          ],
+        },
+        replaceMode,
+      );
+      onClose();
+      return;
+    }
+
+    if (lower.endsWith('.mmd')) {
+      const res = mermaidMindmapToTree(text);
+      if (!res.ok) {
+        setErrorMsg(`Mermaid 导图格式无效：${res.error}`);
+        return;
+      }
+      onImportPayload(
+        {
+          title: res.value.title || baseName,
+          sheets: [
+            {
+              id: `sheet-mmd-${Date.now()}`,
+              title: res.value.title || baseName,
+              root: res.value,
+              relationships: [],
+              floatingTopics: [],
+              zones: [],
+              layout: 'both',
+              branchStyle: 'curve',
+            },
+          ],
+        },
+        replaceMode,
+      );
+      onClose();
+      return;
+    }
+
     if (lower.endsWith('.opml') || lower.endsWith('.xml')) {
       const res = opmlToSheet(text);
       if (!res.ok) {
@@ -347,9 +456,9 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
       const res = await pickLocalFileWithDialog({
         title: '选择导图导入文件',
         filters: [
-          { name: '支持的导图格式', extensions: ['xmind', 'opml', 'xml', 'md', 'markdown', 'json', 'txt'] },
-          { name: 'Xmind 导图', extensions: ['xmind'] },
-          { name: 'Markdown / OPML / JSON', extensions: ['md', 'markdown', 'opml', 'xml', 'json'] },
+          { name: '支持的导图格式', extensions: ['xmind', 'mm', 'mmd', 'opml', 'xml', 'md', 'markdown', 'json', 'txt'] },
+          { name: 'Xmind / FreeMind 导图', extensions: ['xmind', 'mm'] },
+          { name: 'Markdown / Mermaid / OPML / JSON', extensions: ['md', 'markdown', 'mmd', 'opml', 'xml', 'json'] },
         ],
       });
       if (res.handled) {
@@ -379,6 +488,60 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
         return;
       }
       onImportPayload(res.value, replaceMode);
+      onClose();
+      return;
+    }
+    if (importTab === 'mermaid') {
+      const res = mermaidMindmapToTree(trimmed);
+      if (!res.ok) {
+        setErrorMsg(`Mermaid 导图语法无效：${res.error}`);
+        return;
+      }
+      onImportPayload(
+        {
+          title: res.value.title || 'Mermaid 导入导图',
+          sheets: [
+            {
+              id: `sheet-mmd-${Date.now()}`,
+              title: res.value.title || '画布 1',
+              root: res.value,
+              relationships: [],
+              floatingTopics: [],
+              zones: [],
+              layout: 'both',
+              branchStyle: 'curve',
+            },
+          ],
+        },
+        replaceMode,
+      );
+      onClose();
+      return;
+    }
+    if (importTab === 'freemind') {
+      const res = freemindXmlToTree(trimmed);
+      if (!res.ok) {
+        setErrorMsg(`FreeMind XML 无效：${res.error}`);
+        return;
+      }
+      onImportPayload(
+        {
+          title: res.value.title || 'FreeMind 导入导图',
+          sheets: [
+            {
+              id: `sheet-mm-${Date.now()}`,
+              title: res.value.title || '画布 1',
+              root: res.value,
+              relationships: [],
+              floatingTopics: [],
+              zones: [],
+              layout: 'both',
+              branchStyle: 'curve',
+            },
+          ],
+        },
+        replaceMode,
+      );
       onClose();
       return;
     }
@@ -416,8 +579,11 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
 
   const exportTabs: Array<{ id: ExportFormatTab; label: string; icon: React.ReactNode }> = [
     { id: 'xmind', label: 'Xmind', icon: <FileArchive className="w-3.5 h-3.5" /> },
+    { id: 'office', label: 'Word/PPT', icon: <Presentation className="w-3.5 h-3.5" /> },
     { id: 'svg', label: '图像/PDF', icon: <ImageIcon className="w-3.5 h-3.5" /> },
     { id: 'markdown', label: 'Markdown', icon: <FileText className="w-3.5 h-3.5" /> },
+    { id: 'mermaid', label: 'Mermaid', icon: <GitBranch className="w-3.5 h-3.5" /> },
+    { id: 'csv', label: 'Excel CSV', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
     { id: 'opml', label: 'OPML', icon: <ListTree className="w-3.5 h-3.5" /> },
     { id: 'json', label: 'JSON', icon: <Code2 className="w-3.5 h-3.5" /> },
   ];
@@ -425,6 +591,8 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
   const importTabs: Array<{ id: ImportFormatTab; label: string; icon: React.ReactNode }> = [
     { id: 'file', label: '文件导入', icon: <FolderOpen className="w-3.5 h-3.5" /> },
     { id: 'markdown', label: 'Markdown', icon: <FileText className="w-3.5 h-3.5" /> },
+    { id: 'mermaid', label: 'Mermaid', icon: <GitBranch className="w-3.5 h-3.5" /> },
+    { id: 'freemind', label: 'FreeMind', icon: <ListTree className="w-3.5 h-3.5" /> },
     { id: 'opml', label: 'OPML', icon: <ListTree className="w-3.5 h-3.5" /> },
     { id: 'json', label: 'JSON', icon: <Code2 className="w-3.5 h-3.5" /> },
   ];
@@ -524,7 +692,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xmind,.opml,.xml,.md,.markdown,.json,.txt"
+            accept=".xmind,.mm,.mmd,.opml,.xml,.md,.markdown,.json,.txt"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -596,8 +764,55 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
             </div>
           )}
 
+          {mode === 'export' && exportTab === 'office' && sheet && (
+            <div className="flex-1 grid grid-cols-2 gap-3 py-4">
+              <div className="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-3 text-center">
+                <FileText className="w-7 h-7 text-sky-400" />
+                <div>
+                  <div className="text-sm font-semibold text-fg-primary">Word 文档 (.docx)</div>
+                  <div className="text-[11px] text-fg-muted mt-1">
+                    标准 OOXML 标题层级、任务进度与节点备注
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="export-docx-btn"
+                  disabled={isExporting}
+                  onClick={() => void handleDownloadOffice('docx')}
+                  className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>导出 .docx</span>
+                </button>
+              </div>
+              <div className="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-3 text-center">
+                <Presentation className="w-7 h-7 text-amber-400" />
+                <div>
+                  <div className="text-sm font-semibold text-fg-primary">PowerPoint (.pptx)</div>
+                  <div className="text-[11px] text-fg-muted mt-1">
+                    按演说引擎自动生成封面、总览与分枝幻灯片
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="export-pptx-btn"
+                  disabled={isExporting}
+                  onClick={() => void handleDownloadOffice('pptx')}
+                  className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>导出 .pptx</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {mode === 'export' &&
-            (exportTab === 'markdown' || exportTab === 'opml' || exportTab === 'json') && (
+            (exportTab === 'markdown' ||
+              exportTab === 'mermaid' ||
+              exportTab === 'csv' ||
+              exportTab === 'opml' ||
+              exportTab === 'json') && (
               <textarea
                 readOnly
                 value={textValue}
@@ -618,7 +833,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
             >
               <FolderOpen className="w-8 h-8 text-brand-primary" />
               <div className="text-xs text-fg-secondary">
-                拖入或选择 `.xmind` / `.opml` / `.md` / `.json` 文件
+                拖入或选择 `.xmind` / `.mm` (FreeMind) / `.mmd` (Mermaid) / `.opml` / `.md` / `.json` 文件
               </div>
               <button
                 type="button"
@@ -640,6 +855,10 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
               placeholder={
                 importTab === 'markdown'
                   ? '# 中心主题\n## 分支 1\n- [ ] 待办要点 (#标签)\n  > 节点备注'
+                  : importTab === 'mermaid'
+                  ? 'mindmap\n  root((中心主题))\n    分支 A\n      子要点 1'
+                  : importTab === 'freemind'
+                  ? '<map version="1.0.1"><node TEXT="中心主题"><node TEXT="分支 1"/></node></map>'
                   : importTab === 'opml'
                   ? '<?xml version="1.0"?><opml version="2.0"><body><outline text="中心主题" /></body></opml>'
                   : '{"format":"selfwork-mindmap-v2","sheets":[...]}'
@@ -680,7 +899,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
         {/* Footer */}
         <div className="px-4 py-2.5 border-t border-border-subtle flex items-center justify-between bg-canvas-sidebar shrink-0">
           <div className="flex items-center gap-2">
-            {mode === 'export' && exportTab !== 'xmind' && (
+            {mode === 'export' && exportTab !== 'xmind' && exportTab !== 'office' && (
               <>
                 <button
                   type="button"
