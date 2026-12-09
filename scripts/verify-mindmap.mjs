@@ -265,21 +265,48 @@ async function runProbes() {
     assert(keyAssistClosed, 'Key Assist modal must close on Escape');
     passed.push('Probe 5: Key Assist shortcut modal opens and closes cleanly');
 
-    // PROBE 6: Multi-Sheet Tabs + New Sheet From Topic
-    const tabs1 = await cdp.evalJson(`document.querySelectorAll('[data-sheet-tab]').length`);
-    assert(tabs1 === 1, `Expected 1 initial sheet tab, got ${tabs1}`);
+    // PROBE 6: Compact Collapsible Multi-Sheet Collector + New Sheet From Topic
+    const sheets1 = await cdp.evalJson(`({
+      count: Number(document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getAttribute('data-sheet-count') || 0),
+      width: document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getBoundingClientRect().width ?? 0,
+    })`);
+    assert(sheets1.count === 1 && sheets1.width <= 260, `Expected 1 initial sheet in compact capsule (<=260px), got ${JSON.stringify(sheets1)}`);
     await clickSelector(cdp, '[data-testid="add-sheet-btn"]', 'Add sheet');
-    const tabs2 = await cdp.evalJson(`document.querySelectorAll('[data-sheet-tab]').length`);
-    assert(tabs2 === 2, `Expected 2 sheet tabs after +, got ${tabs2}`);
-    // Switch back to first sheet tab
-    const firstSheetId = await cdp.evalJson(`document.querySelector('[data-sheet-tab]')?.getAttribute('data-sheet-tab')`);
-    await clickSelector(cdp, `[data-sheet-tab="${firstSheetId}"]`, 'Switch back to sheet 1');
+    await cdp.waitLayoutSettle(100);
+    const sheets2 = await cdp.evalJson(`({
+      count: Number(document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getAttribute('data-sheet-count') || 0),
+      width: document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getBoundingClientRect().width ?? 0,
+    })`);
+    assert(sheets2.count === 2 && sheets2.width <= 260, `Expected 2 sheets in compact capsule (<=260px), got ${JSON.stringify(sheets2)}`);
+    // Open upward collector popover and switch back to first sheet
+    await clickSelector(cdp, '[data-testid="sheet-picker-trigger"]', 'Open sheet collector popover');
+    await cdp.waitLayoutSettle(100);
+    const pop2 = await cdp.evalJson(`({
+      open: Boolean(document.querySelector('[data-testid="sheet-picker-popover"]')),
+      rows: document.querySelectorAll('[data-sheet-tab]').length,
+      firstSheetId: document.querySelector('[data-sheet-tab]')?.getAttribute('data-sheet-tab') || null,
+    })`);
+    assert(pop2.open && pop2.rows === 2 && Boolean(pop2.firstSheetId), `Sheet collector popover must list 2 sheets: ${JSON.stringify(pop2)}`);
+    const firstSheetId = pop2.firstSheetId;
+    await clickSelector(cdp, `[data-sheet-tab="${firstSheetId}"]`, 'Switch back to sheet 1 from collector');
+    await cdp.waitLayoutSettle(100);
+    const popClosedAfterSwitch = await cdp.evalJson(`!document.querySelector('[data-testid="sheet-picker-popover"]')`);
+    assert(popClosedAfterSwitch, 'Sheet collector popover must auto-close after selecting a sheet');
     await rightClickSelector(cdp, `[data-node-id="${goalBranchId}"]`, 'Context menu for newSheetFromTopic');
     await clickButtonByText(cdp, '从分支新建画布');
+    await cdp.waitLayoutSettle(100);
+    const sheets3 = await cdp.evalJson(`({
+      count: Number(document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getAttribute('data-sheet-count') || 0),
+      width: document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getBoundingClientRect().width ?? 0,
+    })`);
+    assert(sheets3.count === 3 && sheets3.width <= 260, `Expected 3 sheets with compact capsule width <= 260px (never sprawling right), got ${JSON.stringify(sheets3)}`);
+    await clickSelector(cdp, '[data-testid="sheet-picker-trigger"]', 'Open sheet collector popover with 3 sheets');
+    await cdp.waitLayoutSettle(100);
     const tabs3 = await cdp.evalJson(`document.querySelectorAll('[data-sheet-tab]').length`);
-    assert(tabs3 === 3, `Expected 3 sheet tabs after 从分支新建画布, got ${tabs3}`);
-    await clickSelector(cdp, `[data-sheet-tab="${firstSheetId}"]`, 'Return to sheet 1');
-    passed.push('Probe 6: Multi-sheet tabs (+, switch, newSheetFromTopic) verified');
+    assert(tabs3 === 3, `Expected 3 sheet rows in collector popover, got ${tabs3}`);
+    await clickSelector(cdp, `[data-sheet-tab="${firstSheetId}"]`, 'Return to sheet 1 from collector');
+    await cdp.waitLayoutSettle(100);
+    passed.push('Probe 6: Compact multi-sheet collector capsule (<=260px, upward popover switch, +, newSheetFromTopic) verified');
 
     // PROBE 7: Editable Bidirectional Outliner
     await clickSelector(cdp, '[data-view-mode="outliner"]', 'Switch to Outliner view');
@@ -2311,18 +2338,22 @@ async function runProbes() {
     const hScrollCheck = await cdp.evalJson(`(() => {
       const bar = document.querySelector('[data-testid="mindmap-h-scrollbar"]');
       const thumb = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]');
+      const pill = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb-pill"]');
       const sheetTabs = document.querySelector('[data-testid="mindmap-sheet-tabs"]');
-      if (!bar || !thumb) return { present: false };
+      if (!bar || !thumb || !pill) return { present: false };
       const br = bar.getBoundingClientRect();
       const tr = thumb.getBoundingClientRect();
+      const pr = pill.getBoundingClientRect();
       const sr = sheetTabs?.getBoundingClientRect();
       const leftGap = tr.left - br.left;
       const rightGap = br.right - tr.right;
       const barClickX = leftGap >= rightGap ? br.left + Math.min(16, leftGap / 2) : br.right - Math.min(16, rightGap / 2);
       return {
         present: true,
+        pillHeight: pr.height,
         barTop: br.top,
         sheetTabsBottom: sr?.bottom ?? 0,
+        sheetTabsWidth: sr?.width ?? 0,
         thumbLeftBefore: tr.left,
         thumbCenterX: tr.left + tr.width / 2,
         thumbCenterY: tr.top + tr.height / 2,
@@ -2331,32 +2362,73 @@ async function runProbes() {
       };
     })()`);
     assert(
-      hScrollCheck.present && hScrollCheck.barTop >= hScrollCheck.sheetTabsBottom - 1,
-      `Horizontal canvas scrollbar must render cleanly below sheet tabs without overlap: ${JSON.stringify(hScrollCheck)}`
+      hScrollCheck.present &&
+        hScrollCheck.pillHeight <= 5 &&
+        hScrollCheck.barTop >= hScrollCheck.sheetTabsBottom - 1 &&
+        hScrollCheck.sheetTabsWidth <= 260,
+      `Slim horizontal scrollbar (<=5px) must sit cleanly below compact sheet collector: ${JSON.stringify(hScrollCheck)}`
     );
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: hScrollCheck.barClickX, y: hScrollCheck.barClickY, button: 'left', buttons: 1, clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: hScrollCheck.barClickX, y: hScrollCheck.barClickY, button: 'left', buttons: 0, clickCount: 1 });
     await cdp.waitLayoutSettle(120);
     const thumbAfterClick = await cdp.evalJson(`(() => {
       const tr = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect();
-      return tr ? { left: tr.left, cx: tr.left + tr.width / 2, cy: tr.top + tr.height / 2 } : null;
+      return tr ? { left: tr.left, width: tr.width, cx: tr.left + tr.width / 2, cy: tr.top + tr.height / 2 } : null;
     })()`);
     assert(
       thumbAfterClick && Math.abs(thumbAfterClick.left - hScrollCheck.thumbLeftBefore) > 5,
       `Clicking horizontal scrollbar track must pan canvas (${hScrollCheck.thumbLeftBefore} -> ${thumbAfterClick?.left})`
     );
-    // Also verify dragging the thumb smoothly pans canvas
-    const dragDir = thumbAfterClick.left < hScrollCheck.thumbLeftBefore ? 48 : -48;
+    // Multi-step back-and-forth sweep drag: verify scrollbar NEVER vanishes or changes thumb width mid-drag
+    const dragDir = thumbAfterClick.left < hScrollCheck.thumbLeftBefore ? 56 : -56;
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: thumbAfterClick.cx, y: thumbAfterClick.cy, button: 'left', buttons: 1, clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: thumbAfterClick.cx + dragDir, y: thumbAfterClick.cy, button: 'left', buttons: 1 });
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: thumbAfterClick.cx + dragDir, y: thumbAfterClick.cy, button: 'left', buttons: 0, clickCount: 1 });
+    await cdp.waitLayoutSettle(80);
+    const midSweep1 = await cdp.evalJson(`(() => {
+      const tr = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect();
+      return tr ? { present: true, left: tr.left, width: tr.width } : { present: false };
+    })()`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: thumbAfterClick.cx - dragDir * 0.5, y: thumbAfterClick.cy, button: 'left', buttons: 1 });
+    await cdp.waitLayoutSettle(80);
+    const midSweep2 = await cdp.evalJson(`(() => {
+      const tr = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect();
+      return tr ? { present: true, left: tr.left, width: tr.width } : { present: false };
+    })()`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: thumbAfterClick.cx + dragDir * 0.8, y: thumbAfterClick.cy, button: 'left', buttons: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: thumbAfterClick.cx + dragDir * 0.8, y: thumbAfterClick.cy, button: 'left', buttons: 0, clickCount: 1 });
     await cdp.waitLayoutSettle(120);
-    const thumbAfterDrag = await cdp.evalJson(`document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect().left ?? -1`);
+    const thumbAfterDrag = await cdp.evalJson(`(() => {
+      const tr = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect();
+      return tr ? { present: true, left: tr.left } : { present: false };
+    })()`);
     assert(
-      Math.abs(thumbAfterDrag - thumbAfterClick.left) > 5,
-      `Dragging horizontal scrollbar thumb must pan canvas (${thumbAfterClick.left} -> ${thumbAfterDrag})`
+      midSweep1.present &&
+        midSweep2.present &&
+        thumbAfterDrag.present &&
+        Math.abs(midSweep1.width - thumbAfterClick.width) <= 1 &&
+        Math.abs(midSweep2.width - thumbAfterClick.width) <= 1 &&
+        Math.abs(thumbAfterDrag.left - thumbAfterClick.left) > 5,
+      `Multi-step scrollbar sweep drag must never vanish or change thumb width mid-drag: ${JSON.stringify({ thumbAfterClick, midSweep1, midSweep2, thumbAfterDrag })}`
     );
     await saveShot(cdp, '32-routing-scrollbars-outline-fold');
+
+    // Also add 2 sheets & open the compact collector popover to verify & screenshot it visually
+    await clickSelector(cdp, '[data-testid="add-sheet-btn"]', 'Add 2nd sheet on capability map');
+    await clickSelector(cdp, '[data-testid="add-sheet-btn"]', 'Add 3rd sheet on capability map');
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, '[data-testid="sheet-picker-trigger"]', 'Open sheet collector popover for visual check');
+    await cdp.waitLayoutSettle(120);
+    const collectorVisualCheck = await cdp.evalJson(`({
+      capsuleWidth: document.querySelector('[data-testid="mindmap-sheet-tabs"]')?.getBoundingClientRect().width ?? 0,
+      popoverRows: document.querySelectorAll('[data-testid="sheet-picker-popover"] [data-sheet-tab]').length,
+    })`);
+    assert(
+      collectorVisualCheck.capsuleWidth <= 260 && collectorVisualCheck.popoverRows >= 3,
+      `Collector must keep capsule compact (<=260px) while listing >=3 sheets vertically: ${JSON.stringify(collectorVisualCheck)}`
+    );
+    await saveShot(cdp, '33-sheet-collector-popover');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(80);
 
     passed.push(
       'Probe 22: Obstacle-aware routing, Canvas Horizontal Scrollbar (non-overlapping + track pan), and Full-Chain Outline Folding (Independent & Canvas-Synced modes) verified'

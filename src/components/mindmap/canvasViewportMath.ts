@@ -11,6 +11,16 @@ export interface AxisScrollbarInput {
   trackPx: number;
   paddingWorld?: number;
   minThumbPx?: number;
+  /**
+   * Optional proportional roaming margin per side relative to `viewSpan` (0 = strict content-only bounds).
+   * Setting > 0.5 (e.g. 0.65) guarantees stable infinite-canvas scrollbars at any zoom level without collapsing on center re-entry.
+   */
+  overscanRatio?: number;
+  /**
+   * Optional frozen world scroll range locked during an active pointer drag.
+   * Guarantees invariant `needed`, invariant `thumbLengthPx`, and 1:1 cursor-to-thumb tracking until release.
+   */
+  frozenRange?: { scrollMin: number; scrollMax: number } | null;
 }
 
 export interface AxisScrollbarMetrics {
@@ -24,17 +34,35 @@ export interface AxisScrollbarMetrics {
 }
 
 export function computeAxisScrollbar(input: AxisScrollbarInput): AxisScrollbarMetrics {
-  const trackPx = Math.max(0, input.trackPx);
-  const paddingWorld = Math.max(0, input.paddingWorld ?? 140);
+  const trackPx = Math.max(0, Number.isFinite(input.trackPx) ? input.trackPx : 0);
+  const paddingWorld = Math.max(
+    0,
+    Number.isFinite(input.paddingWorld) ? input.paddingWorld! : 140
+  );
+  const overscanRatio = Math.max(
+    0,
+    Number.isFinite(input.overscanRatio) ? input.overscanRatio! : 0
+  );
   const requestedMinThumbPx = Math.max(16, input.minThumbPx ?? 42);
   const minThumbPx = Math.min(trackPx, requestedMinThumbPx);
 
   const viewSpan = Math.max(1, input.viewMax - input.viewMin);
-  const paddedMin = input.contentMin - paddingWorld;
-  const paddedMax = input.contentMax + paddingWorld;
+  const effectivePaddingWorld = Math.max(paddingWorld, viewSpan * overscanRatio);
+  const paddedMin = input.contentMin - effectivePaddingWorld;
+  const paddedMax = input.contentMax + effectivePaddingWorld;
 
-  const scrollMin = Math.min(paddedMin, input.viewMin);
-  const scrollMax = Math.max(paddedMax, input.viewMax);
+  const hasValidFrozen =
+    Boolean(input.frozenRange) &&
+    Number.isFinite(input.frozenRange!.scrollMin) &&
+    Number.isFinite(input.frozenRange!.scrollMax) &&
+    input.frozenRange!.scrollMax > input.frozenRange!.scrollMin;
+
+  const scrollMin = hasValidFrozen
+    ? input.frozenRange!.scrollMin
+    : Math.min(paddedMin, input.viewMin);
+  const scrollMax = hasValidFrozen
+    ? input.frozenRange!.scrollMax
+    : Math.max(paddedMax, input.viewMax);
   const scrollSpan = Math.max(viewSpan, scrollMax - scrollMin);
 
   // Require trackPx > requestedMinThumbPx so thumbLengthPx < trackPx strictly (never 1px overflow)

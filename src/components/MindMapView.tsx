@@ -4857,13 +4857,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             />
           )}
 
-          {/* 画布底部水平滑动框 + 右侧垂直滑动轨（双向同步平移与视口比例） */}
+          {/* 画布底部纤细水平滑动条 + 右侧纤细垂直滑动条（稳态防消失 + 深浅画布适配） */}
           {viewMode === 'map' && (
             <MindMapCanvasScrollbars
               bounds={layoutBounds}
               viewportSize={viewportSize}
               pan={pan}
               zoom={zoom}
+              isLightSurface={activeThemeProfile.surfaceMode === 'light'}
               onPanChange={setPan}
             />
           )}

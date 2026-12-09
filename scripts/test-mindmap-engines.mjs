@@ -2777,6 +2777,53 @@ await test('canvasViewportMath: scrollbar clamping, monotonicity and inverse thu
   });
   assert.equal(clampedRight, -(wide.scrollMax - wide.viewSpan));
   assert.equal(clampedLeft, -wide.scrollMin);
+
+  // Overscan ratio (> 0.5) guarantees small centered zoomed-out maps never collapse scrollSpan to 0
+  const centeredOverscan = computeAxisScrollbar({
+    contentMin: -40,
+    contentMax: 40,
+    viewMin: -1500,
+    viewMax: 1500,
+    trackPx: 760,
+    paddingWorld: 140,
+    minThumbPx: 44,
+    overscanRatio: 0.65,
+  });
+  assert.equal(
+    centeredOverscan.needed,
+    true,
+    'Infinite-canvas overscan must keep scrollbar stably available even when tiny map is zoomed out & centered'
+  );
+  assert.ok(centeredOverscan.thumbLengthPx < 760 && centeredOverscan.thumbLengthPx >= 44);
+
+  // Frozen range during active drag keeps needed===true, invariant thumbLengthPx & exact 1:1 cursor tracking
+  const dragStart = computeAxisScrollbar({
+    contentMin: 100,
+    contentMax: 500,
+    viewMin: -600,
+    viewMax: 600,
+    trackPx: 760,
+    paddingWorld: 140,
+    minThumbPx: 44,
+    overscanRatio: 0,
+  });
+  assert.equal(dragStart.needed, true);
+  // Sliding viewMin back to center (-300..900) WITHOUT frozenRange would collapse (content 100..500 fits in -300..900),
+  // but WITH frozenRange it MUST stay mounted with identical thumbLengthPx!
+  const midDragFrozen = computeAxisScrollbar({
+    contentMin: 100,
+    contentMax: 500,
+    viewMin: -300,
+    viewMax: 900,
+    trackPx: 760,
+    paddingWorld: 140,
+    minThumbPx: 44,
+    overscanRatio: 0,
+    frozenRange: { scrollMin: dragStart.scrollMin, scrollMax: dragStart.scrollMax },
+  });
+  assert.equal(midDragFrozen.needed, true, 'Active drag with frozenRange must NEVER disappear mid-slide');
+  assert.equal(midDragFrozen.thumbLengthPx, dragStart.thumbLengthPx, 'Thumb length must stay constant during drag');
+  assert.ok(midDragFrozen.thumbStartPx > dragStart.thumbStartPx, 'Sliding right toward center must advance thumb monotonically');
 });
 
 await test('outlinerOps: full ancestor-chain foldability, independent vs synced fold predicate & descendantCount', async () => {

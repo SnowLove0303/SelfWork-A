@@ -11,33 +11,42 @@ interface MindMapCanvasScrollbarsProps {
   viewportSize: { width: number; height: number };
   pan: { x: number; y: number };
   zoom: number;
+  isLightSurface?: boolean;
   onPanChange: (nextPan: { x: number; y: number }) => void;
 }
 
 const H_INSET_PX = 16;
 const V_TOP_INSET_PX = 64;
 const V_BOTTOM_INSET_PX = 24;
+const INFINITE_CANVAS_OVERSCAN_RATIO = 0.65;
+
+interface ActiveScrollbarDrag {
+  axis: 'x' | 'y';
+  startClient: number;
+  startPan: { x: number; y: number };
+  trackPx: number;
+  thumbLengthPx: number;
+  scrollMin: number;
+  scrollMax: number;
+  scrollSpan: number;
+  viewSpan: number;
+  zoom: number;
+}
 
 export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = ({
   bounds,
   viewportSize,
   pan,
   zoom,
+  isLightSurface = false,
   onPanChange,
 }) => {
-  const [draggingAxis, setDraggingAxis] = useState<'x' | 'y' | null>(null);
-  const dragRef = useRef<{
+  const [dragSession, setDragSession] = useState<{
     axis: 'x' | 'y';
-    startClient: number;
-    startPan: { x: number; y: number };
-    trackPx: number;
-    thumbLengthPx: number;
     scrollMin: number;
     scrollMax: number;
-    scrollSpan: number;
-    viewSpan: number;
-    zoom: number;
   } | null>(null);
+  const dragRef = useRef<ActiveScrollbarDrag | null>(null);
 
   useEffect(() => {
     return () => {
@@ -45,7 +54,17 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
     };
   }, []);
 
-  if (!bounds || viewportSize.width <= 0 || viewportSize.height <= 0 || zoom <= 0) {
+  const isViewportInvalid =
+    !bounds || viewportSize.width <= 0 || viewportSize.height <= 0 || zoom <= 0;
+
+  useEffect(() => {
+    if (isViewportInvalid && (dragRef.current || dragSession)) {
+      dragRef.current = null;
+      setDragSession(null);
+    }
+  }, [isViewportInvalid, dragSession]);
+
+  if (isViewportInvalid) {
     return null;
   }
 
@@ -64,7 +83,12 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
     viewMax: viewMaxX,
     trackPx: hTrackPx,
     paddingWorld: 140,
-    minThumbPx: 48,
+    minThumbPx: 44,
+    overscanRatio: INFINITE_CANVAS_OVERSCAN_RATIO,
+    frozenRange:
+      dragSession?.axis === 'x'
+        ? { scrollMin: dragSession.scrollMin, scrollMax: dragSession.scrollMax }
+        : null,
   });
 
   const vMetrics = computeAxisScrollbar({
@@ -74,10 +98,17 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
     viewMax: viewMaxY,
     trackPx: vTrackPx,
     paddingWorld: 140,
-    minThumbPx: 40,
+    minThumbPx: 36,
+    overscanRatio: INFINITE_CANVAS_OVERSCAN_RATIO,
+    frozenRange:
+      dragSession?.axis === 'y'
+        ? { scrollMin: dragSession.scrollMin, scrollMax: dragSession.scrollMax }
+        : null,
   });
 
-  if (!hMetrics.needed && !vMetrics.needed) return null;
+  const showH = hMetrics.needed || dragSession?.axis === 'x';
+  const showV = vMetrics.needed || dragSession?.axis === 'y';
+  if (!showH && !showV) return null;
 
   const handleThumbPointerDown = (
     axis: 'x' | 'y',
@@ -89,10 +120,11 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
     scrollSpan: number,
     viewSpan: number
   ) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDraggingAxis(axis);
+    setDragSession({ axis, scrollMin, scrollMax });
     dragRef.current = {
       axis,
       startClient: axis === 'x' ? e.clientX : e.clientY,
@@ -110,6 +142,11 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
   const handleThumbPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
+    if (e.buttons === 0) {
+      dragRef.current = null;
+      setDragSession(null);
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const curClient = drag.axis === 'x' ? e.clientX : e.clientY;
@@ -150,17 +187,20 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     dragRef.current = null;
-    setDraggingAxis(null);
+    setDragSession(null);
   };
+
+  const isDraggingX = dragSession?.axis === 'x';
+  const isDraggingY = dragSession?.axis === 'y';
 
   return (
     <>
-      {/* 底部水平滑动框（左右滑动条，严格位于多画布标签与右下角 HUD 下方不重叠） */}
-      {hMetrics.needed && (
+      {/* 底部纤细自适应水平滑动条（外层 12px 易命中热区，内层常态 4px -> 悬停/拖拽 6px） */}
+      {showH && (
         <div
           data-testid="mindmap-h-scrollbar"
           onPointerDown={(e) => {
-            if (e.target !== e.currentTarget) return;
+            if (e.button !== 0 || e.target !== e.currentTarget) return;
             e.preventDefault();
             e.stopPropagation();
             const rect = e.currentTarget.getBoundingClientRect();
@@ -177,9 +217,21 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
             onPanChange({ x: Math.round(nextPanX), y: pan.y });
           }}
           style={{ left: H_INSET_PX, right: H_INSET_PX }}
-          className="absolute bottom-1 z-30 h-2.5 rounded-full bg-white/10 hover:bg-white/15 transition-colors cursor-pointer select-none"
+          className="group absolute bottom-0.5 z-30 h-3 flex items-center cursor-pointer select-none"
           title="左右滑动浏览画布"
         >
+          <div
+            data-testid="mindmap-h-scrollbar-rail"
+            className={`pointer-events-none w-full rounded-full transition-all duration-150 ${
+              isDraggingX
+                ? isLightSurface
+                  ? 'h-1.5 bg-slate-900/10'
+                  : 'h-1.5 bg-white/10'
+                : isLightSurface
+                ? 'h-1 group-hover:h-1.5 bg-transparent group-hover:bg-slate-900/10'
+                : 'h-1 group-hover:h-1.5 bg-transparent group-hover:bg-white/10'
+            }`}
+          />
           <div
             data-testid="mindmap-h-scrollbar-thumb"
             onPointerDown={(e) =>
@@ -197,25 +249,33 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
             onPointerMove={handleThumbPointerMove}
             onPointerUp={handleThumbPointerUp}
             onPointerCancel={handleThumbPointerUp}
+            onLostPointerCapture={handleThumbPointerUp}
             style={{
               left: `${hMetrics.thumbStartPx}px`,
               width: `${hMetrics.thumbLengthPx}px`,
             }}
-            className={`absolute top-0 bottom-0 rounded-full transition-colors cursor-grab active:cursor-grabbing ${
-              draggingAxis === 'x'
-                ? 'bg-sky-400/80'
-                : 'bg-white/30 hover:bg-white/50'
-            }`}
-          />
+            className="absolute inset-y-0 flex items-center cursor-grab active:cursor-grabbing"
+          >
+            <div
+              data-testid="mindmap-h-scrollbar-thumb-pill"
+              className={`w-full rounded-full transition-all duration-150 ${
+                isDraggingX
+                  ? 'h-1.5 bg-sky-400/80'
+                  : isLightSurface
+                  ? 'h-1 group-hover:h-1.5 bg-slate-900/20 group-hover:bg-slate-900/40'
+                  : 'h-1 group-hover:h-1.5 bg-white/25 group-hover:bg-white/50'
+              }`}
+            />
+          </div>
         </div>
       )}
 
-      {/* 右侧垂直细轨滑动条 */}
-      {vMetrics.needed && (
+      {/* 右侧纤细自适应垂直滑动条（外层 12px 易命中热区，内层常态 4px -> 悬停/拖拽 6px） */}
+      {showV && (
         <div
           data-testid="mindmap-v-scrollbar"
           onPointerDown={(e) => {
-            if (e.target !== e.currentTarget) return;
+            if (e.button !== 0 || e.target !== e.currentTarget) return;
             e.preventDefault();
             e.stopPropagation();
             const rect = e.currentTarget.getBoundingClientRect();
@@ -232,9 +292,21 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
             onPanChange({ x: pan.x, y: Math.round(nextPanY) });
           }}
           style={{ top: V_TOP_INSET_PX, bottom: V_BOTTOM_INSET_PX }}
-          className="absolute right-1 z-30 w-2 rounded-full bg-white/10 hover:bg-white/15 transition-colors cursor-pointer select-none"
+          className="group absolute right-0.5 z-30 w-3 flex justify-center cursor-pointer select-none"
           title="上下滑动浏览画布"
         >
+          <div
+            data-testid="mindmap-v-scrollbar-rail"
+            className={`pointer-events-none h-full rounded-full transition-all duration-150 ${
+              isDraggingY
+                ? isLightSurface
+                  ? 'w-1.5 bg-slate-900/10'
+                  : 'w-1.5 bg-white/10'
+                : isLightSurface
+                ? 'w-1 group-hover:w-1.5 bg-transparent group-hover:bg-slate-900/10'
+                : 'w-1 group-hover:w-1.5 bg-transparent group-hover:bg-white/10'
+            }`}
+          />
           <div
             data-testid="mindmap-v-scrollbar-thumb"
             onPointerDown={(e) =>
@@ -252,16 +324,24 @@ export const MindMapCanvasScrollbars: React.FC<MindMapCanvasScrollbarsProps> = (
             onPointerMove={handleThumbPointerMove}
             onPointerUp={handleThumbPointerUp}
             onPointerCancel={handleThumbPointerUp}
+            onLostPointerCapture={handleThumbPointerUp}
             style={{
               top: `${vMetrics.thumbStartPx}px`,
               height: `${vMetrics.thumbLengthPx}px`,
             }}
-            className={`absolute left-0 right-0 rounded-full transition-colors cursor-grab active:cursor-grabbing ${
-              draggingAxis === 'y'
-                ? 'bg-sky-400/80'
-                : 'bg-white/30 hover:bg-white/50'
-            }`}
-          />
+            className="absolute inset-x-0 flex justify-center cursor-grab active:cursor-grabbing"
+          >
+            <div
+              data-testid="mindmap-v-scrollbar-thumb-pill"
+              className={`h-full rounded-full transition-all duration-150 ${
+                isDraggingY
+                  ? 'w-1.5 bg-sky-400/80'
+                  : isLightSurface
+                  ? 'w-1 group-hover:w-1.5 bg-slate-900/20 group-hover:bg-slate-900/40'
+                  : 'w-1 group-hover:w-1.5 bg-white/25 group-hover:bg-white/50'
+              }`}
+            />
+          </div>
         </div>
       )}
     </>
