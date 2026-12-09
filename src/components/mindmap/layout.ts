@@ -1,8 +1,10 @@
 import type {
   MindMapArrowShape,
   MindMapBoundary,
+  MindMapBoundaryShape,
   MindMapBranchStyle,
   MindMapCallout,
+  MindMapCalloutShape,
   MindMapDocument,
   MindMapNode,
   MindMapNodeLineStyle,
@@ -241,6 +243,33 @@ export function buildBranchPath(
       `L ${endX} ${endY}`,
     ].join(' ');
   }
+  if (branchStyle === 'step-chamfer') {
+    const dirX = dx >= 0 ? 1 : -1;
+    const midX = startX + dx * 0.44;
+    const chamf = Math.min(18, Math.abs(dx) * 0.24, Math.abs(dy) * 0.48);
+    if (chamf < 1.5) {
+      return `M ${startX} ${startY} L ${midX} ${startY} L ${midX} ${endY} L ${endX} ${endY}`;
+    }
+    const x1 = Number((midX - dirX * chamf).toFixed(1));
+    const x2 = Number((midX + dirX * chamf).toFixed(1));
+    return `M ${startX} ${startY} L ${x1} ${startY} L ${x2} ${endY} L ${endX} ${endY}`;
+  }
+  if (branchStyle === 'organic-wave') {
+    const midX = startX + dx * 0.5;
+    const midY = startY + dy * 0.5;
+    const swell = Math.max(-16, Math.min(16, dy * 0.26));
+    const c1x = Number((startX + dx * 0.24).toFixed(1));
+    const c1y = Number((startY - swell * 0.45).toFixed(1));
+    const c2x = Number((startX + dx * 0.36).toFixed(1));
+    const c2y = Number((midY + swell * 0.35).toFixed(1));
+    const c3x = Number((endX - dx * 0.26).toFixed(1));
+    const c3y = Number((endY + swell * 0.35).toFixed(1));
+    return `M ${startX} ${startY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${midX.toFixed(1)} ${midY.toFixed(1)} S ${c3x} ${c3y}, ${endX} ${endY}`;
+  }
+  if (branchStyle === 'arc') {
+    const ctrlX = Number((startX + dx * 0.2).toFixed(1));
+    return `M ${startX} ${startY} Q ${ctrlX} ${endY} ${endX} ${endY}`;
+  }
   const c1Factor = isDepthOne ? 0.36 : 0.48;
   const c2Factor = 0.48;
   const c1x = startX + dx * c1Factor;
@@ -316,9 +345,17 @@ export function getNodeDimensions(
       ? 24
       : shape === 'ellipse' || shape === 'cloud'
       ? 22
+      : shape === 'octagon' || shape === 'folded-note' || shape === 'circle-badge'
+      ? 18
       : 0;
   const shapeExtraH =
-    shape === 'diamond' ? 14 : shape === 'database' || shape === 'cloud' ? 8 : 0;
+    shape === 'diamond'
+      ? 14
+      : shape === 'database' || shape === 'cloud'
+      ? 8
+      : shape === 'bookmark' || shape === 'speech'
+      ? 6
+      : 0;
 
   const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
   const padW = (depth === 0 ? 48 : depth === 1 ? 38 : 32) + shapeExtraW;
@@ -400,10 +437,11 @@ function collectSubtreeLayouts(
 }
 
 export function buildCloudBoundaryPath(width: number, height: number): string {
-  const w = Math.max(32, width);
-  const h = Math.max(24, height);
-  const pitch = 24;
-  const amp = 7;
+  const w = Math.max(10, Number.isFinite(width) ? width : 10);
+  const h = Math.max(8, Number.isFinite(height) ? height : 8);
+  const minDim = Math.min(w, h);
+  const pitch = minDim >= 32 ? 24 : Math.max(6, minDim * 0.85);
+  const amp = minDim >= 32 ? 7 : Number(Math.max(1.2, Math.min(7, minDim * 0.2)).toFixed(2));
   const segsX = Math.max(2, Math.round(w / pitch));
   const segsY = Math.max(2, Math.round(h / pitch));
   const stepX = w / segsX;
@@ -436,6 +474,150 @@ export function buildCloudBoundaryPath(width: number, height: number): string {
   }
   parts.push('Z');
   return parts.join(' ');
+}
+
+export interface BoundaryOutlineGeometry {
+  outer: string;
+  inner?: string;
+  closed: boolean;
+}
+
+function buildRoundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
+  const cr = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (cr <= 0.1) {
+    return `M ${x} ${y} H ${(x + w).toFixed(1)} V ${(y + h).toFixed(1)} H ${x} Z`;
+  }
+  const x2 = x + w;
+  const y2 = y + h;
+  return [
+    `M ${(x + cr).toFixed(1)} ${y.toFixed(1)}`,
+    `H ${(x2 - cr).toFixed(1)}`,
+    `Q ${x2.toFixed(1)} ${y.toFixed(1)} ${x2.toFixed(1)} ${(y + cr).toFixed(1)}`,
+    `V ${(y2 - cr).toFixed(1)}`,
+    `Q ${x2.toFixed(1)} ${y2.toFixed(1)} ${(x2 - cr).toFixed(1)} ${y2.toFixed(1)}`,
+    `H ${(x + cr).toFixed(1)}`,
+    `Q ${x.toFixed(1)} ${y2.toFixed(1)} ${x.toFixed(1)} ${(y2 - cr).toFixed(1)}`,
+    `V ${(y + cr).toFixed(1)}`,
+    `Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + cr).toFixed(1)} ${y.toFixed(1)}`,
+    'Z',
+  ].join(' ');
+}
+
+/**
+ * Pure L2 SSOT boundary outline path generator covering all 8 MindMapBoundaryShape variants.
+ * Shared across Canvas boundary rendering, miniature glyphs, and High-Fidelity SVG export.
+ */
+export function buildBoundaryOutlinePath(
+  shape: MindMapBoundaryShape,
+  width: number,
+  height: number
+): BoundaryOutlineGeometry {
+  const w = Math.max(16, Number.isFinite(width) ? width : 16);
+  const h = Math.max(12, Number.isFinite(height) ? height : 12);
+
+  if (shape === 'cloud') {
+    return { outer: buildCloudBoundaryPath(w, h), closed: true };
+  }
+  if (shape === 'chamfer') {
+    const c = Number(Math.min(14, w * 0.22, h * 0.22).toFixed(1));
+    return {
+      outer: `M ${c} 0 H ${(w - c).toFixed(1)} L ${w.toFixed(1)} ${c} V ${(h - c).toFixed(1)} L ${(w - c).toFixed(1)} ${h.toFixed(1)} H ${c} L 0 ${(h - c).toFixed(1)} V ${c} Z`,
+      closed: true,
+    };
+  }
+  if (shape === 'bracket') {
+    const leg = Number(Math.min(16, w * 0.24).toFixed(1));
+    return {
+      outer: `M ${leg} 0 H 0 V ${h.toFixed(1)} H ${leg} M ${(w - leg).toFixed(1)} 0 H ${w.toFixed(1)} V ${h.toFixed(1)} H ${(w - leg).toFixed(1)}`,
+      closed: false,
+    };
+  }
+  if (shape === 'wave') {
+    const minDim = Math.min(w, h);
+    const pitch = minDim >= 28 ? 18 : Math.max(5, minDim * 0.65);
+    const amp = minDim >= 28 ? 3.2 : Number(Math.max(0.9, Math.min(3.2, minDim * 0.14)).toFixed(2));
+    const segsX = Math.max(2, Math.round(w / pitch));
+    const segsY = Math.max(2, Math.round(h / pitch));
+    const stepX = w / segsX;
+    const stepY = h / segsY;
+    const parts: string[] = ['M 0 0'];
+    for (let i = 0; i < segsX; i++) {
+      const mx = (i + 0.5) * stepX;
+      const x2 = (i + 1) * stepX;
+      const sign = i % 2 === 0 ? -amp : amp;
+      parts.push(`Q ${mx.toFixed(1)} ${sign.toFixed(1)} ${x2.toFixed(1)} 0`);
+    }
+    for (let i = 0; i < segsY; i++) {
+      const my = (i + 0.5) * stepY;
+      const y2 = (i + 1) * stepY;
+      const sign = i % 2 === 0 ? amp : -amp;
+      parts.push(`Q ${(w + sign).toFixed(1)} ${my.toFixed(1)} ${w.toFixed(1)} ${y2.toFixed(1)}`);
+    }
+    for (let i = 0; i < segsX; i++) {
+      const mx = w - (i + 0.5) * stepX;
+      const x2 = w - (i + 1) * stepX;
+      const sign = i % 2 === 0 ? amp : -amp;
+      parts.push(`Q ${mx.toFixed(1)} ${(h + sign).toFixed(1)} ${x2.toFixed(1)} ${h.toFixed(1)}`);
+    }
+    for (let i = 0; i < segsY; i++) {
+      const my = h - (i + 0.5) * stepY;
+      const y2 = h - (i + 1) * stepY;
+      const sign = i % 2 === 0 ? -amp : amp;
+      parts.push(`Q ${sign.toFixed(1)} ${my.toFixed(1)} 0 ${y2.toFixed(1)}`);
+    }
+    parts.push('Z');
+    return { outer: parts.join(' '), closed: true };
+  }
+  if (shape === 'double') {
+    const inset = Math.min(4.5, w * 0.14, h * 0.18);
+    return {
+      outer: buildRoundedRectPath(0, 0, w, h, 8),
+      inner:
+        w > inset * 3 && h > inset * 3
+          ? buildRoundedRectPath(inset, inset, w - inset * 2, h - inset * 2, Math.max(2, 8 - inset))
+          : undefined,
+      closed: true,
+    };
+  }
+  if (shape === 'rect') {
+    return { outer: buildRoundedRectPath(0, 0, w, h, 0), closed: true };
+  }
+  if (shape === 'pill') {
+    return { outer: buildRoundedRectPath(0, 0, w, h, Math.min(w, h) / 2), closed: true };
+  }
+  return { outer: buildRoundedRectPath(0, 0, w, h, 12), closed: true };
+}
+
+/**
+ * Pure L2 SSOT callout outline path generator covering all 6 MindMapCalloutShape variants.
+ * Shared across Canvas callout rendering, Theme Editor preview, miniature glyphs, and High-Fidelity SVG export.
+ */
+export function buildCalloutOutlinePath(
+  shape: MindMapCalloutShape,
+  width: number,
+  height: number
+): string {
+  const w = Math.max(12, Number.isFinite(width) ? width : 12);
+  const h = Math.max(8, Number.isFinite(height) ? height : 8);
+
+  if (shape === 'cloud') {
+    return buildCloudBoundaryPath(w, h);
+  }
+  if (shape === 'chamfer') {
+    const c = Number(Math.min(8, h * 0.34, w * 0.16).toFixed(1));
+    return `M ${c} 0 H ${(w - c).toFixed(1)} L ${w.toFixed(1)} ${c} V ${(h - c).toFixed(1)} L ${(w - c).toFixed(1)} ${h.toFixed(1)} H ${c} L 0 ${(h - c).toFixed(1)} V ${c} Z`;
+  }
+  if (shape === 'flag') {
+    const notch = Number(Math.max(4, w - Math.min(10, h * 0.38, w * 0.25)).toFixed(1));
+    return `M 0 0 H ${w.toFixed(1)} L ${notch} ${(h / 2).toFixed(1)} L ${w.toFixed(1)} ${h.toFixed(1)} H 0 Z`;
+  }
+  if (shape === 'rect') {
+    return buildRoundedRectPath(0, 0, w, h, 1.5);
+  }
+  if (shape === 'rounded') {
+    return buildRoundedRectPath(0, 0, w, h, Math.min(8, h * 0.35));
+  }
+  return buildRoundedRectPath(0, 0, w, h, h / 2);
 }
 
 function buildSummaryBracketPath(

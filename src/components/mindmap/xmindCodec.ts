@@ -36,6 +36,8 @@ import {
   VALID_STRUCTURE_SET,
 } from './catalogs.ts';
 import {
+  buildBoundaryOutlinePath,
+  buildCalloutOutlinePath,
   buildCloudBoundaryPath,
   calculateFullDocumentLayout,
   type MindMapLayoutResult,
@@ -49,8 +51,12 @@ import {
   resolveEffectiveThemeProfile,
   resolveStrokeDashArray,
 } from './styleEngine.ts';
-import { SURFACE_DEFAULT_CANVAS_BG } from './themeCatalog.ts';
-import { ARROW_SHAPE_SPECS, LINE_PATTERN_SPECS } from './themeCatalog.ts';
+import {
+  ARROW_SHAPE_SPECS,
+  LINE_PATTERN_SPECS,
+  MAX_STROKE_WIDTH,
+  SURFACE_DEFAULT_CANVAS_BG,
+} from './themeCatalog.ts';
 import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
 
 export type CodecResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -210,6 +216,14 @@ const SHAPE_TO_XMIND_CLASS: Record<MindMapNodeShape, string> = {
   flag: 'org.xmind.topicShape.flag',
   'arrow-right': 'org.xmind.topicShape.arrowRight',
   trapezoid: 'org.xmind.topicShape.trapezoid',
+  'double-rect': 'org.xmind.topicShape.doubleRect',
+  octagon: 'org.xmind.topicShape.octagon',
+  bookmark: 'org.xmind.topicShape.bookmark',
+  speech: 'org.xmind.topicShape.speech',
+  'folded-note': 'org.xmind.topicShape.foldedNote',
+  'accent-left': 'org.xmind.topicShape.accentLeft',
+  'top-bracket': 'org.xmind.topicShape.topBracket',
+  'circle-badge': 'org.xmind.topicShape.circleBadge',
 };
 
 const XMIND_CLASS_TO_SHAPE = new Map<string, MindMapNodeShape>(
@@ -221,6 +235,9 @@ const BRANCH_STYLE_TO_XMIND_CLASS: Record<MindMapBranchStyle, string> = {
   elbow: 'org.xmind.branchConnection.elbow',
   'rounded-elbow': 'org.xmind.branchConnection.roundedElbow',
   straight: 'org.xmind.branchConnection.straight',
+  'step-chamfer': 'org.xmind.branchConnection.stepChamfer',
+  'organic-wave': 'org.xmind.branchConnection.organicWave',
+  arc: 'org.xmind.branchConnection.arc',
 };
 
 const XMIND_CLASS_TO_BRANCH_STYLE = new Map<string, MindMapBranchStyle>([
@@ -229,6 +246,9 @@ const XMIND_CLASS_TO_BRANCH_STYLE = new Map<string, MindMapBranchStyle>([
   ['org.xmind.branchConnection.elbow', 'elbow'],
   ['org.xmind.branchConnection.roundedElbow', 'rounded-elbow'],
   ['org.xmind.branchConnection.straight', 'straight'],
+  ['org.xmind.branchConnection.stepChamfer', 'step-chamfer'],
+  ['org.xmind.branchConnection.organicWave', 'organic-wave'],
+  ['org.xmind.branchConnection.arc', 'arc'],
   ['org.xmind.branchConnection.arrowedCurve', 'curve'],
 ]);
 
@@ -243,6 +263,7 @@ const XMIND_TO_LINE_STYLE = new Map<string, MindMapNodeLineStyle>([
   ['dotted', 'dotted'],
   ['dash-dot', 'dash-dot'],
   ['dash-dot-dot', 'dash-dot-dot'],
+  ['double', 'double'],
 ]);
 
 const ARROW_TO_XMIND = new Map<MindMapArrowShape, string>(
@@ -337,7 +358,7 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
   }
   const bw = parseNumericUnit(props['border-line-width']);
   if (bw !== undefined) {
-    style.borderWidth = Math.max(0, Math.min(6, Math.round(bw)));
+    style.borderWidth = Math.max(0, Math.min(MAX_STROKE_WIDTH, Math.round(bw)));
   }
   if (typeof props['border-line-pattern'] === 'string') {
     const mapped = XMIND_TO_LINE_STYLE.get(props['border-line-pattern'].trim().toLowerCase());
@@ -348,7 +369,7 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
   }
   const fs = parseNumericUnit(props['fo:font-size']);
   if (fs !== undefined) {
-    style.fontSize = Math.max(10, Math.min(48, Math.round(fs)));
+    style.fontSize = Math.max(8, Math.min(72, Math.round(fs)));
   }
   if (typeof props['fo:font-weight'] === 'string') {
     const fw = props['fo:font-weight'].trim().toLowerCase();
@@ -398,7 +419,7 @@ function deserializeXmindStyleProperties(props?: Record<string, string>): MindMa
   }
   const lw = parseNumericUnit(props['line-width']);
   if (lw !== undefined) {
-    style.branchLineWidth = Math.max(1, Math.min(6, Math.round(lw)));
+    style.branchLineWidth = Math.max(1, Math.min(MAX_STROKE_WIDTH, Math.round(lw)));
   }
   if (typeof props['line-class'] === 'string') {
     const mappedBranch = XMIND_CLASS_TO_BRANCH_STYLE.get(props['line-class'].trim());
@@ -506,6 +527,22 @@ function serializeNodeToXmind(
         shadow: node.image.shadow,
         opacity: node.image.opacity,
       },
+    });
+  }
+  if (node.boundaries && node.boundaries.length > 0) {
+    extensions.push({
+      provider: 'selfwork.boundaries',
+      content: node.boundaries.map((b) => ({
+        id: b.id,
+        shape: b.shape,
+        lineStyle: b.lineStyle,
+        dashed: b.dashed,
+        lineWidth: b.lineWidth,
+        borderColor: b.borderColor,
+        background: b.background,
+        titleColor: b.titleColor,
+        titleFontSize: b.titleFontSize,
+      })),
     });
   }
   if (extensions.length > 0) out.extensions = extensions;
@@ -660,12 +697,13 @@ function deserializeXmindTopic(
           im.borderStyle === 'dashed' ||
           im.borderStyle === 'dotted' ||
           im.borderStyle === 'dash-dot' ||
-          im.borderStyle === 'dash-dot-dot'
+          im.borderStyle === 'dash-dot-dot' ||
+          im.borderStyle === 'double'
         ) {
           imageBorderStyle = im.borderStyle;
         }
         if (typeof im.borderWidth === 'number') {
-          imageBorderWidth = Math.max(0, Math.min(6, Math.round(im.borderWidth)));
+          imageBorderWidth = Math.max(0, Math.min(MAX_STROKE_WIDTH, Math.round(im.borderWidth)));
         }
         if (typeof im.borderColor === 'string') imageBorderColor = im.borderColor;
         if (typeof im.shadow === 'boolean') imageShadow = im.shadow;
@@ -747,9 +785,20 @@ function deserializeXmindTopic(
   }
 
   if (Array.isArray(raw.boundaries) && raw.boundaries.length > 0) {
+    const extBoundaryList = raw.extensions?.find((e) => e.provider === 'selfwork.boundaries')?.content;
+    const extBoundaryMap = new Map<string, Partial<MindMapBoundary>>();
+    if (Array.isArray(extBoundaryList)) {
+      for (const item of extBoundaryList) {
+        if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+          extBoundaryMap.set((item as { id: string }).id, item as Partial<MindMapBoundary>);
+        }
+      }
+    }
     node.boundaries = raw.boundaries.map((b): MindMapBoundary => {
       const r = parseXmindRange(b.range);
+      const extB = b.id ? extBoundaryMap.get(b.id) : undefined;
       return {
+        ...(extB ?? {}),
         id: b.id || `bnd-${Math.random().toString(36).slice(2, 6)}`,
         rangeStart: r.start,
         rangeEnd: r.end,
@@ -1375,13 +1424,14 @@ function buildShapeSvg(
   fill: string,
   stroke: string,
   strokeWidth: number,
-  dashAttr: string
+  dashAttr: string,
+  isCutout = false
 ): string {
   const f = escapeXml(fill);
   const s = escapeXml(stroke);
   switch (shape) {
     case 'underline':
-      return `<line x1="${x}" y1="${y + h}" x2="${x + w}" y2="${y + h}" stroke="${s}" stroke-width="${Math.max(2, strokeWidth)}" ${dashAttr} />`;
+      return `<line x1="${x}" y1="${y + h}" x2="${x + w}" y2="${y + h}" stroke="${s}" stroke-width="${isCutout ? strokeWidth : Math.max(2, strokeWidth)}" ${dashAttr} />`;
     case 'none':
       return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="none" />`;
     case 'pill':
@@ -1405,11 +1455,43 @@ function buildShapeSvg(
     case 'cloud':
       return `<g transform="translate(${x}, ${y})"><path d="${buildCloudBoundaryPath(w, h)}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /></g>`;
     case 'card':
-      return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><rect x="${x}" y="${y}" width="${w}" height="4" rx="2" fill="${s}" /></g>`;
+      return isCutout
+        ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><rect x="${x}" y="${y}" width="${w}" height="4" rx="2" fill="${s}" /></g>`;
     case 'database':
       return `<g><rect x="${x}" y="${y + 4}" width="${w}" height="${Math.max(8, h - 8)}" rx="6" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" /><ellipse cx="${x + w / 2}" cy="${y + 5}" rx="${w / 2}" ry="5" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" /></g>`;
     case 'bracket':
-      return `<path d="M ${x + 10} ${y} L ${x} ${y} L ${x} ${y + h} L ${x + 10} ${y + h} M ${x + w - 10} ${y} L ${x + w} ${y} L ${x + w} ${y + h} L ${x + w - 10} ${y + h}" fill="none" stroke="${s}" stroke-width="${Math.max(1.8, strokeWidth)}" />`;
+      return `<path d="M ${x + 10} ${y} L ${x} ${y} L ${x} ${y + h} L ${x + 10} ${y + h} M ${x + w - 10} ${y} L ${x + w} ${y} L ${x + w} ${y + h} L ${x + w - 10} ${y + h}" fill="none" stroke="${s}" stroke-width="${isCutout ? strokeWidth : Math.max(1.8, strokeWidth)}" />`;
+    case 'top-bracket':
+      return `<path d="M ${x} ${y + 10} L ${x} ${y} L ${x + w} ${y} L ${x + w} ${y + 10} M ${x} ${y + h - 10} L ${x} ${y + h} L ${x + w} ${y + h} L ${x + w} ${y + h - 10}" fill="none" stroke="${s}" stroke-width="${isCutout ? strokeWidth : Math.max(1.8, strokeWidth)}" />`;
+    case 'double-rect':
+      return isCutout
+        ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><rect x="${x + 4}" y="${y + 4}" width="${Math.max(4, w - 8)}" height="${Math.max(4, h - 8)}" rx="3" fill="none" stroke="${s}" stroke-width="${Math.max(1, strokeWidth * 0.65)}" /></g>`;
+    case 'octagon': {
+      const c = Math.min(10, w * 0.2, h * 0.28);
+      return `<polygon points="${x + c},${y} ${x + w - c},${y} ${x + w},${y + c} ${x + w},${y + h - c} ${x + w - c},${y + h} ${x + c},${y + h} ${x},${y + h - c} ${x},${y + c}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    }
+    case 'bookmark':
+      return `<polygon points="${x},${y} ${x + w},${y} ${x + w},${y + h} ${x + w / 2},${y + h - 7} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'speech': {
+      const r = Math.min(8, h / 3);
+      return `<path d="M ${x + r} ${y} H ${x + w - r} Q ${x + w} ${y} ${x + w} ${y + r} V ${y + h - r - 4} Q ${x + w} ${y + h - 4} ${x + w - r} ${y + h - 4} H ${x + 22} L ${x + 12} ${y + h + 3} L ${x + 14} ${y + h - 4} H ${x + r} Q ${x} ${y + h - 4} ${x} ${y + h - r - 4} V ${y + r} Q ${x} ${y} ${x + r} ${y} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    }
+    case 'folded-note': {
+      const fSize = Math.min(10, w * 0.2, h * 0.32);
+      return isCutout
+        ? `<polygon points="${x},${y} ${x + w - fSize},${y} ${x + w},${y + fSize} ${x + w},${y + h} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><polygon points="${x},${y} ${x + w - fSize},${y} ${x + w},${y + fSize} ${x + w},${y + h} ${x},${y + h}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><polyline points="${x + w - fSize},${y} ${x + w - fSize},${y + fSize} ${x + w},${y + fSize}" fill="none" stroke="${s}" stroke-width="${Math.max(1, strokeWidth * 0.8)}" /></g>`;
+    }
+    case 'accent-left':
+      return isCutout
+        ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><rect x="${x}" y="${y}" width="5" height="${h}" rx="2" fill="${s}" /></g>`;
+    case 'circle-badge':
+      return isCutout
+        ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><circle cx="${x + 10}" cy="${y + h / 2}" r="3.2" fill="${s}" /></g>`;
     default:
       return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
   }
@@ -1474,17 +1556,23 @@ export function buildHighFidelitySvg(
   const appendSvgMarker = (id: string, shape: MindMapArrowShape | undefined, color: string): string => {
     const geom = resolveArrowMarkerGeometry(shape);
     if (!geom) return '';
+    const fillAttr = geom.hollow ? escapeXml(bgColor) : escapeXml(color);
+    const strokeAttr = geom.hollow ? ` stroke="${escapeXml(color)}" stroke-width="1.5"` : '';
     const shapeEl =
       geom.kind === 'circle'
-        ? `<circle cx="${geom.cx}" cy="${geom.cy}" r="${geom.r}" fill="${escapeXml(color)}" />`
+        ? `<circle cx="${geom.cx}" cy="${geom.cy}" r="${geom.r}" fill="${fillAttr}"${strokeAttr} />`
         : geom.kind === 'rect'
-        ? `<rect x="${geom.x}" y="${geom.y}" width="${geom.w}" height="${geom.h}" fill="${escapeXml(color)}" />`
-        : `<path d="${geom.d}" fill="${escapeXml(color)}" />`;
+        ? `<rect x="${geom.x}" y="${geom.y}" width="${geom.w}" height="${geom.h}" fill="${fillAttr}"${strokeAttr} />`
+        : `<path d="${geom.d}" fill="${fillAttr}"${strokeAttr} />`;
     extraDefs.push(
       `<marker id="${id}" viewBox="${geom.viewBox}" refX="${geom.refX}" refY="${geom.refY}" markerWidth="${geom.markerWidth}" markerHeight="${geom.markerHeight}" orient="auto-start-reverse">${shapeEl}</marker>`
     );
     return id;
   };
+
+  const doubleOuterW = (isDbl: boolean, w: number) =>
+    isDbl && w > 0 ? Math.max(3.2, Number((w + 1.8).toFixed(2))) : w;
+  const doubleCutW = (w: number) => Math.max(1.1, Number((w * 0.45).toFixed(2)));
 
   const zonesSvg = [...(sheet.zones ?? [])]
     .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
@@ -1492,12 +1580,17 @@ export function buildHighFidelitySvg(
       const zh = z.folded ? 34 : z.height;
       const stroke = z.color || '#38BDF8';
       const zWidth = z.lineWidth ?? 1.5;
-      const zDashVal = resolveStrokeDashArray(z.lineStyle ?? (z.dashed === false ? 'solid' : 'dashed'), zWidth);
+      const zPat = z.lineStyle ?? (z.dashed === false ? 'solid' : 'dashed');
+      const zIsDouble = zPat === 'double' && zWidth > 0;
+      const zDashVal = resolveStrokeDashArray(zPat, zWidth);
       const dash = zDashVal ? `stroke-dasharray="${zDashVal}"` : '';
+      const cutout = zIsDouble
+        ? `<rect x="${z.x}" y="${z.y}" width="${z.width}" height="${zh}" rx="12" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(zWidth)}" />`
+        : '';
       const titleSvg = z.title
         ? `<text x="${z.x + 12}" y="${z.y + 18}" fill="${escapeXml(stroke)}" font-size="11" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(z.title)}</text>`
         : '';
-      return `<g><rect x="${z.x}" y="${z.y}" width="${z.width}" height="${zh}" rx="12" fill="${escapeXml(stroke)}" fill-opacity="${z.fillOpacity ?? 0.08}" stroke="${escapeXml(stroke)}" stroke-width="${zWidth}" ${dash} />${titleSvg}</g>`;
+      return `<g><rect x="${z.x}" y="${z.y}" width="${z.width}" height="${zh}" rx="12" fill="${escapeXml(stroke)}" fill-opacity="${z.fillOpacity ?? 0.08}" stroke="${escapeXml(stroke)}" stroke-width="${doubleOuterW(zIsDouble, zWidth)}" ${dash} />${cutout}${titleSvg}</g>`;
     })
     .join('\n    ');
 
@@ -1513,10 +1606,16 @@ export function buildHighFidelitySvg(
       const bDashVal = resolveStrokeDashArray(bPat, bw);
       const dash = bDashVal ? `stroke-dasharray="${bDashVal}"` : '';
       const bShape = b.boundary.shape ?? bTheme.shape;
-      const shapeSvg =
-        bShape === 'cloud'
-          ? `<g transform="translate(${b.x}, ${b.y})"><path d="${buildCloudBoundaryPath(b.width, b.height)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${bw}" ${dash} /></g>`
-          : `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="${bShape === 'rect' ? 0 : bShape === 'pill' ? Math.min(b.width, b.height) / 2 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${bw}" ${dash} />`;
+      const bGeom = buildBoundaryOutlinePath(bShape, b.width, b.height);
+      const bFillAttr = bGeom.closed && fill !== 'transparent' ? escapeXml(fill) : 'none';
+      const bIsDouble = bPat === 'double' && !bGeom.inner && bw > 0;
+      const cutoutSvg = bIsDouble
+        ? `<path d="${bGeom.outer}" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(bw)}" stroke-linejoin="round" />`
+        : '';
+      const innerSvg = bGeom.inner
+        ? `<path d="${bGeom.inner}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${Math.max(1, bw * 0.65)}" ${dash} />`
+        : '';
+      const shapeSvg = `<g transform="translate(${b.x}, ${b.y})"><path d="${bGeom.outer}" fill="${bFillAttr}" stroke="${escapeXml(stroke)}" stroke-width="${doubleOuterW(bIsDouble, bw)}" ${dash} />${cutoutSvg}${innerSvg}</g>`;
       const titleSvg = b.boundary.title
         ? `<text x="${b.x + 12}" y="${b.y + 14}" fill="${escapeXml(b.boundary.titleColor || stroke)}" font-size="${b.boundary.titleFontSize ?? 11}" font-weight="600" font-family="system-ui, sans-serif">${escapeXml(b.boundary.title)}</text>`
         : '';
@@ -1534,19 +1633,27 @@ export function buildHighFidelitySvg(
         depth: c.to.depth,
         isDepthOne: c.isDepthOne,
       });
+      const isDouble = c.lineStyle === 'double' && sw > 0;
       const dashVal = resolveStrokeDashArray(c.lineStyle, sw);
       const dash = dashVal ? `stroke-dasharray="${dashVal}"` : '';
       const endMarker = appendSvgMarker(`mm-branch-end-${idx}`, c.arrowEnd, stroke);
       const endAttr = endMarker ? ` marker-end="url(#${endMarker})"` : '';
-      return `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${sw}" stroke-linecap="round" ${dash}${endAttr} />`;
+      const outerPath = `<path d="${c.path}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${doubleOuterW(isDouble, sw)}" stroke-linecap="round" ${dash}${endAttr} />`;
+      return isDouble
+        ? `<g>${outerPath}<path d="${c.path}" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(sw)}" stroke-linecap="round" /></g>`
+        : outerPath;
     })
     .join('\n    ');
 
   const summariesSvg = result.summaries
     .map((s) => {
+      const isDouble = s.summary.lineStyle === 'double' && s.lineWidth > 0;
       const sDash = resolveStrokeDashArray(s.summary.lineStyle, s.lineWidth);
       const dashAttr = sDash ? ` stroke-dasharray="${sDash}"` : '';
-      return `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="${s.lineWidth}" stroke-linecap="round"${dashAttr} />`;
+      const outer = `<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(s.summary.borderColor || '#38BDF8')}" stroke-width="${doubleOuterW(isDouble, s.lineWidth)}" stroke-linecap="round"${dashAttr} />`;
+      return isDouble
+        ? `<g>${outer}<path d="${s.bracketPath}" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(s.lineWidth)}" stroke-linecap="round" /></g>`
+        : outer;
     })
     .join('\n    ');
 
@@ -1574,6 +1681,7 @@ export function buildHighFidelitySvg(
       const rPat =
         rel.lineStyle ??
         (rel.dashed === false ? 'solid' : rel.dashed === true ? 'dashed' : rTheme.lineStyle);
+      const rIsDouble = rPat === 'double' && lw > 0;
       const dashVal = resolveStrokeDashArray(rPat, lw);
       const dash = dashVal ? `stroke-dasharray="${dashVal}"` : '';
       const startShape = rel.arrowStart ?? rTheme.arrowStart;
@@ -1585,7 +1693,10 @@ export function buildHighFidelitySvg(
         : '';
       const startAttr = startMarkerId ? ` marker-start="url(#${startMarkerId})"` : '';
       const endAttr = endMarkerId ? ` marker-end="url(#${endMarkerId})"` : '';
-      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${lw}" ${dash}${startAttr}${endAttr} />${labelSvg}</g>`;
+      const cutout = rIsDouble
+        ? `<path d="${path}" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(lw)}" />`
+        : '';
+      return `<g><path d="${path}" fill="none" stroke="${escapeXml(color)}" stroke-width="${doubleOuterW(rIsDouble, lw)}" ${dash}${startAttr}${endAttr} />${cutout}${labelSvg}</g>`;
     })
     .join('\n    ');
 
@@ -1596,15 +1707,18 @@ export function buildHighFidelitySvg(
       const border = c.callout.borderColor || cTheme.borderColor;
       const color = c.callout.color || cTheme.color;
       const cw = c.callout.lineWidth ?? cTheme.lineWidth;
-      const cDashVal = resolveStrokeDashArray(
-        c.callout.lineStyle ?? (c.callout.dashed ? 'dashed' : cTheme.lineStyle),
-        cw
-      );
+      const cPat = c.callout.lineStyle ?? (c.callout.dashed ? 'dashed' : cTheme.lineStyle);
+      const cIsDouble = cPat === 'double' && cw > 0 && border !== 'transparent';
+      const cDashVal = resolveStrokeDashArray(cPat, cw);
       const dashAttr = cDashVal ? ` stroke-dasharray="${cDashVal}"` : '';
       const safeBg = bg === 'transparent' ? 'none' : bg;
       const safeStroke = cw <= 0 || border === 'transparent' ? 'none' : border;
-      const rx = c.callout.shape === 'rect' ? 0 : c.callout.shape === 'pill' ? c.height / 2 : 7;
-      return `<g><path d="${c.tailPath}" fill="${escapeXml(safeBg)}" stroke="${escapeXml(safeStroke)}" stroke-width="${cw <= 0 ? 0 : Math.min(2.5, Math.max(1, cw))}" /><rect x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="${rx}" fill="${escapeXml(safeBg)}" stroke="${escapeXml(safeStroke)}" stroke-width="${Math.max(0, cw)}"${dashAttr} /><text x="${c.x + c.width / 2}" y="${c.y + c.height / 2}" fill="${escapeXml(color)}" font-size="${c.callout.fontSize ?? 11}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, sans-serif">${escapeXml(c.callout.title)}</text></g>`;
+      const cShape = c.callout.shape ?? cTheme.shape;
+      const cPath = buildCalloutOutlinePath(cShape, c.width, c.height);
+      const cutout = cIsDouble
+        ? `<path d="${cPath}" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(cw)}" stroke-linejoin="round" />`
+        : '';
+      return `<g><path d="${c.tailPath}" fill="${escapeXml(safeBg)}" stroke="${escapeXml(safeStroke)}" stroke-width="${cw <= 0 ? 0 : Math.min(2.5, Math.max(1, cw))}" /><g transform="translate(${c.x}, ${c.y})"><path d="${cPath}" fill="${escapeXml(safeBg)}" stroke="${escapeXml(safeStroke)}" stroke-width="${doubleOuterW(cIsDouble, Math.max(0, cw))}" stroke-linejoin="round"${dashAttr} />${cutout}</g><text x="${c.x + c.width / 2}" y="${c.y + c.height / 2}" fill="${escapeXml(color)}" font-size="${c.callout.fontSize ?? 11}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, sans-serif">${escapeXml(c.callout.title)}</text></g>`;
     })
     .join('\n    ');
 
@@ -1641,25 +1755,81 @@ export function buildHighFidelitySvg(
       const dashVal = resolveStrokeDashArray(resolved.lineStyle, bw);
       const dash = dashVal ? `stroke-dasharray="${dashVal}"` : '';
       const shape = resolved.shape;
-      let shapeEl = buildShapeSvg(shape, l.x, l.y, l.width, l.height, fill, stroke, bw, dash);
+      const nodeIsDouble = resolved.lineStyle === 'double' && bw > 0 && stroke !== 'none';
+      let shapeEl = buildShapeSvg(
+        shape,
+        l.x,
+        l.y,
+        l.width,
+        l.height,
+        fill,
+        stroke,
+        doubleOuterW(nodeIsDouble, bw),
+        dash
+      );
       if (
-        (resolved.fillPattern === 'diagonal' || resolved.fillPattern === 'hand-drawn') &&
+        resolved.fillPattern &&
+        resolved.fillPattern !== 'solid' &&
         shape !== 'underline' &&
         shape !== 'none' &&
-        shape !== 'bracket'
+        shape !== 'bracket' &&
+        shape !== 'top-bracket'
       ) {
         const patId = `mm-pat-${nodeIdx}`;
         const patStroke = stroke !== 'none' ? stroke : '#94A3B8';
-        const patStep = resolved.fillPattern === 'hand-drawn' ? 7 : 8;
-        const extraLine =
-          resolved.fillPattern === 'hand-drawn'
-            ? `<path d="M0,${patStep} L${patStep},0" stroke="${escapeXml(patStroke)}" stroke-width="0.9" stroke-opacity="0.35" />`
-            : '';
-        extraDefs.push(
-          `<pattern id="${patId}" width="${patStep}" height="${patStep}" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="${patStep}" stroke="${escapeXml(patStroke)}" stroke-width="1.2" stroke-opacity="0.48" />${extraLine}</pattern>`
+        if (resolved.fillPattern === 'gradient') {
+          extraDefs.push(
+            `<linearGradient id="${patId}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${escapeXml(patStroke)}" stop-opacity="0.34" /><stop offset="100%" stop-color="${escapeXml(patStroke)}" stop-opacity="0.04" /></linearGradient>`
+          );
+        } else if (resolved.fillPattern === 'cross-grid') {
+          extraDefs.push(
+            `<pattern id="${patId}" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M 8 0 L 0 0 0 8" fill="none" stroke="${escapeXml(patStroke)}" stroke-width="0.9" stroke-opacity="0.45" /></pattern>`
+          );
+        } else if (resolved.fillPattern === 'dots') {
+          extraDefs.push(
+            `<pattern id="${patId}" width="8" height="8" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1.2" fill="${escapeXml(patStroke)}" fill-opacity="0.52" /></pattern>`
+          );
+        } else if (resolved.fillPattern === 'horizontal') {
+          extraDefs.push(
+            `<pattern id="${patId}" width="8" height="6" patternUnits="userSpaceOnUse"><line x1="0" y1="3" x2="8" y2="3" stroke="${escapeXml(patStroke)}" stroke-width="1" stroke-opacity="0.48" /></pattern>`
+          );
+        } else {
+          const patStep = resolved.fillPattern === 'hand-drawn' ? 7 : 8;
+          const extraLine =
+            resolved.fillPattern === 'hand-drawn'
+              ? `<path d="M0,${patStep} L${patStep},0" stroke="${escapeXml(patStroke)}" stroke-width="0.9" stroke-opacity="0.35" />`
+              : '';
+          extraDefs.push(
+            `<pattern id="${patId}" width="${patStep}" height="${patStep}" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="${patStep}" stroke="${escapeXml(patStroke)}" stroke-width="1.2" stroke-opacity="0.48" />${extraLine}</pattern>`
+          );
+        }
+        const overlayShape = buildShapeSvg(
+          shape,
+          l.x,
+          l.y,
+          l.width,
+          l.height,
+          `url(#${patId})`,
+          'none',
+          0,
+          '',
+          true
         );
-        const overlayShape = buildShapeSvg(shape, l.x, l.y, l.width, l.height, `url(#${patId})`, 'none', 0, '');
         shapeEl = `${shapeEl}${overlayShape}`;
+      }
+      if (nodeIsDouble) {
+        shapeEl = `${shapeEl}${buildShapeSvg(
+          shape,
+          l.x,
+          l.y,
+          l.width,
+          l.height,
+          'none',
+          bgColor,
+          doubleCutW(bw),
+          '',
+          true
+        )}`;
       }
       const shapeFilters: string[] = [];
       if (resolved.handDrawn) shapeFilters.push('url(#mm-hand-drawn)');
@@ -1720,10 +1890,11 @@ export function buildHighFidelitySvg(
                 : '';
             const shadowAttr = img.shadow ? ' filter="url(#mm-node-shadow)"' : '';
             const ibw = img.borderWidth ?? 0;
+            const imgIsDouble = img.borderStyle === 'double' && ibw > 0;
             const ibDash = ibw > 0 ? resolveStrokeDashArray(img.borderStyle, ibw) : undefined;
             const borderRect =
               ibw > 0
-                ? `<rect x="${ix}" y="${iy}" width="${iw}" height="${imgH}" rx="4" fill="none" stroke="${escapeXml(img.borderColor || stroke)}" stroke-width="${ibw}"${ibDash ? ` stroke-dasharray="${ibDash}"` : ''} />`
+                ? `<rect x="${ix}" y="${iy}" width="${iw}" height="${imgH}" rx="4" fill="none" stroke="${escapeXml(img.borderColor || stroke)}" stroke-width="${doubleOuterW(imgIsDouble, ibw)}"${ibDash ? ` stroke-dasharray="${ibDash}"` : ''} />${imgIsDouble ? `<rect x="${ix}" y="${iy}" width="${iw}" height="${imgH}" rx="4" fill="none" stroke="${escapeXml(bgColor)}" stroke-width="${doubleCutW(ibw)}" />` : ''}`
                 : '';
             return `<g${rotAttr}${opAttr}${shadowAttr}><image href="${escapeXml(img.dataUrl)}" x="${ix}" y="${iy}" width="${iw}" height="${imgH}" preserveAspectRatio="xMidYMid meet" />${borderRect}</g>`;
           })()

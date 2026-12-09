@@ -22,7 +22,10 @@ import {
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
 import {
+  buildBoundaryOutlinePath,
   buildBranchPath,
+  buildCalloutOutlinePath,
+  buildCloudBoundaryPath,
   calculateFullDocumentLayout,
 } from '../src/components/mindmap/layout.ts';
 import {
@@ -75,6 +78,7 @@ import {
   isRectInsideZone,
 } from '../src/components/mindmap/canvasTools.ts';
 import {
+  EXPANDED_NODE_SHAPES,
   MINDMAP_MARKER_CATEGORIES,
   MINDMAP_TEMPLATES,
 } from '../src/components/mindmap/catalogs.ts';
@@ -86,6 +90,7 @@ import {
   findSameDepthNodeIds,
   FONT_FAMILY_OPTIONS,
   mergeNodeStylePatch,
+  QUICK_STYLE_PRESETS,
   resolveArrowMarkerGeometry,
   resolveBranchStrokeWidth,
   resolveEffectiveNodeStyle,
@@ -107,9 +112,18 @@ import {
   summarizeTriState,
 } from '../src/components/mindmap/multiSelectEngine.ts';
 import {
+  ARROW_SHAPE_SPECS,
+  BORDER_WIDTH_VALUES,
+  BRANCH_STYLE_SPECS,
+  FILL_PATTERN_SPECS,
+  LINE_PATTERN_SPECS,
+  LINE_WIDTH_VALUES,
+  MAX_STROKE_WIDTH,
   MINDMAP_SKELETON_PRESETS,
   RAINBOW_PALETTE_PRESETS,
   resolveRainbowPalette,
+  XMIND_COLOR_WALL_SWATCHES,
+  XMIND_FONT_SIZE_PRESETS,
 } from '../src/components/mindmap/themeCatalog.ts';
 import { MINDMAP_COLOR_THEMES } from '../src/types/mindmap.ts';
 
@@ -1132,9 +1146,9 @@ await test('xmindCodec: Markdown Tab/BOM normalization & high-fidelity SVG style
   assert.ok(svg.includes('text-anchor="start"'), 'SVG must honor left textAlign');
 });
 
-await test('styleEngine: 5 distinct font stacks, clean QuickStyle reset, undefined key deletion, and floating same-depth sync', async () => {
+await test('styleEngine: 9 distinct font stacks, clean QuickStyle reset, undefined key deletion, and floating same-depth sync', async () => {
   const uniqueCss = new Set(FONT_FAMILY_OPTIONS.map((f) => f.css));
-  assert.equal(uniqueCss.size, 5, 'All 5 font family presets must have distinct CSS font stacks');
+  assert.equal(uniqueCss.size, 9, 'All 9 font family presets must have distinct CSS font stacks');
 
   // Quick style switch & reset clears stale fields
   const afterQuestion = mergeNodeStylePatch({}, buildQuickStylePatch('question'));
@@ -1348,10 +1362,10 @@ await test('styleEngine: composeFontStack separates Latin+CJK cleanly and clampT
 });
 
 await test('styleEngine: orthogonal resolveEffectiveThemeProfile composes Surface × Skeleton × ColorTheme × Custom overrides', async () => {
-  assert.equal(MINDMAP_SKELETON_PRESETS.length, 5);
-  assert.equal(RAINBOW_PALETTE_PRESETS.length, 6);
+  assert.equal(MINDMAP_SKELETON_PRESETS.length, 10);
+  assert.equal(RAINBOW_PALETTE_PRESETS.length, 12);
   const lightThemes = MINDMAP_COLOR_THEMES.filter((t) => t.surfaceMode === 'light');
-  assert.ok(lightThemes.length >= 3, 'Must ship >= 3 eye-friendly light/paper themes');
+  assert.equal(lightThemes.length, 10, 'Must ship 10 eye-friendly light/paper themes');
 
   const ivoryUnderline = resolveEffectiveThemeProfile({
     skeletonId: 'logic-underline',
@@ -1383,7 +1397,7 @@ await test('styleEngine: orthogonal resolveEffectiveThemeProfile composes Surfac
   assert.equal(customProfile.roles.central.lineStyle, 'dash-dot');
   assert.equal(customProfile.roles.main.shape, 'pill');
 
-  // Local 0px borderWidth override must beat theme/skeleton default cleanly, and out-of-range widths clamp to [0, 6]
+  // Local 0px borderWidth override must beat theme/skeleton default cleanly, and out-of-range widths clamp to [0, MAX_STROKE_WIDTH]
   const resolvedZeroBorder = resolveEffectiveNodeStyle(
     { id: 'n0', title: '无边框节点', style: { borderWidth: 0, textTransform: 'uppercase' } },
     { depth: 1, themeProfile: customProfile }
@@ -1396,7 +1410,7 @@ await test('styleEngine: orthogonal resolveEffectiveThemeProfile composes Surfac
   );
   assert.equal(
     resolveEffectiveNodeStyle({ id: 'n-big', title: 'X', style: { borderWidth: 99 } }, { depth: 1 }).borderWidth,
-    6
+    MAX_STROKE_WIDTH
   );
 
   // Zero-Source-Diff heterogeneous schema swap: custom skeleton/theme catalogs with zero built-in IDs
@@ -2004,6 +2018,317 @@ await test('multiSelectEngine negative: linear selection guards unknown clickedI
     shift: true,
   });
   assert.deepEqual(r3, { nextSelectedIds: ['a', 'b'], nextAnchorId: 'a' });
+});
+
+// === Visual Galleries & Expanded Catalogs L2 Tests (Positive + >=30% Negative) ===
+
+await test('L1 expanded catalogs: 20 themes (10D+10L), 10 skeletons, 12 rainbow, 24 shapes, 12 quick styles, 63 swatches, 18 font sizes, 9 fonts', async () => {
+  assert.equal(MINDMAP_COLOR_THEMES.length, 20);
+  const darkThemes = MINDMAP_COLOR_THEMES.filter((t) => (t.surfaceMode ?? 'dark') === 'dark');
+  const lightThemes = MINDMAP_COLOR_THEMES.filter((t) => t.surfaceMode === 'light');
+  assert.equal(darkThemes.length, 10, 'Expected 10 dark themes');
+  assert.equal(lightThemes.length, 10, 'Expected 10 light themes');
+  assert.equal(new Set(MINDMAP_COLOR_THEMES.map((t) => t.id)).size, 20, 'Theme IDs must be unique');
+  for (const theme of MINDMAP_COLOR_THEMES) {
+    assert.ok(theme.label.trim().length > 0 && theme.swatches.length >= 3);
+    const prof = resolveEffectiveThemeProfile({ themePreset: theme });
+    assert.equal(prof.surfaceMode, theme.surfaceMode ?? 'dark');
+  }
+
+  assert.equal(MINDMAP_SKELETON_PRESETS.length, 10);
+  assert.equal(new Set(MINDMAP_SKELETON_PRESETS.map((s) => s.id)).size, 10);
+  assert.equal(RAINBOW_PALETTE_PRESETS.length, 12);
+  assert.equal(new Set(RAINBOW_PALETTE_PRESETS.map((p) => p.id)).size, 12);
+  for (const pal of RAINBOW_PALETTE_PRESETS) {
+    assert.ok(pal.colors.length >= 6, `Rainbow palette ${pal.id} must have >= 6 colors`);
+  }
+
+  assert.equal(EXPANDED_NODE_SHAPES.length, 24);
+  assert.equal(new Set(EXPANDED_NODE_SHAPES.map((s) => s.v)).size, 24);
+  assert.equal(QUICK_STYLE_PRESETS.length, 12);
+  assert.equal(new Set(QUICK_STYLE_PRESETS.map((q) => q.id)).size, 12);
+
+  assert.equal(XMIND_COLOR_WALL_SWATCHES.length, 63);
+  assert.equal(new Set(XMIND_COLOR_WALL_SWATCHES).size, 63, 'All 63 color wall swatches must be unique');
+  for (const hex of XMIND_COLOR_WALL_SWATCHES) {
+    assert.match(hex, /^#[0-9A-F]{6}$/, `Invalid color swatch ${hex}`);
+  }
+
+  assert.equal(XMIND_FONT_SIZE_PRESETS.length, 18);
+  assert.equal(XMIND_FONT_SIZE_PRESETS[0], 9);
+  assert.equal(XMIND_FONT_SIZE_PRESETS[XMIND_FONT_SIZE_PRESETS.length - 1], 56);
+  for (let i = 1; i < XMIND_FONT_SIZE_PRESETS.length; i++) {
+    assert.ok(XMIND_FONT_SIZE_PRESETS[i] > XMIND_FONT_SIZE_PRESETS[i - 1], 'Font sizes must be strictly ascending');
+  }
+
+  assert.equal(MAX_STROKE_WIDTH, 8);
+  assert.deepEqual([...BORDER_WIDTH_VALUES], [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...LINE_WIDTH_VALUES], [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(LINE_PATTERN_SPECS.length, 6);
+  assert.equal(LINE_PATTERN_SPECS.find((p) => p.id === 'double')?.isDouble, true);
+  assert.equal(ARROW_SHAPE_SPECS.length, 10);
+  assert.equal(BRANCH_STYLE_SPECS.length, 7);
+  assert.equal(FILL_PATTERN_SPECS.length, 7);
+
+  // Table-driven composeFontStack works cleanly for all 9 font families
+  for (const font of FONT_FAMILY_OPTIONS) {
+    const stack = composeFontStack(font.id, 'kaiti');
+    assert.ok(stack.length > 0 && !stack.includes('undefined'), `Invalid stack for ${font.id}: ${stack}`);
+  }
+});
+
+await test('layout parametric geometry: 7 branch paths & 8 boundary outlines (positive + degenerate negative guards)', async () => {
+  const branchPaths = new Map();
+  for (const spec of BRANCH_STYLE_SPECS) {
+    const d = buildBranchPath(20, 40, 180, 120, spec.id, false);
+    assert.ok(d.startsWith('M ') && !d.includes('NaN') && !d.includes('Infinity'), `Bad branch path for ${spec.id}: ${d}`);
+    branchPaths.set(spec.id, d);
+  }
+  assert.equal(new Set(branchPaths.values()).size, 7, 'All 7 branch styles must generate distinct SVG path geometry');
+  assert.ok(branchPaths.get('arc').includes(' Q '), 'arc branch must emit quadratic arc Q');
+  assert.ok(
+    branchPaths.get('organic-wave').includes(' C ') && branchPaths.get('organic-wave').includes(' S '),
+    'organic-wave must emit C + S smooth wave segments'
+  );
+
+  // Negative/degenerate branch coordinates never produce NaN
+  for (const spec of BRANCH_STYLE_SPECS) {
+    for (const [sx, sy, tx, ty] of [
+      [10, 50, 100, 50],
+      [40, 40, 40, 40],
+      [200, 150, 20, 30],
+    ]) {
+      const d = buildBranchPath(sx, sy, tx, ty, spec.id, true);
+      assert.ok(d.startsWith('M ') && !d.includes('NaN') && !d.includes('Infinity'), `Degenerate ${spec.id} failed: ${d}`);
+    }
+  }
+
+  // All 8 boundary outlines
+  const boundaryShapes = ['rounded', 'rect', 'pill', 'cloud', 'chamfer', 'double', 'bracket', 'wave'];
+  const outers = new Set();
+  for (const shape of boundaryShapes) {
+    const geom = buildBoundaryOutlinePath(shape, 180, 96);
+    assert.ok(geom.outer.startsWith('M ') && !geom.outer.includes('NaN'), `Bad boundary path for ${shape}`);
+    outers.add(geom.outer);
+    if (shape === 'double') {
+      assert.ok(Boolean(geom.inner) && geom.inner.startsWith('M '), 'double boundary must emit inset inner path');
+    }
+    if (shape === 'bracket') {
+      assert.equal(geom.closed, false, 'bracket boundary must report closed=false');
+    } else {
+      assert.equal(geom.closed, true, `${shape} boundary must report closed=true`);
+    }
+  }
+  assert.ok(outers.size >= 7, 'Distinct boundary shapes must generate distinct outer geometry');
+
+  // Negative/degenerate boundary sizes clamp safely without NaN
+  for (const shape of boundaryShapes) {
+    for (const [w, h] of [
+      [0, 0],
+      [-50, -20],
+      [Number.NaN, 40],
+      [4, 4],
+    ]) {
+      const geom = buildBoundaryOutlinePath(shape, w, h);
+      assert.ok(geom.outer.startsWith('M ') && !geom.outer.includes('NaN') && !geom.outer.includes('Infinity'), `Degenerate boundary ${shape}(${w},${h}) failed`);
+    }
+  }
+
+  // IMP-04: Miniature cloud & wave scale amplitude proportionally without >200% overflow
+  const miniCloud = buildCloudBoundaryPath(15, 7);
+  const cloudNums = (miniCloud.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  assert.ok(Math.min(...cloudNums) >= -3 && Math.max(...cloudNums) <= 18, `Miniature cloud must scale amplitude cleanly, got bounds [${Math.min(...cloudNums)}, ${Math.max(...cloudNums)}]`);
+  const miniWave = buildBoundaryOutlinePath('wave', 22, 11).outer;
+  const waveNums = (miniWave.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  assert.ok(Math.min(...waveNums) >= -2.5 && Math.max(...waveNums) <= 24.5, `Miniature wave must scale amplitude cleanly, got bounds [${Math.min(...waveNums)}, ${Math.max(...waveNums)}]`);
+
+  // IMP-03: All 6 SSOT callout outlines (positive + degenerate negative sizes)
+  const calloutShapes = ['pill', 'rounded', 'rect', 'cloud', 'chamfer', 'flag'];
+  const calloutPaths = new Set();
+  for (const cShape of calloutShapes) {
+    const p = buildCalloutOutlinePath(cShape, 96, 30);
+    assert.ok(p.startsWith('M ') && !p.includes('NaN'), `Bad callout outline for ${cShape}`);
+    calloutPaths.add(p);
+    for (const [w, h] of [[0, 0], [-10, Number.NaN]]) {
+      const dp = buildCalloutOutlinePath(cShape, w, h);
+      assert.ok(dp.startsWith('M ') && !dp.includes('NaN') && !dp.includes('Infinity'), `Degenerate callout ${cShape}(${w},${h}) failed`);
+    }
+  }
+  assert.equal(calloutPaths.size, 6, 'All 6 callout shapes must generate distinct outline geometry');
+});
+
+await test('styleEngine expanded arrows (10 hollow/solid), double stroke, and 8px width clamping with negative guards', async () => {
+  assert.equal(resolveStrokeDashArray('double', 4), undefined, 'double line renders parallel strokes with undefined dasharray');
+
+  const hollowSet = new Set(['open-arrow', 'open-dot', 'open-diamond']);
+  for (const spec of ARROW_SHAPE_SPECS) {
+    const geom = resolveArrowMarkerGeometry(spec.id);
+    if (spec.id === 'none') {
+      assert.equal(geom, null);
+      continue;
+    }
+    assert.ok(geom && geom.shape === spec.id, `Missing arrow geometry for ${spec.id}`);
+    assert.equal(Boolean(geom.hollow), hollowSet.has(spec.id), `Hollow flag mismatch for ${spec.id}`);
+  }
+  // Negative unknown arrow shape degrades gracefully to standard 'arrow' without throwing
+  assert.equal(resolveArrowMarkerGeometry('invalid-arrow')?.shape, 'arrow');
+
+  // Branch stroke width supports up to 8px and clamps out-of-range/NaN safely
+  assert.equal(resolveBranchStrokeWidth({ localWidth: 8, depth: 1 }), 8);
+  assert.equal(resolveBranchStrokeWidth({ globalWidth: 8, depth: 2 }), 8);
+  assert.equal(resolveBranchStrokeWidth({ localWidth: 99, depth: 1 }), 8);
+  assert.equal(resolveBranchStrokeWidth({ localWidth: -4, depth: 1 }), 2.4);
+  assert.equal(resolveBranchStrokeWidth({ globalWidth: Number.NaN, depth: 1 }), 2.4);
+});
+
+await test('xmindCodec & High-Fidelity SVG: preserves expanded 24 shapes, 7 branches, 8px double borders, 10 hollow/bar arrows, and 8 boundaries', async () => {
+  const doc = {
+    id: 'doc-expanded-v3',
+    partitionId: 'p1',
+    title: '全量扩容互通',
+    createdAt: 1,
+    updatedAt: 1,
+    layout: 'right',
+    branchStyle: 'step-chamfer',
+    globalBranchLineWidth: 7,
+    rainbowBranch: true,
+    rainbowPaletteId: 'nordic',
+    themeId: 'morandi-sand',
+    skeletonId: 'circuit-tech',
+    canvasBg: 'dots',
+    canvasBgColor: '#F6F1E9',
+    branchColor: '#9A6B52',
+    root: {
+      id: 'exp-r',
+      title: '中心节点',
+      isRoot: true,
+      boundaries: [
+        {
+          id: 'exp-b1',
+          rangeType: 'children',
+          rangeStart: 0,
+          rangeEnd: 1,
+          shape: 'double',
+          lineStyle: 'double',
+          lineWidth: 3,
+          borderColor: '#9A6B52',
+          background: 'rgba(154,107,82,0.10)',
+          title: '双框范围',
+        },
+      ],
+      children: [
+        {
+          id: 'exp-c1',
+          title: '八边形双线节点',
+          style: {
+            shape: 'octagon',
+            borderWidth: 8,
+            lineStyle: 'double',
+            fillPattern: 'dots',
+            fontFamily: 'kaiti',
+            branchLineStyle: 'organic-wave',
+            branchLineWidth: 8,
+            branchLinePattern: 'double',
+            branchArrowEnd: 'open-diamond',
+            quickStyleId: 'risk-alert',
+          },
+          callouts: [
+            {
+              id: 'exp-cal-1',
+              title: '切角双线标注',
+              shape: 'chamfer',
+              lineStyle: 'double',
+              lineWidth: 2,
+              borderColor: '#9A6B52',
+              background: 'rgba(154,107,82,0.14)',
+            },
+          ],
+        },
+        {
+          id: 'exp-c2',
+          title: '折角便签节点',
+          style: {
+            shape: 'folded-note',
+            borderWidth: 2,
+            fillPattern: 'cross-grid',
+            branchLineStyle: 'arc',
+            branchArrowEnd: 'bar',
+          },
+        },
+        {
+          id: 'exp-c3',
+          title: '竖条双线卡片',
+          style: {
+            shape: 'accent-left',
+            borderWidth: 2,
+            lineStyle: 'double',
+            borderColor: '#0D9488',
+          },
+        },
+      ],
+    },
+    zones: [
+      {
+        id: 'exp-z1',
+        title: '双线分区',
+        x: -20,
+        y: -20,
+        width: 300,
+        height: 200,
+        color: '#9A6B52',
+        lineStyle: 'double',
+        lineWidth: 2,
+      },
+    ],
+    relationships: [
+      {
+        id: 'exp-rel',
+        sourceId: 'exp-c1',
+        targetId: 'exp-c2',
+        style: 'curve',
+        lineStyle: 'double',
+        lineWidth: 4,
+        arrowStart: 'open-dot',
+        arrowEnd: 'open-arrow',
+        color: '#9A6B52',
+      },
+    ],
+  };
+
+  const bytes = await exportDocumentToXmindBytes(doc);
+  const imported = await importXmindBytesToDocument(bytes, 'expanded-v3.xmind');
+  assert.equal(imported.ok, true);
+  const sh = imported.value.sheets[0];
+  assert.equal(sh.branchStyle, 'step-chamfer');
+  assert.equal(sh.globalBranchLineWidth, 7);
+  assert.equal(sh.themeId, 'morandi-sand');
+  assert.equal(sh.skeletonId, 'circuit-tech');
+  assert.equal(sh.root.boundaries?.[0]?.shape, 'double');
+  assert.equal(sh.root.boundaries?.[0]?.lineStyle, 'double');
+  assert.equal(sh.root.children[0].style?.shape, 'octagon');
+  assert.equal(sh.root.children[0].style?.borderWidth, 8);
+  assert.equal(sh.root.children[0].style?.lineStyle, 'double');
+  assert.equal(sh.root.children[0].style?.fillPattern, 'dots');
+  assert.equal(sh.root.children[0].style?.fontFamily, 'kaiti');
+  assert.equal(sh.root.children[0].style?.branchLineStyle, 'organic-wave');
+  assert.equal(sh.root.children[0].style?.branchLineWidth, 8);
+  assert.equal(sh.root.children[0].style?.branchArrowEnd, 'open-diamond');
+  assert.equal(sh.root.children[1].style?.shape, 'folded-note');
+  assert.equal(sh.root.children[1].style?.branchArrowEnd, 'bar');
+  assert.equal(sh.relationships[0].arrowStart, 'open-dot');
+  assert.equal(sh.relationships[0].arrowEnd, 'open-arrow');
+
+  const { svg } = buildHighFidelitySvg({ sheet: sh });
+  assert.ok(svg.includes('#F6F1E9'), 'SVG must render morandi-sand paper canvas bg');
+  assert.ok(svg.includes('stroke-width="9.8"'), 'SVG must emit widened outer stroke for 8px double border/branch');
+  assert.ok(svg.includes('stroke="#F6F1E9" stroke-width="3.6"'), 'SVG must emit bgColor cutout pass for double lines');
+  assert.ok(svg.includes('KaiTi'), 'SVG must preserve kaiti font family');
+  assert.ok(svg.includes('<polygon'), 'SVG must render octagon polygon geometry');
+  assert.ok(svg.includes('切角双线标注') && svg.includes('stroke-linejoin="round"'), 'SVG must render expanded chamfer callout as vector path');
+  assert.ok(svg.includes('fill="#F6F1E9" stroke='), 'SVG must render hollow arrow markers filled with canvas surface bg');
+  // IMP-R2-1: double-line cutout on compound shape (accent-left) must NOT overpaint accent bar with bgColor
+  assert.ok(svg.includes('width="5"') && svg.includes('fill="#0D9488"'), 'accent-left must keep its colored accent bar');
+  assert.equal(/width="5"[^>]*fill="#F6F1E9"/.test(svg), false, 'double cutout pass must NOT overpaint accent-left bar with bgColor');
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

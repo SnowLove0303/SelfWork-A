@@ -26,6 +26,7 @@ import {
   SelectDropdownOption,
   XmindFieldRow,
 } from './MindMapStylePrimitives.tsx';
+import { StructureThumbGlyph } from './MindMapVisualGalleries.tsx';
 
 export interface BranchSectionMixedState {
   lineStyle?: boolean;
@@ -52,6 +53,7 @@ export const TopicBranchSection: React.FC<{
   lineWidthOptions: Array<SelectDropdownOption<string>>;
   linePatternOptions: Array<SelectDropdownOption<'inherited' | MindMapNodeLineStyle>>;
   arrowOptions: Array<SelectDropdownOption<MindMapArrowShape>>;
+  recommendedColors?: readonly string[];
   onPatchBranchStyle: (patch: Partial<MindMapNodeStyle>) => void;
   onChangeStructure?: (structure?: MindMapStructureType) => void;
 }> = ({
@@ -69,6 +71,7 @@ export const TopicBranchSection: React.FC<{
   lineWidthOptions,
   linePatternOptions,
   arrowOptions,
+  recommendedColors,
   onPatchBranchStyle,
   onChangeStructure,
 }) => (
@@ -93,8 +96,8 @@ export const TopicBranchSection: React.FC<{
           value={lineStyle}
           mixed={mixed.lineStyle}
           options={lineClassOptions}
-          widthClass="w-[78px]"
-          popoverWidth={140}
+          widthClass="w-[104px]"
+          popoverWidth={172}
           onChange={(val) =>
             onPatchBranchStyle({ branchLineStyle: val === 'inherited' ? undefined : val })
           }
@@ -122,6 +125,7 @@ export const TopicBranchSection: React.FC<{
           emptyLabel="继承主题色"
           value={color ?? fallbackBranchColor}
           mixed={mixed.color}
+          recommendedColors={recommendedColors}
           onChange={(val) => onPatchBranchStyle({ branchColor: val })}
         />
       </div>
@@ -134,7 +138,7 @@ export const TopicBranchSection: React.FC<{
           mixed={mixed.linePattern}
           options={linePatternOptions}
           widthClass="flex-1 min-w-0"
-          popoverWidth={156}
+          popoverWidth={164}
           onChange={(val) =>
             onPatchBranchStyle({
               branchLinePattern: val === 'inherited' ? undefined : val,
@@ -148,7 +152,8 @@ export const TopicBranchSection: React.FC<{
           mixed={mixed.arrowEnd}
           options={arrowOptions}
           widthClass="w-[108px]"
-          popoverWidth={164}
+          popoverWidth={172}
+          popoverMaxHeight={360}
           onChange={(val) =>
             onPatchBranchStyle({
               branchArrowEnd: val === 'none' ? undefined : val,
@@ -169,10 +174,13 @@ export const TopicBranchSection: React.FC<{
               ...MINDMAP_STRUCTURE_SPECS.filter((s) => s.allowOnBranch).map((s) => ({
                 value: s.id,
                 label: s.label,
+                icon: <StructureThumbGlyph structure={s.id} />,
               })),
             ]}
-            widthClass="w-[118px]"
-            popoverWidth={164}
+            columns={2}
+            widthClass="w-[126px]"
+            popoverWidth={268}
+            popoverMaxHeight={340}
             onChange={(val) => onChangeStructure(val === 'inherit' ? undefined : val)}
           />
         </XmindFieldRow>
@@ -304,6 +312,7 @@ export const TopicImageSection: React.FC<{
   subsetCountLabel?: string;
   linePatternOptions: Array<SelectDropdownOption<MindMapNodeLineStyle>>;
   borderWidthOptions: Array<SelectDropdownOption<number>>;
+  recommendedColors?: readonly string[];
   onPatchImage: (
     patch: Partial<
       Pick<
@@ -328,6 +337,7 @@ export const TopicImageSection: React.FC<{
   subsetCountLabel,
   linePatternOptions,
   borderWidthOptions,
+  recommendedColors,
   onPatchImage,
   onRotate90,
   onRemoveImage,
@@ -446,6 +456,7 @@ export const TopicImageSection: React.FC<{
             title="图片边框色"
             value={borderColor || '#38BDF8'}
             mixed={mixed.borderColor}
+            recommendedColors={recommendedColors}
             onChange={(val) =>
               onPatchImage({
                 borderColor: val,

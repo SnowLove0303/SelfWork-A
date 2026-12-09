@@ -57,10 +57,14 @@ import {
 import {
   ARROW_SHAPE_SPECS,
   BORDER_WIDTH_VALUES,
+  BRANCH_STYLE_SPECS,
+  FILL_PATTERN_SPECS,
   LINE_PATTERN_SPECS,
   LINE_WIDTH_VALUES,
+  MAX_STROKE_WIDTH,
   MINDMAP_SKELETON_PRESETS,
   RAINBOW_PALETTE_PRESETS,
+  resolveRainbowPalette,
 } from './themeCatalog.ts';
 import { MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
 import type { CanvasAlignment } from './canvasTools.ts';
@@ -83,6 +87,17 @@ import {
   XmindFieldRow,
 } from './MindMapStylePrimitives.tsx';
 import { MixedShapeGlyph, TopicShapeGlyph } from './nodeShapeSvg.tsx';
+import {
+  BoundaryShapeGlyph,
+  BranchStyleGlyph,
+  CalloutShapeGlyph,
+  FillPatternGlyph,
+  RelationshipStyleGlyph,
+  SkeletonThumbnailSvg,
+  StructureThumbGlyph,
+  SummaryBracketGlyph,
+  ThemeThumbnailSvg,
+} from './MindMapVisualGalleries.tsx';
 import {
   MarkerBatchPanel,
   TopicBranchSection,
@@ -143,6 +158,30 @@ const BOUNDARY_PRESETS: Array<{
       background: 'rgba(244,63,94,0.10)',
     },
   },
+  {
+    id: 'double-note',
+    label: '双框批注',
+    patch: {
+      shape: 'double',
+      lineStyle: 'double',
+      dashed: false,
+      lineWidth: 2,
+      borderColor: '#F59E0B',
+      background: 'rgba(245,158,11,0.08)',
+    },
+  },
+  {
+    id: 'wave-highlight',
+    label: '波浪强调',
+    patch: {
+      shape: 'wave',
+      lineStyle: 'solid',
+      dashed: false,
+      lineWidth: 2,
+      borderColor: '#06B6D4',
+      background: 'rgba(6,182,212,0.08)',
+    },
+  },
 ];
 
 const ROLE_BADGE_MAP: Record<MindMapNodeRole, { label: string; cls: string }> = {
@@ -153,7 +192,11 @@ const ROLE_BADGE_MAP: Record<MindMapNodeRole, { label: string; cls: string }> = 
   summary: { label: '概要主题', cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40' },
 };
 
-const LineStrokeSvg: React.FC<{ dash?: string; width?: number }> = ({ dash, width = 1.5 }) => (
+const LineStrokeSvg: React.FC<{ dash?: string; width?: number; isDouble?: boolean }> = ({
+  dash,
+  width = 1.5,
+  isDouble = false,
+}) => (
   <svg width="24" height="10" viewBox="0 0 24 10" className="text-current shrink-0">
     {width <= 0 ? (
       <line
@@ -165,6 +208,11 @@ const LineStrokeSvg: React.FC<{ dash?: string; width?: number }> = ({ dash, widt
         strokeWidth={1.2}
         strokeOpacity={0.5}
       />
+    ) : isDouble ? (
+      <>
+        <line x1="1" y1="3.2" x2="23" y2="3.2" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" />
+        <line x1="1" y1="6.8" x2="23" y2="6.8" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" />
+      </>
     ) : (
       <line
         x1="1"
@@ -172,7 +220,7 @@ const LineStrokeSvg: React.FC<{ dash?: string; width?: number }> = ({ dash, widt
         x2="23"
         y2="5"
         stroke="currentColor"
-        strokeWidth={Math.min(4.5, width)}
+        strokeWidth={Math.min(5.5, width > 4 ? 1.5 + width * 0.5 : width)}
         strokeDasharray={dash}
         strokeLinecap={dash ? 'butt' : 'round'}
       />
@@ -182,17 +230,48 @@ const LineStrokeSvg: React.FC<{ dash?: string; width?: number }> = ({ dash, widt
 
 const ArrowPreviewSvg: React.FC<{ shape: MindMapArrowShape }> = ({ shape }) => {
   const g = resolveArrowMarkerGeometry(shape);
+  const hollow = Boolean(g?.hollow);
   return (
     <svg width="22" height="12" viewBox="0 0 22 12" className="text-current shrink-0">
-      <line x1="1" y1="6" x2={g ? '14' : '21'} y2="6" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" />
+      <line
+        x1="1"
+        y1="6"
+        x2={g ? (shape === 'bar' ? '18' : '14') : '21'}
+        y2="6"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+      />
       {g && (
         <g transform="translate(11, 1)">
           {g.kind === 'circle' ? (
-            <circle cx={g.cx} cy={g.cy} r={g.r} fill="currentColor" />
+            <circle
+              cx={g.cx}
+              cy={g.cy}
+              r={g.r}
+              fill={hollow ? 'none' : 'currentColor'}
+              stroke={hollow ? 'currentColor' : 'none'}
+              strokeWidth={hollow ? 1.35 : 0}
+            />
           ) : g.kind === 'rect' ? (
-            <rect x={g.x} y={g.y} width={g.w} height={g.h} rx={1} fill="currentColor" />
+            <rect
+              x={g.x}
+              y={g.y}
+              width={g.w}
+              height={g.h}
+              rx={0.8}
+              fill={hollow ? 'none' : 'currentColor'}
+              stroke={hollow ? 'currentColor' : 'none'}
+              strokeWidth={hollow ? 1.35 : 0}
+            />
           ) : (
-            <path d={g.d} fill="currentColor" />
+            <path
+              d={g.d}
+              fill={hollow ? 'none' : 'currentColor'}
+              stroke={hollow ? 'currentColor' : 'none'}
+              strokeWidth={hollow ? 1.35 : 0}
+              strokeLinejoin="round"
+            />
           )}
         </g>
       )}
@@ -220,7 +299,7 @@ const LINE_PATTERN_OPTIONS: Array<SelectDropdownOption<MindMapNodeLineStyle>> =
   LINE_PATTERN_SPECS.map((p) => ({
     value: p.id,
     label: p.label,
-    icon: <LineStrokeSvg dash={p.previewDash} />,
+    icon: <LineStrokeSvg dash={p.previewDash} isDouble={p.isDouble} />,
   }));
 
 const BORDER_WIDTH_OPTIONS: Array<SelectDropdownOption<number>> = BORDER_WIDTH_VALUES.map((w) => ({
@@ -243,6 +322,50 @@ const ARROW_SHAPE_OPTIONS: Array<SelectDropdownOption<MindMapArrowShape>> = ARRO
   })
 );
 
+const STRUCTURE_OPTIONS: Array<SelectDropdownOption<MindMapStructureType>> =
+  MINDMAP_STRUCTURE_SPECS.map((s) => ({
+    value: s.id,
+    label: s.label,
+    icon: <StructureThumbGlyph structure={s.id} />,
+  }));
+
+const BRANCH_STYLE_OPTIONS: Array<SelectDropdownOption<MindMapBranchStyle>> =
+  BRANCH_STYLE_SPECS.map((b) => ({
+    value: b.id,
+    label: b.label,
+    icon: <BranchStyleGlyph style={b.id} />,
+  }));
+
+const FILL_PATTERN_OPTIONS: Array<
+  SelectDropdownOption<NonNullable<MindMapNodeStyle['fillPattern']>>
+> = FILL_PATTERN_SPECS.map((fp) => ({
+  value: fp.id,
+  label: fp.label,
+  icon: <FillPatternGlyph pattern={fp.id} />,
+}));
+
+const FONT_SELECT_OPTIONS: Array<SelectDropdownOption<MindMapFontFamily>> =
+  FONT_FAMILY_OPTIONS.map((f) => ({
+    value: f.id,
+    label: f.label,
+    optionStyle: f.css !== 'inherit' ? { fontFamily: f.css } : undefined,
+  }));
+
+const CJK_FONT_SELECT_OPTIONS: Array<SelectDropdownOption<MindMapFontFamily>> = [
+  { value: 'system', label: '跟随全局' },
+  ...FONT_FAMILY_OPTIONS.filter((f) => f.id !== 'system').map((f) => ({
+    value: f.id,
+    label: f.label,
+    optionStyle: { fontFamily: f.css },
+  })),
+];
+
+const CANVAS_BG_RECOMMENDED: string[] = Array.from(
+  new Set(
+    MINDMAP_COLOR_THEMES.map((t) => t.canvasBgColor).filter((c): c is string => Boolean(c))
+  )
+).slice(0, 9);
+
 const TEXT_TRANSFORM_OPTIONS: Array<SelectDropdownOption<MindMapTextTransform>> = [
   { value: 'none', label: '保持原文' },
   { value: 'uppercase', label: '全部大写 (ABC)' },
@@ -257,13 +380,7 @@ const SHADOW_OPTIONS: Array<SelectDropdownOption<'off' | 'on'>> = [
 
 const BRANCH_LINE_CLASS_OPTIONS: Array<
   SelectDropdownOption<'inherited' | MindMapBranchStyle>
-> = [
-  { value: 'inherited', label: '跟随' },
-  { value: 'curve', label: '曲线' },
-  { value: 'elbow', label: '折线' },
-  { value: 'rounded-elbow', label: '圆角折线' },
-  { value: 'straight', label: '直线' },
-];
+> = [{ value: 'inherited', label: '跟随' }, ...BRANCH_STYLE_OPTIONS];
 
 const BRANCH_LINE_WIDTH_OPTIONS: Array<SelectDropdownOption<string>> = [
   { value: 'inherited', label: '跟随默认' },
@@ -291,7 +408,7 @@ const GLOBAL_BRANCH_WIDTH_FUSION_OPTIONS: Array<SelectDropdownOption<string>> = 
   ...LINE_WIDTH_VALUES.map((w) => ({
     value: `tapered-${w}`,
     label: `${w}px 渐细`,
-    icon: <LineStrokeSvg width={Math.min(4.5, w + 0.5)} />,
+    icon: <LineStrokeSvg width={Math.min(MAX_STROKE_WIDTH, w + 0.5)} />,
   })),
 ];
 
@@ -303,28 +420,35 @@ const TOPIC_SHAPE_OPTIONS: Array<ShapeOptionItem<NonNullable<MindMapNodeStyle['s
   }));
 
 const SUMMARY_BRACKET_OPTIONS: Array<ShapeOptionItem<MindMapSummaryShape>> = [
-  { value: 'brace', label: '花括号', symbol: '{' },
-  { value: 'square', label: '方括号', symbol: '[' },
-  { value: 'straight', label: '折线', symbol: '<' },
+  { value: 'brace', label: '花括号', symbol: <SummaryBracketGlyph shape="brace" /> },
+  { value: 'square', label: '方括号', symbol: <SummaryBracketGlyph shape="square" /> },
+  { value: 'straight', label: '折线', symbol: <SummaryBracketGlyph shape="straight" /> },
 ];
 
 const BOUNDARY_SHAPE_OPTIONS: Array<ShapeOptionItem<MindMapBoundaryShape>> = [
-  { value: 'rounded', label: '圆角', symbol: '⌐' },
-  { value: 'rect', label: '直角', symbol: '□' },
-  { value: 'pill', label: '胶囊', symbol: '( )' },
-  { value: 'cloud', label: '云朵', symbol: '☁' },
+  { value: 'rounded', label: '圆角', symbol: <BoundaryShapeGlyph shape="rounded" /> },
+  { value: 'rect', label: '直角', symbol: <BoundaryShapeGlyph shape="rect" /> },
+  { value: 'pill', label: '胶囊', symbol: <BoundaryShapeGlyph shape="pill" /> },
+  { value: 'cloud', label: '云朵', symbol: <BoundaryShapeGlyph shape="cloud" /> },
+  { value: 'chamfer', label: '切角', symbol: <BoundaryShapeGlyph shape="chamfer" /> },
+  { value: 'double', label: '双框', symbol: <BoundaryShapeGlyph shape="double" /> },
+  { value: 'bracket', label: '括号', symbol: <BoundaryShapeGlyph shape="bracket" /> },
+  { value: 'wave', label: '波浪', symbol: <BoundaryShapeGlyph shape="wave" /> },
 ];
 
 const CALLOUT_SHAPE_OPTIONS: Array<ShapeOptionItem<MindMapCalloutShape>> = [
-  { value: 'pill', label: '胶囊', symbol: '( )' },
-  { value: 'rounded', label: '圆角', symbol: '⌐' },
-  { value: 'rect', label: '直角', symbol: '□' },
+  { value: 'pill', label: '胶囊', symbol: <CalloutShapeGlyph shape="pill" /> },
+  { value: 'rounded', label: '圆角', symbol: <CalloutShapeGlyph shape="rounded" /> },
+  { value: 'rect', label: '直角', symbol: <CalloutShapeGlyph shape="rect" /> },
+  { value: 'cloud', label: '云朵', symbol: <CalloutShapeGlyph shape="cloud" /> },
+  { value: 'chamfer', label: '切角', symbol: <CalloutShapeGlyph shape="chamfer" /> },
+  { value: 'flag', label: '旗帜', symbol: <CalloutShapeGlyph shape="flag" /> },
 ];
 
 const REL_STYLE_OPTIONS: Array<ShapeOptionItem<'curve' | 'straight' | 'angled'>> = [
-  { value: 'curve', label: '曲线', symbol: '∿' },
-  { value: 'straight', label: '直线', symbol: '╱' },
-  { value: 'angled', label: '折线', symbol: '┐' },
+  { value: 'curve', label: '曲线', symbol: <RelationshipStyleGlyph style="curve" /> },
+  { value: 'straight', label: '直线', symbol: <RelationshipStyleGlyph style="straight" /> },
+  { value: 'angled', label: '折线', symbol: <RelationshipStyleGlyph style="angled" /> },
 ];
 
 const PANEL_WRAP_CLS =
@@ -489,6 +613,7 @@ const TopicVisualSections: React.FC<{
   cjkFontFamily?: MindMapFontFamily;
   branchColor: string;
   themeProfile: EffectiveThemeProfile;
+  recommendedColors?: readonly string[];
   showQuickStyle?: boolean;
   showFixedWidth?: boolean;
   mixed?: MixedState;
@@ -500,6 +625,7 @@ const TopicVisualSections: React.FC<{
   cjkFontFamily,
   branchColor,
   themeProfile,
+  recommendedColors,
   showQuickStyle = true,
   showFixedWidth = true,
   mixed = {},
@@ -581,7 +707,8 @@ const TopicVisualSections: React.FC<{
             showLabel
             options={TOPIC_SHAPE_OPTIONS}
             columns={4}
-            popoverWidth={248}
+            popoverWidth={256}
+            popoverMaxHeight={380}
             widthClass="w-[144px]"
             onChange={(shape) => onPatchStyle({ shape })}
           />
@@ -594,6 +721,7 @@ const TopicVisualSections: React.FC<{
             emptyLabel="无填充"
             value={style.background ?? resolved.background}
             mixed={mixed.background}
+            recommendedColors={recommendedColors}
             onChange={(val) => onPatchStyle({ background: val ?? 'transparent' })}
           />
         </XmindFieldRow>
@@ -606,7 +734,7 @@ const TopicVisualSections: React.FC<{
             mixed={mixed.lineStyle}
             options={LINE_PATTERN_OPTIONS}
             widthClass="w-[108px]"
-            popoverWidth={156}
+            popoverWidth={164}
             onChange={(lineStyle) => onPatchStyle({ lineStyle })}
           />
           <ColorWell
@@ -615,6 +743,7 @@ const TopicVisualSections: React.FC<{
             emptyLabel="默认边框"
             value={style.borderColor ?? resolved.borderColor}
             mixed={mixed.borderColor}
+            recommendedColors={recommendedColors}
             onChange={(val) => onPatchStyle({ borderColor: val })}
           />
         </XmindFieldRow>
@@ -628,6 +757,7 @@ const TopicVisualSections: React.FC<{
             options={BORDER_WIDTH_OPTIONS}
             widthClass="flex-1 min-w-0"
             popoverWidth={160}
+            popoverMaxHeight={340}
             onChange={(borderWidth) => onPatchStyle({ borderWidth })}
           />
           <SelectDropdown
@@ -648,13 +778,9 @@ const TopicVisualSections: React.FC<{
             title="填充纹理"
             value={resolved.fillPattern ?? 'solid'}
             mixed={mixed.fillPattern}
-            options={[
-              { value: 'solid', label: '纯色填充' },
-              { value: 'diagonal', label: '斜线纹理' },
-              { value: 'hand-drawn', label: '手绘排线' },
-            ]}
+            options={FILL_PATTERN_OPTIONS}
             widthClass="flex-1 min-w-0"
-            popoverWidth={148}
+            popoverWidth={168}
             onChange={(fillPattern) => onPatchStyle({ fillPattern })}
           />
           <button
@@ -734,9 +860,10 @@ const TopicVisualSections: React.FC<{
             title="字体"
             value={resolved.fontFamily}
             mixed={mixed.fontFamily}
-            options={FONT_FAMILY_OPTIONS.map((f) => ({ value: f.id, label: f.label }))}
+            options={FONT_SELECT_OPTIONS}
             widthClass="flex-1 min-w-0"
-            popoverWidth={172}
+            popoverWidth={180}
+            popoverMaxHeight={340}
             onChange={(fontFamily) => onPatchStyle({ fontFamily })}
           />
           <FontSizeCombo
@@ -769,6 +896,7 @@ const TopicVisualSections: React.FC<{
             emptyLabel="默认字色"
             value={style.color ?? resolved.color}
             mixed={mixed.color}
+            recommendedColors={recommendedColors}
             onChange={(val) => onPatchStyle({ color: val })}
           />
         </div>
@@ -969,6 +1097,29 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     canvasBgColor,
   });
 
+  const allThemesForRec = [...MINDMAP_COLOR_THEMES, ...customThemes];
+  const resolvedActiveTheme =
+    (themeId ? allThemesForRec.find((t) => t.id === themeId) : undefined) ??
+    allThemesForRec.find(
+      (theme) =>
+        rainbowBranch === theme.rainbowBranch &&
+        canvasBg === theme.canvasBg &&
+        (theme.rainbowBranch ||
+          branchColor.toLowerCase() === theme.branchColor.toLowerCase()) &&
+        (!theme.canvasBgColor ||
+          !canvasBgColor ||
+          canvasBgColor.toLowerCase() === theme.canvasBgColor.toLowerCase())
+    ) ??
+    allThemesForRec[0];
+
+  const themeRecommendedColors = Array.from(
+    new Set([
+      ...(resolvedActiveTheme?.swatches ?? []),
+      branchColor,
+      ...resolveRainbowPalette(rainbowPaletteId),
+    ])
+  ).slice(0, 9);
+
   const selectionSignature =
     selectedNodes.map((n) => n.id).join(',') ||
     selectedSummary?.summary.id ||
@@ -1045,22 +1196,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   const showMapPanel = !hasSelectedObject || formatView === 'map';
 
   const renderCanvasMapPanel = () => {
-    const allThemes = [...MINDMAP_COLOR_THEMES, ...customThemes];
     const darkBuiltInThemes = MINDMAP_COLOR_THEMES.filter((t) => (t.surfaceMode ?? 'dark') === 'dark');
     const lightBuiltInThemes = MINDMAP_COLOR_THEMES.filter((t) => t.surfaceMode === 'light');
-    const activeTheme =
-      (themeId ? allThemes.find((t) => t.id === themeId) : undefined) ??
-      allThemes.find(
-        (theme) =>
-          rainbowBranch === theme.rainbowBranch &&
-          canvasBg === theme.canvasBg &&
-          (theme.rainbowBranch ||
-            branchColor.toLowerCase() === theme.branchColor.toLowerCase()) &&
-          (!theme.canvasBgColor ||
-            !canvasBgColor ||
-            canvasBgColor.toLowerCase() === theme.canvasBgColor.toLowerCase())
-      ) ??
-      allThemes[0];
+    const activeTheme = resolvedActiveTheme;
     const activeSkeleton =
       MINDMAP_SKELETON_PRESETS.find((s) => s.id === skeletonId) ?? MINDMAP_SKELETON_PRESETS[0];
     const activeRainbowPalette =
@@ -1069,8 +1207,8 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
       !globalBranchLineWidth && !taperedBranch
         ? 'default'
         : taperedBranch
-        ? `tapered-${Math.max(1, Math.min(6, Math.round(globalBranchLineWidth ?? 3)))}`
-        : `uniform-${Math.max(1, Math.min(6, Math.round(globalBranchLineWidth ?? 2)))}`;
+        ? `tapered-${Math.max(1, Math.min(MAX_STROKE_WIDTH, Math.round(globalBranchLineWidth ?? 3)))}`
+        : `uniform-${Math.max(1, Math.min(MAX_STROKE_WIDTH, Math.round(globalBranchLineWidth ?? 2)))}`;
 
     const customThemeIdSet = new Set(customThemes.map((t) => t.id));
     const renderThemeCard = (theme: MindMapColorThemePreset, close: () => void) => {
@@ -1081,7 +1219,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         <div
           key={theme.id}
           data-theme-card={theme.id}
-          className={`relative group rounded-lg border p-2 transition-colors ${
+          className={`relative group rounded-lg border p-1.5 transition-colors ${
             isActive
               ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
               : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/10'
@@ -1133,16 +1271,14 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               }}
               className="w-full text-left cursor-pointer"
             >
-              <div className="flex items-center gap-1 mb-1">
-                {theme.swatches.slice(0, 4).map((sw, idx) => (
-                  <span
-                    key={`${theme.id}-${idx}`}
-                    className="w-2.5 h-2.5 rounded-[2px] border border-white/15 shrink-0"
-                    style={{ backgroundColor: sw }}
-                  />
-                ))}
+              <ThemeThumbnailSvg
+                theme={theme}
+                skeletonId={skeletonId}
+                className="w-full h-[54px] block"
+              />
+              <div className="text-[11px] font-medium truncate mt-1 text-center">
+                {theme.label}
               </div>
-              <div className="text-[10px] font-medium truncate">{theme.label}</div>
             </button>
           )}
           {isCustom && !isRenaming && (
@@ -1215,83 +1351,99 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
       <>
         <SectionCollapse title="骨架与主题">
           {onSkeletonChange && (
-            <XmindFieldRow label="骨架样式">
-              <CompactTriggerPopover
-                id="map-skeleton-popover"
-                popoverWidth={228}
-                maxHeight={300}
-                className="w-[132px] h-7 px-2"
-                label={<span className="text-[11px] truncate">{activeSkeleton.label}</span>}
-              >
-                {(close) => (
-                  <div className="p-2 space-y-1">
-                    <div className="text-[10px] text-slate-400 px-1">正交骨架风格（与颜色主题自由组合）</div>
-                    {MINDMAP_SKELETON_PRESETS.map((sk) => {
-                      const active = sk.id === activeSkeleton.id;
-                      return (
-                        <button
-                          key={sk.id}
-                          type="button"
-                          data-skeleton-option={sk.id}
-                          onClick={() => {
-                            onSkeletonChange(sk.id);
-                            close();
-                          }}
-                          className={`w-full px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
-                              : 'bg-white/[0.03] border-white/10 text-slate-200 hover:bg-white/10'
-                          }`}
-                        >
-                          <div className="text-[11px] font-medium">{sk.label}</div>
-                          <div className="text-[10px] text-slate-400">{sk.description}</div>
-                        </button>
-                      );
-                    })}
+            <CompactTriggerPopover
+              id="map-skeleton-popover"
+              title="选择导图骨架"
+              popoverWidth={276}
+              maxHeight={420}
+              className="w-full h-auto py-1.5 px-2"
+              label={
+                <div className="flex items-center gap-2 min-w-0">
+                  <SkeletonThumbnailSvg
+                    skeleton={activeSkeleton}
+                    className="w-[82px] h-[34px] shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] text-slate-400 leading-tight">骨架</div>
+                    <div className="text-[11px] font-medium truncate mt-0.5">
+                      {activeSkeleton.label}
+                    </div>
                   </div>
-                )}
-              </CompactTriggerPopover>
-            </XmindFieldRow>
+                </div>
+              }
+            >
+              {(close) => (
+                <div className="p-2.5 grid grid-cols-2 gap-2">
+                  {MINDMAP_SKELETON_PRESETS.map((sk) => {
+                    const active = sk.id === activeSkeleton.id;
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        data-skeleton-option={sk.id}
+                        onClick={() => {
+                          onSkeletonChange(sk.id);
+                          close();
+                        }}
+                        className={`rounded-lg border p-1.5 text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                            : 'bg-white/[0.03] border-white/10 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        <SkeletonThumbnailSvg
+                          skeleton={sk}
+                          className="w-full h-[46px] block"
+                        />
+                        <div className="text-[11px] font-medium truncate mt-1">{sk.label}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </CompactTriggerPopover>
           )}
 
           <CompactTriggerPopover
             id="map-color-theme-popover"
-            popoverWidth={248}
-            maxHeight={400}
-            className="w-full h-10 px-2.5"
+            title="选择配色主题"
+            popoverWidth={296}
+            maxHeight={480}
+            className="w-full h-auto py-1.5 px-2"
             label={
               <div className="flex items-center gap-2 min-w-0">
-                <div className="flex items-center gap-0.5 shrink-0">
-                  {activeTheme.swatches.slice(0, 4).map((sw, idx) => (
-                    <span
-                      key={idx}
-                      className="w-2.5 h-2.5 rounded-[2px] border border-white/15"
-                      style={{ backgroundColor: sw }}
-                    />
-                  ))}
+                <ThemeThumbnailSvg
+                  theme={activeTheme}
+                  skeletonId={skeletonId}
+                  className="w-[82px] h-[38px] shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] text-slate-400 leading-tight">主题</div>
+                  <div className="text-[11px] font-medium truncate mt-0.5">
+                    {activeTheme.label}
+                  </div>
                 </div>
-                <span className="text-[11px] truncate">{activeTheme.label}</span>
               </div>
             }
           >
             {(close) => (
-              <div className="p-2.5 space-y-2.5">
+              <div className="p-2.5 space-y-3">
                 <div className="space-y-1.5">
-                  <div className="text-[10px] text-slate-400 px-0.5">深色主题</div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="text-[10px] text-slate-400 px-0.5">深色</div>
+                  <div className="grid grid-cols-2 gap-2">
                     {darkBuiltInThemes.map((t) => renderThemeCard(t, close))}
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <div className="text-[10px] text-slate-400 px-0.5">浅色纸感主题</div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="text-[10px] text-slate-400 px-0.5">浅色</div>
+                  <div className="grid grid-cols-2 gap-2">
                     {lightBuiltInThemes.map((t) => renderThemeCard(t, close))}
                   </div>
                 </div>
                 {customThemes.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="text-[10px] text-slate-400 px-0.5">我的主题</div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-2 gap-2">
                       {customThemes.map((t) => renderThemeCard(t, close))}
                     </div>
                   </div>
@@ -1367,12 +1519,11 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             <SelectDropdown
               id="map-layout-direction"
               value={layoutDirection}
-              options={MINDMAP_STRUCTURE_SPECS.map((s) => ({
-                value: s.id,
-                label: s.label,
-              }))}
-              widthClass="w-[126px]"
-              popoverWidth={168}
+              options={STRUCTURE_OPTIONS}
+              columns={2}
+              widthClass="w-[138px]"
+              popoverWidth={268}
+              popoverMaxHeight={360}
               onChange={onLayoutDirectionChange}
             />
           </XmindFieldRow>
@@ -1381,14 +1532,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             <SelectDropdown
               id="map-branch-style"
               value={branchStyle}
-              options={[
-                { value: 'curve', label: '曲线' },
-                { value: 'elbow', label: '折线' },
-                { value: 'rounded-elbow', label: '圆角折线' },
-                { value: 'straight', label: '直线' },
-              ]}
-              widthClass="w-[126px]"
-              popoverWidth={148}
+              options={BRANCH_STYLE_OPTIONS}
+              widthClass="w-[138px]"
+              popoverWidth={172}
               onChange={onBranchStyleChange}
             />
           </XmindFieldRow>
@@ -1400,8 +1546,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="全局分支线宽与渐细融合控制"
                 value={fusionWidthKey}
                 options={GLOBAL_BRANCH_WIDTH_FUSION_OPTIONS}
-                widthClass="w-[126px]"
-                popoverWidth={168}
+                widthClass="w-[138px]"
+                popoverWidth={172}
+                popoverMaxHeight={340}
                 onChange={(key) => {
                   if (key === 'default') {
                     onGlobalBranchLineWidthChange(undefined);
@@ -1429,9 +1576,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               <XmindFieldRow label="彩虹色盘">
                 <CompactTriggerPopover
                   id="map-rainbow-palette-popover"
-                  popoverWidth={216}
-                  maxHeight={280}
-                  className="w-[126px] h-7 px-2"
+                  popoverWidth={268}
+                  maxHeight={340}
+                  className="w-[138px] h-7 px-2"
                   label={
                     <div className="flex items-center gap-1.5 min-w-0">
                       <RainbowRingSwatch colors={activeRainbowPalette.colors} size={14} />
@@ -1440,8 +1587,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   }
                 >
                   {(close) => (
-                    <div className="p-2 space-y-1">
-                      <div className="text-[10px] text-slate-400 px-1">选择彩虹色环</div>
+                    <div className="p-2 grid grid-cols-2 gap-1.5">
                       {RAINBOW_PALETTE_PRESETS.map((pal) => {
                         const active = pal.id === activeRainbowPalette.id;
                         return (
@@ -1453,23 +1599,16 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                               onRainbowPaletteChange(pal.id);
                               close();
                             }}
-                            className={`w-full px-2 py-1.5 rounded-md border flex items-center gap-2 cursor-pointer ${
+                            className={`w-full px-2 py-1.5 rounded-md border flex items-center gap-1.5 cursor-pointer ${
                               active
                                 ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
                                 : 'bg-white/[0.03] border-white/10 text-slate-200 hover:bg-white/10'
                             }`}
                           >
-                            <RainbowRingSwatch colors={pal.colors} size={16} />
-                            <span className="text-[11px] flex-1 text-left">{pal.label}</span>
-                            <div className="flex gap-0.5">
-                              {pal.colors.slice(0, 4).map((c, idx) => (
-                                <span
-                                  key={idx}
-                                  className="w-2 h-2 rounded-full"
-                                  style={{ backgroundColor: c }}
-                                />
-                              ))}
-                            </div>
+                            <RainbowRingSwatch colors={pal.colors} size={14} />
+                            <span className="text-[11px] truncate flex-1 text-left">
+                              {pal.label}
+                            </span>
                           </button>
                         );
                       })}
@@ -1485,6 +1624,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="分支主色"
                 allowClear={false}
                 value={branchColor || '#4F87FF'}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) => val && onBranchColorChange(val)}
               />
             </XmindFieldRow>
@@ -1539,9 +1679,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             <SelectDropdown
               id="map-global-font"
               value={globalFontFamily}
-              options={FONT_FAMILY_OPTIONS.map((f) => ({ value: f.id, label: f.label }))}
-              widthClass="w-[126px]"
-              popoverWidth={160}
+              options={FONT_SELECT_OPTIONS}
+              widthClass="w-[138px]"
+              popoverWidth={176}
+              popoverMaxHeight={340}
               onChange={(f) => onGlobalFontFamilyChange?.(f)}
             />
           </XmindFieldRow>
@@ -1552,15 +1693,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 id="map-cjk-font"
                 title="中文字体独立搭配"
                 value={cjkFontFamily ?? 'system'}
-                options={[
-                  { value: 'system', label: '跟随全局' },
-                  ...FONT_FAMILY_OPTIONS.filter((f) => f.id !== 'system').map((f) => ({
-                    value: f.id,
-                    label: f.label,
-                  })),
-                ]}
-                widthClass="w-[126px]"
-                popoverWidth={160}
+                options={CJK_FONT_SELECT_OPTIONS}
+                widthClass="w-[138px]"
+                popoverWidth={176}
+                popoverMaxHeight={340}
                 onChange={(f) => onCjkFontFamilyChange(f === 'system' ? undefined : f)}
               />
             </XmindFieldRow>
@@ -1585,17 +1721,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="画布底色"
                 emptyLabel="默认深空"
                 value={canvasBgColor}
-                swatches={[
-                  '#0B111E',
-                  '#0F172A',
-                  '#131620',
-                  '#18181B',
-                  '#0B1E1A',
-                  '#111014',
-                  '#FAF7F0',
-                  '#FFFFFF',
-                  '#EEF3EC',
-                ]}
+                recommendedColors={CANVAS_BG_RECOMMENDED}
                 onChange={(val) => onCanvasBgColorChange(val)}
               />
             )}
@@ -1681,6 +1807,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="括号颜色"
                 allowClear={false}
                 value={curColor}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) =>
                   val && onUpdateSummary?.(hostNodeId, summary.id, { borderColor: val })
                 }
@@ -1689,7 +1816,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             <SelectDropdown
               id="summary-line-width"
               title="括号线宽"
-              value={Math.max(1, Math.min(6, Math.round(curWidth)))}
+              value={Math.max(1, Math.min(MAX_STROKE_WIDTH, Math.round(curWidth)))}
               options={LINE_WIDTH_OPTIONS}
               widthClass="w-full"
               popoverWidth={160}
@@ -1731,7 +1858,10 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           : themeProfile.roles.relationship.lineStyle);
       const relWidth = Math.max(
         1,
-        Math.min(6, Math.round(selectedRelationship.lineWidth ?? themeProfile.roles.relationship.lineWidth))
+        Math.min(
+          MAX_STROKE_WIDTH,
+          Math.round(selectedRelationship.lineWidth ?? themeProfile.roles.relationship.lineWidth)
+        )
       );
       const arrowStartShape: MindMapArrowShape =
         selectedRelationship.arrowStart ?? themeProfile.roles.relationship.arrowStart;
@@ -1774,6 +1904,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="联系线颜色"
                 allowClear={false}
                 value={selectedRelationship.color || themeProfile.roles.relationship.color}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) =>
                   val && onUpdateRelationship?.(selectedRelationship.id, { color: val })
                 }
@@ -1947,7 +2078,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 value={curShape}
                 options={BOUNDARY_SHAPE_OPTIONS}
                 columns={4}
-                popoverWidth={220}
+                popoverWidth={248}
                 onChange={(shape) => onUpdateBoundary?.(hostNodeId, boundary.id, { shape })}
               />
             }
@@ -1958,6 +2089,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="外框填充"
                 emptyLabel="透明无填充"
                 value={curFill}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) =>
                   onUpdateBoundary?.(hostNodeId, boundary.id, {
                     background: val ? `${val.slice(0, 7)}1F` : 'transparent',
@@ -1973,7 +2105,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 value={curLineStyle}
                 options={LINE_PATTERN_OPTIONS}
                 widthClass="w-[108px]"
-                popoverWidth={156}
+                popoverWidth={164}
                 onChange={(lineStyle) =>
                   onUpdateBoundary?.(hostNodeId, boundary.id, {
                     lineStyle,
@@ -1986,6 +2118,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="外框边框色"
                 allowClear={false}
                 value={curBorderColor}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) =>
                   val && onUpdateBoundary?.(hostNodeId, boundary.id, { borderColor: val })
                 }
@@ -2039,6 +2172,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                   id="boundary-title-color"
                   title="标题文字色"
                   value={boundary.titleColor || curBorderColor}
+                  recommendedColors={themeRecommendedColors}
                   onChange={(val) =>
                     onUpdateBoundary?.(hostNodeId, boundary.id, { titleColor: val })
                   }
@@ -2082,6 +2216,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="分区色调"
                 allowClear={false}
                 value={selectedZone.color || '#38BDF8'}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) => val && onUpdateZone?.(selectedZone.id, { color: val })}
               />
             }
@@ -2253,7 +2388,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 value={calShape}
                 options={CALLOUT_SHAPE_OPTIONS}
                 columns={3}
-                popoverWidth={184}
+                popoverWidth={210}
                 onChange={(shape) => onUpdateCallout?.(hostNodeId, callout.id, { shape })}
               />
             }
@@ -2268,7 +2403,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 }
                 options={LINE_PATTERN_OPTIONS}
                 widthClass="w-[108px]"
-                popoverWidth={156}
+                popoverWidth={164}
                 onChange={(lineStyle) =>
                   onUpdateCallout?.(hostNodeId, callout.id, {
                     lineStyle,
@@ -2281,6 +2416,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 title="标注配色"
                 allowClear={false}
                 value={callout.borderColor || themeProfile.roles.callout.borderColor}
+                recommendedColors={themeRecommendedColors}
                 onChange={(val) =>
                   val &&
                   onUpdateCallout?.(hostNodeId, callout.id, {
@@ -2477,6 +2613,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             cjkFontFamily={cjkFontFamily}
             branchColor={branchColor}
             themeProfile={themeProfile}
+            recommendedColors={themeRecommendedColors}
             showFixedWidth
             mixed={mixedState}
             onPatchStyle={(s) => onBatchUpdateNodeStyle?.(targetIds, s)}
@@ -2510,6 +2647,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               lineWidthOptions={BRANCH_LINE_WIDTH_OPTIONS}
               linePatternOptions={BRANCH_LINE_PATTERN_OPTIONS}
               arrowOptions={ARROW_SHAPE_OPTIONS}
+              recommendedColors={themeRecommendedColors}
               onPatchBranchStyle={(patch) =>
                 onBatchUpdateNodeStyle?.(branchSummary.eligibleIds, patch)
               }
@@ -2547,6 +2685,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               }
               linePatternOptions={LINE_PATTERN_OPTIONS}
               borderWidthOptions={BORDER_WIDTH_OPTIONS}
+              recommendedColors={themeRecommendedColors}
               onPatchImage={(patch) => onBatchUpdateImage(imageSummary.eligibleIds, patch)}
               onRotate90={() => onBatchUpdateImage(imageSummary.eligibleIds, 'rotate-90')}
               onRemoveImage={() => onBatchUpdateImage(imageSummary.eligibleIds, undefined)}
@@ -2673,7 +2812,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
       const branchWidthVal =
         typeof style.branchLineWidth === 'number' && style.branchLineWidth > 0
-          ? String(Math.max(1, Math.min(6, Math.round(style.branchLineWidth))))
+          ? String(Math.max(1, Math.min(MAX_STROKE_WIDTH, Math.round(style.branchLineWidth))))
           : 'inherited';
 
       return (
@@ -2718,6 +2857,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             cjkFontFamily={cjkFontFamily}
             branchColor={branchColor}
             themeProfile={themeProfile}
+            recommendedColors={themeRecommendedColors}
             showQuickStyle={role !== 'central'}
             onPatchStyle={patch}
           />
@@ -2725,23 +2865,17 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           {role === 'central' && (
             <>
               <DividerLine />
-              <SectionCollapse
-                title="结构"
-                rightSlot={
-                  <SelectDropdown
-                    id="central-layout-dir"
-                    value={layoutDirection}
-                    options={MINDMAP_STRUCTURE_SPECS.map((s) => ({
-                      value: s.id,
-                      label: s.label,
-                    }))}
-                    widthClass="w-[104px]"
-                    popoverWidth={168}
-                    onChange={onLayoutDirectionChange}
-                  />
-                }
-              >
-                <div className="text-[10px] text-slate-500">中心分布模式控制整图骨架走向</div>
+              <SectionCollapse title="结构">
+                <SelectDropdown
+                  id="central-layout-dir"
+                  value={layoutDirection}
+                  options={STRUCTURE_OPTIONS}
+                  columns={2}
+                  widthClass="w-full"
+                  popoverWidth={268}
+                  popoverMaxHeight={360}
+                  onChange={onLayoutDirectionChange}
+                />
               </SectionCollapse>
             </>
           )}
@@ -2760,6 +2894,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               lineWidthOptions={BRANCH_LINE_WIDTH_OPTIONS}
               linePatternOptions={BRANCH_LINE_PATTERN_OPTIONS}
               arrowOptions={ARROW_SHAPE_OPTIONS}
+              recommendedColors={themeRecommendedColors}
               onPatchBranchStyle={patch}
               onChangeStructure={
                 onUpdateNodeStructure
@@ -2796,6 +2931,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                     title="括号颜色"
                     allowClear={false}
                     value={relatedSummary.summary.borderColor || '#38BDF8'}
+                    recommendedColors={themeRecommendedColors}
                     onChange={(val) =>
                       val &&
                       onUpdateSummary(relatedSummary.hostNodeId, relatedSummary.summary.id, {
@@ -2819,6 +2955,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               opacityPct={Math.round((selectedNode.image.opacity ?? 1) * 100)}
               linePatternOptions={LINE_PATTERN_OPTIONS}
               borderWidthOptions={BORDER_WIDTH_OPTIONS}
+              recommendedColors={themeRecommendedColors}
               onPatchImage={(imgPatch) =>
                 onUpdateImage?.(nodeId, { ...selectedNode.image!, ...imgPatch })
               }

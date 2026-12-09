@@ -18,6 +18,14 @@ const SVG_SHAPES = new Set<MindMapNodeShape>([
   'flag',
   'arrow-right',
   'trapezoid',
+  'double-rect',
+  'octagon',
+  'bookmark',
+  'speech',
+  'folded-note',
+  'accent-left',
+  'top-bracket',
+  'circle-badge',
 ]);
 
 export function usesSvgNodeShell(
@@ -31,7 +39,8 @@ export function usesSvgNodeShell(
     Boolean(handDrawn) ||
     (Boolean(fillPattern) && fillPattern !== 'solid') ||
     lineStyle === 'dash-dot' ||
-    lineStyle === 'dash-dot-dot'
+    lineStyle === 'dash-dot-dot' ||
+    lineStyle === 'double'
   );
 }
 
@@ -48,6 +57,7 @@ interface NodeShapeSvgProps {
   handDrawn?: boolean;
   fillPattern?: MindMapFillPattern;
   shadow?: boolean;
+  surfaceCutoutColor?: string;
 }
 
 export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
@@ -63,6 +73,7 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
   handDrawn = false,
   fillPattern = 'solid',
   shadow = false,
+  surfaceCutoutColor = '#0F172A',
 }) => {
   const effectiveStrokeWidth = Math.max(0, Number.isFinite(strokeWidth) ? strokeWidth : 0);
   const safeFill = fill === 'transparent' ? 'none' : fill;
@@ -75,11 +86,34 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
   const strokeCap = lineStyle === 'dotted' ? 'round' : undefined;
   const safeId = nodeId.replace(/[^a-zA-Z0-9_-]/g, '');
   const patId = `mm-pat-${safeId}`;
+  const gradId = `mm-grad-${safeId}`;
   const sketchFilterId = `mm-sketch-${safeId}`;
-  const effectiveFill =
-    fillPattern === 'diagonal' || fillPattern === 'hand-drawn' ? `url(#${patId})` : safeFill;
+  const isPatternFill =
+    fillPattern === 'diagonal' ||
+    fillPattern === 'hand-drawn' ||
+    fillPattern === 'cross-grid' ||
+    fillPattern === 'dots' ||
+    fillPattern === 'horizontal';
+  const isGradientFill = fillPattern === 'gradient';
+  const effectiveFill = isPatternFill
+    ? `url(#${patId})`
+    : isGradientFill
+      ? `url(#${gradId})`
+      : safeFill;
+  const isDoubleLine = lineStyle === 'double' && safeStroke !== 'none';
 
-  const renderPrimaryShape = () => {
+  const renderShapePass = (pass: 'main' | 'cutout') => {
+    const isCutout = pass === 'cutout';
+    const passFill = isCutout ? 'none' : effectiveFill;
+    const passStroke = isCutout ? surfaceCutoutColor : safeStroke;
+    const passSw = isCutout
+      ? Math.max(1.1, effectiveStrokeWidth * 0.45)
+      : isDoubleLine
+        ? Math.max(3.2, effectiveStrokeWidth + 1.8)
+        : effectiveStrokeWidth;
+    const passDash = isDoubleLine ? undefined : dash;
+    const passCap = isCutout ? undefined : strokeCap;
+
     switch (shape) {
       case 'underline':
         if (safeStroke === 'none') return null;
@@ -87,10 +121,10 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
           <path
             d={handDrawn ? `M 0 ${height - 1} Q ${width / 2} ${height + 1.4} ${width} ${height - 1.2}` : `M 0 ${height - 1} L ${width} ${height - 1}`}
             fill="none"
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={lineStyle === 'dotted' || !dash ? 'round' : 'butt'}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={lineStyle === 'dotted' || !passDash ? 'round' : 'butt'}
           />
         );
       case 'none':
@@ -99,11 +133,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
         return (
           <polygon
             points={`${width / 2},0 ${width},${height / 2} ${width / 2},${height} 0,${height / 2}`}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
             strokeLinejoin="round"
           />
         );
@@ -111,11 +145,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
         return (
           <polygon
             points={`12,0 ${width},0 ${Math.max(12, width - 12)},${height} 0,${height}`}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
             strokeLinejoin="round"
           />
         );
@@ -123,11 +157,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
         return (
           <polygon
             points={`12,0 ${Math.max(12, width - 12)},0 ${width},${height / 2} ${Math.max(12, width - 12)},${height} 12,${height} 0,${height / 2}`}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
             strokeLinejoin="round"
           />
         );
@@ -135,11 +169,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
         return (
           <polygon
             points={`10,0 ${Math.max(10, width - 10)},0 ${width},${height} 0,${height}`}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
             strokeLinejoin="round"
           />
         );
@@ -147,11 +181,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
         return (
           <polygon
             points={`0,0 ${Math.max(12, width - 12)},0 ${width},${height / 2} ${Math.max(12, width - 12)},${height} 0,${height}`}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
             strokeLinejoin="round"
           />
         );
@@ -159,11 +193,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
         return (
           <polygon
             points={`0,0 ${width},0 ${Math.max(10, width - 10)},${height / 2} ${width},${height} 0,${height}`}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
             strokeLinejoin="round"
           />
         );
@@ -174,22 +208,22 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             cy={height / 2}
             rx={width / 2}
             ry={height / 2}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
           />
         );
       case 'cloud':
         return (
           <path
             d={buildCloudBoundaryPath(width, height)}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
           />
         );
       case 'card':
@@ -201,13 +235,13 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
               width={width}
               height={height}
               rx={8}
-              fill={effectiveFill}
-              stroke={safeStroke}
-              strokeWidth={effectiveStrokeWidth}
-              strokeDasharray={dash}
-              strokeLinecap={strokeCap}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinecap={passCap}
             />
-            {safeStroke !== 'none' && (
+            {!isCutout && safeStroke !== 'none' && (
               <rect x={0} y={0} width={width} height={4} rx={2} fill={safeStroke} />
             )}
           </>
@@ -221,20 +255,20 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
               width={width}
               height={Math.max(8, height - 6)}
               rx={6}
-              fill={effectiveFill}
-              stroke={safeStroke}
-              strokeWidth={effectiveStrokeWidth}
-              strokeDasharray={dash}
-              strokeLinecap={strokeCap}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinecap={passCap}
             />
             <ellipse
               cx={width / 2}
               cy={5}
               rx={width / 2}
               ry={4.5}
-              fill={effectiveFill}
-              stroke={safeStroke}
-              strokeWidth={effectiveStrokeWidth}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
             />
           </>
         );
@@ -244,11 +278,159 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
           <path
             d={`M 10 0 L 0 0 L 0 ${height} L 10 ${height} M ${width - 10} 0 L ${width} 0 L ${width} ${height} L ${width - 10} ${height}`}
             fill="none"
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={lineStyle === 'dotted' || !dash ? 'round' : 'butt'}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={lineStyle === 'dotted' || !passDash ? 'round' : 'butt'}
           />
+        );
+      case 'top-bracket':
+        if (safeStroke === 'none') return null;
+        return (
+          <path
+            d={`M 0 10 L 0 0 L ${width} 0 L ${width} 10 M 0 ${height - 10} L 0 ${height} L ${width} ${height} L ${width} ${height - 10}`}
+            fill="none"
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={lineStyle === 'dotted' || !passDash ? 'round' : 'butt'}
+          />
+        );
+      case 'double-rect':
+        return (
+          <>
+            <rect
+              x={0}
+              y={0}
+              width={width}
+              height={height}
+              rx={5}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinecap={passCap}
+            />
+            {!isCutout && safeStroke !== 'none' && width > 12 && height > 12 && (
+              <rect
+                x={4}
+                y={4}
+                width={width - 8}
+                height={height - 8}
+                rx={2.5}
+                fill="none"
+                stroke={safeStroke}
+                strokeWidth={Math.max(1, effectiveStrokeWidth * 0.6)}
+                strokeOpacity={0.85}
+              />
+            )}
+          </>
+        );
+      case 'octagon': {
+        const c = Math.min(10, width * 0.2, height * 0.28);
+        return (
+          <polygon
+            points={`${c},0 ${width - c},0 ${width},${c} ${width},${height - c} ${width - c},${height} ${c},${height} 0,${height - c} 0,${c}`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
+            strokeLinejoin="round"
+          />
+        );
+      }
+      case 'bookmark':
+        return (
+          <polygon
+            points={`0,0 ${width},0 ${width},${height} ${width / 2},${Math.max(4, height - 7)} 0,${height}`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
+            strokeLinejoin="round"
+          />
+        );
+      case 'speech': {
+        const r = Math.min(8, height / 3);
+        const bodyH = Math.max(10, height - 3);
+        return (
+          <path
+            d={`M ${r} 0 H ${width - r} Q ${width} 0 ${width} ${r} V ${bodyH - r} Q ${width} ${bodyH} ${width - r} ${bodyH} H 22 L 12 ${height + 4} L 14 ${bodyH} H ${r} Q 0 ${bodyH} 0 ${bodyH - r} V ${r} Q 0 0 ${r} 0 Z`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
+            strokeLinejoin="round"
+          />
+        );
+      }
+      case 'folded-note': {
+        const f = Math.min(11, width * 0.2, height * 0.34);
+        return (
+          <>
+            <polygon
+              points={`0,0 ${width - f},0 ${width},${f} ${width},${height} 0,${height}`}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinecap={passCap}
+              strokeLinejoin="round"
+            />
+            {!isCutout && safeStroke !== 'none' && (
+              <polyline
+                points={`${width - f},0 ${width - f},${f} ${width},${f}`}
+                fill="none"
+                stroke={safeStroke}
+                strokeWidth={Math.max(1, effectiveStrokeWidth * 0.8)}
+                strokeLinejoin="round"
+              />
+            )}
+          </>
+        );
+      }
+      case 'accent-left':
+        return (
+          <>
+            <rect
+              x={0}
+              y={0}
+              width={width}
+              height={height}
+              rx={6}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinecap={passCap}
+            />
+            {!isCutout && safeStroke !== 'none' && (
+              <rect x={0} y={0} width={4.5} height={height} rx={2} fill={safeStroke} />
+            )}
+          </>
+        );
+      case 'circle-badge':
+        return (
+          <>
+            <rect
+              x={0}
+              y={0}
+              width={width}
+              height={height}
+              rx={height / 2}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinecap={passCap}
+            />
+            {!isCutout && safeStroke !== 'none' && (
+              <circle cx={9} cy={height / 2} r={3} fill={safeStroke} />
+            )}
+          </>
         );
       case 'pill':
         return (
@@ -258,11 +440,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             width={width}
             height={height}
             rx={height / 2}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
           />
         );
       case 'rect':
@@ -273,11 +455,11 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             width={width}
             height={height}
             rx={0}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
           />
         );
       default:
@@ -288,15 +470,22 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             width={width}
             height={height}
             rx={8}
-            fill={effectiveFill}
-            stroke={safeStroke}
-            strokeWidth={effectiveStrokeWidth}
-            strokeDasharray={dash}
-            strokeLinecap={strokeCap}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinecap={passCap}
           />
         );
     }
   };
+
+  const renderPrimaryShape = () => (
+    <>
+      {renderShapePass('main')}
+      {isDoubleLine && renderShapePass('cutout')}
+    </>
+  );
 
   return (
     <svg
@@ -316,8 +505,15 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
       }
       aria-hidden="true"
     >
-      {(fillPattern === 'diagonal' || fillPattern === 'hand-drawn' || handDrawn) && (
+      {(isPatternFill || isGradientFill || handDrawn) && (
         <defs>
+          {isGradientFill && (
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor={hatchStroke} stopOpacity="0.34" />
+              <stop offset="55%" stopColor={safeFill === 'none' ? hatchStroke : safeFill} stopOpacity={safeFill === 'none' ? '0.12' : '0.92'} />
+              <stop offset="100%" stopColor={safeFill === 'none' ? hatchStroke : safeFill} stopOpacity={safeFill === 'none' ? '0.04' : '0.68'} />
+            </linearGradient>
+          )}
           {(fillPattern === 'diagonal' || fillPattern === 'hand-drawn') && (
             <pattern
               id={patId}
@@ -344,6 +540,38 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
                   strokeWidth={1.0}
                 />
               )}
+            </pattern>
+          )}
+          {fillPattern === 'cross-grid' && (
+            <pattern id={patId} width="8" height="8" patternUnits="userSpaceOnUse">
+              <rect width="100%" height="100%" fill={safeFill} />
+              <path
+                d="M 8 0 L 0 0 0 8"
+                fill="none"
+                stroke={hatchStroke}
+                strokeOpacity={0.42}
+                strokeWidth={1}
+              />
+            </pattern>
+          )}
+          {fillPattern === 'dots' && (
+            <pattern id={patId} width="7" height="7" patternUnits="userSpaceOnUse">
+              <rect width="100%" height="100%" fill={safeFill} />
+              <circle cx="3.5" cy="3.5" r="1.25" fill={hatchStroke} fillOpacity={0.48} />
+            </pattern>
+          )}
+          {fillPattern === 'horizontal' && (
+            <pattern id={patId} width="8" height="6" patternUnits="userSpaceOnUse">
+              <rect width="100%" height="100%" fill={safeFill} />
+              <line
+                x1="0"
+                y1="3"
+                x2="8"
+                y2="3"
+                stroke={hatchStroke}
+                strokeOpacity={0.42}
+                strokeWidth={1.15}
+              />
             </pattern>
           )}
           {handDrawn && (
@@ -374,8 +602,8 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
 };
 
 /**
- * SSOT miniature vector outline glyph for all 16 MindMapNodeShape values.
- * Shared across inspector trigger rows and 16-shape picker grids so every shape
+ * SSOT miniature vector outline glyph for all 24 MindMapNodeShape values.
+ * Shared across inspector trigger rows and 24-shape picker grids so every shape
  * is rendered with crisp geometry rather than fallback Unicode symbols.
  */
 export const TopicShapeGlyph: React.FC<{
@@ -503,6 +731,56 @@ export const TopicShapeGlyph: React.FC<{
         return <polygon points="2.5,2 20.5,2 26,8 20.5,14 2.5,14" {...strokeProps} />;
       case 'trapezoid':
         return <polygon points="6.5,2 21.5,2 26,14 2,14" {...strokeProps} />;
+      case 'double-rect':
+        return (
+          <>
+            <rect x="2" y="2" width="24" height="12" rx="2" {...strokeProps} />
+            <rect x="4.6" y="4.3" width="18.8" height="7.4" rx="1" fill="none" stroke="currentColor" strokeWidth={0.9} />
+          </>
+        );
+      case 'octagon':
+        return <polygon points="6,2 22,2 26,5.5 26,10.5 22,14 6,14 2,10.5 2,5.5" {...strokeProps} />;
+      case 'bookmark':
+        return <polygon points="4,1.5 24,1.5 24,14.5 14,10.5 4,14.5" {...strokeProps} />;
+      case 'speech':
+        return (
+          <path
+            d="M 5 2 H 23 Q 26 2 26 5 V 9.5 Q 26 12 23 12 H 12 L 7.5 15 L 8.5 12 H 5 Q 2 12 2 9.5 V 5 Q 2 2 5 2 Z"
+            {...strokeProps}
+          />
+        );
+      case 'folded-note':
+        return (
+          <>
+            <polygon points="3,2 20.5,2 25,6.5 25,14 3,14" {...strokeProps} />
+            <polyline points="20.5,2 20.5,6.5 25,6.5" fill="none" stroke="currentColor" strokeWidth={1.15} strokeLinejoin="round" />
+          </>
+        );
+      case 'accent-left':
+        return (
+          <>
+            <rect x="2" y="2" width="24" height="12" rx="2.5" {...strokeProps} />
+            <rect x="2" y="2" width="4" height="12" rx="1.2" fill="currentColor" fillOpacity={0.85} />
+          </>
+        );
+      case 'top-bracket':
+        return (
+          <path
+            d="M 3 5.5 V 2 H 25 V 5.5 M 3 10.5 V 14 H 25 V 10.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      case 'circle-badge':
+        return (
+          <>
+            <rect x="2" y="2" width="24" height="12" rx="6" {...strokeProps} />
+            <circle cx="7.5" cy="8" r="2.1" fill="currentColor" />
+          </>
+        );
       case 'rounded':
       default:
         return <rect x="2" y="2" width="24" height="12" rx="3.5" {...strokeProps} />;

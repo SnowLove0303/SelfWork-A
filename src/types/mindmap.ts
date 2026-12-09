@@ -1,4 +1,11 @@
-export type MindMapBranchStyle = 'curve' | 'elbow' | 'rounded-elbow' | 'straight';
+export type MindMapBranchStyle =
+  | 'curve'
+  | 'elbow'
+  | 'rounded-elbow'
+  | 'straight'
+  | 'step-chamfer'
+  | 'organic-wave'
+  | 'arc';
 export type MindMapCanvasBg = 'dots' | 'grid' | 'plain';
 
 export type MindMapStructureType =
@@ -34,23 +41,70 @@ export type MindMapNodeShape =
   | 'bracket'
   | 'flag'
   | 'arrow-right'
-  | 'trapezoid';
+  | 'trapezoid'
+  | 'double-rect'
+  | 'octagon'
+  | 'bookmark'
+  | 'speech'
+  | 'folded-note'
+  | 'accent-left'
+  | 'top-bracket'
+  | 'circle-badge';
 
-export type MindMapNodeLineStyle = 'solid' | 'dashed' | 'dotted' | 'dash-dot' | 'dash-dot-dot';
-export type MindMapArrowShape = 'none' | 'arrow' | 'dot' | 'diamond' | 'square' | 'spearhead';
+export type MindMapNodeLineStyle =
+  | 'solid'
+  | 'dashed'
+  | 'dotted'
+  | 'dash-dot'
+  | 'dash-dot-dot'
+  | 'double';
+export type MindMapArrowShape =
+  | 'none'
+  | 'arrow'
+  | 'open-arrow'
+  | 'spearhead'
+  | 'dot'
+  | 'open-dot'
+  | 'diamond'
+  | 'open-diamond'
+  | 'square'
+  | 'bar';
 export type MindMapTextTransform = 'none' | 'uppercase' | 'lowercase' | 'capitalize';
 export type MindMapSurfaceMode = 'dark' | 'light';
-export type MindMapFontFamily = 'system' | 'sans' | 'serif' | 'mono' | 'hand';
+export type MindMapFontFamily =
+  | 'system'
+  | 'sans'
+  | 'heiti'
+  | 'serif'
+  | 'kaiti'
+  | 'fangsong'
+  | 'rounded'
+  | 'mono'
+  | 'hand';
 export type MindMapTextAlign = 'left' | 'center' | 'right';
-export type MindMapFillPattern = 'solid' | 'hand-drawn' | 'diagonal';
+export type MindMapFillPattern =
+  | 'solid'
+  | 'diagonal'
+  | 'hand-drawn'
+  | 'cross-grid'
+  | 'dots'
+  | 'gradient'
+  | 'horizontal';
 export type MindMapQuickStyleId =
+  | 'focus-core'
   | 'very-important'
   | 'important'
+  | 'in-progress'
+  | 'done-muted'
   | 'question'
-  | 'cross-out'
-  | 'done-muted';
+  | 'idea'
+  | 'risk-alert'
+  | 'quote-note'
+  | 'high-contrast'
+  | 'soft-note'
+  | 'cross-out';
 export type MindMapSummaryShape = 'brace' | 'square' | 'straight';
-export type MindMapCalloutShape = 'rounded' | 'rect' | 'pill';
+export type MindMapCalloutShape = 'rounded' | 'rect' | 'pill' | 'cloud' | 'chamfer' | 'flag';
 
 export type MindMapNumberingPattern =
   | 'none'
@@ -268,6 +322,97 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
     swatches: ['#101014', '#D4A853', '#F5D08A', '#F8FAFC'],
   },
   {
+    id: 'deep-ocean',
+    label: '深海青蓝',
+    surfaceMode: 'dark',
+    rainbowBranch: true,
+    rainbowPaletteId: 'ocean',
+    branchColor: '#0EA5E9',
+    canvasBg: 'dots',
+    canvasBgColor: '#071521',
+    roleOverrides: {
+      central: {
+        background: '#0C4A6E',
+        borderColor: '#38BDF8',
+        color: '#F0F9FF',
+      },
+      main: {
+        background: 'rgba(14,165,233,0.14)',
+        borderColor: 'rgba(56,189,248,0.45)',
+        color: '#E0F2FE',
+      },
+    },
+    swatches: ['#071521', '#0EA5E9', '#14B8A6', '#38BDF8'],
+  },
+  {
+    id: 'crimson-lava',
+    label: '绯红熔岩',
+    surfaceMode: 'dark',
+    rainbowBranch: true,
+    rainbowPaletteId: 'sunset',
+    branchColor: '#F43F5E',
+    canvasBg: 'plain',
+    canvasBgColor: '#190C11',
+    roleOverrides: {
+      central: {
+        background: '#881337',
+        borderColor: '#FB7185',
+        color: '#FFF1F2',
+      },
+      main: {
+        background: 'rgba(244,63,94,0.15)',
+        borderColor: 'rgba(251,113,133,0.45)',
+        color: '#FFE4E6',
+      },
+    },
+    swatches: ['#190C11', '#F43F5E', '#F97316', '#FBBF24'],
+  },
+  {
+    id: 'cyber-teal',
+    label: '极光青霓',
+    surfaceMode: 'dark',
+    rainbowBranch: true,
+    rainbowPaletteId: 'cyberpunk',
+    branchColor: '#22D3EE',
+    canvasBg: 'grid',
+    canvasBgColor: '#09121B',
+    roleOverrides: {
+      central: {
+        background: 'rgba(34,211,238,0.18)',
+        borderColor: '#22D3EE',
+        color: '#ECFEFF',
+      },
+      main: {
+        background: 'rgba(15,23,42,0.75)',
+        borderColor: 'rgba(34,211,238,0.45)',
+        color: '#CFFAFE',
+      },
+    },
+    swatches: ['#09121B', '#22D3EE', '#A855F7', '#F472B6'],
+  },
+  {
+    id: 'midnight-rose',
+    label: '午夜玫瑰',
+    surfaceMode: 'dark',
+    rainbowBranch: false,
+    branchColor: '#EC4899',
+    canvasBg: 'dots',
+    canvasBgColor: '#170E1A',
+    roleOverrides: {
+      central: {
+        background: '#500724',
+        borderColor: '#F472B6',
+        color: '#FCE7F3',
+      },
+      main: {
+        background: 'rgba(236,72,153,0.14)',
+        borderColor: 'rgba(244,114,182,0.45)',
+        color: '#FDF2F8',
+      },
+    },
+    swatches: ['#170E1A', '#EC4899', '#F472B6', '#C084FC'],
+  },
+  {
     id: 'paper-ivory',
     label: '象牙纸感',
     surfaceMode: 'light',
@@ -358,6 +503,200 @@ export const MINDMAP_COLOR_THEMES: MindMapColorThemePreset[] = [
       },
     },
     swatches: ['#F1F6F3', '#1F4E43', '#2F6F5E', '#86B8A8'],
+  },
+  {
+    id: 'morandi-sand',
+    label: '莫兰迪暖砂',
+    surfaceMode: 'light',
+    rainbowBranch: true,
+    rainbowPaletteId: 'morandi',
+    branchColor: '#B08968',
+    canvasBg: 'dots',
+    canvasBgColor: '#F6F1E9',
+    roleOverrides: {
+      central: {
+        background: '#5E4B3C',
+        borderColor: '#5E4B3C',
+        color: '#FDF8F2',
+      },
+      main: {
+        background: '#FFFDF9',
+        borderColor: '#D5C3B0',
+        color: '#3F3127',
+      },
+      sub: {
+        background: 'rgba(255,253,249,0.85)',
+        borderColor: '#E2D4C5',
+        color: '#5C4B3E',
+      },
+    },
+    swatches: ['#F6F1E9', '#5E4B3C', '#C97B63', '#6B9080'],
+  },
+  {
+    id: 'morning-sky',
+    label: '晨曦蓝纸',
+    surfaceMode: 'light',
+    rainbowBranch: true,
+    rainbowPaletteId: 'ocean',
+    branchColor: '#0284C7',
+    canvasBg: 'dots',
+    canvasBgColor: '#F0F6FC',
+    roleOverrides: {
+      central: {
+        background: '#0369A1',
+        borderColor: '#0369A1',
+        color: '#FFFFFF',
+      },
+      main: {
+        background: '#FFFFFF',
+        borderColor: '#BAE6FD',
+        color: '#0C4A6E',
+      },
+      sub: {
+        background: 'rgba(255,255,255,0.88)',
+        borderColor: '#CBD5E1',
+        color: '#334155',
+      },
+    },
+    swatches: ['#F0F6FC', '#0369A1', '#0EA5E9', '#14B8A6'],
+  },
+  {
+    id: 'sakura-journal',
+    label: '樱粉手账',
+    surfaceMode: 'light',
+    rainbowBranch: true,
+    rainbowPaletteId: 'pastel',
+    branchColor: '#DB2777',
+    canvasBg: 'dots',
+    canvasBgColor: '#FDF4F7',
+    roleOverrides: {
+      central: {
+        background: '#BE185D',
+        borderColor: '#BE185D',
+        color: '#FFFFFF',
+      },
+      main: {
+        background: '#FFFFFF',
+        borderColor: '#FBCFE8',
+        color: '#831843',
+      },
+      sub: {
+        background: 'rgba(255,255,255,0.88)',
+        borderColor: '#F5D0FE',
+        color: '#4A1D36',
+      },
+    },
+    swatches: ['#FDF4F7', '#BE185D', '#F472B6', '#C084FC'],
+  },
+  {
+    id: 'kraft-vintage',
+    label: '牛皮复古',
+    surfaceMode: 'light',
+    rainbowBranch: true,
+    rainbowPaletteId: 'terracotta',
+    branchColor: '#9A3412',
+    canvasBg: 'grid',
+    canvasBgColor: '#EFE6D5',
+    roleOverrides: {
+      central: {
+        background: '#7C2D12',
+        borderColor: '#7C2D12',
+        color: '#FFF7ED',
+      },
+      main: {
+        background: '#FBF7EE',
+        borderColor: '#D6B892',
+        color: '#431407',
+      },
+      sub: {
+        background: 'rgba(251,247,238,0.85)',
+        borderColor: '#DFC7A7',
+        color: '#5C3A21',
+      },
+    },
+    swatches: ['#EFE6D5', '#7C2D12', '#C2410C', '#B45309'],
+  },
+  {
+    id: 'lavender-mist',
+    label: '薰衣草雾',
+    surfaceMode: 'light',
+    rainbowBranch: false,
+    branchColor: '#7C3AED',
+    canvasBg: 'dots',
+    canvasBgColor: '#F5F3FF',
+    roleOverrides: {
+      central: {
+        background: '#5B21B6',
+        borderColor: '#5B21B6',
+        color: '#FFFFFF',
+      },
+      main: {
+        background: '#FFFFFF',
+        borderColor: '#DDD6FE',
+        color: '#4C1D95',
+      },
+      sub: {
+        background: 'rgba(255,255,255,0.88)',
+        borderColor: '#E9D5FF',
+        color: '#3B0764',
+      },
+    },
+    swatches: ['#F5F3FF', '#5B21B6', '#8B5CF6', '#C4B5FD'],
+  },
+  {
+    id: 'mint-tea',
+    label: '薄荷清茶',
+    surfaceMode: 'light',
+    rainbowBranch: true,
+    rainbowPaletteId: 'botanical',
+    branchColor: '#0D9488',
+    canvasBg: 'plain',
+    canvasBgColor: '#EFFAF7',
+    roleOverrides: {
+      central: {
+        background: '#115E59',
+        borderColor: '#115E59',
+        color: '#F0FDFA',
+      },
+      main: {
+        background: '#FFFFFF',
+        borderColor: '#99F6E4',
+        color: '#134E4A',
+      },
+      sub: {
+        background: 'rgba(255,255,255,0.9)',
+        borderColor: '#CCFBF1',
+        color: '#1E3A3A',
+      },
+    },
+    swatches: ['#EFFAF7', '#115E59', '#14B8A6', '#10B981'],
+  },
+  {
+    id: 'classic-ink',
+    label: '经典墨白',
+    surfaceMode: 'light',
+    rainbowBranch: false,
+    branchColor: '#334155',
+    canvasBg: 'grid',
+    canvasBgColor: '#FFFFFF',
+    roleOverrides: {
+      central: {
+        background: '#111827',
+        borderColor: '#111827',
+        color: '#FFFFFF',
+      },
+      main: {
+        background: '#F8FAFC',
+        borderColor: '#475569',
+        color: '#0F172A',
+      },
+      sub: {
+        background: '#FFFFFF',
+        borderColor: '#94A3B8',
+        color: '#1E293B',
+      },
+    },
+    swatches: ['#FFFFFF', '#111827', '#475569', '#94A3B8'],
   },
 ];
 
@@ -450,7 +789,15 @@ export interface MindMapSummary {
   lineWidth?: number;
 }
 
-export type MindMapBoundaryShape = 'rounded' | 'rect' | 'pill' | 'cloud';
+export type MindMapBoundaryShape =
+  | 'rounded'
+  | 'rect'
+  | 'pill'
+  | 'cloud'
+  | 'chamfer'
+  | 'double'
+  | 'bracket'
+  | 'wave';
 export type MindMapBoundaryLineStyle = MindMapNodeLineStyle;
 
 export interface MindMapBoundary {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Pipette, RefreshCw, RotateCcw } from 'lucide-react';
 import { MindMapNodeStyle, MindMapQuickStyleId } from '../../types/mindmap.ts';
 import { buildQuickStylePatch, QUICK_STYLE_PRESETS } from './styleEngine.ts';
+import { XMIND_COLOR_WALL_SWATCHES, XMIND_FONT_SIZE_PRESETS } from './themeCatalog.ts';
 
 function cssColorToHex(raw?: string): string {
   if (!raw) return '';
@@ -21,12 +22,8 @@ function cssColorToHex(raw?: string): string {
   return '';
 }
 
-/** Xmind 风格 9 列弹出色板墙 */
-export const XMIND_DEFAULT_COLOR_WALL: string[] = [
-  '#FFFFFF', '#E2E8F0', '#94A3B8', '#475569', '#1E293B', '#0F172A', '#38BDF8', '#4F87FF', '#6366F1',
-  '#8B5CF6', '#C77DFF', '#EC4899', '#F43F5E', '#FF6B6B', '#FF9A3C', '#F59E0B', '#FFD93D', '#6BCB77',
-  '#10B981', '#14B8A6', '#06B6D4', '#0284C7', '#1D4ED8', '#7C3AED', '#BE123C', '#B45309', '#047857',
-];
+/** Xmind 风格 9 列 63 色全谱色板墙（SSOT 来自 themeCatalog.ts） */
+export const XMIND_DEFAULT_COLOR_WALL: string[] = [...XMIND_COLOR_WALL_SWATCHES];
 
 interface ActivePopoverState {
   id: string;
@@ -295,6 +292,7 @@ export interface SelectDropdownOption<T> {
   label: string;
   icon?: React.ReactNode;
   subtitle?: string;
+  optionStyle?: React.CSSProperties;
 }
 
 export function SelectDropdown<T extends string | number | undefined>({
@@ -307,6 +305,8 @@ export function SelectDropdown<T extends string | number | undefined>({
   placeholder = '默认',
   widthClass = 'w-[72px]',
   popoverWidth = 176,
+  popoverMaxHeight = 320,
+  columns = 1,
   onChange,
 }: {
   id: string;
@@ -318,6 +318,8 @@ export function SelectDropdown<T extends string | number | undefined>({
   placeholder?: string;
   widthClass?: string;
   popoverWidth?: number;
+  popoverMaxHeight?: number;
+  columns?: 1 | 2;
   onChange: (value: T) => void;
 }) {
   const { openId, togglePopover } = useStylePopover();
@@ -333,7 +335,9 @@ export function SelectDropdown<T extends string | number | undefined>({
         type="button"
         disabled={disabled}
         title={mixed ? `${title || ''}（多选混合）` : title || current?.label}
-        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 280)}
+        onClick={() =>
+          triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, popoverMaxHeight)
+        }
         className={`h-6 px-2 rounded-[6px] border flex items-center justify-between gap-1 text-[11px] transition-colors shrink-0 ${widthClass} ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-border-subtle bg-canvas-inset text-fg-subtle'
@@ -349,7 +353,9 @@ export function SelectDropdown<T extends string | number | undefined>({
             <span className="shrink-0 flex items-center">{current.icon}</span>
           ) : null}
           {!mixed && (
-            <span className="truncate">{current ? current.label : placeholder}</span>
+            <span className="truncate" style={current?.optionStyle}>
+              {current ? current.label : placeholder}
+            </span>
           )}
         </span>
         <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
@@ -357,7 +363,7 @@ export function SelectDropdown<T extends string | number | undefined>({
 
       <StylePopoverPortal id={id}>
         {(close) => (
-          <div className="p-1.5 space-y-0.5">
+          <div className={columns === 2 ? 'p-1.5 grid grid-cols-2 gap-1' : 'p-1.5 space-y-0.5'}>
             {options.map((opt, idx) => {
               const selected = !mixed && opt.value === value;
               return (
@@ -369,15 +375,19 @@ export function SelectDropdown<T extends string | number | undefined>({
                     onChange(opt.value);
                     close();
                   }}
-                  className={`w-full px-2.5 py-1.5 rounded-md text-left text-[11px] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                  className={`w-full ${
+                    columns === 2 ? 'px-2 py-1.5' : 'px-2.5 py-1.5'
+                  } rounded-md text-left text-[11px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
                     selected
                       ? 'bg-sky-500/20 text-sky-200'
                       : 'text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <span className="flex items-center gap-2 min-w-0 truncate">
+                  <span className="flex items-center gap-1.5 min-w-0 truncate">
                     {opt.icon && <span className="shrink-0 flex items-center">{opt.icon}</span>}
-                    <span className="truncate">{opt.label}</span>
+                    <span className="truncate" style={opt.optionStyle}>
+                      {opt.label}
+                    </span>
                   </span>
                   {selected && <Check className="w-3 h-3 text-sky-300 shrink-0" />}
                 </button>
@@ -390,9 +400,7 @@ export function SelectDropdown<T extends string | number | undefined>({
   );
 }
 
-/** 对应 Xmind font-size combo-box (`w-[72px] h-6`，预设下拉 + 可编辑输入) */
-const XMIND_FONT_SIZE_PRESETS = [10, 12, 14, 16, 18, 22, 26, 32];
-
+/** 对应 Xmind font-size combo-box (`w-[72px] h-6`，18 档 3 列网格预设 + 可编辑输入) */
 export const FontSizeCombo: React.FC<{
   id: string;
   value: number;
@@ -414,7 +422,7 @@ export const FontSizeCombo: React.FC<{
       setDraft(mixed ? '' : String(value));
       return;
     }
-    const clamped = Math.max(8, Math.min(60, parsed));
+    const clamped = Math.max(8, Math.min(72, parsed));
     setDraft(String(clamped));
     onChange(clamped);
   };
@@ -446,7 +454,7 @@ export const FontSizeCombo: React.FC<{
       <button
         type="button"
         title="字号预设"
-        onClick={() => wrapRef.current && togglePopover(id, wrapRef.current, 124, 260)}
+        onClick={() => wrapRef.current && togglePopover(id, wrapRef.current, 168, 280)}
         className="h-full px-1.5 text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
       >
         <ChevronDown className="w-2.5 h-2.5" />
@@ -454,25 +462,25 @@ export const FontSizeCombo: React.FC<{
 
       <StylePopoverPortal id={id}>
         {(close) => (
-          <div className="p-1.5 space-y-0.5">
+          <div className="p-1.5 grid grid-cols-3 gap-1">
             {XMIND_FONT_SIZE_PRESETS.map((sz) => {
               const selected = !mixed && value === sz;
               return (
                 <button
                   key={sz}
                   type="button"
+                  data-font-size-option={sz}
                   onClick={() => {
                     onChange(sz);
                     close();
                   }}
-                  className={`w-full px-2.5 py-1 rounded-md text-left text-[11px] font-mono tabular-nums flex items-center justify-between cursor-pointer ${
+                  className={`px-2 py-1 rounded-md text-center text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
                     selected
-                      ? 'bg-sky-500/20 text-sky-200'
+                      ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
                       : 'text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <span>{sz}</span>
-                  {selected && <Check className="w-3 h-3 text-sky-300" />}
+                  {sz}
                 </button>
               );
             })}
@@ -527,7 +535,8 @@ export const ColorWell: React.FC<{
   disabled?: boolean;
   title?: string;
   emptyLabel?: string;
-  swatches?: string[];
+  swatches?: readonly string[];
+  recommendedColors?: readonly string[];
   allowClear?: boolean;
   widthClass?: string;
   onChange: (color: string | undefined) => void;
@@ -540,6 +549,7 @@ export const ColorWell: React.FC<{
   title = '选择颜色',
   emptyLabel = '无填充',
   swatches = XMIND_DEFAULT_COLOR_WALL,
+  recommendedColors,
   allowClear = true,
   widthClass = 'w-[72px]',
   onChange,
@@ -550,6 +560,16 @@ export const ColorWell: React.FC<{
   const isTransparent = !mixed && (!value || value === 'transparent');
   const displayHex = !mixed ? cssColorToHex(value) : '';
   const [hexDraft, setHexDraft] = useState(displayHex);
+
+  const uniqueRecommended = recommendedColors
+    ? Array.from(
+        new Set(
+          recommendedColors
+            .map((c) => c.trim().toUpperCase())
+            .filter((c) => /^#[0-9A-F]{6}$/i.test(c))
+        )
+      ).slice(0, 9)
+    : [];
 
   useEffect(() => {
     setHexDraft(displayHex);
@@ -575,7 +595,7 @@ export const ColorWell: React.FC<{
         type="button"
         disabled={disabled}
         title={mixed ? `${title}（多选混合态）` : title}
-        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 224, 260)}
+        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 236, 360)}
         className={`h-6 p-1 rounded-md border flex items-center gap-1 transition-colors shrink-0 ${widthClass} ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02]'
@@ -610,7 +630,37 @@ export const ColorWell: React.FC<{
               )}
             </div>
 
-            <div className="grid grid-cols-9 gap-1.5">
+            {uniqueRecommended.length > 0 && (
+              <div className="pb-2 border-b border-white/10 space-y-1.5">
+                <div className="text-[10px] text-slate-400">主题色</div>
+                <div className="grid grid-cols-9 gap-1">
+                  {uniqueRecommended.map((swatch) => {
+                    const selected =
+                      !mixed && value && value.toLowerCase() === swatch.toLowerCase();
+                    return (
+                      <button
+                        key={`rec-${swatch}`}
+                        type="button"
+                        data-recommended-swatch={swatch}
+                        title={swatch}
+                        onClick={() => {
+                          onChange(swatch);
+                          close();
+                        }}
+                        className={`w-[18px] h-[18px] rounded-[4px] border transition-transform hover:scale-110 cursor-pointer ${
+                          selected
+                            ? 'ring-2 ring-sky-400 ring-offset-1 ring-offset-slate-900 border-white'
+                            : 'border-white/25'
+                        }`}
+                        style={{ backgroundColor: swatch }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-9 gap-1">
               {swatches.map((swatch) => {
                 const selected =
                   !mixed && value && value.toLowerCase() === swatch.toLowerCase();
@@ -618,6 +668,7 @@ export const ColorWell: React.FC<{
                   <button
                     key={swatch}
                     type="button"
+                    data-color-swatch={swatch}
                     title={swatch}
                     onClick={() => {
                       onChange(swatch);
@@ -687,6 +738,7 @@ export function ShapeGroupPopover<T extends string>({
   options,
   columns = 4,
   popoverWidth = 228,
+  popoverMaxHeight = 360,
   widthClass = 'w-[72px]',
   onChange,
 }: {
@@ -701,6 +753,7 @@ export function ShapeGroupPopover<T extends string>({
   options: Array<ShapeOptionItem<T>>;
   columns?: number;
   popoverWidth?: number;
+  popoverMaxHeight?: number;
   widthClass?: string;
   onChange: (value: T) => void;
 }) {
@@ -718,7 +771,9 @@ export function ShapeGroupPopover<T extends string>({
         type="button"
         disabled={disabled}
         title={mixed ? `${title}（${mixedLabel}）` : `${title}: ${current?.label ?? ''}`}
-        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 300)}
+        onClick={() =>
+          triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, popoverMaxHeight)
+        }
         className={`h-7 px-2 rounded-md border flex items-center justify-between gap-1.5 text-[11px] transition-colors shrink-0 ${widthClass} ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02]'
@@ -801,27 +856,43 @@ export const QuickStylePopover: React.FC<{
     ? QUICK_STYLE_PRESETS.find((p) => p.id === activeQuickStyleId)
     : undefined;
 
+  const toQuickCapsuleStyle = (
+    qp: (typeof QUICK_STYLE_PRESETS)[number]
+  ): React.CSSProperties => ({
+    backgroundColor: qp.swatchBg,
+    borderColor: qp.swatchBorder,
+    color: qp.swatchText,
+    borderStyle:
+      qp.style.lineStyle === 'dashed'
+        ? 'dashed'
+        : qp.style.lineStyle === 'dotted'
+          ? 'dotted'
+          : qp.style.lineStyle === 'double'
+            ? 'double'
+            : 'solid',
+    borderWidth: qp.style.lineStyle === 'double' ? 3 : 1,
+    fontWeight: qp.style.bold ? 700 : 500,
+    fontStyle: qp.style.italic ? 'italic' : 'normal',
+    textDecoration: qp.style.strikethrough ? 'line-through' : undefined,
+  });
+
   return (
     <div className="px-5 pt-3 pb-1">
       <button
         ref={triggerRef}
         data-control-id={id}
         type="button"
-        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 212, 310)}
+        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, 260, 360)}
         className={`w-full h-11 px-3 rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
           isOpen ? 'border-sky-400/70 ring-1 ring-sky-400/40' : 'border-white/15 hover:border-white/30'
         }`}
         style={
           current
-            ? {
-                backgroundColor: current.swatchBg,
-                borderColor: current.swatchBorder,
-                color: current.swatchText,
-              }
+            ? toQuickCapsuleStyle(current)
             : { backgroundColor: 'rgba(255,255,255,0.04)', color: '#CBD5E1' }
         }
       >
-        <span className="text-[11px] font-medium truncate">
+        <span className="text-[11px] truncate">
           {mixed ? '多选混合样式' : current ? current.label : '主题快速样式'}
         </span>
         <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -829,7 +900,7 @@ export const QuickStylePopover: React.FC<{
 
       <StylePopoverPortal id={id}>
         {(close) => (
-          <div className="p-2 space-y-1">
+          <div className="p-2 space-y-1.5">
             <button
               type="button"
               data-quick-style-option="default"
@@ -847,31 +918,29 @@ export const QuickStylePopover: React.FC<{
               {!mixed && !activeQuickStyleId && <Check className="w-3.5 h-3.5 text-sky-300" />}
             </button>
 
-            {QUICK_STYLE_PRESETS.map((qp) => {
-              const active = !mixed && activeQuickStyleId === qp.id;
-              return (
-                <button
-                  key={qp.id}
-                  type="button"
-                  data-quick-style-option={qp.id}
-                  onClick={() => {
-                    onSelect(buildQuickStylePatch(qp.id));
-                    close();
-                  }}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-medium flex items-center justify-between transition-all cursor-pointer ${
-                    active ? 'ring-1 ring-white/70' : 'opacity-90 hover:opacity-100'
-                  }`}
-                  style={{
-                    backgroundColor: qp.swatchBg,
-                    borderColor: qp.swatchBorder,
-                    color: qp.swatchText,
-                  }}
-                >
-                  <span className={qp.id === 'cross-out' ? 'line-through' : ''}>{qp.label}</span>
-                  {active && <Check className="w-3.5 h-3.5" />}
-                </button>
-              );
-            })}
+            <div className="grid grid-cols-2 gap-1.5">
+              {QUICK_STYLE_PRESETS.map((qp) => {
+                const active = !mixed && activeQuickStyleId === qp.id;
+                return (
+                  <button
+                    key={qp.id}
+                    type="button"
+                    data-quick-style-option={qp.id}
+                    onClick={() => {
+                      onSelect(buildQuickStylePatch(qp.id));
+                      close();
+                    }}
+                    className={`w-full px-2 py-1.5 rounded-lg border text-left text-[11px] flex items-center justify-between gap-1 transition-all cursor-pointer ${
+                      active ? 'ring-1 ring-white/70' : 'opacity-90 hover:opacity-100'
+                    }`}
+                    style={toQuickCapsuleStyle(qp)}
+                  >
+                    <span className="truncate">{qp.label}</span>
+                    {active && <Check className="w-3 h-3 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </StylePopoverPortal>

@@ -12,18 +12,25 @@ import {
   MindMapNodeShape,
   MindMapSurfaceMode,
   MindMapThemeRoleOverrides,
+  MINDMAP_COLOR_THEMES,
 } from '../../types/mindmap.ts';
 import {
   ARROW_SHAPE_SPECS,
   BORDER_WIDTH_VALUES,
+  BRANCH_STYLE_SPECS,
   LINE_PATTERN_SPECS,
   LINE_WIDTH_VALUES,
   MINDMAP_SKELETON_PRESETS,
   RAINBOW_PALETTE_PRESETS,
   resolveRainbowPalette,
   SURFACE_DEFAULT_CANVAS_BG,
+  XMIND_FONT_SIZE_PRESETS,
 } from './themeCatalog.ts';
-import { buildBranchPath } from './layout.ts';
+import {
+  buildBoundaryOutlinePath,
+  buildBranchPath,
+  buildCalloutOutlinePath,
+} from './layout.ts';
 import { uid } from './treeOps.ts';
 import {
   resolveArrowMarkerGeometry,
@@ -35,9 +42,17 @@ import {
   ColorWell,
   SelectDropdown,
   ShapeGroupPopover,
+  ShapeOptionItem,
   StylePopoverRoot,
   XmindFieldRow,
 } from './MindMapStylePrimitives.tsx';
+import { TopicShapeGlyph } from './nodeShapeSvg.tsx';
+import {
+  BoundaryShapeGlyph,
+  BranchStyleGlyph,
+  CalloutShapeGlyph,
+  RelationshipStyleGlyph,
+} from './MindMapVisualGalleries.tsx';
 
 type ThemeEditorTab =
   | 'canvas'
@@ -60,30 +75,53 @@ const ROLE_TABS: Array<{ id: ThemeEditorTab; label: string }> = [
   { id: 'callout', label: '标注' },
 ];
 
-const TOPIC_SHAPES = XMIND_NODE_SHAPES.map((s) => ({
+const TOPIC_SHAPES: Array<ShapeOptionItem<MindMapNodeShape>> = XMIND_NODE_SHAPES.map((s) => ({
   value: s.v,
   label: s.label,
-  symbol: s.symbol,
+  symbol: <TopicShapeGlyph shape={s.v} className="w-5 h-3 shrink-0" />,
 }));
 
-const BOUNDARY_SHAPES: Array<{ value: MindMapBoundaryShape; label: string; symbol: string }> = [
-  { value: 'rounded', label: '圆角', symbol: '⌐' },
-  { value: 'rect', label: '直角', symbol: '□' },
-  { value: 'pill', label: '胶囊', symbol: '( )' },
-  { value: 'cloud', label: '云朵', symbol: '☁' },
+const BOUNDARY_SHAPES: Array<ShapeOptionItem<MindMapBoundaryShape>> = [
+  { value: 'rounded', label: '圆角', symbol: <BoundaryShapeGlyph shape="rounded" /> },
+  { value: 'rect', label: '直角', symbol: <BoundaryShapeGlyph shape="rect" /> },
+  { value: 'pill', label: '胶囊', symbol: <BoundaryShapeGlyph shape="pill" /> },
+  { value: 'cloud', label: '云朵', symbol: <BoundaryShapeGlyph shape="cloud" /> },
+  { value: 'chamfer', label: '切角', symbol: <BoundaryShapeGlyph shape="chamfer" /> },
+  { value: 'double', label: '双框', symbol: <BoundaryShapeGlyph shape="double" /> },
+  { value: 'bracket', label: '括号', symbol: <BoundaryShapeGlyph shape="bracket" /> },
+  { value: 'wave', label: '波浪', symbol: <BoundaryShapeGlyph shape="wave" /> },
 ];
 
-const CALLOUT_SHAPES: Array<{ value: MindMapCalloutShape; label: string; symbol: string }> = [
-  { value: 'pill', label: '胶囊', symbol: '( )' },
-  { value: 'rounded', label: '圆角', symbol: '⌐' },
-  { value: 'rect', label: '直角', symbol: '□' },
+const CALLOUT_SHAPES: Array<ShapeOptionItem<MindMapCalloutShape>> = [
+  { value: 'pill', label: '胶囊', symbol: <CalloutShapeGlyph shape="pill" /> },
+  { value: 'rounded', label: '圆角', symbol: <CalloutShapeGlyph shape="rounded" /> },
+  { value: 'rect', label: '直角', symbol: <CalloutShapeGlyph shape="rect" /> },
+  { value: 'cloud', label: '云朵', symbol: <CalloutShapeGlyph shape="cloud" /> },
+  { value: 'chamfer', label: '切角', symbol: <CalloutShapeGlyph shape="chamfer" /> },
+  { value: 'flag', label: '旗帜', symbol: <CalloutShapeGlyph shape="flag" /> },
 ];
 
-const REL_STYLES: Array<{ value: 'curve' | 'straight' | 'angled'; label: string }> = [
-  { value: 'curve', label: '曲线' },
-  { value: 'straight', label: '直线' },
-  { value: 'angled', label: '折线' },
+const REL_STYLES: Array<{
+  value: 'curve' | 'straight' | 'angled';
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { value: 'curve', label: '曲线', icon: <RelationshipStyleGlyph style="curve" /> },
+  { value: 'straight', label: '直线', icon: <RelationshipStyleGlyph style="straight" /> },
+  { value: 'angled', label: '折线', icon: <RelationshipStyleGlyph style="angled" /> },
 ];
+
+const BRANCH_STYLE_OPTS = BRANCH_STYLE_SPECS.map((b) => ({
+  value: b.id,
+  label: b.label,
+  icon: <BranchStyleGlyph style={b.id} />,
+}));
+
+const CANVAS_BG_REC: string[] = Array.from(
+  new Set(
+    MINDMAP_COLOR_THEMES.map((t) => t.canvasBgColor).filter((c): c is string => Boolean(c))
+  )
+).slice(0, 9);
 
 const LINE_PATTERN_OPTS = LINE_PATTERN_SPECS.map((p) => ({
   value: p.id,
@@ -295,6 +333,7 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
     const strokeCol = accentOverride && roleKey === 'main' && draft.rainbowBranch ? accentOverride : r.borderColor;
     const bw = Math.max(0, r.borderWidth);
     const dash = resolveStrokeDashArray(r.lineStyle, bw);
+    const isDouble = r.lineStyle === 'double' && bw > 0 && strokeCol !== 'transparent';
     const rx = r.shape === 'rect' ? 0 : r.shape === 'pill' ? h / 2 : 7;
     const isUnderline = r.shape === 'underline';
     const isNone = r.shape === 'none';
@@ -322,28 +361,54 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
           />
         )}
         {!isUnderline && !isNone && (
-          <rect
-            x={x}
-            y={y}
-            width={w}
-            height={h}
-            rx={rx}
-            fill={r.background === 'transparent' ? 'none' : r.background}
-            stroke={bw <= 0 || strokeCol === 'transparent' ? 'none' : strokeCol}
-            strokeWidth={bw}
-            strokeDasharray={dash}
-          />
+          <>
+            <rect
+              x={x}
+              y={y}
+              width={w}
+              height={h}
+              rx={rx}
+              fill={r.background === 'transparent' ? 'none' : r.background}
+              stroke={bw <= 0 || strokeCol === 'transparent' ? 'none' : strokeCol}
+              strokeWidth={isDouble ? Math.max(3.2, bw + 1.8) : bw}
+              strokeDasharray={dash}
+            />
+            {isDouble && (
+              <rect
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                rx={rx}
+                fill="none"
+                stroke={previewBg}
+                strokeWidth={Math.max(1.1, bw * 0.45)}
+              />
+            )}
+          </>
         )}
         {isUnderline && bw > 0 && (
-          <line
-            x1={x}
-            y1={y + h - 1}
-            x2={x + w}
-            y2={y + h - 1}
-            stroke={strokeCol}
-            strokeWidth={bw}
-            strokeDasharray={dash}
-          />
+          <>
+            <line
+              x1={x}
+              y1={y + h - 1}
+              x2={x + w}
+              y2={y + h - 1}
+              stroke={strokeCol}
+              strokeWidth={isDouble ? Math.max(3.2, bw + 1.8) : bw}
+              strokeDasharray={dash}
+            />
+            {isDouble && (
+              <line
+                x1={x}
+                y1={y + h - 1}
+                x2={x + w}
+                y2={y + h - 1}
+                stroke={previewBg}
+                strokeWidth={Math.max(1.1, bw * 0.45)}
+              />
+            )}
+          </>
         )}
         <text
           x={x + w / 2}
@@ -384,7 +449,8 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
             value={r.shape}
             options={TOPIC_SHAPES}
             columns={4}
-            popoverWidth={232}
+            popoverWidth={248}
+            popoverMaxHeight={340}
             onChange={(shape: MindMapNodeShape) => patchRole(roleKey, { shape })}
           />
         </XmindFieldRow>
@@ -439,7 +505,10 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
             <SelectDropdown
               id={`te-fs-${roleKey}`}
               value={r.fontSize}
-              options={[11, 12, 13, 14, 15, 16, 18, 20].map((v) => ({ value: v, label: `${v}px` }))}
+              options={XMIND_FONT_SIZE_PRESETS.map((v) => ({
+                value: v,
+                label: `${v}px`,
+              }))}
               widthClass="w-[70px]"
               popoverWidth={110}
               onChange={(fontSize: number) => patchRole(roleKey, { fontSize })}
@@ -554,11 +623,32 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                       markerUnits="userSpaceOnUse"
                     >
                       {relEndGeom.kind === 'circle' ? (
-                        <circle cx={relEndGeom.cx} cy={relEndGeom.cy} r={relEndGeom.r} fill={relRole.color} />
+                        <circle
+                          cx={relEndGeom.cx}
+                          cy={relEndGeom.cy}
+                          r={relEndGeom.r}
+                          fill={relEndGeom.hollow ? previewBg : relRole.color}
+                          stroke={relEndGeom.hollow ? relRole.color : 'none'}
+                          strokeWidth={relEndGeom.hollow ? 1.5 : 0}
+                        />
                       ) : relEndGeom.kind === 'rect' ? (
-                        <rect x={relEndGeom.x} y={relEndGeom.y} width={relEndGeom.w} height={relEndGeom.h} fill={relRole.color} />
+                        <rect
+                          x={relEndGeom.x}
+                          y={relEndGeom.y}
+                          width={relEndGeom.w}
+                          height={relEndGeom.h}
+                          fill={relEndGeom.hollow ? previewBg : relRole.color}
+                          stroke={relEndGeom.hollow ? relRole.color : 'none'}
+                          strokeWidth={relEndGeom.hollow ? 1.5 : 0}
+                        />
                       ) : (
-                        <path d={relEndGeom.d} fill={relRole.color} />
+                        <path
+                          d={relEndGeom.d}
+                          fill={relEndGeom.hollow ? previewBg : relRole.color}
+                          stroke={relEndGeom.hollow ? relRole.color : 'none'}
+                          strokeWidth={relEndGeom.hollow ? 1.5 : 0}
+                          strokeLinejoin="round"
+                        />
                       )}
                     </marker>
                   )}
@@ -574,49 +664,102 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                       markerUnits="userSpaceOnUse"
                     >
                       {relStartGeom.kind === 'circle' ? (
-                        <circle cx={relStartGeom.cx} cy={relStartGeom.cy} r={relStartGeom.r} fill={relRole.color} />
+                        <circle
+                          cx={relStartGeom.cx}
+                          cy={relStartGeom.cy}
+                          r={relStartGeom.r}
+                          fill={relStartGeom.hollow ? previewBg : relRole.color}
+                          stroke={relStartGeom.hollow ? relRole.color : 'none'}
+                          strokeWidth={relStartGeom.hollow ? 1.5 : 0}
+                        />
                       ) : relStartGeom.kind === 'rect' ? (
-                        <rect x={relStartGeom.x} y={relStartGeom.y} width={relStartGeom.w} height={relStartGeom.h} fill={relRole.color} />
+                        <rect
+                          x={relStartGeom.x}
+                          y={relStartGeom.y}
+                          width={relStartGeom.w}
+                          height={relStartGeom.h}
+                          fill={relStartGeom.hollow ? previewBg : relRole.color}
+                          stroke={relStartGeom.hollow ? relRole.color : 'none'}
+                          strokeWidth={relStartGeom.hollow ? 1.5 : 0}
+                        />
                       ) : (
-                        <path d={relStartGeom.d} fill={relRole.color} />
+                        <path
+                          d={relStartGeom.d}
+                          fill={relStartGeom.hollow ? previewBg : relRole.color}
+                          stroke={relStartGeom.hollow ? relRole.color : 'none'}
+                          strokeWidth={relStartGeom.hollow ? 1.5 : 0}
+                          strokeLinejoin="round"
+                        />
                       )}
                     </marker>
                   )}
                 </defs>
 
                 {/* Boundary around subtopics */}
-                <g
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveTab('boundary');
-                  }}
-                  className="cursor-pointer"
-                >
-                  <rect
-                    x={314}
-                    y={60}
-                    width={124}
-                    height={118}
-                    rx={bndRole.shape === 'rect' ? 2 : bndRole.shape === 'pill' ? 24 : 12}
-                    fill={bndRole.background === 'transparent' ? 'none' : bndRole.background}
-                    stroke={bndRole.lineWidth <= 0 ? 'none' : bndRole.borderColor}
-                    strokeWidth={Math.max(0, bndRole.lineWidth)}
-                    strokeDasharray={bndDash}
-                  />
-                  {activeTab === 'boundary' && (
-                    <rect
-                      x={310}
-                      y={56}
-                      width={132}
-                      height={126}
-                      rx={14}
-                      fill="none"
-                      stroke="#38BDF8"
-                      strokeWidth={1.5}
-                      strokeDasharray="4 2"
-                    />
-                  )}
-                </g>
+                {(() => {
+                  const bndPreviewGeom = buildBoundaryOutlinePath(bndRole.shape, 124, 118);
+                  const bndIsDouble =
+                    bndRole.lineStyle === 'double' && !bndPreviewGeom.inner && bndRole.lineWidth > 0;
+                  return (
+                    <g
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTab('boundary');
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <g transform="translate(314, 60)">
+                        <path
+                          d={bndPreviewGeom.outer}
+                          fill={
+                            bndPreviewGeom.closed && bndRole.background !== 'transparent'
+                              ? bndRole.background
+                              : 'none'
+                          }
+                          stroke={bndRole.lineWidth <= 0 ? 'none' : bndRole.borderColor}
+                          strokeWidth={
+                            bndIsDouble
+                              ? Math.max(3.2, bndRole.lineWidth + 1.8)
+                              : Math.max(0, bndRole.lineWidth)
+                          }
+                          strokeDasharray={bndDash}
+                          strokeLinejoin="round"
+                        />
+                        {bndIsDouble && (
+                          <path
+                            d={bndPreviewGeom.outer}
+                            fill="none"
+                            stroke={previewBg}
+                            strokeWidth={Math.max(1.1, bndRole.lineWidth * 0.45)}
+                            strokeLinejoin="round"
+                          />
+                        )}
+                        {bndPreviewGeom.inner && bndRole.lineWidth > 0 && (
+                          <path
+                            d={bndPreviewGeom.inner}
+                            fill="none"
+                            stroke={bndRole.borderColor}
+                            strokeWidth={Math.max(1, bndRole.lineWidth * 0.65)}
+                            strokeDasharray={bndDash}
+                          />
+                        )}
+                      </g>
+                      {activeTab === 'boundary' && (
+                        <rect
+                          x={310}
+                          y={56}
+                          width={132}
+                          height={126}
+                          rx={14}
+                          fill="none"
+                          stroke="#38BDF8"
+                          strokeWidth={1.5}
+                          strokeDasharray="4 2"
+                        />
+                      )}
+                    </g>
+                  );
+                })()}
 
                 {/* Branches */}
                 <path
@@ -678,50 +821,86 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                     }
                     fill="none"
                     stroke={relRole.color}
-                    strokeWidth={relRole.lineWidth}
+                    strokeWidth={
+                      relRole.lineStyle === 'double'
+                        ? Math.max(3.2, relRole.lineWidth + 1.8)
+                        : relRole.lineWidth
+                    }
                     strokeDasharray={relDash}
                     markerEnd={relEndGeom ? 'url(#te-rel-end)' : undefined}
                     markerStart={relStartGeom ? 'url(#te-rel-start)' : undefined}
                   />
+                  {relRole.lineStyle === 'double' && (
+                    <path
+                      d={
+                        relRole.style === 'straight'
+                          ? 'M 376 164 L 244 224'
+                          : relRole.style === 'angled'
+                          ? 'M 376 164 L 376 196 L 244 196 L 244 224'
+                          : 'M 376 164 C 376 208, 300 206, 286 232'
+                      }
+                      fill="none"
+                      stroke={previewBg}
+                      strokeWidth={Math.max(1.1, relRole.lineWidth * 0.45)}
+                    />
+                  )}
                 </g>
 
                 {/* Callout */}
-                <g
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveTab('callout');
-                  }}
-                  className="cursor-pointer"
-                >
-                  <path
-                    d="M 232 276 L 240 262 L 248 276 Z"
-                    fill={calRole.background}
-                    stroke={calRole.lineWidth <= 0 ? 'none' : calRole.borderColor}
-                    strokeWidth={1}
-                  />
-                  <rect
-                    x={204}
-                    y={274}
-                    width={78}
-                    height={26}
-                    rx={calRole.shape === 'rect' ? 2 : calRole.shape === 'rounded' ? 7 : 13}
-                    fill={calRole.background}
-                    stroke={calRole.lineWidth <= 0 ? 'none' : calRole.borderColor}
-                    strokeWidth={Math.max(0, calRole.lineWidth)}
-                    strokeDasharray={calDash}
-                  />
-                  <text
-                    x={243}
-                    y={287.5}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill={calRole.color}
-                    fontSize={10.5}
-                    fontWeight={600}
-                  >
-                    标注说明
-                  </text>
-                </g>
+                {(() => {
+                  const calPreviewPath = buildCalloutOutlinePath(calRole.shape, 78, 26);
+                  const calIsDouble = calRole.lineStyle === 'double' && calRole.lineWidth > 0;
+                  return (
+                    <g
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTab('callout');
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <path
+                        d="M 232 276 L 240 262 L 248 276 Z"
+                        fill={calRole.background}
+                        stroke={calRole.lineWidth <= 0 ? 'none' : calRole.borderColor}
+                        strokeWidth={1}
+                      />
+                      <g transform="translate(204, 274)">
+                        <path
+                          d={calPreviewPath}
+                          fill={calRole.background}
+                          stroke={calRole.lineWidth <= 0 ? 'none' : calRole.borderColor}
+                          strokeWidth={
+                            calIsDouble
+                              ? Math.max(3.2, calRole.lineWidth + 1.8)
+                              : Math.max(0, calRole.lineWidth)
+                          }
+                          strokeDasharray={calDash}
+                          strokeLinejoin="round"
+                        />
+                        {calIsDouble && (
+                          <path
+                            d={calPreviewPath}
+                            fill="none"
+                            stroke={previewBg}
+                            strokeWidth={Math.max(1.1, calRole.lineWidth * 0.45)}
+                            strokeLinejoin="round"
+                          />
+                        )}
+                      </g>
+                      <text
+                        x={243}
+                        y={287.5}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={calRole.color}
+                        fontSize={10.5}
+                        fontWeight={600}
+                      >
+                        标注说明
+                      </text>
+                    </g>
+                  );
+                })()}
 
                 {/* Nodes */}
                 {renderPreviewMiniNode('central', '中心主题', 30, 156, 106, 44)}
@@ -831,10 +1010,7 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                         id="te-canvas-color"
                         title="画布底色"
                         value={draft.canvasBgColor || previewBg}
-                        swatches={[
-                          '#0B111E', '#0F172A', '#131620', '#111014', '#0B1E1A',
-                          '#FAF7F0', '#FFFFFF', '#EEF3EC', '#F4F1EA',
-                        ]}
+                        recommendedColors={CANVAS_BG_REC}
                         onChange={(val) => patchDraft({ canvasBgColor: val })}
                       />
                     </XmindFieldRow>
@@ -842,14 +1018,9 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                       <SelectDropdown
                         id="te-branch-style"
                         value={draft.branchStyle ?? 'curve'}
-                        options={[
-                          { value: 'curve', label: '曲线' },
-                          { value: 'elbow', label: '折线' },
-                          { value: 'rounded-elbow', label: '圆角折线' },
-                          { value: 'straight', label: '直线' },
-                        ]}
+                        options={BRANCH_STYLE_OPTS}
                         widthClass="w-[136px]"
-                        popoverWidth={150}
+                        popoverWidth={172}
                         onChange={(branchStyle: MindMapBranchStyle) => patchDraft({ branchStyle })}
                       />
                     </XmindFieldRow>
@@ -937,7 +1108,7 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                         value={bndRole.shape}
                         options={BOUNDARY_SHAPES}
                         columns={4}
-                        popoverWidth={220}
+                        popoverWidth={248}
                         onChange={(shape) => patchRole('boundary', { shape })}
                       />
                     </XmindFieldRow>
@@ -1063,7 +1234,7 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
                         value={calRole.shape}
                         options={CALLOUT_SHAPES}
                         columns={3}
-                        popoverWidth={184}
+                        popoverWidth={210}
                         onChange={(shape) => patchRole('callout', { shape })}
                       />
                     </XmindFieldRow>

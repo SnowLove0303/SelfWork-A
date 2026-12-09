@@ -22,6 +22,7 @@ import type {
 import { MINDMAP_COLOR_THEMES } from '../../types/mindmap.ts';
 import { EXPANDED_NODE_SHAPES } from './catalogs.ts';
 import {
+  MAX_STROKE_WIDTH,
   MINDMAP_SKELETON_PRESETS,
   SURFACE_ROLE_DEFAULTS,
 } from './themeCatalog.ts';
@@ -95,27 +96,61 @@ export const FONT_FAMILY_OPTIONS: Array<{
   id: MindMapFontFamily;
   label: string;
   css: string;
+  latinPrefix: string;
 }> = [
-  { id: 'system', label: '默认', css: 'inherit' },
+  {
+    id: 'system',
+    label: '系统默认',
+    css: 'inherit',
+    latinPrefix: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI"',
+  },
   {
     id: 'sans',
-    label: '无衬线',
+    label: '现代无衬线',
     css: '"DengXian", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif',
+    latinPrefix: '"Inter", "Segoe UI", "Helvetica Neue", Arial',
+  },
+  {
+    id: 'heiti',
+    label: '雅致黑体',
+    css: '"Microsoft YaHei", "HarmonyOS Sans SC", "PingFang SC", "SimHei", sans-serif',
+    latinPrefix: '"HarmonyOS Sans", "Segoe UI", Arial',
   },
   {
     id: 'serif',
-    label: '衬线体',
+    label: '明朝宋体',
     css: '"SimSun", "STSong", "Noto Serif SC", "Songti SC", Georgia, serif',
+    latinPrefix: 'Georgia, "Times New Roman", Cambria',
+  },
+  {
+    id: 'kaiti',
+    label: '文艺楷体',
+    css: '"KaiTi", "STKaiti", "Kaiti SC", Georgia, serif',
+    latinPrefix: 'Palatino, "Book Antiqua", Georgia',
+  },
+  {
+    id: 'fangsong',
+    label: '仿宋书卷',
+    css: '"FangSong", "STFangsong", "SimSun", Georgia, serif',
+    latinPrefix: 'Cambria, "Times New Roman", serif',
+  },
+  {
+    id: 'rounded',
+    label: '柔和圆体',
+    css: '"YouYuan", "STYuanti", "Microsoft YaHei UI", "Nunito", sans-serif',
+    latinPrefix: '"Segoe UI Rounded", "Trebuchet MS", sans-serif',
   },
   {
     id: 'mono',
-    label: '等宽体',
+    label: '代码等宽',
     css: '"JetBrains Mono", "Cascadia Mono", Consolas, "FangSong", "STFangsong", monospace',
+    latinPrefix: '"JetBrains Mono", "Cascadia Mono", Consolas',
   },
   {
     id: 'hand',
-    label: '手写风',
+    label: '手写随笔',
     css: '"KaiTi", "STKaiti", "Kaiti SC", "Comic Sans MS", cursive',
+    latinPrefix: '"Comic Sans MS", "Bradley Hand", cursive',
   },
 ];
 
@@ -136,6 +171,23 @@ export interface QuickStylePreset {
 
 export const QUICK_STYLE_PRESETS: QuickStylePreset[] = [
   {
+    id: 'focus-core',
+    label: '核心焦点',
+    swatchBg: 'rgba(14,165,233,0.28)',
+    swatchBorder: '#38BDF8',
+    swatchText: '#E0F2FE',
+    style: {
+      quickStyleId: 'focus-core',
+      background: 'rgba(14,165,233,0.28)',
+      borderColor: '#38BDF8',
+      color: '#E0F2FE',
+      bold: true,
+      shadow: true,
+      lineStyle: 'solid',
+      strikethrough: false,
+    },
+  },
+  {
     id: 'very-important',
     label: '非常重要',
     swatchBg: 'rgba(244,63,94,0.28)',
@@ -153,7 +205,7 @@ export const QUICK_STYLE_PRESETS: QuickStylePreset[] = [
   },
   {
     id: 'important',
-    label: '重要',
+    label: '重要提醒',
     swatchBg: 'rgba(245,158,11,0.26)',
     swatchBorder: '#F59E0B',
     swatchText: '#FEF3C7',
@@ -163,6 +215,36 @@ export const QUICK_STYLE_PRESETS: QuickStylePreset[] = [
       borderColor: '#F59E0B',
       color: '#FEF3C7',
       bold: true,
+      strikethrough: false,
+    },
+  },
+  {
+    id: 'in-progress',
+    label: '进行中',
+    swatchBg: 'rgba(99,102,241,0.24)',
+    swatchBorder: '#818CF8',
+    swatchText: '#E0E7FF',
+    style: {
+      quickStyleId: 'in-progress',
+      background: 'rgba(99,102,241,0.24)',
+      borderColor: '#818CF8',
+      color: '#E0E7FF',
+      bold: true,
+      lineStyle: 'solid',
+      strikethrough: false,
+    },
+  },
+  {
+    id: 'done-muted',
+    label: '已完成',
+    swatchBg: 'rgba(16,185,129,0.18)',
+    swatchBorder: '#10B981',
+    swatchText: '#A7F3D0',
+    style: {
+      quickStyleId: 'done-muted',
+      background: 'rgba(16,185,129,0.18)',
+      borderColor: '#10B981',
+      color: '#A7F3D0',
       strikethrough: false,
     },
   },
@@ -182,8 +264,86 @@ export const QUICK_STYLE_PRESETS: QuickStylePreset[] = [
     },
   },
   {
+    id: 'idea',
+    label: '创意灵感',
+    swatchBg: 'rgba(20,184,166,0.22)',
+    swatchBorder: '#2DD4BF',
+    swatchText: '#CCFBF1',
+    style: {
+      quickStyleId: 'idea',
+      background: 'rgba(20,184,166,0.22)',
+      borderColor: '#2DD4BF',
+      color: '#CCFBF1',
+      bold: true,
+      strikethrough: false,
+    },
+  },
+  {
+    id: 'risk-alert',
+    label: '风险警告',
+    swatchBg: 'rgba(234,88,12,0.26)',
+    swatchBorder: '#FB923C',
+    swatchText: '#FFEDD5',
+    style: {
+      quickStyleId: 'risk-alert',
+      background: 'rgba(234,88,12,0.26)',
+      borderColor: '#FB923C',
+      color: '#FFEDD5',
+      bold: true,
+      lineStyle: 'dash-dot',
+      strikethrough: false,
+    },
+  },
+  {
+    id: 'quote-note',
+    label: '引用卡片',
+    swatchBg: 'rgba(148,163,184,0.16)',
+    swatchBorder: '#94A3B8',
+    swatchText: '#E2E8F0',
+    style: {
+      quickStyleId: 'quote-note',
+      background: 'rgba(148,163,184,0.16)',
+      borderColor: '#94A3B8',
+      color: '#E2E8F0',
+      lineStyle: 'dotted',
+      strikethrough: false,
+    },
+  },
+  {
+    id: 'high-contrast',
+    label: '黑金高亮',
+    swatchBg: '#18181B',
+    swatchBorder: '#D4A853',
+    swatchText: '#FEF3C7',
+    style: {
+      quickStyleId: 'high-contrast',
+      background: '#18181B',
+      borderColor: '#D4A853',
+      color: '#FEF3C7',
+      bold: true,
+      shadow: true,
+      lineStyle: 'double',
+      strikethrough: false,
+    },
+  },
+  {
+    id: 'soft-note',
+    label: '柔雾备注',
+    swatchBg: 'rgba(236,72,153,0.16)',
+    swatchBorder: '#F472B6',
+    swatchText: '#FCE7F3',
+    style: {
+      quickStyleId: 'soft-note',
+      background: 'rgba(236,72,153,0.16)',
+      borderColor: '#F472B6',
+      color: '#FCE7F3',
+      bold: false,
+      strikethrough: false,
+    },
+  },
+  {
     id: 'cross-out',
-    label: '划掉',
+    label: '划掉废弃',
     swatchBg: 'rgba(15,23,42,0.45)',
     swatchBorder: '#475569',
     swatchText: '#94A3B8',
@@ -194,20 +354,6 @@ export const QUICK_STYLE_PRESETS: QuickStylePreset[] = [
       color: '#94A3B8',
       strikethrough: true,
       bold: false,
-    },
-  },
-  {
-    id: 'done-muted',
-    label: '已弱化',
-    swatchBg: 'rgba(16,185,129,0.14)',
-    swatchBorder: '#10B981',
-    swatchText: '#A7F3D0',
-    style: {
-      quickStyleId: 'done-muted',
-      background: 'rgba(16,185,129,0.14)',
-      borderColor: '#10B981',
-      color: '#A7F3D0',
-      strikethrough: false,
     },
   },
 ];
@@ -282,14 +428,10 @@ export function composeFontStack(
     return primary;
   }
   const cjkCss = getFontCss(cjkFontFamily);
-  const latinPrefix: Record<MindMapFontFamily, string> = {
-    system: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI"',
-    sans: '"Inter", "Segoe UI", "Helvetica Neue", Arial',
-    serif: 'Georgia, "Times New Roman", Cambria',
-    mono: '"JetBrains Mono", "Cascadia Mono", Consolas',
-    hand: '"Comic Sans MS", "Bradley Hand", cursive',
-  };
-  return `${latinPrefix[globalFontFamily ?? 'system']}, ${cjkCss}`;
+  const latinPrefix =
+    FONT_FAMILY_OPTIONS.find((f) => f.id === (globalFontFamily ?? 'system'))?.latinPrefix ??
+    FONT_FAMILY_OPTIONS[0].latinPrefix;
+  return `${latinPrefix}, ${cjkCss}`;
 }
 
 /**
@@ -304,12 +446,12 @@ export function resolveBranchStrokeWidth(opts: {
   isDepthOne?: boolean;
 }): number {
   if (typeof opts.localWidth === 'number' && Number.isFinite(opts.localWidth) && opts.localWidth > 0) {
-    return Math.max(1, Math.min(6, Number(opts.localWidth.toFixed(1))));
+    return Math.max(1, Math.min(MAX_STROKE_WIDTH, Number(opts.localWidth.toFixed(1))));
   }
   const isD1 = opts.isDepthOne ?? opts.depth === 1;
   const g =
     typeof opts.globalWidth === 'number' && Number.isFinite(opts.globalWidth) && opts.globalWidth > 0
-      ? Math.max(1, Math.min(6, opts.globalWidth))
+      ? Math.max(1, Math.min(MAX_STROKE_WIDTH, opts.globalWidth))
       : undefined;
   if (opts.tapered) {
     if (g !== undefined) {
@@ -324,14 +466,14 @@ export function resolveBranchStrokeWidth(opts: {
 }
 
 /**
- * Pure L2 SSOT stroke-dasharray resolver for all 5 Xmind line patterns.
- * Scales cleanly with strokeWidth so dotted / dash-dot / dash-dot-dot remain crisp at 1–6px.
+ * Pure L2 SSOT stroke-dasharray resolver for all 6 line patterns.
+ * Scales cleanly with strokeWidth so dotted / dash-dot / dash-dot-dot remain crisp at 1–8px.
  */
 export function resolveStrokeDashArray(
   pattern?: MindMapNodeLineStyle,
   strokeWidth = 2
 ): string | undefined {
-  if (!pattern || pattern === 'solid') return undefined;
+  if (!pattern || pattern === 'solid' || pattern === 'double') return undefined;
   const sw = Math.max(1, Number.isFinite(strokeWidth) ? strokeWidth : 2);
   if (pattern === 'dotted') {
     return `${sw} ${Math.max(3.5, Number((sw * 2.1).toFixed(1)))}`;
@@ -359,6 +501,7 @@ export interface ArrowMarkerGeometry {
   markerWidth: number;
   markerHeight: number;
   kind: 'path' | 'circle' | 'rect';
+  hollow?: boolean;
   d?: string;
   cx?: number;
   cy?: number;
@@ -370,7 +513,8 @@ export interface ArrowMarkerGeometry {
 }
 
 /**
- * Pure L2 SSOT SVG marker geometry descriptor shared across branch endpoints and relationship endpoints.
+ * Pure L2 SSOT SVG marker geometry descriptor shared across branch endpoints, relationship endpoints, and SVG export.
+ * Supports all 10 solid, hollow, and bar endcap marker shapes.
  */
 export function resolveArrowMarkerGeometry(
   shape?: MindMapArrowShape
@@ -390,6 +534,20 @@ export function resolveArrowMarkerGeometry(
         cy: 5,
         r: 3.4,
       };
+    case 'open-dot':
+      return {
+        shape: 'open-dot',
+        viewBox: '0 0 10 10',
+        refX: 5,
+        refY: 5,
+        markerWidth: 7,
+        markerHeight: 7,
+        kind: 'circle',
+        hollow: true,
+        cx: 5,
+        cy: 5,
+        r: 3.1,
+      };
     case 'diamond':
       return {
         shape: 'diamond',
@@ -400,6 +558,18 @@ export function resolveArrowMarkerGeometry(
         markerHeight: 8,
         kind: 'path',
         d: 'M 1 5 L 5 1.5 L 9 5 L 5 8.5 Z',
+      };
+    case 'open-diamond':
+      return {
+        shape: 'open-diamond',
+        viewBox: '0 0 10 10',
+        refX: 8.5,
+        refY: 5,
+        markerWidth: 8.5,
+        markerHeight: 8.5,
+        kind: 'path',
+        hollow: true,
+        d: 'M 1.2 5 L 5 1.8 L 8.8 5 L 5 8.2 Z',
       };
     case 'square':
       return {
@@ -414,6 +584,32 @@ export function resolveArrowMarkerGeometry(
         y: 2,
         w: 6,
         h: 6,
+      };
+    case 'bar':
+      return {
+        shape: 'bar',
+        viewBox: '0 0 10 10',
+        refX: 8,
+        refY: 5,
+        markerWidth: 7,
+        markerHeight: 9,
+        kind: 'rect',
+        x: 6.8,
+        y: 1.2,
+        w: 2.1,
+        h: 7.6,
+      };
+    case 'open-arrow':
+      return {
+        shape: 'open-arrow',
+        viewBox: '0 0 10 10',
+        refX: 8.2,
+        refY: 5,
+        markerWidth: 8,
+        markerHeight: 8,
+        kind: 'path',
+        hollow: true,
+        d: 'M 1.2 1.6 L 8.6 5 L 1.2 8.4 Z',
       };
     case 'spearhead':
       return {
@@ -596,7 +792,10 @@ export function resolveEffectiveNodeStyle(
     background: pick('background', base.background),
     borderColor: pick('borderColor', base.borderColor),
     lineStyle: pick('lineStyle', base.lineStyle),
-    borderWidth: Math.max(0, Math.min(6, Math.round(pick('borderWidth', base.borderWidth)))),
+    borderWidth: Math.max(
+      0,
+      Math.min(MAX_STROKE_WIDTH, Math.round(pick('borderWidth', base.borderWidth)))
+    ),
     shadow: pick('shadow', base.shadow),
     fontFamily: pick('fontFamily', base.fontFamily),
     fontSize: pick('fontSize', base.fontSize),

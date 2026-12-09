@@ -44,7 +44,8 @@ import {
 } from './canvasTools.ts';
 import {
   BoundaryLayout,
-  buildCloudBoundaryPath,
+  buildBoundaryOutlinePath,
+  buildCalloutOutlinePath,
   calculateFullDocumentLayout,
   CalloutLayout,
   getBranchAnchorY,
@@ -64,9 +65,12 @@ import { countDescendantTodos, isDescendantNode } from './treeOps.ts';
 
 export type NodeDropPosition = 'before' | 'inside' | 'after';
 
-function toCssBorderStyle(style?: MindMapNodeLineStyle): 'solid' | 'dashed' | 'dotted' {
+function toCssBorderStyle(
+  style?: MindMapNodeLineStyle
+): 'solid' | 'dashed' | 'dotted' | 'double' {
   if (style === 'dashed') return 'dashed';
   if (style === 'dotted') return 'dotted';
+  if (style === 'double') return 'double';
   return 'solid';
 }
 
@@ -75,17 +79,23 @@ function renderSvgArrowMarker(
   shape: MindMapArrowShape | undefined,
   color: string,
   strokeWidth = 2,
-  isStart = false
+  isStart = false,
+  hollowFill = '#0F172A'
 ): React.ReactNode {
   const geom = resolveArrowMarkerGeometry(shape);
   if (!geom) return null;
   const scale = Math.max(1.15, Math.min(2.15, 0.95 + strokeWidth * 0.22));
   const mw = Number((geom.markerWidth * scale).toFixed(2));
   const mh = Number((geom.markerHeight * scale).toFixed(2));
+  const fillCol = geom.hollow ? hollowFill : color;
+  const strokeCol = geom.hollow ? color : 'none';
+  const markerSw = geom.hollow ? 1.5 : 0;
   return (
     <marker
       key={id}
       id={id}
+      data-arrow-shape={shape}
+      data-arrow-hollow={geom.hollow ? 'true' : undefined}
       viewBox={geom.viewBox}
       markerWidth={mw}
       markerHeight={mh}
@@ -95,11 +105,33 @@ function renderSvgArrowMarker(
       markerUnits="userSpaceOnUse"
     >
       {geom.kind === 'circle' ? (
-        <circle cx={geom.cx} cy={geom.cy} r={geom.r} fill={color} />
+        <circle
+          cx={geom.cx}
+          cy={geom.cy}
+          r={geom.r}
+          fill={fillCol}
+          stroke={strokeCol}
+          strokeWidth={markerSw}
+        />
       ) : geom.kind === 'rect' ? (
-        <rect x={geom.x} y={geom.y} width={geom.w} height={geom.h} rx={1} fill={color} />
+        <rect
+          x={geom.x}
+          y={geom.y}
+          width={geom.w}
+          height={geom.h}
+          rx={1}
+          fill={fillCol}
+          stroke={strokeCol}
+          strokeWidth={markerSw}
+        />
       ) : (
-        <path d={geom.d} fill={color} />
+        <path
+          d={geom.d}
+          fill={fillCol}
+          stroke={strokeCol}
+          strokeWidth={markerSw}
+          strokeLinejoin="round"
+        />
       )}
     </marker>
   );
@@ -1823,13 +1855,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           );
         };
         const isBEdit = editingBoundaryKey === b.id;
-        const cloudPath = shape === 'cloud' ? buildCloudBoundaryPath(effW, effH) : '';
-        const cornerRx =
-          shape === 'rect' ? 2 : shape === 'pill' ? Math.min(28, effH / 2) : 12;
+        const boundaryGeom = buildBoundaryOutlinePath(shape, effW, effH);
+        const surfaceCutoutColor =
+          canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
+        const useDoubleStroke =
+          lineStyle === 'double' && !boundaryGeom.inner && lineWidth > 0;
 
         return (
           <div
             key={b.id}
+            data-boundary-shape={shape}
             style={{
               left: `${effX}px`,
               top: `${effY}px`,
@@ -1843,53 +1878,46 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               width={effW}
               height={effH}
             >
-              {isBSel &&
-                (shape === 'cloud' ? (
-                  <path
-                    d={cloudPath}
-                    fill="none"
-                    stroke="#FACC15"
-                    strokeWidth={lineWidth + 4}
-                    strokeOpacity={0.28}
-                  />
-                ) : (
-                  <rect
-                    x={0}
-                    y={0}
-                    width={effW}
-                    height={effH}
-                    rx={cornerRx}
-                    ry={cornerRx}
-                    fill="none"
-                    stroke="#FACC15"
-                    strokeWidth={lineWidth + 4}
-                    strokeOpacity={0.28}
-                  />
-                ))}
-
-              {shape === 'cloud' ? (
+              {isBSel && (
                 <path
-                  d={cloudPath}
-                  fill={fillBg === 'transparent' ? 'none' : fillBg}
-                  stroke={lineWidth <= 0 ? 'none' : strokeColor}
-                  strokeWidth={Math.max(0, lineWidth)}
-                  strokeDasharray={preview ? '4 4' : dashArray}
-                  strokeLinecap={lineStyle === 'dotted' ? 'round' : 'butt'}
+                  d={boundaryGeom.outer}
+                  fill="none"
+                  stroke="#FACC15"
+                  strokeWidth={lineWidth + 4}
+                  strokeOpacity={0.28}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              )}
+
+              <path
+                d={boundaryGeom.outer}
+                fill={boundaryGeom.closed && fillBg !== 'transparent' ? fillBg : 'none'}
+                stroke={lineWidth <= 0 ? 'none' : strokeColor}
+                strokeWidth={useDoubleStroke ? Math.max(3, lineWidth + 1.5) : Math.max(0, lineWidth)}
+                strokeDasharray={preview ? '4 4' : dashArray}
+                strokeLinecap={lineStyle === 'dotted' ? 'round' : 'butt'}
+                strokeLinejoin="round"
+              />
+
+              {useDoubleStroke && (
+                <path
+                  d={boundaryGeom.outer}
+                  fill="none"
+                  stroke={surfaceCutoutColor}
+                  strokeWidth={Math.max(1, lineWidth * 0.45)}
                   strokeLinejoin="round"
                 />
-              ) : (
-                <rect
-                  x={0}
-                  y={0}
-                  width={effW}
-                  height={effH}
-                  rx={cornerRx}
-                  ry={cornerRx}
-                  fill={fillBg === 'transparent' ? 'none' : fillBg}
-                  stroke={lineWidth <= 0 ? 'none' : strokeColor}
-                  strokeWidth={Math.max(0, lineWidth)}
+              )}
+
+              {boundaryGeom.inner && lineWidth > 0 && (
+                <path
+                  d={boundaryGeom.inner}
+                  fill="none"
+                  stroke={strokeColor}
+                  strokeWidth={Math.max(1, lineWidth * 0.65)}
                   strokeDasharray={preview ? '4 4' : dashArray}
-                  strokeLinecap={lineStyle === 'dotted' ? 'round' : 'butt'}
+                  strokeLinejoin="round"
                 />
               )}
             </svg>
@@ -2038,6 +2066,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             if (!conn.arrowEnd || conn.arrowEnd === 'none') return null;
             const activeCol = conn.color ?? branchColor ?? (isLightSurface ? '#334155' : 'rgba(80,140,200,0.65)');
             const safeConnId = conn.id.replace(/[^a-zA-Z0-9_-]/g, '');
+            const surfaceFill = canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
             return renderSvgArrowMarker(
               `mm-conn-arrow-${safeConnId}`,
               conn.arrowEnd,
@@ -2049,7 +2078,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 depth: conn.to.depth,
                 isDepthOne: conn.isDepthOne,
               }),
-              false
+              false,
+              surfaceFill
             );
           })}
         </defs>
@@ -2072,11 +2102,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const connDash = resolveStrokeDashArray(connLineStyle, activeW);
           const hasArrowEnd = Boolean(conn.arrowEnd && conn.arrowEnd !== 'none');
           const safeConnId = conn.id.replace(/[^a-zA-Z0-9_-]/g, '');
+          const isDoubleBranch = connLineStyle === 'double';
+          const surfaceCutoutColor =
+            canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
 
           if (
             conn.tapered &&
             conn.isDepthOne &&
             !connDash &&
+            !isDoubleBranch &&
             !hasArrowEnd &&
             (conn.to.side === 'left' || conn.to.side === 'right') &&
             (effBranchStyle === 'curve' || effBranchStyle === 'straight') &&
@@ -2133,12 +2167,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 d={conn.path}
                 fill="none"
                 stroke={activeCol}
-                strokeWidth={activeW}
+                strokeWidth={isDoubleBranch ? Math.max(3.2, activeW + 2) : activeW}
                 strokeDasharray={connDash}
                 strokeLinecap={connLineStyle === 'solid' || connLineStyle === 'dotted' ? 'round' : 'butt'}
                 markerEnd={hasArrowEnd ? `url(#mm-conn-arrow-${safeConnId})` : undefined}
                 className="transition-colors duration-150"
               />
+              {isDoubleBranch && (
+                <path
+                  d={conn.path}
+                  fill="none"
+                  stroke={surfaceCutoutColor}
+                  strokeWidth={Math.max(1.1, activeW * 0.45)}
+                  className="pointer-events-none"
+                />
+              )}
             </g>
           );
         })}
@@ -2147,7 +2190,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const isSumSel = selectedSummaryId === sum.id;
           const sCol = sum.summary.borderColor || 'rgba(56, 189, 248, 0.75)';
           const sumLineStyle = sum.summary.lineStyle ?? 'solid';
+          const sumIsDouble = sumLineStyle === 'double' && sum.lineWidth > 0;
           const sumDash = resolveStrokeDashArray(sumLineStyle, sum.lineWidth);
+          const sumCutoutColor =
+            canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
           return (
             <g key={sum.id}>
               {isSumSel && (
@@ -2164,10 +2210,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 d={sum.bracketPath}
                 fill="none"
                 stroke={sCol}
-                strokeWidth={sum.lineWidth}
+                strokeWidth={sumIsDouble ? Math.max(3.2, sum.lineWidth + 1.8) : sum.lineWidth}
                 strokeDasharray={sumDash}
                 strokeLinecap={sumLineStyle === 'solid' || sumLineStyle === 'dotted' ? 'round' : 'butt'}
               />
+              {sumIsDouble && (
+                <path
+                  d={sum.bracketPath}
+                  fill="none"
+                  stroke={sumCutoutColor}
+                  strokeWidth={Math.max(1.1, sum.lineWidth * 0.45)}
+                  strokeLinecap="round"
+                  className="pointer-events-none"
+                />
+              )}
               {onSelectSummary && (
                 <path
                   d={sum.bracketPath}
@@ -2249,6 +2305,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             cjkFontFamily={cjkFontFamily}
             docBranchColor={branchColor}
             themeProfile={themeProfile}
+            surfaceCutoutColor={
+              canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode]
+            }
             autoColorFloating={autoColorFloating}
             floatingIndex={layout.floatingId ? floatingIndexMap.get(layout.floatingId) : undefined}
             rainbowPaletteId={rainbowPaletteId}
@@ -2405,12 +2464,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const isCSel = selectedCalloutId === cal.id;
         const isCEdit = editingCalloutKey === cal.id;
         const calShape = cal.callout.shape ?? themeProfile.roles.callout.shape;
-        const calShapeClass =
-          calShape === 'rect'
-            ? 'rounded-sm'
-            : calShape === 'rounded'
-            ? 'rounded-lg'
-            : 'rounded-full';
+        const calIsVectorShell =
+          calShape === 'cloud' || calShape === 'chamfer' || calShape === 'flag';
+        const calShapeClass = calIsVectorShell
+          ? 'rounded-none'
+          : calShape === 'rect'
+          ? 'rounded-sm'
+          : calShape === 'rounded'
+          ? 'rounded-lg'
+          : 'rounded-full';
         const calRx = calShape === 'rect' ? 2 : calShape === 'rounded' ? 8 : cal.height / 2;
         const calBg = cal.callout.background || themeProfile.roles.callout.background;
         const calBorder = cal.callout.borderColor || themeProfile.roles.callout.borderColor;
@@ -2420,10 +2482,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           (cal.callout.dashed ? 'dashed' : themeProfile.roles.callout.lineStyle);
         const calLineWidth = cal.callout.lineWidth ?? themeProfile.roles.callout.lineWidth;
         const calNeedsSvgStroke =
-          calLineWidth > 0 && (calLineStyle === 'dash-dot' || calLineStyle === 'dash-dot-dot');
+          calIsVectorShell ||
+          (calLineWidth > 0 &&
+            (calLineStyle === 'dash-dot' ||
+              calLineStyle === 'dash-dot-dot' ||
+              calLineStyle === 'double'));
         const calDash = calNeedsSvgStroke
           ? resolveStrokeDashArray(calLineStyle, calLineWidth)
           : undefined;
+        const calSurfaceCutout =
+          canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
+        const calVectorPath = calIsVectorShell
+          ? buildCalloutOutlinePath(calShape, cal.width, cal.height)
+          : '';
         const liveOff =
           calloutDragPreview?.calloutId === cal.id
             ? { dx: calloutDragPreview.dx, dy: calloutDragPreview.dy }
@@ -2431,12 +2502,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         return (
           <div
             key={cal.id}
+            data-callout-shape={calShape}
             style={{
               left: `${cal.x + liveOff.dx}px`,
               top: `${cal.y + liveOff.dy}px`,
               width: `${cal.width}px`,
               height: `${cal.height}px`,
-              backgroundColor: calBg,
+              backgroundColor: calIsVectorShell ? 'transparent' : calBg,
               borderColor: calNeedsSvgStroke || calLineWidth <= 0 ? 'transparent' : calBorder,
               borderStyle: toCssBorderStyle(calLineStyle),
               borderWidth: calNeedsSvgStroke || calLineWidth <= 0 ? '0px' : `${calLineWidth}px`,
@@ -2483,26 +2555,70 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 toAnchorRect(e.currentTarget)
               );
             }}
-            className={`mindmap-interactive pointer-events-auto absolute ${calShapeClass} px-2 flex items-center justify-center cursor-move shadow-md ${
-              isCSel ? `ring-2 ring-sky-400/80 ring-offset-2 ${ringOffsetCls}` : ''
-            }`}
+            className={`mindmap-interactive pointer-events-auto absolute ${calShapeClass} px-2 flex items-center justify-center cursor-move ${
+              calIsVectorShell ? '' : 'shadow-md'
+            } ${isCSel ? `ring-2 ring-sky-400/80 ring-offset-2 ${ringOffsetCls}` : ''}`}
           >
             {calNeedsSvgStroke && (
               <svg
                 className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
                 viewBox={`0 0 ${cal.width} ${cal.height}`}
               >
-                <rect
-                  x={0}
-                  y={0}
-                  width={cal.width}
-                  height={cal.height}
-                  rx={calRx}
-                  fill="none"
-                  stroke={calBorder}
-                  strokeWidth={calLineWidth}
-                  strokeDasharray={calDash}
-                />
+                {calIsVectorShell ? (
+                  <>
+                    <path
+                      d={calVectorPath}
+                      fill={calBg === 'transparent' ? 'none' : calBg}
+                      stroke={calLineWidth <= 0 ? 'none' : calBorder}
+                      strokeWidth={
+                        calLineStyle === 'double' && calLineWidth > 0
+                          ? Math.max(3, calLineWidth + 1.5)
+                          : Math.max(0, calLineWidth)
+                      }
+                      strokeDasharray={calDash}
+                      strokeLinejoin="round"
+                    />
+                    {calLineStyle === 'double' && calLineWidth > 0 && (
+                      <path
+                        d={calVectorPath}
+                        fill="none"
+                        stroke={calSurfaceCutout}
+                        strokeWidth={Math.max(1, calLineWidth * 0.45)}
+                        strokeLinejoin="round"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <rect
+                      x={0}
+                      y={0}
+                      width={cal.width}
+                      height={cal.height}
+                      rx={calRx}
+                      fill="none"
+                      stroke={calBorder}
+                      strokeWidth={
+                        calLineStyle === 'double'
+                          ? Math.max(3, calLineWidth + 1.5)
+                          : calLineWidth
+                      }
+                      strokeDasharray={calDash}
+                    />
+                    {calLineStyle === 'double' && (
+                      <rect
+                        x={0}
+                        y={0}
+                        width={cal.width}
+                        height={cal.height}
+                        rx={calRx}
+                        fill="none"
+                        stroke={calSurfaceCutout}
+                        strokeWidth={Math.max(1, calLineWidth * 0.45)}
+                      />
+                    )}
+                  </>
+                )}
               </svg>
             )}
             {isCEdit ? (
@@ -2527,10 +2643,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   }
                 }}
                 placeholder="输入标注"
-                className="vk-inline-editor w-full text-center text-[11px] text-inherit select-text cursor-text"
+                className="relative z-10 vk-inline-editor w-full text-center text-[11px] text-inherit select-text cursor-text"
               />
             ) : (
-              <span className="truncate">{cal.callout.title}</span>
+              <span className="relative z-10 truncate">{cal.callout.title}</span>
             )}
           </div>
         );
@@ -2688,12 +2804,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const zoneLineStyle: MindMapNodeLineStyle =
             z.lineStyle ?? (z.dashed ? 'dashed' : 'solid');
           const zoneLineWidth = z.lineWidth ?? 2;
+          const zoneIsDouble = zoneLineStyle === 'double' && zoneLineWidth > 0;
           const zoneNeedsSvgBorder =
             zoneLineWidth > 0 &&
-            (zoneLineStyle === 'dash-dot' || zoneLineStyle === 'dash-dot-dot');
+            (zoneLineStyle === 'dash-dot' ||
+              zoneLineStyle === 'dash-dot-dot' ||
+              zoneLineStyle === 'double');
           const zoneDash = zoneNeedsSvgBorder
             ? resolveStrokeDashArray(zoneLineStyle, zoneLineWidth)
             : undefined;
+          const zoneSurfaceCutout =
+            effectiveCanvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
           return (
             <div
               key={z.id}
@@ -2728,9 +2849,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     rx={12}
                     fill="none"
                     stroke={`${baseColor}99`}
-                    strokeWidth={zoneLineWidth}
+                    strokeWidth={zoneIsDouble ? Math.max(3.2, zoneLineWidth + 1.8) : zoneLineWidth}
                     strokeDasharray={zoneDash}
                   />
+                  {zoneIsDouble && (
+                    <rect
+                      x={0}
+                      y={0}
+                      width={box.width}
+                      height={box.height}
+                      rx={12}
+                      fill="none"
+                      stroke={zoneSurfaceCutout}
+                      strokeWidth={Math.max(1.1, zoneLineWidth * 0.45)}
+                    />
+                  )}
                 </svg>
               )}
               {/* 四周 12px 易命中边框移动区 */}
@@ -2906,10 +3039,26 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               const strokeW = r.lineWidth ?? themeProfile.roles.relationship.lineWidth;
               const endShape = r.arrowEnd ?? themeProfile.roles.relationship.arrowEnd;
               const startShape = r.arrowStart ?? themeProfile.roles.relationship.arrowStart;
+              const surfaceFill =
+                effectiveCanvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
               return (
                 <React.Fragment key={`rel-markers-${r.id}`}>
-                  {renderSvgArrowMarker(`mm-rel-end-${r.id}`, endShape, markerColor, strokeW, false)}
-                  {renderSvgArrowMarker(`mm-rel-start-${r.id}`, startShape, markerColor, strokeW, true)}
+                  {renderSvgArrowMarker(
+                    `mm-rel-end-${r.id}`,
+                    endShape,
+                    markerColor,
+                    strokeW,
+                    false,
+                    surfaceFill
+                  )}
+                  {renderSvgArrowMarker(
+                    `mm-rel-start-${r.id}`,
+                    startShape,
+                    markerColor,
+                    strokeW,
+                    true,
+                    surfaceFill
+                  )}
                 </React.Fragment>
               );
             })}
@@ -3056,7 +3205,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   d={pathD}
                   fill="none"
                   stroke={strokeCol}
-                  strokeWidth={relStrokeW}
+                  strokeWidth={
+                    relLineStyle === 'double' ? Math.max(3.2, relStrokeW + 2) : relStrokeW
+                  }
                   strokeDasharray={relDash}
                   strokeLinecap={relLineStyle === 'dotted' ? 'round' : 'butt'}
                   strokeLinejoin={isAngled ? 'round' : undefined}
@@ -3064,6 +3215,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   markerStart={useStartArrow ? `url(#mm-rel-start-${rawRel.id})` : undefined}
                   className="pointer-events-none"
                 />
+                {relLineStyle === 'double' && (
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={
+                      effectiveCanvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode]
+                    }
+                    strokeWidth={Math.max(1.1, relStrokeW * 0.45)}
+                    className="pointer-events-none"
+                  />
+                )}
 
                 {/* 选中态：切线引导虚线 + 双控制柄 C1/C2 + 可重连端点手柄 */}
                 {isRSel && (
@@ -3486,6 +3648,7 @@ interface NodeCardItemProps {
   cjkFontFamily?: MindMapFontFamily;
   docBranchColor?: string;
   themeProfile: EffectiveThemeProfile;
+  surfaceCutoutColor?: string;
   autoColorFloating?: boolean;
   floatingIndex?: number;
   rainbowPaletteId?: string;
@@ -3544,6 +3707,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   cjkFontFamily,
   docBranchColor,
   themeProfile,
+  surfaceCutoutColor,
   autoColorFloating = false,
   floatingIndex,
   rainbowPaletteId,
@@ -3865,6 +4029,9 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           handDrawn={resolved.handDrawn}
           fillPattern={resolved.fillPattern}
           shadow={resolved.shadow}
+          surfaceCutoutColor={
+            surfaceCutoutColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode]
+          }
         />
       )}
       {dropZone === 'before' && (
@@ -3881,9 +4048,12 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         const imgBw = node.image.borderWidth ?? 0;
         const imgBs = node.image.borderStyle ?? 'solid';
         const imgBc = node.image.borderColor || effBorderColor;
+        const imgIsDouble = imgBs === 'double' && imgBw > 0;
         const imgNeedsSvgBorder =
-          imgBw > 0 && (imgBs === 'dash-dot' || imgBs === 'dash-dot-dot');
+          imgBw > 0 && (imgBs === 'dash-dot' || imgBs === 'dash-dot-dot' || imgBs === 'double');
         const imgDash = imgNeedsSvgBorder ? resolveStrokeDashArray(imgBs, imgBw) : undefined;
+        const imgCutoutColor =
+          surfaceCutoutColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
         return (
           <div
             className="relative inline-block group/img"
@@ -3924,9 +4094,21 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
                   rx={4}
                   fill="none"
                   stroke={imgBc}
-                  strokeWidth={imgBw}
+                  strokeWidth={imgIsDouble ? Math.max(3.2, imgBw + 1.8) : imgBw}
                   strokeDasharray={imgDash}
                 />
+                {imgIsDouble && (
+                  <rect
+                    x={0}
+                    y={0}
+                    width={imgW}
+                    height={imgH}
+                    rx={4}
+                    fill="none"
+                    stroke={imgCutoutColor}
+                    strokeWidth={Math.max(1.1, imgBw * 0.45)}
+                  />
+                )}
               </svg>
             )}
             {isSelected && !isEditing && onResizeImage && (

@@ -1523,7 +1523,7 @@ async function runProbes() {
     );
     await saveShot(cdp, '22-multiselect-shape-branch-inspector');
 
-    // Open vector shape grid -> assert 16 vector SVG options -> pick Hexagon -> verify both canvas cards update
+    // Open vector shape grid -> assert 24 vector SVG options -> pick Hexagon -> verify both canvas cards update
     await clickSelector(cdp, '[data-control-id="topic-shape"]', 'Open multi-select vector shape grid');
     const shapeGridInfo = await cdp.evalJson(`(() => {
       const opts = Array.from(document.querySelectorAll('[data-style-popover-portal="true"] [data-shape-option]'));
@@ -1531,8 +1531,8 @@ async function runProbes() {
       return { total: opts.length, svgCount };
     })()`);
     assert(
-      shapeGridInfo.total === 16 && shapeGridInfo.svgCount === 16,
-      `Shape grid must render 16 miniature SVG vector glyphs, got ${JSON.stringify(shapeGridInfo)}`
+      shapeGridInfo.total === 24 && shapeGridInfo.svgCount === 24,
+      `Shape grid must render 24 miniature SVG vector glyphs, got ${JSON.stringify(shapeGridInfo)}`
     );
     await clickSelector(cdp, '[data-style-popover-portal="true"] [data-shape-option="hexagon"]', 'Apply hexagon shape to both selected branches');
     await cdp.waitLayoutSettle(160);
@@ -1687,16 +1687,231 @@ async function runProbes() {
       afterBatchUndo.s1 === 'hexagon' && afterBatchUndo.s2 === 'hexagon',
       `Single Ctrl+Z must atomically restore hexagon on BOTH branches, got ${JSON.stringify(afterBatchUndo)}`
     );
-    passed.push('Probe 18: Multi-selection management parity verified (Outline Ctrl multi-select, explicit 16-SVG vector shape editor + mixed state, batch fixedWidth, batch Branch section + central/branch role safety, batch numbering, tri-state Marker/Label popover, Context Menu batch reset & atomic Ctrl+Z undo)');
+    passed.push('Probe 18: Multi-selection management parity verified (Outline Ctrl multi-select, explicit 24-SVG vector shape editor + mixed state, batch fixedWidth, batch Branch section + central/branch role safety, batch numbering, tri-state Marker/Label popover, Context Menu batch reset & atomic Ctrl+Z undo)');
 
-    // PROBE 19: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 19: Visual Skeleton & Theme Galleries + Expanded MindMap Catalogs (ISSUE-01..08)
+    const needFormatBack = await cdp.evalJson(`Boolean(document.querySelector('button[title="展开格式面板"]'))`);
+    if (needFormatBack) {
+      await clickSelector(cdp, 'button[title="展开格式面板"]', 'Switch back to Format panel for Probe 19');
+      await cdp.waitLayoutSettle(140);
+    }
+    await clickButtonByText(cdp, '画布', 'body');
+    await cdp.waitLayoutSettle(160);
+
+    // 19A: Visual Skeleton Gallery (10 cards, 10 SVG thumbs, zero filler prose)
+    await clickSelector(cdp, '[data-control-id="map-skeleton-popover"]', 'Open visual Skeleton gallery');
+    await cdp.waitLayoutSettle(140);
+    const skelGallery = await cdp.evalJson(`(() => {
+      const portal = document.querySelector('[data-style-popover-portal="true"]');
+      const opts = Array.from(portal?.querySelectorAll('[data-skeleton-option]') || []);
+      const thumbs = Array.from(portal?.querySelectorAll('svg[data-skeleton-thumb]') || []);
+      const txt = portal?.textContent || '';
+      return {
+        optCount: opts.length,
+        thumbCount: thumbs.length,
+        hasFillerProse: txt.includes('正交骨架风格') || txt.includes('适合大纲'),
+      };
+    })()`);
+    assert(
+      skelGallery.optCount === 10 && skelGallery.thumbCount === 10 && !skelGallery.hasFillerProse,
+      `Skeleton visual gallery must show 10 SVG thumbnail cards with zero filler prose: ${JSON.stringify(skelGallery)}`
+    );
+    await saveShot(cdp, '23-skeleton-visual-gallery');
+    await clickSelector(cdp, '[data-skeleton-option="circuit-tech"]', 'Apply circuit-tech skeleton');
+    await cdp.waitLayoutSettle(140);
+    const appliedSkel = await cdp.evalJson(`document.querySelector('[data-skeleton-id]')?.getAttribute('data-skeleton-id')`);
+    assert(appliedSkel === 'circuit-tech', `Expected circuit-tech skeleton applied, got "${appliedSkel}"`);
+
+    // 19B: Visual Theme Gallery (20 built-in + custom live SVG thumbs) & Morandi Sand apply
+    await clickSelector(cdp, '[data-control-id="map-color-theme-popover"]', 'Open visual Color Theme gallery');
+    await cdp.waitLayoutSettle(160);
+    const themeGallery = await cdp.evalJson(`(() => {
+      const portal = document.querySelector('[data-style-popover-portal="true"]');
+      const opts = Array.from(portal?.querySelectorAll('[data-apply-theme]') || []);
+      const thumbs = Array.from(portal?.querySelectorAll('svg[data-theme-thumb]') || []);
+      const texIds = Array.from(document.querySelectorAll('pattern[id^="mm-th-tex-"]')).map((p) => p.id);
+      return {
+        optCount: opts.length,
+        thumbCount: thumbs.length,
+        texIdCount: texIds.length,
+        uniqueTexIdCount: new Set(texIds).size,
+      };
+    })()`);
+    assert(
+      themeGallery.optCount >= 20 &&
+        themeGallery.thumbCount === themeGallery.optCount &&
+        themeGallery.texIdCount === themeGallery.uniqueTexIdCount,
+      `Theme visual gallery must render >= 20 live SVG thumbnails with unique pattern IDs: ${JSON.stringify(themeGallery)}`
+    );
+    await saveShot(cdp, '24-theme-visual-gallery');
+    await clickSelector(cdp, '[data-apply-theme="morandi-sand"]', 'Apply Morandi Sand light theme');
+    await cdp.waitLayoutSettle(160);
+    const morandiCheck = await cdp.evalJson(`(() => {
+      const stage = document.querySelector('[data-surface-mode]');
+      return {
+        themeId: stage?.getAttribute('data-theme-id'),
+        bg: stage ? getComputedStyle(stage).backgroundColor : '',
+      };
+    })()`);
+    assert(
+      morandiCheck.themeId === 'morandi-sand' && morandiCheck.bg === 'rgb(246, 241, 233)',
+      `Morandi Sand theme must apply #F6F1E9 canvas bg: ${JSON.stringify(morandiCheck)}`
+    );
+
+    // 19C: Visual Structure (15 SVG topology glyphs) & 7 Branch Styles (organic-wave)
+    await clickSelector(cdp, '#map-layout-direction', 'Open visual Structure dropdown');
+    const structGlyphInfo = await cdp.evalJson(`(() => {
+      const portal = document.querySelector('[data-style-popover-portal="true"]');
+      return {
+        opts: portal?.querySelectorAll('[data-select-option]').length || 0,
+        glyphs: portal?.querySelectorAll('svg[data-structure-glyph]').length || 0,
+      };
+    })()`);
+    assert(
+      structGlyphInfo.opts === 15 && structGlyphInfo.glyphs === 15,
+      `Structure dropdown must show 15 SVG topology glyphs: ${JSON.stringify(structGlyphInfo)}`
+    );
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(80);
+
+    await clickSelector(cdp, '#map-branch-style', 'Open visual Branch Style dropdown');
+    const branchGlyphInfo = await cdp.evalJson(`(() => {
+      const portal = document.querySelector('[data-style-popover-portal="true"]');
+      return {
+        opts: portal?.querySelectorAll('[data-select-option]').length || 0,
+        glyphs: portal?.querySelectorAll('svg[data-branch-glyph]').length || 0,
+      };
+    })()`);
+    assert(
+      branchGlyphInfo.opts === 7 && branchGlyphInfo.glyphs === 7,
+      `Branch style dropdown must show 7 SVG path glyphs: ${JSON.stringify(branchGlyphInfo)}`
+    );
+    await clickSelector(cdp, '[data-select-option="organic-wave"]', 'Apply organic-wave branch style');
+    await cdp.waitLayoutSettle(140);
+
+    // 19D: Expanded Topic Controls (12 Quick Styles, 63-Color Wall + Theme Strip, 9 WYSIWYG Fonts, 18 Font Sizes, 7 Fill Patterns, 8px Double Border, 10 Arrows)
+    await clickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Select branch node for Probe 19D');
+    await cdp.waitLayoutSettle(140);
+
+    await clickSelector(cdp, '[data-control-id="topic-quick-style"]', 'Open 12-preset Quick Style grid');
+    const quickCount = await cdp.evalJson(`document.querySelectorAll('[data-style-popover-portal="true"] [data-quick-style-option]').length`);
+    assert(quickCount === 13, `Quick Style popover must render default + 12 presets (13 total), got ${quickCount}`);
+    await clickSelector(cdp, '[data-quick-style-option="risk-alert"]', 'Apply risk-alert quick style');
+    await cdp.waitLayoutSettle(100);
+
+    await clickSelector(cdp, '[data-control-id="topic-fill-color"]', 'Open 63-swatch ColorWell');
+    const colorWallInfo = await cdp.evalJson(`(() => {
+      const portal = document.querySelector('[data-style-popover-portal="true"]');
+      return {
+        swatches: portal?.querySelectorAll('[data-color-swatch]').length || 0,
+        recommended: portal?.querySelectorAll('[data-recommended-swatch]').length || 0,
+      };
+    })()`);
+    assert(
+      colorWallInfo.swatches === 63 && colorWallInfo.recommended >= 4,
+      `ColorWell must render 63 swatches + >=4 active-theme recommended swatches: ${JSON.stringify(colorWallInfo)}`
+    );
+    await saveShot(cdp, '25-color-wall-and-inspector');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(80);
+
+    await clickSelector(cdp, '#topic-font-family', 'Open 9 WYSIWYG fonts dropdown');
+    const fontInfo = await cdp.evalJson(`(() => {
+      const opts = Array.from(document.querySelectorAll('[data-style-popover-portal="true"] [data-select-option]'));
+      const styles = new Set(opts.map((o) => o.querySelector('span[style]')?.getAttribute('style') || 'default'));
+      return { count: opts.length, distinctStyles: styles.size };
+    })()`);
+    assert(
+      fontInfo.count === 9 && fontInfo.distinctStyles >= 8,
+      `Font dropdown must render 9 WYSIWYG typeface options: ${JSON.stringify(fontInfo)}`
+    );
+    await clickSelector(cdp, '[data-select-option="kaiti"]', 'Select kaiti font');
+    await cdp.waitLayoutSettle(100);
+
+    await clickSelector(cdp, 'button[title="字号预设"]', 'Open 18-step FontSizeCombo grid');
+    const sizeInfo = await cdp.evalJson(`(() => {
+      const opts = Array.from(document.querySelectorAll('[data-style-popover-portal="true"] [data-font-size-option]'));
+      return {
+        count: opts.length,
+        first: opts[0]?.getAttribute('data-font-size-option'),
+        last: opts[opts.length - 1]?.getAttribute('data-font-size-option'),
+      };
+    })()`);
+    assert(
+      sizeInfo.count === 18 && sizeInfo.first === '9' && sizeInfo.last === '56',
+      `FontSizeCombo must render 18 presets (9..56): ${JSON.stringify(sizeInfo)}`
+    );
+    await clickSelector(cdp, '[data-font-size-option="20"]', 'Select 20px font size');
+    await cdp.waitLayoutSettle(100);
+
+    await clickSelector(cdp, '#topic-fill-pattern', 'Open 7 visual fill patterns');
+    const fillPatInfo = await cdp.evalJson(`(() => {
+      const portal = document.querySelector('[data-style-popover-portal="true"]');
+      return {
+        opts: portal?.querySelectorAll('[data-select-option]').length || 0,
+        glyphs: portal?.querySelectorAll('svg[data-fill-pattern-glyph]').length || 0,
+      };
+    })()`);
+    assert(
+      fillPatInfo.opts === 7 && fillPatInfo.glyphs === 7,
+      `Fill pattern dropdown must render 7 visual glyphs: ${JSON.stringify(fillPatInfo)}`
+    );
+    await clickSelector(cdp, '[data-select-option="dots"]', 'Apply dots fill pattern');
+    await cdp.waitLayoutSettle(100);
+
+    await clickSelector(cdp, '#topic-border-width', 'Open 0-8px border widths');
+    const bwCount = await cdp.evalJson(`document.querySelectorAll('[data-style-popover-portal="true"] [data-select-option]').length`);
+    assert(bwCount === 9, `Border width dropdown must render 9 options (0..8px), got ${bwCount}`);
+    await clickSelector(cdp, '[data-select-option="8"]', 'Apply 8px border width');
+    await clickSelector(cdp, '[data-control-id="topic-shape"]', 'Open shape grid for octagon double-border check');
+    await clickSelector(cdp, '[data-style-popover-portal="true"] [data-shape-option="octagon"]', 'Apply octagon shape');
+    await clickSelector(cdp, '#topic-border-pattern', 'Open 6 border patterns including double');
+    const bpCount = await cdp.evalJson(`document.querySelectorAll('[data-style-popover-portal="true"] [data-select-option]').length`);
+    assert(bpCount === 6, `Border pattern dropdown must render 6 options (including double), got ${bpCount}`);
+    await clickSelector(cdp, '[data-select-option="double"]', 'Apply double border pattern');
+
+    await clickSelector(cdp, '#topic-branch-arrow-end', 'Open 10 arrow shapes');
+    const arrowCount = await cdp.evalJson(`document.querySelectorAll('[data-style-popover-portal="true"] [data-select-option]').length`);
+    assert(arrowCount === 10, `Arrow dropdown must render 10 options, got ${arrowCount}`);
+    await clickSelector(cdp, '[data-select-option="open-diamond"]', 'Apply open-diamond hollow arrow');
+    await cdp.waitLayoutSettle(160);
+
+    const expandedDomCheck = await cdp.evalJson(`(() => {
+      const card = document.querySelector('[data-node-id="${styledTarget.nodeId}"]');
+      const edge = document.querySelector('path[data-to-node-id="${styledTarget.nodeId}"]');
+      const hollowMarker = document.querySelector('marker[data-arrow-hollow="true"]');
+      const svgShell = card?.querySelector('svg[data-node-shape-svg="octagon"]');
+      const polygonCount = svgShell?.querySelectorAll('polygon').length || 0;
+      return {
+        borderW: card?.getAttribute('data-border-width'),
+        lineStyle: card?.getAttribute('data-line-style'),
+        hasSvgShell: Boolean(svgShell),
+        polygonCount,
+        arrowEnd: edge?.getAttribute('data-arrow-end'),
+        hasHollowMarker: Boolean(hollowMarker),
+      };
+    })()`);
+    assert(
+      expandedDomCheck.borderW === '8' &&
+        expandedDomCheck.lineStyle === 'double' &&
+        expandedDomCheck.hasSvgShell &&
+        expandedDomCheck.polygonCount === 2 &&
+        expandedDomCheck.arrowEnd === 'open-diamond' &&
+        expandedDomCheck.hasHollowMarker,
+      `Expanded 8px double border on octagon + dots fill + hollow open-diamond arrow DOM check failed: ${JSON.stringify(expandedDomCheck)}`
+    );
+    passed.push(
+      'Probe 19: Visual galleries & expanded catalogs verified (10-card SVG Skeleton gallery zero-prose, 20+ live SVG Theme gallery + Morandi Sand, 15 SVG structures, 7 SVG branch styles, 12 Quick Styles, 63-swatch ColorWell + theme strip, 9 WYSIWYG fonts, 18 font sizes, 7 SVG fill patterns, 8px double border, 10 arrows + hollow SVG marker)'
+    );
+
+    // PROBE 20: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 19: Zero uncaught browser/runtime exceptions across all 18 user journeys');
+    passed.push('Probe 20: Zero uncaught browser/runtime exceptions across all 19 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/19)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/20)`);
 }
 
 runProbes().catch((err) => {

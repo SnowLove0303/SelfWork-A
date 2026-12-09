@@ -41,7 +41,7 @@ export const VALID_STRUCTURE_SET = new Set<MindMapStructureType>(
 );
 
 /**
- * L1 Expanded 16 Node Shapes Catalog.
+ * L1 Expanded 24 Node Shapes Catalog.
  */
 export const EXPANDED_NODE_SHAPES: readonly {
   v: MindMapNodeShape;
@@ -53,17 +53,25 @@ export const EXPANDED_NODE_SHAPES: readonly {
   { v: 'pill', label: '胶囊', symbol: '⬭' },
   { v: 'underline', label: '下划线', symbol: 'A_' },
   { v: 'none', label: '无边框', symbol: 'Aa' },
-  { v: 'parallelogram', label: '平行', symbol: '▱' },
+  { v: 'double-rect', label: '双线框', symbol: '▣' },
+  { v: 'octagon', label: '切角', symbol: '⯃' },
+  { v: 'accent-left', label: '色条卡', symbol: '▌' },
+  { v: 'card', label: '顶条卡', symbol: '▤' },
+  { v: 'folded-note', label: '折角笺', symbol: '❏' },
+  { v: 'speech', label: '气泡', symbol: '🗨' },
+  { v: 'cloud', label: '云朵', symbol: '☁' },
+  { v: 'ellipse', label: '椭圆', symbol: '◯' },
+  { v: 'circle-badge', label: '徽章', symbol: '◎' },
   { v: 'diamond', label: '菱形', symbol: '◇' },
   { v: 'hexagon', label: '六边形', symbol: '⬡' },
-  { v: 'ellipse', label: '椭圆', symbol: '◯' },
-  { v: 'cloud', label: '云朵', symbol: '☁' },
-  { v: 'card', label: '卡片', symbol: '▤' },
+  { v: 'parallelogram', label: '平行', symbol: '▱' },
+  { v: 'trapezoid', label: '梯形', symbol: '⏢' },
+  { v: 'arrow-right', label: '箭头', symbol: '⇨' },
+  { v: 'flag', label: '旗标', symbol: '⚑' },
+  { v: 'bookmark', label: '书签', symbol: '🔖' },
   { v: 'database', label: '数据库', symbol: '⌸' },
   { v: 'bracket', label: '括弧', symbol: '[ ]' },
-  { v: 'flag', label: '旗标', symbol: '⚑' },
-  { v: 'arrow-right', label: '箭头', symbol: '⇨' },
-  { v: 'trapezoid', label: '梯形', symbol: '⏢' },
+  { v: 'top-bracket', label: '上括弧', symbol: '⎴' },
 ];
 
 /**

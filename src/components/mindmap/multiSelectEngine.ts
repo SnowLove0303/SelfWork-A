@@ -18,6 +18,7 @@ import {
   type MultiSelectionStyleSummary,
   type StyleResolutionContext,
 } from './styleEngine.ts';
+import { MAX_STROKE_WIDTH } from './themeCatalog.ts';
 import { cloneValue } from './treeOps.ts';
 
 export type TriSelectionState = 'none' | 'partial' | 'all';
@@ -137,7 +138,7 @@ function summarizeFieldValues<T>(values: readonly T[]): MultiSelectionFieldState
 
 function normalizeBranchWidthKey(raw?: number): string {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    return String(Math.max(1, Math.min(6, Math.round(raw))));
+    return String(Math.max(1, Math.min(MAX_STROKE_WIDTH, Math.round(raw))));
   }
   return 'inherited';
 }
@@ -490,7 +491,7 @@ export function applyBatchNodeImagePatch(
       }
     }
     if (typeof update.borderWidth === 'number' && Number.isFinite(update.borderWidth)) {
-      const bw = Math.max(0, Math.min(6, Math.round(update.borderWidth)));
+      const bw = Math.max(0, Math.min(MAX_STROKE_WIDTH, Math.round(update.borderWidth)));
       if (nextImg.borderWidth !== bw) {
         nextImg.borderWidth = bw;
         mutated = true;
