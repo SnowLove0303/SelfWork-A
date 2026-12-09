@@ -1377,6 +1377,7 @@ async function runProbes() {
       `Text transform uppercase failed: ${JSON.stringify(textTransformCheck)}`
     );
 
+    await clickSelector(cdp, '[data-testid="numbering-target-children"]', 'Switch branch numbering scope to 下级子主题 for sibling sync check');
     await clickSelector(cdp, '#topic-numbering-pattern', 'Open numbering pattern');
     await clickSelector(cdp, '[data-select-option="roman"]', 'Select roman numbering');
     await clickSelector(cdp, '[data-testid="numbering-sync-siblings-btn"]', 'Sync numbering to siblings');
@@ -2027,8 +2028,44 @@ async function runProbes() {
     await cdp.waitLayoutSettle(140);
     const mainBranchNum = await cdp.evalJson(`document.querySelector('[data-node-id="${styledTarget.nodeId}"] [data-numbering]')?.getAttribute('data-numbering')`);
     assert(mainBranchNum && /^\d+\.$/.test(mainBranchNum), `Central Topic numbering must number main branches directly, got "${mainBranchNum}"`);
+
+    // 20E: Option A — Selecting a non-leaf branch WITH children also defaults to "当前同级" (numbers itself & siblings immediately),
+    // while switching to "下级子主题" independently overrides its children without altering the branch's own number.
+    await clickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Select non-leaf branch node with children');
+    await cdp.waitLayoutSettle(140);
+    const branchDefaultScope = await cdp.evalJson(`({
+      siblingsPressed: document.querySelector('[data-testid="numbering-target-siblings"]')?.getAttribute('aria-pressed'),
+      childrenPressed: document.querySelector('[data-testid="numbering-target-children"]')?.getAttribute('aria-pressed'),
+    })`);
+    assert(
+      branchDefaultScope.siblingsPressed === 'true' && branchDefaultScope.childrenPressed === 'false',
+      `Non-leaf branch with children must default numbering scope to 当前同级: ${JSON.stringify(branchDefaultScope)}`
+    );
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Set upper-alpha on non-leaf branch in default 当前同级 scope');
+    await clickSelector(cdp, '[data-select-option="upper-alpha"]', 'Apply upper-alpha to branch sibling level');
+    await cdp.waitLayoutSettle(140);
+    const selfUpperAlpha = await cdp.evalJson(`document.querySelector('[data-node-id="${styledTarget.nodeId}"] [data-numbering]')?.getAttribute('data-numbering')`);
+    assert(
+      selfUpperAlpha && /^[A-Z]+\.$/.test(selfUpperAlpha),
+      `Selecting non-leaf branch and picking upper-alpha must number the branch ITSELF immediately, got "${selfUpperAlpha}"`
+    );
+    await clickSelector(cdp, '[data-testid="numbering-target-children"]', 'Switch branch to 下级子主题 to override child format independently');
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Open child-scope format dropdown on branch');
+    await clickSelector(cdp, '[data-select-option="chinese"]', 'Override child level to Chinese numerals');
+    await cdp.waitLayoutSettle(140);
+    const dualLevelLabels = await cdp.evalJson(`({
+      branchSelf: document.querySelector('[data-node-id="${styledTarget.nodeId}"] [data-numbering]')?.getAttribute('data-numbering'),
+      childLabel: document.querySelector('[data-node-id="${styledTarget.childNodeId}"] [data-numbering]')?.getAttribute('data-numbering'),
+    })`);
+    assert(
+      dualLevelLabels.branchSelf &&
+        /^[A-Z]+\.$/.test(dualLevelLabels.branchSelf) &&
+        dualLevelLabels.childLabel &&
+        dualLevelLabels.childLabel.includes('、'),
+      `Child-scope override must number children in Chinese while keeping branch itself as upper-alpha: ${JSON.stringify(dualLevelLabels)}`
+    );
     passed.push(
-      'Probe 20: Hierarchical numbering clarity & adjustable spacing verified (leaf auto-defaults to 当前同级, leaf child hint, 8 formats incl. chinese/paren-arabic/circled, 240px centered card tight 4px gap with ZERO chasm, live 0/4/12px DOM gap verification, Central Topic whole-map numbering)'
+      'Probe 20: Hierarchical numbering clarity & adjustable spacing verified (all non-root branches & leaves default to 当前同级, explicit 下级子主题 child override, leaf child hint, 8 formats incl. chinese/paren-arabic/circled, 240px centered card tight 4px gap with ZERO chasm, live 0/4/12px DOM gap verification, Central Topic whole-map numbering)'
     );
 
     // PROBE 21: Zero uncaught page/runtime errors across entire user journey

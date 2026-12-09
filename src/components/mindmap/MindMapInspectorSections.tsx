@@ -232,6 +232,8 @@ export const TopicNumberingSection: React.FC<{
   mixed?: NumberingSectionMixedState;
   scopeMode?: NumberingTargetScope;
   canTargetSiblings?: boolean;
+  siblingsScopeActive?: boolean;
+  childrenScopeActive?: boolean;
   childCount?: number;
   inheritedFromAncestor?: boolean;
   siblingCount?: number;
@@ -251,6 +253,8 @@ export const TopicNumberingSection: React.FC<{
   mixed = {},
   scopeMode = 'children',
   canTargetSiblings = false,
+  siblingsScopeActive = false,
+  childrenScopeActive = false,
   childCount,
   inheritedFromAncestor = false,
   siblingCount = 0,
@@ -274,26 +278,32 @@ export const TopicNumberingSection: React.FC<{
               data-testid="numbering-target-siblings"
               aria-pressed={scopeMode === 'siblings'}
               onClick={() => onScopeModeChange('siblings')}
-              className={`h-6 rounded text-[10.5px] font-medium border transition-colors cursor-pointer ${
+              className={`h-6 rounded text-[10.5px] font-medium border transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
                 scopeMode === 'siblings'
                   ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
                   : 'text-slate-400 hover:text-slate-200 border-transparent'
               }`}
             >
-              当前同级
+              <span>当前同级</span>
+              {siblingsScopeActive && scopeMode !== 'siblings' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+              )}
             </button>
             <button
               type="button"
               data-testid="numbering-target-children"
               aria-pressed={scopeMode === 'children'}
               onClick={() => onScopeModeChange('children')}
-              className={`h-6 rounded text-[10.5px] font-medium border transition-colors cursor-pointer ${
+              className={`h-6 rounded text-[10.5px] font-medium border transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
                 scopeMode === 'children'
                   ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
                   : 'text-slate-400 hover:text-slate-200 border-transparent'
               }`}
             >
-              下级子主题
+              <span>下级子主题</span>
+              {childrenScopeActive && scopeMode !== 'children' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+              )}
             </button>
           </div>
         )}

@@ -2,18 +2,18 @@
 
 ## ADDED Requirements
 
-### Requirement: Dual-Target Numbering Inspector & Leaf Ergonomics (`[ISSUE-01]`)
-The MindMap style inspector SHALL retain parent-driven hierarchical numbering across arbitrary tree depths while offering an explicit target switch (`当前同级` vs `下级子主题`) whenever the selected single node has a parent, auto-defaulting to `当前同级` when the selected node has zero children.
+### Requirement: Dual-Target Numbering Inspector & Intuitive Non-Root Default (`[ISSUE-01]`)
+The MindMap style inspector SHALL retain parent-driven hierarchical numbering across arbitrary tree depths while offering an explicit target switch (`当前同级` vs `下级子主题`) whenever the selected single node has a parent, auto-defaulting ALL non-root nodes (`parentId != null`, regardless of child count) to `当前同级` and defaulting root nodes (`parentId == null`, Central Topic or Floating Topic root) to `下级子主题`.
 
-#### Scenario: Leaf node defaults to sibling numbering without silent no-op
-- **GIVEN** a leaf branch node with siblings and zero children is selected
+#### Scenario: Non-root branch or leaf defaults to sibling numbering immediately
+- **GIVEN** any non-root node (Level-1 branch, Level-2 branch with children, or leaf node) is selected
 - **WHEN** the user opens the Numbering section and selects a numbering pattern
-- **THEN** the target defaults to `当前同级`, applying the numbering configuration to its parent so the selected leaf and its siblings immediately display numbers on the canvas.
+- **THEN** the target defaults to `当前同级`, applying the numbering configuration to its parent so the selected node and its siblings immediately display numbers on the canvas (and cascade recursively to descendants when `递归分级 (1.1)` is enabled).
 
-#### Scenario: Central or parent branch numbers direct children or full subtree recursively
-- **GIVEN** the central topic or a branch with children is selected
-- **WHEN** the user chooses `下级子主题`, sets a pattern, and toggles `递归分级 (1.1)` on vs off
-- **THEN** turning it on cascades hierarchical numbering across all descendant depths (`1.` -> `1.1` -> `1.1.1`), while turning it off restricts numbering to direct children only.
+#### Scenario: Central root or explicit child-scope override numbers children or subtree
+- **GIVEN** the central topic (or floating root) is selected, OR a non-root branch user explicitly switches to `下级子主题`
+- **WHEN** the user sets a pattern and toggles `递归分级 (1.1)` on vs off
+- **THEN** turning it on cascades hierarchical numbering across all descendant depths (`1.` -> `1.1` -> `1.1.1`), while turning it off restricts numbering to direct children only; switching a branch's `下级子主题` to a different numeral system cleanly resets the prefix chain without mixed-script hybrids.
 
 ### Requirement: Cohesive Numbering-to-Title Alignment & Adjustable Gap (`[ISSUE-02]`)
 Numbering badges SHALL remain visually bound immediately before the topic title across `left`, `center`, and `right` alignments (eliminating split-edge whitespace in centered cards), with an adjustable spacing control `gap` clamped to `[0, 16]` px (default `4px`) persisted on `MindMapNumberingConfig` and synchronized across layout width calculation, canvas rendering, `.xmind` round-trip, and High-Fidelity SVG export.

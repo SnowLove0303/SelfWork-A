@@ -1100,7 +1100,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onResetNodeStyle,
 }) => {
   const [formatView, setFormatView] = useState<'object' | 'map'>('object');
-  const [numberingScope, setNumberingScope] = useState<NumberingTargetScope>('children');
+  const [numberingScope, setNumberingScope] = useState<NumberingTargetScope>(() =>
+    selectedNodes.length <= 1 && Boolean(selectedNodeMeta?.parentId) ? 'siblings' : 'children'
+  );
   const [isAddingTheme, setIsAddingTheme] = useState(false);
   const [themeDraftName, setThemeDraftName] = useState('');
   const [renamingThemeId, setRenamingThemeId] = useState<string | null>(null);
@@ -1160,11 +1162,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
   useEffect(() => {
     if (!selectedSingleNodeId) return;
-    // Intentionally exclude selectedSingleChildCount so adding a child while editing this node
-    // does not unexpectedly flip the user's chosen scope tab mid-session.
-    setNumberingScope(
-      selectedSingleHasParent && selectedSingleChildCount === 0 ? 'siblings' : 'children'
-    );
+    // All non-root nodes default to numbering their own sibling group ("当前同级");
+    // roots (Central Topic / Floating Topic root, parentId == null) number their children.
+    setNumberingScope(selectedSingleHasParent ? 'siblings' : 'children');
   }, [selectedSingleNodeId, selectedSingleHasParent]);
 
   const panelSizeStyle: React.CSSProperties = { width: 268, minWidth: 268 };
@@ -3061,6 +3061,14 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             const displayGap = inheritedGapOwnerActive
               ? clampNumberingGap(activeOwnerCfg?.gap)
               : clampNumberingGap(targetCfg?.gap);
+            const siblingsScopeActive = Boolean(
+              (selectedNodeMeta?.parentNumbering &&
+                selectedNodeMeta.parentNumbering.pattern !== 'none') ||
+                activeOwnerId
+            );
+            const childrenScopeActive = Boolean(
+              selectedNode.numbering && selectedNode.numbering.pattern !== 'none'
+            );
             return (
               <TopicNumberingSection
                 pattern={targetCfg?.pattern ?? 'none'}
@@ -3071,6 +3079,8 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
                 showGapControl={hasLocalActive || inheritedGapOwnerActive}
                 scopeMode={effectiveScope}
                 canTargetSiblings={canTargetSiblings}
+                siblingsScopeActive={siblingsScopeActive}
+                childrenScopeActive={childrenScopeActive}
                 childCount={selectedSingleChildCount}
                 inheritedFromAncestor={inheritedFromAncestor}
                 siblingCount={siblingCount}

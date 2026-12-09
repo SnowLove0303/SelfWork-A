@@ -14,3 +14,7 @@
 ## 4. Verification, Independent Audit & Auto Build/Push Gate
 - [x] 4.1 Add positive & >=30% negative L2 unit tests in `scripts/test-mindmap-engines.mjs` and add Probe 20 in `scripts/verify-mindmap.mjs` verifying leaf-node sibling numbering, recursive vs direct-child numbering, centered tight numbering gap (zero chasm), live `0..16px` gap adjustment, and Chinese/paren/circled formats in real Chromium CDP.
 - [x] 4.2 Run full verification suite (`pnpm run check`, `pnpm build`, `verify-mindmap.mjs` + visual screenshot inspection, `verify:geometry`, `check-anti-hardcoding.mjs`, `check-ui-slop.mjs`, `openspec validate --strict`), pass independent `/ortho-audit`, commit locally, and auto-execute `打包推` (`pnpm tauri build --no-bundle`, sync 3 `.exe` + SHA-256 verify, relaunch `玄枢.exe`, `git push origin main`).
+
+## 5. Option A Follow-up: Non-Root Branch Default to `当前同级`
+- [x] 5.1 Default all single-selected non-root nodes (`parentId != null`, branch or leaf) to `当前同级` in `src/components/mindmap/MindMapStylePanel.tsx` (with subtle inactive-scope active indicator dot in `src/components/mindmap/MindMapInspectorSections.tsx`), keep Central/Floating roots on `下级子主题`, and update CDP Probes 17 & 20 in `scripts/verify-mindmap.mjs`.
+- [x] 5.2 Re-run full verification gates (`pnpm run check`, `pnpm build`, `verify-mindmap.mjs` 21/21, `verify:geometry` 21/21, static audits, `openspec validate --strict`), pass independent `/ortho-audit`, commit locally, and auto-execute `打包推`.
