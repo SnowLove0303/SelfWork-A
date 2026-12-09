@@ -37,8 +37,10 @@ export interface RoutedRelationshipGeometry {
   pathD: string;
   labelX: number;
   labelY: number;
+  labelT: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   collisionCount: number;
+  labelCollisionCount: number;
   usedAutoBypass: boolean;
 }
 
@@ -48,17 +50,54 @@ export interface RouteRelationshipInput {
   obstacles: readonly RectBox[];
   rel: Pick<
     MindMapRelationship,
-    'sourceAnchor' | 'targetAnchor' | 'controlOffset' | 'control2Offset' | 'style' | 'label'
+    'sourceAnchor' | 'targetAnchor' | 'controlOffset' | 'control2Offset' | 'style' | 'label' | 'fontSize'
   >;
   defaultStyle?: 'curve' | 'angled' | 'straight';
   freeEndPt?: { mode: 'sourceEnd' | 'targetEnd'; x: number; y: number } | null;
 }
 
-const OBSTACLE_PAD = 10;
-const BYPASS_CLEARANCE = 34;
-const LABEL_HALF_W = 48;
-const LABEL_HALF_H = 14;
+export interface EstimatedLabelHalfSize {
+  halfW: number;
+  halfH: number;
+}
+
+const OBSTACLE_PAD = 14;
+const BYPASS_CLEARANCE = 44;
+const LABEL_HARD_PAD = 4;
+const LABEL_CLEARANCE_PAD = 12;
+const LABEL_MIN_BREATHING = 16;
 const BEZIER_SAMPLES = 28;
+const LABEL_T_CANDIDATES = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8] as const;
+
+/**
+ * Pure L2 typographic bounding-box estimator for relationship label badges.
+ * Scales dynamically with CJK/fullwidth vs Latin character widths and font size.
+ */
+export function estimateRelationshipLabelSize(
+  label: string | undefined,
+  fontSize?: number
+): EstimatedLabelHalfSize {
+  const trimmed = label?.trim();
+  if (!trimmed) return { halfW: 0, halfH: 0 };
+  const fs =
+    typeof fontSize === 'number' && Number.isFinite(fontSize) && fontSize > 0
+      ? Math.max(8, Math.min(36, fontSize))
+      : 10;
+  let textW = 0;
+  for (const ch of trimmed) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 0x2e80) {
+      textW += fs * 1.05;
+    } else if (ch === ' ' || /[.,:;!|'"()[\]{}]/.test(ch)) {
+      textW += fs * 0.42;
+    } else {
+      textW += fs * 0.64;
+    }
+  }
+  const width = Math.max(44, Math.ceil(textW + 20));
+  const height = Math.max(24, Math.ceil(fs * 1.6 + 8));
+  return { halfW: Math.ceil(width / 2), halfH: Math.ceil(height / 2) };
+}
 
 export function getSideAnchorPoint(
   rect: RectBox,
@@ -141,15 +180,6 @@ export function segmentIntersectsRect(
   return t0 <= t1;
 }
 
-function rectsOverlap(a: RectBox, b: RectBox, pad = 0): boolean {
-  return !(
-    a.x + a.width <= b.x - pad ||
-    a.x >= b.x + b.width + pad ||
-    a.y + a.height <= b.y - pad ||
-    a.y >= b.y + b.height + pad
-  );
-}
-
 function evalCubicBezier(
   t: number,
   sx: number,
@@ -182,9 +212,10 @@ export function countCubicBezierCollisions(
   tx: number,
   ty: number,
   obstacles: readonly RectBox[],
-  pad = OBSTACLE_PAD
+  pad = OBSTACLE_PAD,
+  endpointRects: readonly RectBox[] = []
 ): { hitObstacles: number; hitSegments: number; approxLength: number } {
-  if (obstacles.length === 0) {
+  if (obstacles.length === 0 && endpointRects.length === 0) {
     let approxLength = 0;
     let prev = { x: sx, y: sy };
     for (let i = 1; i <= BEZIER_SAMPLES; i += 1) {
@@ -213,7 +244,7 @@ export function countCubicBezierCollisions(
     }
   }
 
-  if (relevantObstacles.length === 0) {
+  if (relevantObstacles.length === 0 && endpointRects.length === 0) {
     let approxLength = 0;
     let prev = { x: sx, y: sy };
     for (let i = 1; i <= BEZIER_SAMPLES; i += 1) {
@@ -238,6 +269,15 @@ export function countCubicBezierCollisions(
         hitSegments += 1;
       }
     }
+    // Interior curve segments must also never pierce through the interior of source or target cards
+    if (endpointRects.length > 0 && i >= 2 && i <= BEZIER_SAMPLES - 1) {
+      for (let eIdx = 0; eIdx < endpointRects.length; eIdx += 1) {
+        if (segmentIntersectsRect(prev.x, prev.y, cur.x, cur.y, endpointRects[eIdx], -2)) {
+          hitObstacleSet.add(relevantObstacles.length + eIdx);
+          hitSegments += 1;
+        }
+      }
+    }
     prev = cur;
   }
 
@@ -247,7 +287,8 @@ export function countCubicBezierCollisions(
 function countPolylineCollisions(
   points: ReadonlyArray<{ x: number; y: number }>,
   obstacles: readonly RectBox[],
-  pad = OBSTACLE_PAD
+  pad = OBSTACLE_PAD,
+  endpointRects: readonly RectBox[] = []
 ): { hitObstacles: number; hitSegments: number; approxLength: number } {
   const hitObstacleSet = new Set<number>();
   let hitSegments = 0;
@@ -263,28 +304,190 @@ function countPolylineCollisions(
         hitSegments += 1;
       }
     }
+    if (endpointRects.length > 0) {
+      // Trim 4% off attachment ends so legitimate border contact is allowed while interior piercing is penalized
+      const trimStart = i === 1 ? 0.04 : 0;
+      const trimEnd = i === points.length - 1 ? 0.96 : 1;
+      const ax = a.x + (b.x - a.x) * trimStart;
+      const ay = a.y + (b.y - a.y) * trimStart;
+      const bx = a.x + (b.x - a.x) * trimEnd;
+      const by = a.y + (b.y - a.y) * trimEnd;
+      for (let eIdx = 0; eIdx < endpointRects.length; eIdx += 1) {
+        if (segmentIntersectsRect(ax, ay, bx, by, endpointRects[eIdx], -2)) {
+          hitObstacleSet.add(obstacles.length + eIdx);
+          hitSegments += 1;
+        }
+      }
+    }
   }
   return { hitObstacles: hitObstacleSet.size, hitSegments, approxLength };
 }
 
-function labelOverlapsObstacles(
+interface LabelPlacementResult {
+  labelX: number;
+  labelY: number;
+  labelT: number;
+  labelHits: number;
+  minClearance: number;
+  penalty: number;
+}
+
+function evaluateLabelPlacement(
   labelX: number,
   labelY: number,
-  hasLabel: boolean,
-  obstacles: readonly RectBox[]
-): number {
-  if (!hasLabel || obstacles.length === 0) return 0;
-  const labelRect: RectBox = {
-    x: labelX - LABEL_HALF_W,
-    y: labelY - LABEL_HALF_H,
-    width: LABEL_HALF_W * 2,
-    height: LABEL_HALF_H * 2,
-  };
-  let hits = 0;
-  for (const obs of obstacles) {
-    if (rectsOverlap(labelRect, obs, 4)) hits += 1;
+  labelSize: EstimatedLabelHalfSize,
+  allNodeRects: readonly RectBox[]
+): { hits: number; minClearance: number } {
+  if (labelSize.halfW <= 0 || labelSize.halfH <= 0 || allNodeRects.length === 0) {
+    return { hits: 0, minClearance: Infinity };
   }
-  return hits;
+  const lx1 = labelX - labelSize.halfW;
+  const lx2 = labelX + labelSize.halfW;
+  const ly1 = labelY - labelSize.halfH;
+  const ly2 = labelY + labelSize.halfH;
+
+  let hits = 0;
+  let minClearance = Infinity;
+  for (let i = 0; i < allNodeRects.length; i += 1) {
+    const r = allNodeRects[i];
+    const gx = Math.max(r.x - lx2, lx1 - (r.x + r.width));
+    const gy = Math.max(r.y - ly2, ly1 - (r.y + r.height));
+    if (gx < LABEL_HARD_PAD && gy < LABEL_HARD_PAD) {
+      hits += 1;
+    }
+    const clearance = Math.max(gx, gy);
+    if (clearance < minClearance) minClearance = clearance;
+  }
+  return { hits, minClearance };
+}
+
+function scoreLabelPlacement(
+  hits: number,
+  minClearance: number,
+  t: number
+): number {
+  const proximityPenalty =
+    minClearance < LABEL_MIN_BREATHING
+      ? (LABEL_MIN_BREATHING - Math.max(0, minClearance)) * 24
+      : 0;
+  return hits * 12000 + proximityPenalty + Math.abs(t - 0.5) * 45;
+}
+
+function resolveBestLabelPointOnCubicBezier(
+  sx: number,
+  sy: number,
+  c1x: number,
+  c1y: number,
+  c2x: number,
+  c2y: number,
+  tx: number,
+  ty: number,
+  hasLabel: boolean,
+  labelSize: EstimatedLabelHalfSize,
+  allNodeRects: readonly RectBox[]
+): LabelPlacementResult {
+  const mid = evalCubicBezier(0.5, sx, sy, c1x, c1y, c2x, c2y, tx, ty);
+  if (!hasLabel) {
+    return {
+      labelX: mid.x,
+      labelY: mid.y,
+      labelT: 0.5,
+      labelHits: 0,
+      minClearance: Infinity,
+      penalty: 0,
+    };
+  }
+  let best: LabelPlacementResult | null = null;
+  for (let i = 0; i < LABEL_T_CANDIDATES.length; i += 1) {
+    const t = LABEL_T_CANDIDATES[i];
+    const pt = evalCubicBezier(t, sx, sy, c1x, c1y, c2x, c2y, tx, ty);
+    const { hits, minClearance } = evaluateLabelPlacement(pt.x, pt.y, labelSize, allNodeRects);
+    const penalty = scoreLabelPlacement(hits, minClearance, t);
+    if (!best || penalty < best.penalty) {
+      best = {
+        labelX: pt.x,
+        labelY: pt.y,
+        labelT: t,
+        labelHits: hits,
+        minClearance,
+        penalty,
+      };
+      // Fast exit when exact midpoint is completely unobstructed with ample breathing space
+      if (t === 0.5 && hits === 0 && minClearance >= LABEL_MIN_BREATHING) {
+        return best;
+      }
+    }
+  }
+  return best!;
+}
+
+function samplePointAlongPolyline(
+  pts: ReadonlyArray<{ x: number; y: number }>,
+  t: number
+): { x: number; y: number } {
+  if (pts.length === 0) return { x: 0, y: 0 };
+  if (pts.length === 1) return pts[0];
+  let totalLen = 0;
+  const segLens: number[] = [];
+  for (let i = 1; i < pts.length; i += 1) {
+    const len = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    segLens.push(len);
+    totalLen += len;
+  }
+  if (totalLen <= 0) return pts[0];
+  const targetDist = Math.max(0, Math.min(1, t)) * totalLen;
+  let acc = 0;
+  for (let i = 0; i < segLens.length; i += 1) {
+    const len = segLens[i];
+    if (acc + len >= targetDist || i === segLens.length - 1) {
+      const localT = len > 0 ? (targetDist - acc) / len : 0;
+      const a = pts[i];
+      const b = pts[i + 1];
+      return { x: a.x + (b.x - a.x) * localT, y: a.y + (b.y - a.y) * localT };
+    }
+    acc += len;
+  }
+  return pts[pts.length - 1];
+}
+
+function resolveBestLabelPointOnPolyline(
+  pts: ReadonlyArray<{ x: number; y: number }>,
+  hasLabel: boolean,
+  labelSize: EstimatedLabelHalfSize,
+  allNodeRects: readonly RectBox[]
+): LabelPlacementResult {
+  const mid = samplePointAlongPolyline(pts, 0.5);
+  if (!hasLabel) {
+    return {
+      labelX: mid.x,
+      labelY: mid.y,
+      labelT: 0.5,
+      labelHits: 0,
+      minClearance: Infinity,
+      penalty: 0,
+    };
+  }
+  let best: LabelPlacementResult | null = null;
+  for (let i = 0; i < LABEL_T_CANDIDATES.length; i += 1) {
+    const t = LABEL_T_CANDIDATES[i];
+    const pt = samplePointAlongPolyline(pts, t);
+    const { hits, minClearance } = evaluateLabelPlacement(pt.x, pt.y, labelSize, allNodeRects);
+    const penalty = scoreLabelPlacement(hits, minClearance, t);
+    if (!best || penalty < best.penalty) {
+      best = {
+        labelX: pt.x,
+        labelY: pt.y,
+        labelT: t,
+        labelHits: hits,
+        minClearance,
+        penalty,
+      };
+      if (t === 0.5 && hits === 0 && minClearance >= LABEL_MIN_BREATHING) {
+        return best;
+      }
+    }
+  }
+  return best!;
 }
 
 interface CurveCandidate {
@@ -312,7 +515,8 @@ function computeCubicBezierBounds(
   ty: number,
   labelX: number,
   labelY: number,
-  hasLabel: boolean
+  hasLabel: boolean,
+  labelSize: EstimatedLabelHalfSize
 ): { minX: number; minY: number; maxX: number; maxY: number } {
   let minX = Math.min(sx, tx);
   let maxX = Math.max(sx, tx);
@@ -326,15 +530,17 @@ function computeCubicBezierBounds(
     if (pt.y > maxY) maxY = pt.y;
   }
   if (hasLabel) {
-    minX = Math.min(minX, labelX - LABEL_HALF_W - 12);
-    maxX = Math.max(maxX, labelX + LABEL_HALF_W + 12);
-    minY = Math.min(minY, labelY - LABEL_HALF_H - 6);
-    maxY = Math.max(maxY, labelY + LABEL_HALF_H + 6);
+    const padX = Math.max(48, labelSize.halfW) + 12;
+    const padY = Math.max(14, labelSize.halfH) + 6;
+    minX = Math.min(minX, labelX - padX);
+    maxX = Math.max(maxX, labelX + padX);
+    minY = Math.min(minY, labelY - padY);
+    maxY = Math.max(maxY, labelY + padY);
   }
   return { minX, minY, maxX, maxY };
 }
 
-function makeManualCurveGeometry(
+function makeCurveGeometry(
   sx: number,
   sy: number,
   tx: number,
@@ -346,8 +552,12 @@ function makeManualCurveGeometry(
   resolvedSourceAnchor: ConcreteAnchorSide,
   resolvedTargetAnchor: ConcreteAnchorSide,
   obstacles: readonly RectBox[],
+  endpointRects: readonly RectBox[],
+  allNodeRects: readonly RectBox[],
   usedAutoBypass: boolean,
-  hasLabel: boolean
+  hasLabel: boolean,
+  labelSize: EstimatedLabelHalfSize,
+  precomputedLabel?: LabelPlacementResult
 ): RoutedRelationshipGeometry {
   const dx = tx - sx;
   const dy = ty - sy;
@@ -355,8 +565,15 @@ function makeManualCurveGeometry(
   const anchor1Y = sy + dy * 0.3;
   const anchor2X = sx + dx * 0.7;
   const anchor2Y = sy + dy * 0.7;
-  const labelX = 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * tx;
-  const labelY = 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ty;
+  const mid = evalCubicBezier(0.5, sx, sy, c1x, c1y, c2x, c2y, tx, ty);
+  const labelX = precomputedLabel ? precomputedLabel.labelX : mid.x;
+  const labelY = precomputedLabel ? precomputedLabel.labelY : mid.y;
+  const labelT = precomputedLabel ? precomputedLabel.labelT : 0.5;
+  const labelCollisionCount = precomputedLabel
+    ? precomputedLabel.labelHits
+    : hasLabel
+    ? evaluateLabelPlacement(labelX, labelY, labelSize, allNodeRects).hits
+    : 0;
   const { hitObstacles } = countCubicBezierCollisions(
     sx,
     sy,
@@ -366,7 +583,9 @@ function makeManualCurveGeometry(
     c2y,
     tx,
     ty,
-    obstacles
+    obstacles,
+    OBSTACLE_PAD,
+    endpointRects
   );
   return {
     sx,
@@ -386,6 +605,7 @@ function makeManualCurveGeometry(
     pathD: `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${tx} ${ty}`,
     labelX,
     labelY,
+    labelT,
     bounds: computeCubicBezierBounds(
       sx,
       sy,
@@ -397,9 +617,11 @@ function makeManualCurveGeometry(
       ty,
       labelX,
       labelY,
-      hasLabel
+      hasLabel,
+      labelSize
     ),
     collisionCount: hitObstacles,
+    labelCollisionCount,
     usedAutoBypass,
   };
 }
@@ -412,6 +634,9 @@ export function routeRelationshipGeometry(
   const dstAnchor = rel.targetAnchor ?? 'auto';
   const relStyle = rel.style ?? defaultStyle;
   const hasLabel = Boolean(rel.label && rel.label.trim());
+  const labelSize = estimateRelationshipLabelSize(rel.label, rel.fontSize);
+  const endpointRects: RectBox[] = [srcRect, dstRect];
+  const allNodeRects: RectBox[] = [...obstacles, srcRect, dstRect];
 
   const baseAnchors = computeEdgeAnchors(srcRect, dstRect, srcAnchor, dstAnchor);
   const baseSx = freeEndPt?.mode === 'sourceEnd' ? freeEndPt.x : baseAnchors.sx;
@@ -431,20 +656,29 @@ export function routeRelationshipGeometry(
 
   // 1. Straight line (explicit straight mode)
   if (relStyle === 'straight') {
-    const midX = (baseSx + baseTx) / 2;
-    const midY = (baseSy + baseTy) / 2;
+    const straightPts = [
+      { x: baseSx, y: baseSy },
+      { x: baseTx, y: baseTy },
+    ];
     const { hitObstacles } = countPolylineCollisions(
-      [
-        { x: baseSx, y: baseSy },
-        { x: baseTx, y: baseTy },
-      ],
-      obstacles
+      straightPts,
+      obstacles,
+      OBSTACLE_PAD,
+      endpointRects
     );
+    const straightLabel = resolveBestLabelPointOnPolyline(
+      straightPts,
+      hasLabel,
+      labelSize,
+      allNodeRects
+    );
+    const padX = Math.max(48, labelSize.halfW) + 12;
+    const padY = Math.max(14, labelSize.halfH) + 6;
     const straightBounds = {
-      minX: Math.min(baseSx, baseTx, hasLabel ? midX - LABEL_HALF_W - 12 : baseSx),
-      maxX: Math.max(baseSx, baseTx, hasLabel ? midX + LABEL_HALF_W + 12 : baseSx),
-      minY: Math.min(baseSy, baseTy, hasLabel ? midY - LABEL_HALF_H - 6 : baseSy),
-      maxY: Math.max(baseSy, baseTy, hasLabel ? midY + LABEL_HALF_H + 6 : baseSy),
+      minX: Math.min(baseSx, baseTx, hasLabel ? straightLabel.labelX - padX : baseSx),
+      maxX: Math.max(baseSx, baseTx, hasLabel ? straightLabel.labelX + padX : baseSx),
+      minY: Math.min(baseSy, baseTy, hasLabel ? straightLabel.labelY - padY : baseSy),
+      maxY: Math.max(baseSy, baseTy, hasLabel ? straightLabel.labelY + padY : baseSy),
     };
     return {
       sx: baseSx,
@@ -462,10 +696,12 @@ export function routeRelationshipGeometry(
       resolvedSourceAnchor: baseAnchors.sourceSide,
       resolvedTargetAnchor: baseAnchors.targetSide,
       pathD: `M ${baseSx} ${baseSy} L ${baseTx} ${baseTy}`,
-      labelX: midX,
-      labelY: midY,
+      labelX: straightLabel.labelX,
+      labelY: straightLabel.labelY,
+      labelT: straightLabel.labelT,
       bounds: straightBounds,
       collisionCount: hitObstacles,
+      labelCollisionCount: straightLabel.labelHits,
       usedAutoBypass: false,
     };
   }
@@ -478,7 +714,7 @@ export function routeRelationshipGeometry(
     const a1y = baseSy + baseDy * 0.3;
     const a2x = baseSx + baseDx * 0.7;
     const a2y = baseSy + baseDy * 0.7;
-    return makeManualCurveGeometry(
+    return makeCurveGeometry(
       baseSx,
       baseSy,
       baseTx,
@@ -490,8 +726,11 @@ export function routeRelationshipGeometry(
       baseAnchors.sourceSide,
       baseAnchors.targetSide,
       obstacles,
+      endpointRects,
+      allNodeRects,
       false,
-      hasLabel
+      hasLabel,
+      labelSize
     );
   }
 
@@ -540,8 +779,6 @@ export function routeRelationshipGeometry(
     const midY = (baseSy + baseTy) / 2;
     const polyCandidates: Array<{
       pts: Array<{ x: number; y: number }>;
-      labelX: number;
-      labelY: number;
       resolvedSourceAnchor: ConcreteAnchorSide;
       resolvedTargetAnchor: ConcreteAnchorSide;
       usedAutoBypass: boolean;
@@ -553,8 +790,6 @@ export function routeRelationshipGeometry(
           { x: midX, y: baseTy },
           { x: baseTx, y: baseTy },
         ],
-        labelX: midX,
-        labelY: midY,
         resolvedSourceAnchor: baseAnchors.sourceSide,
         resolvedTargetAnchor: baseAnchors.targetSide,
         usedAutoBypass: false,
@@ -566,8 +801,6 @@ export function routeRelationshipGeometry(
           { x: baseTx, y: midY },
           { x: baseTx, y: baseTy },
         ],
-        labelX: midX,
-        labelY: midY,
         resolvedSourceAnchor: baseAnchors.sourceSide,
         resolvedTargetAnchor: baseAnchors.targetSide,
         usedAutoBypass: false,
@@ -600,10 +833,17 @@ export function routeRelationshipGeometry(
       dstAnchor === 'auto' ? 'bottom' : dstAnchor
     );
 
-    const bypassLeftX = Math.min(leftPts.sx, leftPts.tx, envMinX) - BYPASS_CLEARANCE;
-    const bypassRightX = Math.max(rightPts.sx, rightPts.tx, envMaxX) + BYPASS_CLEARANCE;
-    const bypassTopY = Math.min(topPts.sy, topPts.ty, envMinY) - BYPASS_CLEARANCE;
-    const bypassBotY = Math.max(botPts.sy, botPts.ty, envMaxY) + BYPASS_CLEARANCE;
+    const horizBypassClearance = hasLabel
+      ? Math.max(BYPASS_CLEARANCE, labelSize.halfW + LABEL_CLEARANCE_PAD)
+      : BYPASS_CLEARANCE;
+    const vertBypassClearance = hasLabel
+      ? Math.max(BYPASS_CLEARANCE, labelSize.halfH + LABEL_CLEARANCE_PAD)
+      : BYPASS_CLEARANCE;
+
+    const bypassLeftX = Math.min(leftPts.sx, leftPts.tx, envMinX) - horizBypassClearance;
+    const bypassRightX = Math.max(rightPts.sx, rightPts.tx, envMaxX) + horizBypassClearance;
+    const bypassTopY = Math.min(topPts.sy, topPts.ty, envMinY) - vertBypassClearance;
+    const bypassBotY = Math.max(botPts.sy, botPts.ty, envMaxY) + vertBypassClearance;
 
     polyCandidates.push(
       {
@@ -613,8 +853,6 @@ export function routeRelationshipGeometry(
           { x: bypassLeftX, y: leftPts.ty },
           { x: leftPts.tx, y: leftPts.ty },
         ],
-        labelX: bypassLeftX,
-        labelY: (leftPts.sy + leftPts.ty) / 2,
         resolvedSourceAnchor: leftPts.sourceSide,
         resolvedTargetAnchor: leftPts.targetSide,
         usedAutoBypass: true,
@@ -626,8 +864,6 @@ export function routeRelationshipGeometry(
           { x: bypassRightX, y: rightPts.ty },
           { x: rightPts.tx, y: rightPts.ty },
         ],
-        labelX: bypassRightX,
-        labelY: (rightPts.sy + rightPts.ty) / 2,
         resolvedSourceAnchor: rightPts.sourceSide,
         resolvedTargetAnchor: rightPts.targetSide,
         usedAutoBypass: true,
@@ -639,8 +875,6 @@ export function routeRelationshipGeometry(
           { x: topPts.tx, y: bypassTopY },
           { x: topPts.tx, y: topPts.ty },
         ],
-        labelX: (topPts.sx + topPts.tx) / 2,
-        labelY: bypassTopY,
         resolvedSourceAnchor: topPts.sourceSide,
         resolvedTargetAnchor: topPts.targetSide,
         usedAutoBypass: true,
@@ -652,8 +886,6 @@ export function routeRelationshipGeometry(
           { x: botPts.tx, y: bypassBotY },
           { x: botPts.tx, y: botPts.ty },
         ],
-        labelX: (botPts.sx + botPts.tx) / 2,
-        labelY: bypassBotY,
         resolvedSourceAnchor: botPts.sourceSide,
         resolvedTargetAnchor: botPts.targetSide,
         usedAutoBypass: true,
@@ -663,18 +895,27 @@ export function routeRelationshipGeometry(
     let best = polyCandidates[0];
     let bestScore = Infinity;
     let bestHits = 0;
+    let bestLabel: LabelPlacementResult = resolveBestLabelPointOnPolyline(
+      polyCandidates[0].pts,
+      hasLabel,
+      labelSize,
+      allNodeRects
+    );
 
     for (const cand of polyCandidates) {
       const { hitObstacles, hitSegments, approxLength } = countPolylineCollisions(
         cand.pts,
-        obstacles
+        obstacles,
+        OBSTACLE_PAD,
+        endpointRects
       );
-      const lblHits = labelOverlapsObstacles(cand.labelX, cand.labelY, hasLabel, obstacles);
-      const score = hitObstacles * 10000 + hitSegments * 800 + lblHits * 3000 + approxLength * 0.35;
+      const lbl = resolveBestLabelPointOnPolyline(cand.pts, hasLabel, labelSize, allNodeRects);
+      const score = hitObstacles * 12000 + hitSegments * 800 + lbl.penalty + approxLength * 0.35;
       if (score < bestScore) {
         bestScore = score;
         best = cand;
         bestHits = hitObstacles;
+        bestLabel = lbl;
       }
     }
 
@@ -696,10 +937,12 @@ export function routeRelationshipGeometry(
       if (p.y > pMaxY) pMaxY = p.y;
     }
     if (hasLabel) {
-      pMinX = Math.min(pMinX, best.labelX - LABEL_HALF_W - 12);
-      pMaxX = Math.max(pMaxX, best.labelX + LABEL_HALF_W + 12);
-      pMinY = Math.min(pMinY, best.labelY - LABEL_HALF_H - 6);
-      pMaxY = Math.max(pMaxY, best.labelY + LABEL_HALF_H + 6);
+      const padX = Math.max(48, labelSize.halfW) + 12;
+      const padY = Math.max(14, labelSize.halfH) + 6;
+      pMinX = Math.min(pMinX, bestLabel.labelX - padX);
+      pMaxX = Math.max(pMaxX, bestLabel.labelX + padX);
+      pMinY = Math.min(pMinY, bestLabel.labelY - padY);
+      pMaxY = Math.max(pMaxY, bestLabel.labelY + padY);
     }
     return {
       sx: first.x,
@@ -717,10 +960,12 @@ export function routeRelationshipGeometry(
       resolvedSourceAnchor: best.resolvedSourceAnchor,
       resolvedTargetAnchor: best.resolvedTargetAnchor,
       pathD,
-      labelX: best.labelX,
-      labelY: best.labelY,
+      labelX: bestLabel.labelX,
+      labelY: bestLabel.labelY,
+      labelT: bestLabel.labelT,
       bounds: { minX: pMinX, minY: pMinY, maxX: pMaxX, maxY: pMaxY },
       collisionCount: bestHits,
+      labelCollisionCount: bestLabel.labelHits,
       usedAutoBypass: best.usedAutoBypass,
     };
   }
@@ -751,6 +996,13 @@ export function routeRelationshipGeometry(
   }
 
   // 4B. Outer corridor bypass arcs (Left / Right / Top / Bottom) for both corridor & global envelopes
+  const horizChannelClearance = hasLabel
+    ? Math.max(BYPASS_CLEARANCE, labelSize.halfW + LABEL_CLEARANCE_PAD)
+    : BYPASS_CLEARANCE;
+  const vertChannelClearance = hasLabel
+    ? Math.max(BYPASS_CLEARANCE, labelSize.halfH + LABEL_CLEARANCE_PAD)
+    : BYPASS_CLEARANCE;
+
   const addChannelBypass = (
     side: ConcreteAnchorSide,
     corridorLimit: number,
@@ -762,12 +1014,14 @@ export function routeRelationshipGeometry(
       srcAnchor === 'auto' ? side : srcAnchor,
       dstAnchor === 'auto' ? side : dstAnchor
     );
+    const midAnchorX = (pts.sx + pts.tx) / 2;
+    const midAnchorY = (pts.sy + pts.ty) / 2;
     const limits = [corridorLimit, globalLimit];
     for (const lim of limits) {
       if (side === 'left') {
-        const cx = Math.min(pts.sx, pts.tx, lim) - BYPASS_CLEARANCE;
-        // Pull control X slightly further so Bezier midpoint (0.125*s + 0.75*c + 0.125*t) clears `lim`
-        const ctrlX = cx - Math.max(24, Math.abs(pts.sx - cx) * 0.35);
+        const cx = Math.min(pts.sx, pts.tx, lim) - horizChannelClearance;
+        // Exact closed-form Bezier midpoint x(0.5) = 0.25*midAnchorX + 0.75*ctrlX <= cx
+        const ctrlX = cx - Math.max(24, Math.max(0, midAnchorX - cx) / 3);
         candidates.push({
           sx: pts.sx,
           sy: pts.sy,
@@ -782,8 +1036,8 @@ export function routeRelationshipGeometry(
           usedAutoBypass: true,
         });
       } else if (side === 'right') {
-        const cx = Math.max(pts.sx, pts.tx, lim) + BYPASS_CLEARANCE;
-        const ctrlX = cx + Math.max(24, Math.abs(cx - pts.sx) * 0.35);
+        const cx = Math.max(pts.sx, pts.tx, lim) + horizChannelClearance;
+        const ctrlX = cx + Math.max(24, Math.max(0, cx - midAnchorX) / 3);
         candidates.push({
           sx: pts.sx,
           sy: pts.sy,
@@ -798,8 +1052,8 @@ export function routeRelationshipGeometry(
           usedAutoBypass: true,
         });
       } else if (side === 'top') {
-        const cy = Math.min(pts.sy, pts.ty, lim) - BYPASS_CLEARANCE;
-        const ctrlY = cy - Math.max(24, Math.abs(pts.sy - cy) * 0.35);
+        const cy = Math.min(pts.sy, pts.ty, lim) - vertChannelClearance;
+        const ctrlY = cy - Math.max(24, Math.max(0, midAnchorY - cy) / 3);
         candidates.push({
           sx: pts.sx,
           sy: pts.sy,
@@ -814,8 +1068,8 @@ export function routeRelationshipGeometry(
           usedAutoBypass: true,
         });
       } else {
-        const cy = Math.max(pts.sy, pts.ty, lim) + BYPASS_CLEARANCE;
-        const ctrlY = cy + Math.max(24, Math.abs(cy - pts.sy) * 0.35);
+        const cy = Math.max(pts.sy, pts.ty, lim) + vertChannelClearance;
+        const ctrlY = cy + Math.max(24, Math.max(0, cy - midAnchorY) / 3);
         candidates.push({
           sx: pts.sx,
           sy: pts.sy,
@@ -838,8 +1092,76 @@ export function routeRelationshipGeometry(
   addChannelBypass('top', envMinY, allMinY);
   addChannelBypass('bottom', envMaxY, allMaxY);
 
+  // 4C. Outer-pole wrap arcs: exit opposite outer poles (e.g. top of upper -> bottom of lower)
+  // and sweep around global bounds so tightly sandwiched sibling pairs never self-pierce or collide.
+  const srcCx = srcRect.x + srcRect.width / 2;
+  const srcCy = srcRect.y + srcRect.height / 2;
+  const dstCx = dstRect.x + dstRect.width / 2;
+  const dstCy = dstRect.y + dstRect.height / 2;
+  if (Math.abs(dstCy - srcCy) >= Math.abs(dstCx - srcCx)) {
+    const srcPole: ConcreteAnchorSide = dstCy >= srcCy ? 'top' : 'bottom';
+    const dstPole: ConcreteAnchorSide = dstCy >= srcCy ? 'bottom' : 'top';
+    const polePts = computeEdgeAnchors(
+      srcRect,
+      dstRect,
+      srcAnchor === 'auto' ? srcPole : srcAnchor,
+      dstAnchor === 'auto' ? dstPole : dstAnchor
+    );
+    const outSign = dstCy >= srcCy ? -1 : 1;
+    const poleMidX = (polePts.sx + polePts.tx) / 2;
+    const wrapLeftCx = Math.min(polePts.sx, polePts.tx, allMinX) - horizChannelClearance;
+    const wrapLeftCtrlX = wrapLeftCx - Math.max(32, Math.max(0, poleMidX - wrapLeftCx) / 3);
+    const wrapRightCx = Math.max(polePts.sx, polePts.tx, allMaxX) + horizChannelClearance;
+    const wrapRightCtrlX = wrapRightCx + Math.max(32, Math.max(0, wrapRightCx - poleMidX) / 3);
+    for (const ctrlX of [wrapLeftCtrlX, wrapRightCtrlX]) {
+      candidates.push({
+        sx: polePts.sx,
+        sy: polePts.sy,
+        tx: polePts.tx,
+        ty: polePts.ty,
+        c1x: ctrlX,
+        c1y: polePts.sy + outSign * 56,
+        c2x: ctrlX,
+        c2y: polePts.ty - outSign * 56,
+        resolvedSourceAnchor: polePts.sourceSide,
+        resolvedTargetAnchor: polePts.targetSide,
+        usedAutoBypass: true,
+      });
+    }
+  } else {
+    const srcPole: ConcreteAnchorSide = dstCx >= srcCx ? 'left' : 'right';
+    const dstPole: ConcreteAnchorSide = dstCx >= srcCx ? 'right' : 'left';
+    const polePts = computeEdgeAnchors(
+      srcRect,
+      dstRect,
+      srcAnchor === 'auto' ? srcPole : srcAnchor,
+      dstAnchor === 'auto' ? dstPole : dstAnchor
+    );
+    const outSign = dstCx >= srcCx ? -1 : 1;
+    const poleMidY = (polePts.sy + polePts.ty) / 2;
+    const wrapTopCy = Math.min(polePts.sy, polePts.ty, allMinY) - vertChannelClearance;
+    const wrapTopCtrlY = wrapTopCy - Math.max(32, Math.max(0, poleMidY - wrapTopCy) / 3);
+    const wrapBotCy = Math.max(polePts.sy, polePts.ty, allMaxY) + vertChannelClearance;
+    const wrapBotCtrlY = wrapBotCy + Math.max(32, Math.max(0, wrapBotCy - poleMidY) / 3);
+    for (const ctrlY of [wrapTopCtrlY, wrapBotCtrlY]) {
+      candidates.push({
+        sx: polePts.sx,
+        sy: polePts.sy,
+        tx: polePts.tx,
+        ty: polePts.ty,
+        c1x: polePts.sx + outSign * 56,
+        c1y: ctrlY,
+        c2x: polePts.tx - outSign * 56,
+        c2y: ctrlY,
+        resolvedSourceAnchor: polePts.sourceSide,
+        resolvedTargetAnchor: polePts.targetSide,
+        usedAutoBypass: true,
+      });
+    }
+  }
+
   // Also add clean local-gap C-curves for vertically stacked nodes (tight inner/outer clearance)
-  const localClearances = [48, 86, 130];
+  const localClearances = [56, 100, 150];
   const leftAnchors = computeEdgeAnchors(
     srcRect,
     dstRect,
@@ -884,6 +1206,7 @@ export function routeRelationshipGeometry(
   }
 
   let bestCandidate = candidates[0];
+  let bestLabelPlacement: LabelPlacementResult | undefined;
   let bestScore = Infinity;
 
   for (const cand of candidates) {
@@ -896,25 +1219,38 @@ export function routeRelationshipGeometry(
       cand.c2y,
       cand.tx,
       cand.ty,
-      obstacles
+      obstacles,
+      OBSTACLE_PAD,
+      endpointRects
     );
-    const lblX = 0.125 * cand.sx + 0.375 * cand.c1x + 0.375 * cand.c2x + 0.125 * cand.tx;
-    const lblY = 0.125 * cand.sy + 0.375 * cand.c1y + 0.375 * cand.c2y + 0.125 * cand.ty;
-    const lblHits = labelOverlapsObstacles(lblX, lblY, hasLabel, obstacles);
+    const lbl = resolveBestLabelPointOnCubicBezier(
+      cand.sx,
+      cand.sy,
+      cand.c1x,
+      cand.c1y,
+      cand.c2x,
+      cand.c2y,
+      cand.tx,
+      cand.ty,
+      hasLabel,
+      labelSize,
+      allNodeRects
+    );
     const bypassBias = cand.usedAutoBypass ? 8 : 0;
     const score =
-      hitObstacles * 10000 +
+      hitObstacles * 12000 +
       hitSegments * 800 +
-      lblHits * 3000 +
+      lbl.penalty +
       approxLength * 0.35 +
       bypassBias;
     if (score < bestScore) {
       bestScore = score;
       bestCandidate = cand;
+      bestLabelPlacement = lbl;
     }
   }
 
-  return makeManualCurveGeometry(
+  return makeCurveGeometry(
     bestCandidate.sx,
     bestCandidate.sy,
     bestCandidate.tx,
@@ -926,7 +1262,11 @@ export function routeRelationshipGeometry(
     bestCandidate.resolvedSourceAnchor,
     bestCandidate.resolvedTargetAnchor,
     obstacles,
+    endpointRects,
+    allNodeRects,
     bestCandidate.usedAutoBypass,
-    hasLabel
+    hasLabel,
+    labelSize,
+    bestLabelPlacement
   );
 }

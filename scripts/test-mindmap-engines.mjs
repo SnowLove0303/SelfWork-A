@@ -29,6 +29,7 @@ import {
   calculateFullDocumentLayout,
 } from '../src/components/mindmap/layout.ts';
 import {
+  estimateRelationshipLabelSize,
   routeRelationshipGeometry,
   segmentIntersectsRect,
 } from '../src/components/mindmap/relationshipRouter.ts';
@@ -2699,7 +2700,103 @@ await test('relationshipRouter: obstacle-aware bypass eliminates node crossings 
   );
   assert.ok(svgWithRel.svg.includes('外绕关联标签'));
 
-  // 7. Degenerate segment-AABB check
+  // 7. Exact screenshot corridor repro: central card left of vertical skip pair must NOT overlap relationship label
+  const centralCard = { x: 120, y: 240, width: 260, height: 52 };
+  const rightTopBranch = { x: 430, y: 40, width: 190, height: 44 };
+  const rightMidBranch = { x: 430, y: 244, width: 190, height: 44 };
+  const rightBotBranch = { x: 430, y: 450, width: 190, height: 44 };
+  const corridorRouted = routeRelationshipGeometry({
+    srcRect: rightTopBranch,
+    dstRect: rightBotBranch,
+    obstacles: [centralCard, rightMidBranch],
+    rel: { label: '100% 能力图谱覆盖', fontSize: 10 },
+  });
+  assert.equal(corridorRouted.collisionCount, 0, 'Corridor curve must have 0 node collisions');
+  assert.equal(corridorRouted.labelCollisionCount, 0, 'Corridor label must have 0 node collisions (must not overlap central card!)');
+  const lblSize = estimateRelationshipLabelSize('100% 能力图谱覆盖', 10);
+  const labelBox = {
+    x: corridorRouted.labelX - lblSize.halfW,
+    y: corridorRouted.labelY - lblSize.halfH,
+    width: lblSize.halfW * 2,
+    height: lblSize.halfH * 2,
+  };
+  for (const nodeRect of [centralCard, rightTopBranch, rightMidBranch, rightBotBranch]) {
+    const overlaps = !(
+      labelBox.x + labelBox.width <= nodeRect.x ||
+      labelBox.x >= nodeRect.x + nodeRect.width ||
+      labelBox.y + labelBox.height <= nodeRect.y ||
+      labelBox.y >= nodeRect.y + nodeRect.height
+    );
+    assert.equal(overlaps, false, `Label box ${JSON.stringify(labelBox)} must not overlap node ${JSON.stringify(nodeRect)}`);
+  }
+
+  // 8. Large-font long CJK label scales estimated bounding box and avoids all cards
+  const smallSize = estimateRelationshipLabelSize('短标签', 10);
+  const bigSize = estimateRelationshipLabelSize('这是一个超长的跨模块双向同步验证说明标签', 15);
+  assert.ok(bigSize.halfW > smallSize.halfW * 2, 'Estimated label width must scale monotonically with text & fontSize');
+  const longLabelRouted = routeRelationshipGeometry({
+    srcRect: rightTopBranch,
+    dstRect: rightBotBranch,
+    obstacles: [centralCard, rightMidBranch],
+    rel: { label: '这是一个超长的跨模块双向同步验证说明标签', fontSize: 15 },
+  });
+  assert.equal(longLabelRouted.collisionCount, 0);
+  assert.equal(longLabelRouted.labelCollisionCount, 0);
+
+  // 8B. Diagonal asymmetric endpoints with long label (verifies exact closed-form midpoint bypass pull)
+  const asymDiagRouted = routeRelationshipGeometry({
+    srcRect: leftBot,
+    dstRect: rightTop,
+    obstacles: [leftMid, centerNode],
+    rel: { label: '对角长标签跨模块双向同步验证', fontSize: 14 },
+  });
+  assert.equal(asymDiagRouted.collisionCount, 0, 'Asymmetric diagonal curve must avoid obstacles');
+  assert.equal(asymDiagRouted.labelCollisionCount, 0, 'Asymmetric diagonal long label must achieve 0 collisions');
+
+  // 8C. Vertically stacked pair with tight gap MUST NOT pick bottom/top same-side loop that pierces through dstRect or srcRect
+  const stackedTop = { x: 180, y: 120, width: 120, height: 38 };
+  const stackedBot = { x: 180, y: 200, width: 120, height: 38 };
+  const stackedRouted = routeRelationshipGeometry({
+    srcRect: stackedTop,
+    dstRect: stackedBot,
+    obstacles: [{ x: 350, y: 155, width: 150, height: 42 }],
+    rel: { label: '100% 能力图谱覆盖', fontSize: 10 },
+  });
+  assert.equal(stackedRouted.collisionCount, 0, 'Stacked pair curve must NOT pierce through srcRect/dstRect or neighbor');
+  assert.equal(stackedRouted.labelCollisionCount, 0, 'Stacked pair label must not overlap any card');
+  assert.ok(
+    !(stackedRouted.resolvedSourceAnchor === 'bottom' && stackedRouted.resolvedTargetAnchor === 'bottom') &&
+      !(stackedRouted.resolvedSourceAnchor === 'top' && stackedRouted.resolvedTargetAnchor === 'top'),
+    `Stacked vertical pair must not loop through its own endpoint (${stackedRouted.resolvedSourceAnchor}->${stackedRouted.resolvedTargetAnchor})`
+  );
+
+  // 8D. Tight 28px vertical sandwich flanked on both left (children) & right (central root) resolves 0 curve + 0 label collisions via outer-pole wrap
+  const sandwichTop = { x: 292, y: 105, width: 120, height: 38 };
+  const sandwichBot = { x: 292, y: 171, width: 120, height: 38 }; // only 28px vertical gap!
+  const sandwichRouted = routeRelationshipGeometry({
+    srcRect: sandwichTop,
+    dstRect: sandwichBot,
+    obstacles: [
+      { x: 124, y: 80, width: 100, height: 35 },
+      { x: 124, y: 133, width: 100, height: 35 },
+      { x: 480, y: 140, width: 140, height: 44 },
+    ],
+    rel: { label: '100% 能力图谱覆盖', fontSize: 10 },
+  });
+  assert.equal(sandwichRouted.collisionCount, 0, 'Tightly sandwiched vertical pair must route cleanly without hitting children, root, or endpoints');
+  assert.equal(sandwichRouted.labelCollisionCount, 0, 'Tightly sandwiched vertical pair label must achieve 0 collisions');
+
+  // 9. Open unobstructed pair preserves exact midpoint labelT === 0.5
+  const openRouted = routeRelationshipGeometry({
+    srcRect: { x: 0, y: 0, width: 120, height: 40 },
+    dstRect: { x: 400, y: 0, width: 120, height: 40 },
+    obstacles: [],
+    rel: { label: '居中稳态' },
+  });
+  assert.equal(openRouted.labelT, 0.5, 'Unobstructed relationship must keep label at exact midpoint t=0.5');
+  assert.equal(openRouted.labelCollisionCount, 0);
+
+  // 10. Degenerate segment-AABB check
   assert.equal(segmentIntersectsRect(0, 0, 100, 0, { x: 40, y: -10, width: 20, height: 20 }), true);
   assert.equal(segmentIntersectsRect(0, 50, 100, 50, { x: 40, y: -10, width: 20, height: 20 }), false);
 });

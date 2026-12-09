@@ -2430,8 +2430,71 @@ async function runProbes() {
     await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
     await cdp.waitLayoutSettle(80);
 
+    // 22C: Create a live labeled skip-sibling relationship (分支主题 1 -> 分支主题 3) on Sheet 3 and verify NON-VACUOUS 0 curve & 0 DOM label overlaps
+    await clickSelector(cdp, 'button[title="重置 100% 并居中"]', 'Center Sheet 3 at 100%');
+    await cdp.waitLayoutSettle(160);
+    const skipTargets = await cdp.evalJson(`(() => {
+      const nodes = Array.from(document.querySelectorAll('[data-node-id]'));
+      const b1 = nodes.find((n) => (n.textContent || '').includes('分支主题 1'))?.getAttribute('data-node-id') || null;
+      const b3 = nodes.find((n) => (n.textContent || '').includes('分支主题 3'))?.getAttribute('data-node-id') || null;
+      return { b1, b3 };
+    })()`);
+    assert(skipTargets.b1 && skipTargets.b3, `Sheet 3 must expose 分支主题 1 & 分支主题 3: ${JSON.stringify(skipTargets)}`);
+    await clickSelector(cdp, `[data-node-id="${skipTargets.b1}"]`, 'Select 分支主题 1');
+    await clickSelector(cdp, 'button[title="联系 (Ctrl+L)"]', 'Start relationship creation');
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, `[data-node-id="${skipTargets.b3}"]`, 'Connect relationship to 分支主题 3');
+    await cdp.waitLayoutSettle(160);
+    // Double-click the relationship hit path to enter a real CJK+ASCII label ("100% 能力图谱覆盖")
+    const openedRelLabel = await cdp.evalJson(`(() => {
+      const path = document.querySelector('[data-relationship-id]');
+      const hit = path?.parentElement?.querySelector('path.cursor-pointer');
+      if (!hit) return false;
+      hit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    assert(openedRelLabel, 'Created relationship hit path must open inline label editor on dblclick');
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, 'input[placeholder="说明文字"]', '100% 能力图谱覆盖');
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(180);
+    const relDomCheck = await cdp.evalJson(`(() => {
+      const path = document.querySelector('[data-relationship-id]');
+      const relId = path?.getAttribute('data-relationship-id') || null;
+      const collisions = Number(path?.getAttribute('data-rel-collisions') ?? -1);
+      const labelCollisions = Number(path?.getAttribute('data-rel-label-collisions') ?? -1);
+      const lbl = relId ? document.querySelector('[data-rel-label-for="' + relId + '"]') : null;
+      let domLabelOverlaps = 0;
+      if (lbl) {
+        const lr = lbl.getBoundingClientRect();
+        for (const n of Array.from(document.querySelectorAll('[data-node-id]'))) {
+          const nr = n.getBoundingClientRect();
+          const hit = !(lr.right <= nr.left || lr.left >= nr.right || lr.bottom <= nr.top || lr.top >= nr.bottom);
+          if (hit) domLabelOverlaps += 1;
+        }
+      }
+      return {
+        relId,
+        collisions,
+        labelCollisions,
+        hasLabel: Boolean(lbl),
+        labelText: (lbl?.textContent || '').trim(),
+        domLabelOverlaps,
+      };
+    })()`);
+    assert(
+      relDomCheck.relId &&
+        relDomCheck.hasLabel &&
+        relDomCheck.labelText.includes('100% 能力图谱覆盖') &&
+        relDomCheck.collisions === 0 &&
+        relDomCheck.labelCollisions === 0 &&
+        relDomCheck.domLabelOverlaps === 0,
+      `Live labeled skip-sibling relationship must render label with 0 curve collisions, 0 label collisions, and 0 DOM overlaps: ${JSON.stringify(relDomCheck)}`
+    );
+    await saveShot(cdp, '34-rel-label-zero-overlap');
+
     passed.push(
-      'Probe 22: Obstacle-aware routing, Canvas Horizontal Scrollbar (non-overlapping + track pan), and Full-Chain Outline Folding (Independent & Canvas-Synced modes) verified'
+      'Probe 22: Label-aware obstacle routing (0 curve & 0 label DOM overlaps), Slim Anti-Vanish Scrollbars, Compact Sheet Collector, and Full-Chain Outline Folding verified'
     );
 
     // PROBE 23: Zero uncaught page/runtime errors across entire user journey

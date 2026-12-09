@@ -3205,6 +3205,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     data-rel-arrow-start={arrowStartShape}
                     data-rel-arrow-end={arrowEndShape}
                     data-rel-collisions={routed.collisionCount}
+                    data-rel-label-collisions={routed.labelCollisionCount}
                     data-rel-auto-bypass={routed.usedAutoBypass ? 'true' : 'false'}
                     d={pathD}
                     fill="none"
@@ -3450,7 +3451,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     height={24}
                     className="overflow-visible"
                   >
-                    <div className="flex items-center justify-center">
+                    <div className="h-full flex items-center justify-center">
                       {editingRelId === rawRel.id ? (
                         <div
                           className="px-1.5 py-0.5 rounded bg-slate-900/95 border flex items-center justify-center"
@@ -3486,6 +3487,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         </div>
                       ) : (
                         <span
+                          data-rel-label-for={rawRel.id}
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectRelationship?.(rawRel.id);

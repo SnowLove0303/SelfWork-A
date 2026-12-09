@@ -1,0 +1,6 @@
+# Tasks: Relationship Label Collision Avoidance & Corridor Clearance
+
+- [x] 1.1 `[ISSUE-01]` + `[ISSUE-02]` Upgrade pure L2 `src/components/mindmap/relationshipRouter.ts` with `estimateRelationshipLabelSize(label, fontSize)`, all-node label clearance scoring (`12000` hard penalty), along-curve dynamic label anchor search (`resolveBestLabelPointOnCubicBezier` / `resolveBestLabelPointOnPolyline`), raised corridor clearance (`OBSTACLE_PAD = 14`, `BYPASS_CLEARANCE = 44`), dynamic label bounds, and `labelCollisionCount` / `labelT` outputs.
+- [x] 1.2 `[ISSUE-01]` Emit `data-rel-label-collisions` attribute on rendered relationship paths in `src/components/mindmap/MindMapCanvas.tsx` (1-line telemetry) and verify `xmindCodec.ts` uses the updated `routed.labelX`/`routed.labelY`/`routed.bounds` seamlessly.
+- [x] 1.3 Add unit tests in `scripts/test-mindmap-engines.mjs` reproducing the exact central-card + vertical-skip corridor label scenario, long/large-font labels, angled polyline labels, and open-midpoint stability (`t === 0.5` when unobstructed), plus live DOM zero-overlap assertion in `scripts/verify-mindmap.mjs`.
+- [x] 1.4 Run full verification (`pnpm run check`, `pnpm build`, `verify-mindmap.mjs`, `verify:geometry`, static guards, `openspec validate --strict`), pass independent `/ortho-audit`, commit, push, build release & sync all 3 `.exe` binaries.
