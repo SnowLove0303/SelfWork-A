@@ -18,7 +18,8 @@ import {
   type MultiSelectionStyleSummary,
   type StyleResolutionContext,
 } from './styleEngine.ts';
-import { MAX_STROKE_WIDTH } from './themeCatalog.ts';
+import { DEFAULT_NUMBERING_GAP, MAX_STROKE_WIDTH } from './themeCatalog.ts';
+import { clampNumberingGap } from './focusAndFilter.ts';
 import { cloneValue } from './treeOps.ts';
 
 export type TriSelectionState = 'none' | 'partial' | 'all';
@@ -38,6 +39,7 @@ export interface MultiSelectionNumberingSummary {
   pattern: MultiSelectionFieldState<MindMapNumberingPattern>;
   tiered: MultiSelectionFieldState<boolean>;
   startsHere: MultiSelectionFieldState<boolean>;
+  gap: MultiSelectionFieldState<number>;
   anyActive: boolean;
 }
 
@@ -88,6 +90,7 @@ export type BatchNumberingUpdate =
       pattern?: MindMapNumberingPattern;
       tiered?: boolean;
       startsHere?: boolean;
+      gap?: number;
     };
 
 export type BatchLabelOp =
@@ -226,6 +229,12 @@ export function resolveMultiSelectionInspectorSummary(
       activeNumberingNodes.length > 0
         ? summarizeFieldValues(activeNumberingNodes.map((n) => Boolean(n.numbering?.startsHere)))
         : { mixed: false, value: false },
+    gap:
+      activeNumberingNodes.length > 0
+        ? summarizeFieldValues(
+            activeNumberingNodes.map((n) => clampNumberingGap(n.numbering?.gap))
+          )
+        : { mixed: false, value: DEFAULT_NUMBERING_GAP },
     anyActive: activeNumberingNodes.length > 0,
   };
 
@@ -394,6 +403,12 @@ export function applyBatchNodeNumbering(
       return true;
     }
     if (update.pattern !== undefined) {
+      const nextGap =
+        update.gap !== undefined
+          ? clampNumberingGap(update.gap)
+          : node.numbering?.gap !== undefined
+            ? clampNumberingGap(node.numbering.gap)
+            : undefined;
       const nextCfg: MindMapNumberingConfig = {
         ...(node.numbering ?? {}),
         pattern: update.pattern,
@@ -403,12 +418,14 @@ export function applyBatchNodeNumbering(
           : node.numbering?.startsHere !== undefined
             ? { startsHere: node.numbering.startsHere }
             : {}),
+        ...(nextGap !== undefined ? { gap: nextGap } : {}),
       };
       if (
         node.numbering &&
         node.numbering.pattern === nextCfg.pattern &&
         node.numbering.tiered === nextCfg.tiered &&
-        node.numbering.startsHere === nextCfg.startsHere
+        node.numbering.startsHere === nextCfg.startsHere &&
+        clampNumberingGap(node.numbering.gap) === clampNumberingGap(nextCfg.gap)
       ) {
         return false;
       }
@@ -420,10 +437,12 @@ export function applyBatchNodeNumbering(
       ...node.numbering,
       ...(update.tiered !== undefined ? { tiered: update.tiered } : {}),
       ...(update.startsHere !== undefined ? { startsHere: update.startsHere } : {}),
+      ...(update.gap !== undefined ? { gap: clampNumberingGap(update.gap) } : {}),
     };
     if (
       nextCfg.tiered === node.numbering.tiered &&
-      nextCfg.startsHere === node.numbering.startsHere
+      nextCfg.startsHere === node.numbering.startsHere &&
+      clampNumberingGap(nextCfg.gap) === clampNumberingGap(node.numbering.gap)
     ) {
       return false;
     }

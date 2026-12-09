@@ -14,8 +14,8 @@ import type {
   NodeLayout,
 } from '../../types/mindmap.ts';
 import { layoutTreeWithStructure } from './structureLayout.ts';
-import { computeNodeNumberingMap } from './focusAndFilter.ts';
-import { resolveRainbowPalette } from './themeCatalog.ts';
+import { computeNodeNumberingEntryMap, type NodeNumberingEntry } from './focusAndFilter.ts';
+import { DEFAULT_NUMBERING_GAP, resolveRainbowPalette } from './themeCatalog.ts';
 import {
   clampTopicFixedWidth,
   type EffectiveThemeProfile,
@@ -73,6 +73,7 @@ export interface CalloutLayout {
 
 export interface MindMapDimensionContext {
   numberingMap?: Map<string, string>;
+  numberingEntryMap?: ReadonlyMap<string, NodeNumberingEntry>;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
   liveTextOverrides?: ReadonlyMap<string, string>;
@@ -313,8 +314,17 @@ export function getNodeDimensions(
   const markerCount = node?.markers?.length ?? 0;
   const hasTodo = Boolean(node?.todo);
   const hasPriority = Boolean(node?.task?.priority);
-  const numberingLabel = node ? dimCtx?.numberingMap?.get(node.id) : undefined;
-  const numberingW = numberingLabel ? Math.ceil(numberingLabel.length * 7.2 + 10) : 0;
+  const numberingEntry = node ? dimCtx?.numberingEntryMap?.get(node.id) : undefined;
+  const numberingLabel =
+    numberingEntry?.label ?? (node ? dimCtx?.numberingMap?.get(node.id) : undefined);
+  const numberingGap = numberingEntry?.gap ?? DEFAULT_NUMBERING_GAP;
+  let numberingTextW = 0;
+  if (numberingLabel) {
+    for (let i = 0; i < numberingLabel.length; i += 1) {
+      numberingTextW += numberingLabel.charCodeAt(i) > 0x7f ? 11.5 : 6.8;
+    }
+  }
+  const numberingW = numberingLabel ? Math.ceil(numberingTextW + numberingGap + 4) : 0;
   const hasNote = Boolean(node?.note && node.note.trim().length > 0);
   const hasLink = Boolean(
     (node?.link && node.link.trim().length > 0) ||
@@ -1217,7 +1227,7 @@ export function calculateMindMapLayout(
     justifyAlignment,
   } = resolveLayoutOptions(rainbowOrOptions);
   const dimCtx: MindMapDimensionContext = {
-    numberingMap: computeNodeNumberingMap(root),
+    numberingEntryMap: computeNodeNumberingEntryMap(root),
     showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
     expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
     liveTextOverrides: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.liveTextOverrides : undefined,
@@ -1280,7 +1290,7 @@ export function calculateBothLayout(
     justifyAlignment,
   } = resolveLayoutOptions(rainbowOrOptions);
   const dimCtx: MindMapDimensionContext = {
-    numberingMap: computeNodeNumberingMap(root),
+    numberingEntryMap: computeNodeNumberingEntryMap(root),
     showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
     expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
     liveTextOverrides: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.liveTextOverrides : undefined,
@@ -1521,7 +1531,7 @@ export function calculateFullDocumentLayout(
     justifyAlignment,
   } = resolveLayoutOptions(opts);
   const dimCtx: MindMapDimensionContext = {
-    numberingMap: computeNodeNumberingMap(doc.root),
+    numberingEntryMap: computeNodeNumberingEntryMap(doc.root, doc.floatingTopics),
     showTopicCount: doc.showTopicCount,
     expandAllNotes: doc.expandAllNotes,
     liveTextOverrides: doc.liveTextOverrides,

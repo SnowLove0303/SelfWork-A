@@ -29,10 +29,13 @@ import {
   calculateFullDocumentLayout,
 } from '../src/components/mindmap/layout.ts';
 import {
+  clampNumberingGap,
+  computeNodeNumberingEntryMap,
   computeNodeNumberingMap,
   evaluateFilterSpotlight,
   findAndReplaceInSnapshot,
   foldTreeToLevel,
+  formatNumberIndex,
   resolveBranchFocusSubtree,
 } from '../src/components/mindmap/focusAndFilter.ts';
 import {
@@ -115,9 +118,14 @@ import {
   ARROW_SHAPE_SPECS,
   BORDER_WIDTH_VALUES,
   BRANCH_STYLE_SPECS,
+  DEFAULT_NUMBERING_GAP,
   FILL_PATTERN_SPECS,
   LINE_PATTERN_SPECS,
   LINE_WIDTH_VALUES,
+  MAX_NUMBERING_GAP,
+  MIN_NUMBERING_GAP,
+  NUMBERING_GAP_PRESETS,
+  NUMBERING_PATTERN_SPECS,
   MAX_STROKE_WIDTH,
   MINDMAP_SKELETON_PRESETS,
   RAINBOW_PALETTE_PRESETS,
@@ -376,7 +384,7 @@ await test('High-Fidelity SVG renders zones, relationships, callouts, boundaries
   assert.ok(full.svg.includes('核心域'), 'SVG must render boundary titles');
   assert.ok(full.svg.includes('E = mc^2'), 'SVG must render equations');
   assert.ok(full.svg.includes('data:image/png;base64'), 'SVG must embed node images');
-  assert.ok(full.svg.includes('1. '), 'SVG must render hierarchical numbering');
+  assert.ok(full.svg.includes('data-svg-numbering="1."') && full.svg.includes('>1.</tspan>'), 'SVG must render hierarchical numbering');
 
   const masked = buildHighFidelitySvg({ sheet, dataMasking: true });
   assert.ok(masked.svg.includes('••••••'), 'Masked SVG must redact titles');
@@ -2329,6 +2337,231 @@ await test('xmindCodec & High-Fidelity SVG: preserves expanded 24 shapes, 7 bran
   // IMP-R2-1: double-line cutout on compound shape (accent-left) must NOT overpaint accent bar with bgColor
   assert.ok(svg.includes('width="5"') && svg.includes('fill="#0D9488"'), 'accent-left must keep its colored accent bar');
   assert.equal(/width="5"[^>]*fill="#F6F1E9"/.test(svg), false, 'double cutout pass must NOT overpaint accent-left bar with bgColor');
+});
+
+await test('focusAndFilter: 7 numbering formats, arbitrary-depth recursive vs direct-only hierarchy, gap inheritance & clamping', async () => {
+  assert.equal(NUMBERING_PATTERN_SPECS.length, 8);
+  assert.equal(DEFAULT_NUMBERING_GAP, 4);
+  assert.equal(MIN_NUMBERING_GAP, 0);
+  assert.equal(MAX_NUMBERING_GAP, 16);
+  for (const preset of NUMBERING_GAP_PRESETS) {
+    assert.ok(preset >= MIN_NUMBERING_GAP && preset <= MAX_NUMBERING_GAP);
+  }
+
+  // Positive: Chinese numerals (1..1005), paren-arabic, circled (1..50)
+  assert.equal(formatNumberIndex(1, 'chinese'), '一');
+  assert.equal(formatNumberIndex(10, 'chinese'), '十');
+  assert.equal(formatNumberIndex(11, 'chinese'), '十一');
+  assert.equal(formatNumberIndex(20, 'chinese'), '二十');
+  assert.equal(formatNumberIndex(23, 'chinese'), '二十三');
+  assert.equal(formatNumberIndex(105, 'chinese'), '一百零五');
+  assert.equal(formatNumberIndex(1005, 'chinese'), '一千零五');
+  assert.equal(formatNumberIndex(1, 'circled'), '①');
+  assert.equal(formatNumberIndex(20, 'circled'), '⑳');
+  assert.equal(formatNumberIndex(21, 'circled'), '㉑');
+  assert.equal(formatNumberIndex(36, 'circled'), '㊱');
+  assert.equal(formatNumberIndex(50, 'circled'), '㊿');
+  // Negative / boundary: circled > 50 falls back safely; <= 0 returns ''
+  assert.equal(formatNumberIndex(51, 'circled'), '(51)');
+  assert.equal(formatNumberIndex(0, 'chinese'), '');
+  assert.equal(formatNumberIndex(-4, 'circled'), '');
+  assert.equal(formatNumberIndex(1, 'none'), '');
+
+  // Gap clamping negative/boundary checks
+  assert.equal(clampNumberingGap(undefined), DEFAULT_NUMBERING_GAP);
+  assert.equal(clampNumberingGap(Number.NaN), DEFAULT_NUMBERING_GAP);
+  assert.equal(clampNumberingGap(-12), MIN_NUMBERING_GAP);
+  assert.equal(clampNumberingGap(0), 0);
+  assert.equal(clampNumberingGap(5.6), 6);
+  assert.equal(clampNumberingGap(99), MAX_NUMBERING_GAP);
+
+  // Recursive multi-depth numbering from root + local subtree override + direct-only toggle
+  const tree = {
+    id: 'r-num',
+    title: '中心',
+    isRoot: true,
+    numbering: { pattern: 'paren-arabic', tiered: true, gap: 8 },
+    children: [
+      {
+        id: 'b1',
+        title: '分支一',
+        children: [
+          { id: 'l1', title: '末级一', children: [{ id: 'g1', title: '深层一' }] },
+          { id: 'l2', title: '末级二' },
+        ],
+      },
+      {
+        id: 'b2',
+        title: '分支二',
+        numbering: { pattern: 'chinese', tiered: true, gap: 12 },
+        children: [
+          { id: 'c1', title: '中文一', children: [{ id: 'c1-1', title: '中文子一' }] },
+          { id: 'c2', title: '中文二' },
+        ],
+      },
+      {
+        id: 'b3',
+        title: '分支三同系续编',
+        numbering: { pattern: 'paren-arabic', tiered: true, startsHere: false, gap: 10 },
+        children: [{ id: 'b3-1', title: '同系子一' }],
+      },
+    ],
+  };
+  const floatTree = [
+    {
+      id: 'flt-1',
+      x: 200,
+      y: 200,
+      node: {
+        id: 'f-root',
+        title: '自由根',
+        numbering: { pattern: 'circled', tiered: false, gap: 6 },
+        children: [
+          { id: 'f-c1', title: '自由子一', children: [{ id: 'f-g1', title: '自由孙一' }] },
+        ],
+      },
+    },
+  ];
+  const entries = computeNodeNumberingEntryMap(tree, floatTree);
+  assert.deepEqual(entries.get('b1'), { label: '(1)', gap: 8, ownerNodeId: 'r-num' });
+  assert.deepEqual(entries.get('l1'), { label: '(1.1)', gap: 8, ownerNodeId: 'r-num' });
+  assert.deepEqual(entries.get('g1'), { label: '(1.1.1)', gap: 8, ownerNodeId: 'r-num' });
+  // Switching numeral system (paren-arabic -> chinese) resets prefix chain cleanly even without startsHere (never emits "(2.一)")
+  assert.deepEqual(entries.get('c1'), { label: '一、', gap: 12, ownerNodeId: 'b2' });
+  assert.deepEqual(entries.get('c1-1'), { label: '一.一', gap: 12, ownerNodeId: 'b2' });
+  // Keeping same numeral system (paren-arabic -> paren-arabic) without startsHere continues parent chain "(3.1)" with local gap=10
+  assert.deepEqual(entries.get('b3-1'), { label: '(3.1)', gap: 10, ownerNodeId: 'b3' });
+  assert.deepEqual(entries.get('f-c1'), { label: '①', gap: 6, ownerNodeId: 'f-root' });
+  // Direct-only (tiered: false) MUST NOT number grandchildren
+  assert.equal(entries.get('f-g1'), undefined);
+  // Thin projection map stays 1:1 with entry map
+  const labels = computeNodeNumberingMap(tree, floatTree);
+  assert.equal(labels.get('l1'), '(1.1)');
+  assert.equal(labels.get('c1'), '一、');
+  assert.equal(labels.get('f-c1'), '①');
+});
+
+await test('layout & multiSelectEngine: dynamic numbering gap widens card monotonically and batch numbering clamps gap idempotently', async () => {
+  const makeTree = (gap) => ({
+    id: 'g-r',
+    title: '中心',
+    isRoot: true,
+    numbering: { pattern: 'chinese', tiered: true, gap },
+    children: [{ id: 'g-c1', title: '子主题标题' }],
+  });
+  const lay0 = calculateFullDocumentLayout({ root: makeTree(0), layout: 'right' });
+  const lay16 = calculateFullDocumentLayout({ root: makeTree(16), layout: 'right' });
+  const w0 = lay0.layouts.find((l) => l.node.id === 'g-c1')?.width ?? 0;
+  const w16 = lay16.layouts.find((l) => l.node.id === 'g-c1')?.width ?? 0;
+  assert.ok(w16 - w0 >= 12, `Expected card width to expand with gap=16 vs gap=0 (w0=${w0}, w16=${w16})`);
+
+  // Multi-select numbering summary + batch gap mutation + idempotency
+  const snap = {
+    root: {
+      id: 'ms-r',
+      title: '根',
+      isRoot: true,
+      children: [
+        { id: 'ms-1', title: '一', numbering: { pattern: 'arabic', tiered: true, gap: 2 } },
+        { id: 'ms-2', title: '二', numbering: { pattern: 'arabic', tiered: true, gap: 14 } },
+        { id: 'ms-3', title: '三' },
+      ],
+    },
+    floatingTopics: [],
+    relationships: [],
+    zones: [],
+  };
+  const mixedSummary = resolveMultiSelectionInspectorSummary(
+    [snap.root.children[0], snap.root.children[1]],
+    () => 'main',
+    () => ({ depth: 1 })
+  );
+  assert.equal(mixedSummary.numbering.gap.mixed, true);
+  assert.equal(mixedSummary.numbering.anyActive, true);
+
+  const clampedSnap = applyBatchNodeNumbering(snap, ['ms-1', 'ms-2'], { gap: 99 });
+  assert.equal(clampedSnap.root.children[0].numbering?.gap, MAX_NUMBERING_GAP);
+  assert.equal(clampedSnap.root.children[1].numbering?.gap, MAX_NUMBERING_GAP);
+  // Idempotency: re-applying identical gap returns same snapshot reference (zero phantom undo)
+  const idemSnap = applyBatchNodeNumbering(clampedSnap, ['ms-1', 'ms-2'], { gap: MAX_NUMBERING_GAP });
+  assert.equal(idemSnap, clampedSnap);
+  // Negative: updating gap on node with no numbering config is a safe no-op
+  const noopSnap = applyBatchNodeNumbering(snap, ['ms-3'], { gap: 10 });
+  assert.equal(noopSnap, snap);
+  // Legacy node with gap: undefined clicking default gap=4 must be idempotent (zero phantom undo)
+  const legacySnap = {
+    root: {
+      id: 'lg-r',
+      title: '根',
+      isRoot: true,
+      children: [{ id: 'lg-1', title: '旧节点', numbering: { pattern: 'arabic', tiered: true } }],
+    },
+    floatingTopics: [],
+    relationships: [],
+    zones: [],
+  };
+  assert.equal(
+    applyBatchNodeNumbering(legacySnap, ['lg-1'], { gap: DEFAULT_NUMBERING_GAP }),
+    legacySnap
+  );
+});
+
+await test('xmindCodec: round-trips chinese/paren-arabic/circled + gap and emits SVG <tspan dx="{gap}">', async () => {
+  const doc = {
+    id: 'num-doc',
+    title: '编号往返测试',
+    createdAt: 1,
+    updatedAt: 1,
+    root: {
+      id: 'nr',
+      title: '中心',
+      isRoot: true,
+      numbering: { pattern: 'chinese', tiered: true, gap: 12 },
+      children: [
+        {
+          id: 'nc1',
+          title: '一章',
+          style: { underline: true },
+          numbering: { pattern: 'paren-arabic', tiered: true, startsHere: true, gap: 0 },
+          children: [{ id: 'nc1-1', title: '括号节' }],
+        },
+        {
+          id: 'nc2',
+          title: '二章',
+          numbering: { pattern: 'circled', tiered: false, gap: 16 },
+          children: [{ id: 'nc2-1', title: '圆圈节' }],
+        },
+      ],
+    },
+    relationships: [],
+    floatingTopics: [],
+    zones: [],
+    layout: 'right',
+    branchStyle: 'curve',
+  };
+
+  const bytes = await exportDocumentToXmindBytes(doc);
+  const imported = await importXmindBytesToDocument(bytes, 'numbering.xmind');
+  assert.equal(imported.ok, true);
+  const sh = imported.value.sheets[0];
+  assert.deepEqual(sh.root.numbering, {
+    pattern: 'chinese',
+    tiered: true,
+    startsHere: false,
+    prefix: undefined,
+    suffix: undefined,
+    gap: 12,
+  });
+  assert.equal(sh.root.children[0].numbering?.pattern, 'paren-arabic');
+  assert.equal(sh.root.children[0].numbering?.gap, 0);
+  assert.equal(sh.root.children[1].numbering?.pattern, 'circled');
+  assert.equal(sh.root.children[1].numbering?.gap, 16);
+
+  const { svg } = buildHighFidelitySvg({ sheet: sh });
+  assert.ok(svg.includes('data-svg-numbering="一、"'), 'SVG must render Chinese numbering tspan');
+  assert.ok(svg.includes('<tspan dx="12" text-decoration="underline">一章</tspan>'), 'SVG must apply exact gap=12 and scope text-decoration strictly to title tspan');
+  assert.ok(svg.includes('data-svg-numbering="(1)"') && svg.includes('<tspan dx="0">括号节</tspan>'), 'SVG must render paren-arabic with gap=0');
+  assert.ok(svg.includes('data-svg-numbering="①"') && svg.includes('<tspan dx="16">圆圈节</tspan>'), 'SVG must render circled with gap=16');
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

@@ -1904,14 +1904,141 @@ async function runProbes() {
       'Probe 19: Visual galleries & expanded catalogs verified (10-card SVG Skeleton gallery zero-prose, 20+ live SVG Theme gallery + Morandi Sand, 15 SVG structures, 7 SVG branch styles, 12 Quick Styles, 63-swatch ColorWell + theme strip, 9 WYSIWYG fonts, 18 font sizes, 7 SVG fill patterns, 8px double border, 10 arrows + hollow SVG marker)'
     );
 
-    // PROBE 20: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 20: Hierarchical Numbering Clarity, Leaf Auto-Sibling Target, Tight Centered Gap & Adjustable Spacing (ISSUE-01..03)
+    await clickSelector(cdp, `[data-node-id="${styledTarget.childNodeId}"]`, 'Select leaf node for numbering probe');
+    await cdp.waitLayoutSettle(160);
+
+    // 20A: Leaf node auto-defaults to "当前同级"; switching to "下级子主题" shows concise leaf hint; switching back restores sibling control
+    const leafScopeInit = await cdp.evalJson(`(() => {
+      const sibBtn = document.querySelector('[data-testid="numbering-target-siblings"]');
+      const chBtn = document.querySelector('[data-testid="numbering-target-children"]');
+      return {
+        hasSwitch: Boolean(document.querySelector('[data-testid="numbering-scope-switch"]')),
+        siblingsPressed: sibBtn?.getAttribute('aria-pressed'),
+        childrenPressed: chBtn?.getAttribute('aria-pressed'),
+      };
+    })()`);
+    assert(
+      leafScopeInit.hasSwitch &&
+        leafScopeInit.siblingsPressed === 'true' &&
+        leafScopeInit.childrenPressed === 'false',
+      `Leaf node must auto-default numbering scope to 当前同级: ${JSON.stringify(leafScopeInit)}`
+    );
+
+    await clickSelector(cdp, '[data-testid="numbering-target-children"]', 'Switch leaf numbering scope to 下级子主题');
+    await cdp.waitLayoutSettle(100);
+    const leafHintText = await cdp.evalJson(`(document.querySelector('[data-testid="numbering-leaf-hint"]')?.textContent || '').trim()`);
+    assert(leafHintText.includes('暂无下级'), `Expected concise leaf hint when targeting children on leaf node, got "${leafHintText}"`);
+    await clickSelector(cdp, '[data-testid="numbering-target-siblings"]', 'Switch back to 当前同级 on leaf node');
+    await cdp.waitLayoutSettle(100);
+
+    // 20B: Open numbering format dropdown -> assert 8 options -> select Chinese ("一、二、三") -> immediate label on leaf node
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Open expanded numbering format dropdown');
+    await cdp.waitLayoutSettle(100);
+    const numFormatOpts = await cdp.evalJson(`Array.from(document.querySelectorAll('[data-style-popover-portal="true"] [data-select-option]')).map((el) => el.getAttribute('data-select-option'))`);
+    assert(
+      numFormatOpts.length === 8 &&
+        numFormatOpts.includes('chinese') &&
+        numFormatOpts.includes('paren-arabic') &&
+        numFormatOpts.includes('circled'),
+      `Numbering dropdown must offer 8 formats including chinese/paren-arabic/circled: ${JSON.stringify(numFormatOpts)}`
+    );
+    await clickSelector(cdp, '[data-select-option="chinese"]', 'Apply Chinese numbering to leaf sibling group');
+    await cdp.waitLayoutSettle(160);
+
+    // 20C: Set wide fixedWidth=240 + center alignment on leaf node -> assert ZERO chasm (default 4px tight gap) & live 0..16px gap adjustment
+    await setInputValue(cdp, '[data-testid="topic-fixed-width-input"]', '240');
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(160);
+
+    const measureNumberingGap = () =>
+      cdp.evalJson(`(() => {
+        const card = document.querySelector('[data-node-id="${styledTarget.childNodeId}"]');
+        const numEl = card?.querySelector('[data-numbering]');
+        const titleEl = card?.querySelector('[data-node-title="true"]');
+        const cr = card?.getBoundingClientRect();
+        const nr = numEl?.getBoundingClientRect();
+        const tr = titleEl?.getBoundingClientRect();
+        const logicalW = card ? parseFloat(card.style.width) || cr?.width || 1 : 1;
+        const scale = cr ? cr.width / Math.max(1, logicalW) : 1;
+        return {
+          label: numEl?.getAttribute('data-numbering') || null,
+          gapAttr: numEl?.getAttribute('data-numbering-gap') || null,
+          gapReadout: (document.querySelector('[data-testid="numbering-gap-value"]')?.textContent || '').trim(),
+          logicalGap: nr && tr ? Number(((tr.left - nr.right) / Math.max(0.1, scale)).toFixed(2)) : -1,
+          cardW: logicalW,
+        };
+      })()`);
+
+    const defaultGapInfo = await measureNumberingGap();
+    assert(
+      Boolean(defaultGapInfo.label) &&
+        defaultGapInfo.label.includes('、') &&
+        defaultGapInfo.gapAttr === '4' &&
+        defaultGapInfo.logicalGap >= 2 &&
+        defaultGapInfo.logicalGap <= 7,
+      `Wide centered numbered card must bind numbering tightly at ~4px (ZERO chasm): ${JSON.stringify(defaultGapInfo)}`
+    );
+
+    // Click 12px gap preset -> assert measured DOM gap widens cleanly to ~12px
+    await clickSelector(cdp, '[data-numbering-gap-preset="12"]', 'Adjust numbering gap to 12px');
+    await cdp.waitLayoutSettle(160);
+    const wideGapInfo = await measureNumberingGap();
+    assert(
+      wideGapInfo.gapAttr === '12' &&
+        wideGapInfo.gapReadout === '12px' &&
+        wideGapInfo.logicalGap >= 10 &&
+        wideGapInfo.logicalGap <= 15 &&
+        wideGapInfo.logicalGap - defaultGapInfo.logicalGap >= 5,
+      `Adjusting numbering gap preset to 12px must widen real DOM gap cleanly: ${JSON.stringify({ defaultGapInfo, wideGapInfo })}`
+    );
+    await saveShot(cdp, '26-numbering-tight-and-adjustable');
+
+    // Click 0px gap preset -> assert measured DOM gap collapses tightly to <= 2px
+    await clickSelector(cdp, '[data-numbering-gap-preset="0"]', 'Adjust numbering gap to 0px');
+    await cdp.waitLayoutSettle(140);
+    const zeroGapInfo = await measureNumberingGap();
+    assert(
+      zeroGapInfo.gapAttr === '0' && zeroGapInfo.logicalGap >= -0.5 && zeroGapInfo.logicalGap <= 2,
+      `Adjusting numbering gap preset to 0px must tighten real DOM gap: ${JSON.stringify(zeroGapInfo)}`
+    );
+    await clickSelector(cdp, '[data-numbering-gap-preset="4"]', 'Restore 4px default numbering gap');
+    await cdp.waitLayoutSettle(100);
+
+    // 20D: Verify circled ("①") and paren-arabic ("(1)") + Central Topic recursive numbering without sibling switch
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Switch numbering format to circled');
+    await clickSelector(cdp, '[data-select-option="circled"]', 'Select circled numbering');
+    await cdp.waitLayoutSettle(120);
+    const circledLbl = await cdp.evalJson(`document.querySelector('[data-node-id="${styledTarget.childNodeId}"] [data-numbering]')?.getAttribute('data-numbering')`);
+    assert(circledLbl && /^[①-㊿]$/.test(circledLbl), `Expected circled numbering glyph on leaf card, got "${circledLbl}"`);
+
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Switch numbering format to paren-arabic');
+    await clickSelector(cdp, '[data-select-option="paren-arabic"]', 'Select paren-arabic numbering');
+    await cdp.waitLayoutSettle(120);
+    const parenLbl = await cdp.evalJson(`document.querySelector('[data-node-id="${styledTarget.childNodeId}"] [data-numbering]')?.getAttribute('data-numbering')`);
+    assert(parenLbl && /^\(\d+\)$/.test(parenLbl), `Expected paren-arabic numbering like (1) on leaf card, got "${parenLbl}"`);
+
+    await clickSelector(cdp, `[data-node-id="${rootNodeId}"]`, 'Select Central Topic to verify root numbering');
+    await cdp.waitLayoutSettle(140);
+    const rootHasSwitch = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="numbering-scope-switch"]'))`);
+    assert(!rootHasSwitch, 'Central Topic (no parent) must not show 当前同级 scope switch');
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Enable arabic numbering on Central Topic');
+    await clickSelector(cdp, '[data-select-option="arabic"]', 'Apply arabic numbering to whole map from Central Topic');
+    await cdp.waitLayoutSettle(140);
+    const mainBranchNum = await cdp.evalJson(`document.querySelector('[data-node-id="${styledTarget.nodeId}"] [data-numbering]')?.getAttribute('data-numbering')`);
+    assert(mainBranchNum && /^\d+\.$/.test(mainBranchNum), `Central Topic numbering must number main branches directly, got "${mainBranchNum}"`);
+    passed.push(
+      'Probe 20: Hierarchical numbering clarity & adjustable spacing verified (leaf auto-defaults to 当前同级, leaf child hint, 8 formats incl. chinese/paren-arabic/circled, 240px centered card tight 4px gap with ZERO chasm, live 0/4/12px DOM gap verification, Central Topic whole-map numbering)'
+    );
+
+    // PROBE 21: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 20: Zero uncaught browser/runtime exceptions across all 19 user journeys');
+    passed.push('Probe 21: Zero uncaught browser/runtime exceptions across all 20 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/20)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/21)`);
 }
 
 runProbes().catch((err) => {

@@ -11,6 +11,7 @@ import type {
   MindMapFillPattern,
   MindMapNodeLineStyle,
   MindMapNodeShape,
+  MindMapNumberingPattern,
   MindMapSkeletonPreset,
   MindMapSurfaceMode,
 } from '../../types/mindmap.ts';
@@ -631,3 +632,26 @@ export const SURFACE_ROLE_DEFAULTS: Record<MindMapSurfaceMode, SurfaceRoleDefaul
     },
   },
 };
+
+export const DEFAULT_NUMBERING_GAP = 4;
+export const MIN_NUMBERING_GAP = 0;
+export const MAX_NUMBERING_GAP = 16;
+export const NUMBERING_GAP_PRESETS = [0, 4, 8, 12, 16] as const;
+
+export interface NumberingPatternSpec {
+  readonly id: MindMapNumberingPattern;
+  readonly label: string;
+  readonly singleSuffix: string;
+  readonly tieredWrapper?: readonly [string, string];
+}
+
+export const NUMBERING_PATTERN_SPECS: readonly NumberingPatternSpec[] = [
+  { id: 'none', label: '无编号', singleSuffix: '' },
+  { id: 'arabic', label: '1, 2, 3', singleSuffix: '.' },
+  { id: 'upper-alpha', label: 'A, B, C', singleSuffix: '.' },
+  { id: 'lower-alpha', label: 'a, b, c', singleSuffix: '.' },
+  { id: 'roman', label: 'I, II, III', singleSuffix: '.' },
+  { id: 'chinese', label: '一、二、三', singleSuffix: '、' },
+  { id: 'paren-arabic', label: '(1) (2) (3)', singleSuffix: '', tieredWrapper: ['(', ')'] },
+  { id: 'circled', label: '① ② ③', singleSuffix: '' },
+];

@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import type { MindMapFloatingNode, MindMapNode, MindMapZone } from '../../types/mindmap.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
+import type { NodeNumberingEntry } from './focusAndFilter.ts';
 import { buildDocumentOutlineGroups } from './outlinerOps.ts';
+import { DEFAULT_NUMBERING_GAP } from './themeCatalog.ts';
 
 interface MindMapOutlinerViewProps {
   root: MindMapNode;
@@ -22,6 +24,7 @@ interface MindMapOutlinerViewProps {
   zones?: MindMapZone[];
   selectedId: string | null;
   numberingMap?: ReadonlyMap<string, string>;
+  numberingEntryMap?: ReadonlyMap<string, NodeNumberingEntry>;
   dataMasking?: boolean;
   onSelectNode: (id: string) => void;
   onUpdateTitle: (id: string, title: string) => void;
@@ -43,6 +46,7 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
   zones = [],
   selectedId,
   numberingMap,
+  numberingEntryMap,
   dataMasking = false,
   onSelectNode,
   onUpdateTitle,
@@ -180,7 +184,9 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
                 const { node, depth, hasChildren, collapsed, treeKind } = row;
                 const isFloatingRoot = treeKind === 'floating' && depth === 0;
                 const isSelected = selectedId === node.id;
-                const numLabel = numberingMap?.get(node.id);
+                const numEntry = numberingEntryMap?.get(node.id);
+                const numLabel = numEntry?.label ?? numberingMap?.get(node.id);
+                const numGap = numEntry?.gap ?? DEFAULT_NUMBERING_GAP;
                 const markers = (node.markers ?? [])
                   .map((id) => MARKER_BY_ID.get(id))
                   .filter((m): m is NonNullable<typeof m> => Boolean(m));
@@ -250,46 +256,55 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
                       />
                     )}
 
-                    {numLabel && (
-                      <span className="text-[11px] font-mono tabular-nums text-sky-300/90 shrink-0">
-                        {numLabel}
-                      </span>
-                    )}
+                    <div
+                      className="flex-1 min-w-0 flex items-center"
+                      style={numLabel ? { columnGap: `${numGap}px` } : undefined}
+                    >
+                      {numLabel && (
+                        <span
+                          data-outliner-numbering={numLabel}
+                          data-numbering-gap={numGap}
+                          className="text-[11px] font-mono tabular-nums text-sky-300/90 shrink-0"
+                        >
+                          {numLabel}
+                        </span>
+                      )}
 
-                    {/* Inline Editable Title Input */}
-                    <input
-                      ref={(el) => {
-                        if (el) inputRefs.current.set(node.id, el);
-                        else inputRefs.current.delete(node.id);
-                      }}
-                      data-outliner-input={node.id}
-                      type="text"
-                      value={node.title}
-                      onFocus={() => onSelectNode(node.id)}
-                      onChange={(e) => onUpdateTitle(node.id, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (e.shiftKey) onOutdent(node.id);
-                          else onIndent(node.id);
-                        } else if (e.key === 'Enter') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const created = e.shiftKey ? onAddChild(node.id) : onAddNext(node.id);
-                          if (created) setPendingFocusId(created);
+                      {/* Inline Editable Title Input */}
+                      <input
+                        ref={(el) => {
+                          if (el) inputRefs.current.set(node.id, el);
+                          else inputRefs.current.delete(node.id);
+                        }}
+                        data-outliner-input={node.id}
+                        type="text"
+                        value={node.title}
+                        onFocus={() => onSelectNode(node.id)}
+                        onChange={(e) => onUpdateTitle(node.id, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Tab') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (e.shiftKey) onOutdent(node.id);
+                            else onIndent(node.id);
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const created = e.shiftKey ? onAddChild(node.id) : onAddNext(node.id);
+                            if (created) setPendingFocusId(created);
                         }
                       }}
-                      className={`vk-inline-editor flex-1 min-w-0 select-text cursor-text ${
-                        depth === 0
-                          ? 'text-[15px] font-semibold text-fg-primary'
-                          : depth === 1
-                          ? 'text-[13.5px] font-medium text-fg-primary'
-                          : 'text-[12.5px] text-fg-secondary'
-                      } ${node.todo?.checked ? 'line-through opacity-60' : ''} ${
-                        dataMasking || node.masked ? 'blur-[4px]' : ''
-                      }`}
-                    />
+                        className={`vk-inline-editor flex-1 min-w-0 select-text cursor-text ${
+                          depth === 0
+                            ? 'text-[15px] font-semibold text-fg-primary'
+                            : depth === 1
+                            ? 'text-[13.5px] font-medium text-fg-primary'
+                            : 'text-[12.5px] text-fg-secondary'
+                        } ${node.todo?.checked ? 'line-through opacity-60' : ''} ${
+                          dataMasking || node.masked ? 'blur-[4px]' : ''
+                        }`}
+                      />
+                    </div>
 
                     {isFloatingRoot && (
                       <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-[9.5px] text-violet-200 shrink-0">

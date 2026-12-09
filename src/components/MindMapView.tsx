@@ -116,8 +116,10 @@ import {
   syncMindMapPushToDb,
 } from '../services/mindmapTaskSync.ts';
 import {
-  computeNodeNumberingMap,
+  clampNumberingGap,
+  computeNodeNumberingEntryMap,
   evaluateFilterSpotlight,
+  type NodeNumberingEntry,
   findAndReplaceInSnapshot,
   foldTreeToLevel,
   resolveBranchFocusSubtree,
@@ -455,13 +457,19 @@ export const MindMapView: React.FC = () => {
     [activeSnapshot, branchFocusId]
   );
 
-  const numberingMap = useMemo(
+  const numberingEntryMap = useMemo(
     () =>
       activeSnapshot
-        ? computeNodeNumberingMap(activeSnapshot.root, activeSnapshot.floatingTopics)
-        : new Map<string, string>(),
+        ? computeNodeNumberingEntryMap(activeSnapshot.root, activeSnapshot.floatingTopics)
+        : new Map<string, NodeNumberingEntry>(),
     [activeSnapshot]
   );
+
+  const numberingMap = useMemo(() => {
+    const map = new Map<string, string>();
+    numberingEntryMap.forEach((entry, id) => map.set(id, entry.label));
+    return map;
+  }, [numberingEntryMap]);
 
   const filterSpotlight = useMemo(
     () =>
@@ -655,13 +663,23 @@ export const MindMapView: React.FC = () => {
         }
       }
     }
+    const activeNumberingEntry = numberingEntryMap.get(selectedNode.id);
+    const activeNumberingOwnerConfig = activeNumberingEntry
+      ? findNodeInSnapshot(activeSnapshot, activeNumberingEntry.ownerNodeId)?.node.numbering
+      : undefined;
     return {
       role,
       siblingIds: findSiblingNodeIds(activeSnapshot, selectedNode.id),
       sameDepthIds: findSameDepthNodeIds(activeSnapshot, selectedNode.id),
       relatedSummary,
+      parentId: hit.parent?.id ?? null,
+      parentTitle: hit.parent?.title,
+      parentNumbering: hit.parent?.numbering,
+      childCount: selectedNode.children?.length ?? 0,
+      activeNumberingOwnerId: activeNumberingEntry?.ownerNodeId ?? null,
+      activeNumberingOwnerConfig,
     };
-  }, [selectedNode, activeSnapshot, selectedIds.length]);
+  }, [selectedNode, activeSnapshot, selectedIds.length, numberingEntryMap]);
 
   const canGroupSelectionAsOverlay = useMemo(() => {
     if (!activeSnapshot || selectedIds.length < 2) return false;
@@ -1734,12 +1752,12 @@ export const MindMapView: React.FC = () => {
   );
 
   const handleBatchUpdateNodeNumbering = useCallback(
-    (nodeIds: string[], update: BatchNumberingUpdate) => {
+    (nodeIds: string[], update: BatchNumberingUpdate, recordUndo = true) => {
       if (nodeIds.length === 0) return;
       commitSnapshot((snap) => {
         const next = applyBatchNodeNumbering(snap, nodeIds, update);
         return next === snap ? null : next;
-      });
+      }, recordUndo);
     },
     [commitSnapshot]
   );
@@ -2453,12 +2471,33 @@ export const MindMapView: React.FC = () => {
   );
 
   const handleUpdateNodeNumbering = useCallback(
-    (nodeId: string, numbering?: MindMapNumberingConfig) => {
-      mutateNode(nodeId, (n) => {
-        n.numbering = numbering;
-      });
+    (nodeId: string, numbering?: MindMapNumberingConfig, recordUndo = true) => {
+      commitSnapshot((snap) => {
+        const hit = findNodeInSnapshot(snap, nodeId);
+        if (!hit) return null;
+        const prev = hit.node.numbering;
+        const normalizedNext =
+          numbering && numbering.pattern !== 'none'
+            ? { ...numbering, gap: clampNumberingGap(numbering.gap) }
+            : undefined;
+        if (!prev && !normalizedNext) return null;
+        if (
+          prev &&
+          normalizedNext &&
+          prev.pattern === normalizedNext.pattern &&
+          Boolean(prev.tiered) === Boolean(normalizedNext.tiered) &&
+          Boolean(prev.startsHere) === Boolean(normalizedNext.startsHere) &&
+          prev.prefix === normalizedNext.prefix &&
+          prev.suffix === normalizedNext.suffix &&
+          clampNumberingGap(prev.gap) === clampNumberingGap(normalizedNext.gap)
+        ) {
+          return null;
+        }
+        hit.node.numbering = normalizedNext;
+        return snap;
+      }, recordUndo);
     },
-    [mutateNode]
+    [commitSnapshot]
   );
 
   const handleApplyNumberingToSiblings = useCallback(
@@ -2756,6 +2795,7 @@ export const MindMapView: React.FC = () => {
       const { svg, width, height } = buildHighFidelitySvg({
         sheet: activeSheet,
         numberingMap,
+        numberingEntryMap,
         dataMasking,
         cropRect,
         customThemes: storage.customThemes,
@@ -2777,7 +2817,7 @@ export const MindMapView: React.FC = () => {
         });
       }
     },
-    [activeSheet, activeDocument, numberingMap, dataMasking, storage.customThemes]
+    [activeSheet, activeDocument, numberingMap, numberingEntryMap, dataMasking, storage.customThemes]
   );
 
   const handleDropNode = useCallback(
@@ -3932,6 +3972,7 @@ export const MindMapView: React.FC = () => {
               zones={activeSnapshot.zones}
               selectedId={selectedId}
               numberingMap={numberingMap}
+              numberingEntryMap={numberingEntryMap}
               dataMasking={dataMasking}
               onSelectNode={(id) => selectOnlyNodes([id])}
               onUpdateTitle={handleUpdateTitle}
@@ -4152,6 +4193,7 @@ export const MindMapView: React.FC = () => {
             searchMatchIds={searchMatchIds}
             activeSearchId={activeSearchId}
             numberingMap={numberingMap}
+            numberingEntryMap={numberingEntryMap}
             spotlightActive={filterSpotlight.active}
             spotlightMatchedIds={filterSpotlight.matchedIds}
             spotlightVisiblePathIds={filterSpotlight.visiblePathIds}
@@ -4645,6 +4687,7 @@ export const MindMapView: React.FC = () => {
         document={activeDocument}
         activeSheet={activeSheet}
         numberingMap={numberingMap}
+        numberingEntryMap={numberingEntryMap}
         dataMasking={dataMasking}
         customThemes={storage.customThemes}
         onClose={() => setIoModal((s) => ({ ...s, open: false }))}

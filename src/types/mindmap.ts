@@ -111,7 +111,10 @@ export type MindMapNumberingPattern =
   | 'arabic'
   | 'upper-alpha'
   | 'lower-alpha'
-  | 'roman';
+  | 'roman'
+  | 'chinese'
+  | 'paren-arabic'
+  | 'circled';
 
 export interface MindMapNumberingConfig {
   pattern: MindMapNumberingPattern;
@@ -119,6 +122,7 @@ export interface MindMapNumberingConfig {
   startsHere?: boolean;
   prefix?: string;
   suffix?: string;
+  gap?: number;
 }
 
 export type MindMapViewMode = 'map' | 'outliner' | 'gantt' | 'pitch';

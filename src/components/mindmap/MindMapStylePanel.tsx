@@ -58,6 +58,7 @@ import {
   ARROW_SHAPE_SPECS,
   BORDER_WIDTH_VALUES,
   BRANCH_STYLE_SPECS,
+  DEFAULT_NUMBERING_GAP,
   FILL_PATTERN_SPECS,
   LINE_PATTERN_SPECS,
   LINE_WIDTH_VALUES,
@@ -66,6 +67,7 @@ import {
   RAINBOW_PALETTE_PRESETS,
   resolveRainbowPalette,
 } from './themeCatalog.ts';
+import { clampNumberingGap } from './focusAndFilter.ts';
 import { MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
 import type { CanvasAlignment } from './canvasTools.ts';
 import {
@@ -100,6 +102,7 @@ import {
 } from './MindMapVisualGalleries.tsx';
 import {
   MarkerBatchPanel,
+  NumberingTargetScope,
   TopicBranchSection,
   TopicImageSection,
   TopicNumberingSection,
@@ -459,6 +462,12 @@ export interface SelectedNodeInspectorMeta {
   siblingIds: string[];
   sameDepthIds: string[];
   relatedSummary?: { hostNodeId: string; summary: MindMapSummary } | null;
+  parentId?: string | null;
+  parentTitle?: string;
+  parentNumbering?: MindMapNumberingConfig;
+  childCount?: number;
+  activeNumberingOwnerId?: string | null;
+  activeNumberingOwnerConfig?: MindMapNumberingConfig;
 }
 
 interface MindMapStylePanelProps {
@@ -494,7 +503,11 @@ interface MindMapStylePanelProps {
   customThemes?: MindMapColorThemePreset[];
   onUpdateNodeStyle: (nodeId: string, style: Partial<MindMapNodeStyle>) => void;
   onUpdateNodeStructure?: (nodeId: string, structure?: MindMapStructureType) => void;
-  onUpdateNodeNumbering?: (nodeId: string, numbering?: MindMapNumberingConfig) => void;
+  onUpdateNodeNumbering?: (
+    nodeId: string,
+    numbering?: MindMapNumberingConfig,
+    recordUndo?: boolean
+  ) => void;
   onApplyNumberingToSiblings?: (nodeId: string) => void;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
@@ -508,7 +521,11 @@ interface MindMapStylePanelProps {
     replaceAll?: boolean
   ) => void;
   onBatchUpdateNodeStructure?: (nodeIds: string[], structure?: MindMapStructureType) => void;
-  onBatchUpdateNodeNumbering?: (nodeIds: string[], update: BatchNumberingUpdate) => void;
+  onBatchUpdateNodeNumbering?: (
+    nodeIds: string[],
+    update: BatchNumberingUpdate,
+    recordUndo?: boolean
+  ) => void;
   onBatchUpdateImage?: (nodeIds: string[], update: BatchImageUpdate) => void;
   onBatchToggleMarker?: (nodeIds: string[], markerId: string) => void;
   onBatchMutateLabels?: (nodeIds: string[], op: BatchLabelOp) => void;
@@ -1083,6 +1100,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onResetNodeStyle,
 }) => {
   const [formatView, setFormatView] = useState<'object' | 'map'>('object');
+  const [numberingScope, setNumberingScope] = useState<NumberingTargetScope>('children');
   const [isAddingTheme, setIsAddingTheme] = useState(false);
   const [themeDraftName, setThemeDraftName] = useState('');
   const [renamingThemeId, setRenamingThemeId] = useState<string | null>(null);
@@ -1134,6 +1152,20 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
       setFormatView('object');
     }
   }, [selectionSignature]);
+
+  const selectedSingleNodeId = selectedNodes.length <= 1 ? selectedNode?.id ?? null : null;
+  const selectedSingleChildCount =
+    selectedNodeMeta?.childCount ?? (selectedNode?.children?.length ?? 0);
+  const selectedSingleHasParent = Boolean(selectedNodeMeta?.parentId);
+
+  useEffect(() => {
+    if (!selectedSingleNodeId) return;
+    // Intentionally exclude selectedSingleChildCount so adding a child while editing this node
+    // does not unexpectedly flip the user's chosen scope tab mid-session.
+    setNumberingScope(
+      selectedSingleHasParent && selectedSingleChildCount === 0 ? 'siblings' : 'children'
+    );
+  }, [selectedSingleNodeId, selectedSingleHasParent]);
 
   const panelSizeStyle: React.CSSProperties = { width: 268, minWidth: 268 };
 
@@ -2697,13 +2729,17 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
               pattern={inspector.numbering.pattern.value}
               tiered={inspector.numbering.tiered.value}
               startsHere={inspector.numbering.startsHere.value}
+              gap={inspector.numbering.gap.value}
               anyActive={inspector.numbering.anyActive}
               mixed={{
                 pattern: inspector.numbering.pattern.mixed,
                 tiered: inspector.numbering.tiered.mixed,
                 startsHere: inspector.numbering.startsHere.mixed,
+                gap: inspector.numbering.gap.mixed,
               }}
-              onUpdateNumbering={(update) => onBatchUpdateNodeNumbering(targetIds, update)}
+              onUpdateNumbering={(update, options) =>
+                onBatchUpdateNodeNumbering(targetIds, update, options?.recordUndo ?? true)
+              }
             />
           )}
 
@@ -3000,36 +3036,97 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             }}
           />
 
-          {onUpdateNodeNumbering && (
-            <TopicNumberingSection
-              pattern={selectedNode.numbering?.pattern ?? 'none'}
-              tiered={Boolean(selectedNode.numbering?.tiered)}
-              startsHere={Boolean(selectedNode.numbering?.startsHere)}
-              anyActive={Boolean(
-                selectedNode.numbering && selectedNode.numbering.pattern !== 'none'
-              )}
-              siblingCount={siblingCount}
-              onUpdateNumbering={(update) => {
-                if (update === undefined || update.pattern === 'none') {
-                  onUpdateNodeNumbering(nodeId, undefined);
-                  return;
+          {onUpdateNodeNumbering && (() => {
+            const canTargetSiblings = Boolean(selectedNodeMeta?.parentId);
+            const effectiveScope: NumberingTargetScope =
+              canTargetSiblings && numberingScope === 'siblings' ? 'siblings' : 'children';
+            const targetNodeId =
+              effectiveScope === 'siblings' && selectedNodeMeta?.parentId
+                ? selectedNodeMeta.parentId
+                : nodeId;
+            const targetCfg =
+              effectiveScope === 'siblings'
+                ? selectedNodeMeta?.parentNumbering
+                : selectedNode.numbering;
+            const activeOwnerId = selectedNodeMeta?.activeNumberingOwnerId ?? null;
+            const activeOwnerCfg = selectedNodeMeta?.activeNumberingOwnerConfig;
+            const inheritedFromAncestor =
+              effectiveScope === 'siblings' &&
+              Boolean(activeOwnerId) &&
+              activeOwnerId !== selectedNodeMeta?.parentId;
+            const hasLocalActive = Boolean(targetCfg && targetCfg.pattern !== 'none');
+            const inheritedGapOwnerActive = Boolean(
+              inheritedFromAncestor && !hasLocalActive && activeOwnerId && activeOwnerCfg
+            );
+            const displayGap = inheritedGapOwnerActive
+              ? clampNumberingGap(activeOwnerCfg?.gap)
+              : clampNumberingGap(targetCfg?.gap);
+            return (
+              <TopicNumberingSection
+                pattern={targetCfg?.pattern ?? 'none'}
+                tiered={Boolean(targetCfg?.tiered)}
+                startsHere={Boolean(targetCfg?.startsHere)}
+                gap={displayGap}
+                anyActive={hasLocalActive}
+                showGapControl={hasLocalActive || inheritedGapOwnerActive}
+                scopeMode={effectiveScope}
+                canTargetSiblings={canTargetSiblings}
+                childCount={selectedSingleChildCount}
+                inheritedFromAncestor={inheritedFromAncestor}
+                siblingCount={siblingCount}
+                onScopeModeChange={setNumberingScope}
+                onUpdateNumbering={(update, options) => {
+                  const recordUndo = options?.recordUndo ?? true;
+                  if (update === undefined || update.pattern === 'none') {
+                    onUpdateNodeNumbering(targetNodeId, undefined, recordUndo);
+                    return;
+                  }
+                  const isGapOnlyUpdate =
+                    update.gap !== undefined &&
+                    update.pattern === undefined &&
+                    update.tiered === undefined &&
+                    update.startsHere === undefined;
+                  if (isGapOnlyUpdate && inheritedGapOwnerActive && activeOwnerId && activeOwnerCfg) {
+                    onUpdateNodeNumbering(
+                      activeOwnerId,
+                      { ...activeOwnerCfg, gap: clampNumberingGap(update.gap) },
+                      recordUndo
+                    );
+                    return;
+                  }
+                  const nextPattern = update.pattern ?? targetCfg?.pattern;
+                  if (!nextPattern || nextPattern === 'none') return;
+                  const defaultStartsHere =
+                    inheritedGapOwnerActive && activeOwnerCfg
+                      ? nextPattern !== activeOwnerCfg.pattern
+                        ? true
+                        : undefined
+                      : targetCfg?.startsHere;
+                  onUpdateNodeNumbering(
+                    targetNodeId,
+                    {
+                      ...(targetCfg ?? {}),
+                      pattern: nextPattern,
+                      tiered: update.tiered ?? targetCfg?.tiered ?? true,
+                      startsHere: update.startsHere ?? defaultStartsHere,
+                      gap: clampNumberingGap(
+                        update.gap ??
+                          targetCfg?.gap ??
+                          (inheritedGapOwnerActive ? activeOwnerCfg?.gap : undefined) ??
+                          DEFAULT_NUMBERING_GAP
+                      ),
+                    },
+                    recordUndo
+                  );
+                }}
+                onApplyToSiblings={
+                  effectiveScope !== 'siblings' && onApplyNumberingToSiblings
+                    ? () => onApplyNumberingToSiblings(nodeId)
+                    : undefined
                 }
-                const nextPattern = update.pattern ?? selectedNode.numbering?.pattern;
-                if (!nextPattern || nextPattern === 'none') return;
-                onUpdateNodeNumbering(nodeId, {
-                  ...(selectedNode.numbering ?? {}),
-                  pattern: nextPattern,
-                  tiered: update.tiered ?? selectedNode.numbering?.tiered ?? true,
-                  startsHere: update.startsHere ?? selectedNode.numbering?.startsHere,
-                });
-              }}
-              onApplyToSiblings={
-                onApplyNumberingToSiblings
-                  ? () => onApplyNumberingToSiblings(nodeId)
-                  : undefined
-              }
-            />
-          )}
+              />
+            );
+          })()}
 
           <UpdateStylePopover
             id="topic-update-style"

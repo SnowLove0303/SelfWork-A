@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Maximize, RotateCw, X } from 'lucide-react';
 import type {
   MindMapArrowShape,
@@ -11,6 +11,14 @@ import type {
   MindMapStructureType,
 } from '../../types/mindmap.ts';
 import { MINDMAP_MARKER_CATEGORIES, MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
+import { clampNumberingGap } from './focusAndFilter.ts';
+import {
+  DEFAULT_NUMBERING_GAP,
+  MAX_NUMBERING_GAP,
+  MIN_NUMBERING_GAP,
+  NUMBERING_GAP_PRESETS,
+  NUMBERING_PATTERN_SPECS,
+} from './themeCatalog.ts';
 import {
   BatchNumberingUpdate,
   summarizeBatchLabels,
@@ -203,92 +211,221 @@ export interface NumberingSectionMixedState {
   pattern?: boolean;
   tiered?: boolean;
   startsHere?: boolean;
+  gap?: boolean;
 }
+
+export type NumberingTargetScope = 'children' | 'siblings';
+
+const NUMBERING_PATTERN_OPTIONS: Array<SelectDropdownOption<MindMapNumberingPattern>> =
+  NUMBERING_PATTERN_SPECS.map((spec) => ({
+    value: spec.id,
+    label: spec.label,
+  }));
 
 export const TopicNumberingSection: React.FC<{
   pattern: MindMapNumberingPattern;
   tiered: boolean;
   startsHere: boolean;
+  gap?: number;
   anyActive: boolean;
+  showGapControl?: boolean;
   mixed?: NumberingSectionMixedState;
+  scopeMode?: NumberingTargetScope;
+  canTargetSiblings?: boolean;
+  childCount?: number;
+  inheritedFromAncestor?: boolean;
   siblingCount?: number;
-  onUpdateNumbering: (update: BatchNumberingUpdate) => void;
+  onScopeModeChange?: (mode: NumberingTargetScope) => void;
+  onUpdateNumbering: (
+    update: BatchNumberingUpdate,
+    options?: { recordUndo?: boolean }
+  ) => void;
   onApplyToSiblings?: () => void;
 }> = ({
   pattern,
   tiered,
   startsHere,
+  gap = DEFAULT_NUMBERING_GAP,
   anyActive,
+  showGapControl = anyActive,
   mixed = {},
+  scopeMode = 'children',
+  canTargetSiblings = false,
+  childCount,
+  inheritedFromAncestor = false,
   siblingCount = 0,
+  onScopeModeChange,
   onUpdateNumbering,
   onApplyToSiblings,
-}) => (
-  <div data-testid="topic-numbering-section">
-    <DividerLine />
-    <SectionCollapse title="子主题编号">
-      <XmindFieldRow label="格式">
-        <SelectDropdown
-          id="topic-numbering-pattern"
-          title="子主题编号格式"
-          value={pattern}
-          mixed={mixed.pattern}
-          options={[
-            { value: 'none', label: '无编号' },
-            { value: 'arabic', label: '1, 2, 3' },
-            { value: 'upper-alpha', label: 'A, B, C' },
-            { value: 'lower-alpha', label: 'a, b, c' },
-            { value: 'roman', label: 'I, II, III' },
-          ]}
-          widthClass="w-[110px]"
-          popoverWidth={148}
-          onChange={(nextPattern) =>
-            onUpdateNumbering(
-              nextPattern === 'none'
-                ? undefined
-                : {
-                    pattern: nextPattern,
-                    ...(mixed.tiered ? {} : { tiered }),
-                  }
-            )
-          }
-        />
-      </XmindFieldRow>
-      {anyActive && (
-        <>
-          <PanelField label="分级递增 (1.1)" inline>
-            <PanelToggle
-              testId="numbering-tiered-toggle"
-              title="分级递增"
-              checked={tiered}
-              mixed={mixed.tiered}
-              onChange={(nextTiered) => onUpdateNumbering({ tiered: nextTiered })}
-            />
-          </PanelField>
-          <PanelField label="从此处起算" inline>
-            <PanelToggle
-              testId="numbering-starts-here-toggle"
-              title="从此处起算"
-              checked={startsHere}
-              mixed={mixed.startsHere}
-              onChange={(nextStarts) => onUpdateNumbering({ startsHere: nextStarts })}
-            />
-          </PanelField>
-          {onApplyToSiblings && siblingCount >= 2 && (
+}) => {
+  const safeGap = clampNumberingGap(gap);
+  const sliderGestureRecordedRef = useRef(false);
+  return (
+    <div data-testid="topic-numbering-section">
+      <DividerLine />
+      <SectionCollapse title="编号">
+        {canTargetSiblings && onScopeModeChange && (
+          <div
+            data-testid="numbering-scope-switch"
+            className="grid grid-cols-2 gap-0.5 p-0.5 rounded-md bg-white/5 border border-white/10"
+          >
             <button
               type="button"
-              data-testid="numbering-sync-siblings-btn"
-              onClick={onApplyToSiblings}
-              className="w-full h-7 rounded-md text-[10px] border border-sky-400/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 cursor-pointer tabular-nums"
+              data-testid="numbering-target-siblings"
+              aria-pressed={scopeMode === 'siblings'}
+              onClick={() => onScopeModeChange('siblings')}
+              className={`h-6 rounded text-[10.5px] font-medium border transition-colors cursor-pointer ${
+                scopeMode === 'siblings'
+                  ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border-transparent'
+              }`}
             >
-              应用编号到所有同级 ({siblingCount})
+              当前同级
             </button>
-          )}
-        </>
-      )}
-    </SectionCollapse>
-  </div>
-);
+            <button
+              type="button"
+              data-testid="numbering-target-children"
+              aria-pressed={scopeMode === 'children'}
+              onClick={() => onScopeModeChange('children')}
+              className={`h-6 rounded text-[10.5px] font-medium border transition-colors cursor-pointer ${
+                scopeMode === 'children'
+                  ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                  : 'text-slate-400 hover:text-slate-200 border-transparent'
+              }`}
+            >
+              下级子主题
+            </button>
+          </div>
+        )}
+        <XmindFieldRow label="格式">
+          <SelectDropdown
+            id="topic-numbering-pattern"
+            title="编号格式"
+            value={pattern}
+            mixed={mixed.pattern}
+            options={NUMBERING_PATTERN_OPTIONS}
+            widthClass="w-[122px]"
+            popoverWidth={168}
+            popoverMaxHeight={320}
+            onChange={(nextPattern) =>
+              onUpdateNumbering(
+                nextPattern === 'none'
+                  ? undefined
+                  : {
+                      pattern: nextPattern,
+                      ...(anyActive && !mixed.tiered ? { tiered } : {}),
+                      ...(anyActive && !mixed.gap ? { gap: safeGap } : {}),
+                    }
+              )
+            }
+          />
+        </XmindFieldRow>
+        {scopeMode === 'children' && childCount === 0 && (
+          <div data-testid="numbering-leaf-hint" className="text-[10px] text-slate-400">
+            暂无下级，新增子主题后生效
+          </div>
+        )}
+        {scopeMode === 'siblings' && inheritedFromAncestor && !anyActive && (
+          <div data-testid="numbering-inherited-hint" className="text-[10px] text-sky-300/80">
+            已继承上级递归编号，可调间距或覆写格式
+          </div>
+        )}
+        {anyActive && (
+          <>
+            <PanelField label="递归分级 (1.1)" inline>
+              <PanelToggle
+                testId="numbering-tiered-toggle"
+                title="递归分级"
+                checked={tiered}
+                mixed={mixed.tiered}
+                onChange={(nextTiered) => onUpdateNumbering({ tiered: nextTiered })}
+              />
+            </PanelField>
+            <PanelField label="从此处起算" inline>
+              <PanelToggle
+                testId="numbering-starts-here-toggle"
+                title="从此处起算"
+                checked={startsHere}
+                mixed={mixed.startsHere}
+                onChange={(nextStarts) => onUpdateNumbering({ startsHere: nextStarts })}
+              />
+            </PanelField>
+          </>
+        )}
+        {showGapControl && (
+          <div className="space-y-1.5" data-testid="numbering-gap-control">
+            <div className="flex items-center justify-between text-[11px] text-slate-300">
+              <span>编号间距</span>
+              <span
+                data-testid="numbering-gap-value"
+                className="text-[10.5px] font-mono tabular-nums text-sky-300"
+              >
+                {mixed.gap ? '多值' : `${safeGap}px`}
+              </span>
+            </div>
+            <input
+              type="range"
+              data-testid="numbering-gap-slider"
+              aria-label="编号与文本间距"
+              min={MIN_NUMBERING_GAP}
+              max={MAX_NUMBERING_GAP}
+              step={1}
+              value={safeGap}
+              onPointerDown={() => {
+                sliderGestureRecordedRef.current = false;
+              }}
+              onPointerUp={() => {
+                sliderGestureRecordedRef.current = false;
+              }}
+              onBlur={() => {
+                sliderGestureRecordedRef.current = false;
+              }}
+              onChange={(e) => {
+                const recordUndo = !sliderGestureRecordedRef.current;
+                sliderGestureRecordedRef.current = true;
+                onUpdateNumbering(
+                  { gap: clampNumberingGap(Number(e.target.value)) },
+                  { recordUndo }
+                );
+              }}
+              className="w-full h-1.5 accent-sky-400 cursor-pointer"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {NUMBERING_GAP_PRESETS.map((preset) => {
+                const active = !mixed.gap && safeGap === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    data-numbering-gap-preset={preset}
+                    onClick={() => onUpdateNumbering({ gap: preset })}
+                    className={`h-5 rounded text-[10px] font-mono tabular-nums border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                        : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/25'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {anyActive && scopeMode !== 'siblings' && onApplyToSiblings && siblingCount >= 2 && (
+          <button
+            type="button"
+            data-testid="numbering-sync-siblings-btn"
+            onClick={onApplyToSiblings}
+            className="w-full h-7 rounded-md text-[10px] border border-sky-400/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 cursor-pointer tabular-nums"
+          >
+            应用编号到所有同级 ({siblingCount})
+          </button>
+        )}
+      </SectionCollapse>
+    </div>
+  );
+};
 
 export interface ImageSectionMixedState {
   width?: boolean;

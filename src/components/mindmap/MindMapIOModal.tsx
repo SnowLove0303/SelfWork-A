@@ -30,6 +30,7 @@ import {
   type SaveFileResult,
 } from '../../services/fileExport.ts';
 import { getActiveSheet } from './catalogs.ts';
+import type { NodeNumberingEntry } from './focusAndFilter.ts';
 import {
   buildHighFidelitySvg,
   exportDocumentToJson,
@@ -49,6 +50,7 @@ interface MindMapIOModalProps {
   document?: MindMapDocument | null;
   activeSheet?: MindMapSheet | null;
   numberingMap?: ReadonlyMap<string, string>;
+  numberingEntryMap?: ReadonlyMap<string, NodeNumberingEntry>;
   dataMasking?: boolean;
   customThemes?: MindMapColorThemePreset[];
   onClose: () => void;
@@ -82,6 +84,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
   document: activeDoc,
   activeSheet: propSheet,
   numberingMap,
+  numberingEntryMap,
   dataMasking = false,
   customThemes,
   onClose,
@@ -122,6 +125,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
           buildHighFidelitySvg({
             sheet,
             numberingMap,
+            numberingEntryMap,
             dataMasking,
             customThemes,
           }).svg
@@ -132,7 +136,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     } else {
       setTextValue('');
     }
-  }, [isOpen, mode, exportTab, activeDoc, sheet, numberingMap, dataMasking, customThemes]);
+  }, [isOpen, mode, exportTab, activeDoc, sheet, numberingMap, numberingEntryMap, dataMasking, customThemes]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -241,6 +245,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
       const { svg, width, height } = buildHighFidelitySvg({
         sheet,
         numberingMap,
+        numberingEntryMap,
         dataMasking,
         customThemes,
       });
@@ -260,6 +265,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     const { svg } = buildHighFidelitySvg({
       sheet,
       numberingMap,
+      numberingEntryMap,
       dataMasking,
       customThemes,
     });

@@ -53,11 +53,20 @@ import {
 } from './styleEngine.ts';
 import {
   ARROW_SHAPE_SPECS,
+  DEFAULT_NUMBERING_GAP,
   LINE_PATTERN_SPECS,
   MAX_STROKE_WIDTH,
+  NUMBERING_PATTERN_SPECS,
   SURFACE_DEFAULT_CANVAS_BG,
 } from './themeCatalog.ts';
+import {
+  clampNumberingGap,
+  computeNodeNumberingEntryMap,
+  type NodeNumberingEntry,
+} from './focusAndFilter.ts';
 import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
+
+const VALID_NUMBERING_PATTERNS = new Set<string>(NUMBERING_PATTERN_SPECS.map((s) => s.id));
 
 export type CodecResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -644,19 +653,16 @@ function deserializeXmindTopic(
       if (ext.provider === 'org.xmind.ui.numbering' && ext.content && typeof ext.content === 'object') {
         const cfg = ext.content as Record<string, unknown>;
         const pattern = cfg.pattern;
-        if (
-          pattern === 'arabic' ||
-          pattern === 'upper-alpha' ||
-          pattern === 'lower-alpha' ||
-          pattern === 'roman' ||
-          pattern === 'none'
-        ) {
+        if (typeof pattern === 'string' && VALID_NUMBERING_PATTERNS.has(pattern)) {
           node.numbering = {
             pattern: pattern as MindMapNumberingPattern,
             tiered: Boolean(cfg.tiered),
             startsHere: Boolean(cfg.startsHere),
             prefix: typeof cfg.prefix === 'string' ? cfg.prefix : undefined,
             suffix: typeof cfg.suffix === 'string' ? cfg.suffix : undefined,
+            ...(typeof cfg.gap === 'number' && Number.isFinite(cfg.gap)
+              ? { gap: clampNumberingGap(cfg.gap) }
+              : {}),
           };
         }
       } else if (ext.provider === 'org.xmind.ui.task' && ext.content && typeof ext.content === 'object') {
@@ -1500,6 +1506,7 @@ function buildShapeSvg(
 export interface HighFidelitySvgOptions {
   sheet: MindMapSheet;
   numberingMap?: ReadonlyMap<string, string>;
+  numberingEntryMap?: ReadonlyMap<string, NodeNumberingEntry>;
   dataMasking?: boolean;
   cropRect?: { x: number; y: number; width: number; height: number };
   layoutResult?: MindMapLayoutResult;
@@ -1509,7 +1516,9 @@ export interface HighFidelitySvgOptions {
 export function buildHighFidelitySvg(
   options: HighFidelitySvgOptions
 ): { svg: string; width: number; height: number } {
-  const { sheet, numberingMap, dataMasking = false, cropRect, customThemes } = options;
+  const { sheet, numberingMap, numberingEntryMap, dataMasking = false, cropRect, customThemes } = options;
+  const computedNumberingEntries =
+    numberingEntryMap ?? computeNodeNumberingEntryMap(sheet.root, sheet.floatingTopics);
   const themeProfile = resolveEffectiveThemeProfile({
     skeletonId: sheet.skeletonId,
     themeId: sheet.themeId,
@@ -1838,7 +1847,13 @@ export function buildHighFidelitySvg(
         shapeFilters.length > 0 ? ` filter="${shapeFilters.join(' ')}"` : '';
       const wrappedShapeEl = shapeFilterAttr ? `<g${shapeFilterAttr}>${shapeEl}</g>` : shapeEl;
 
-      const numLabel = numberingMap?.get(l.node.id);
+      const numEntry = computedNumberingEntries.get(l.node.id);
+      const numLabel = numberingEntryMap
+        ? numEntry?.label
+        : numberingMap
+        ? numberingMap.get(l.node.id)
+        : numEntry?.label;
+      const numGap = numEntry?.gap ?? DEFAULT_NUMBERING_GAP;
       const rawTitle = dataMasking || l.node.masked ? '••••••' : l.node.title;
       const transformedTitle =
         resolved.textTransform === 'uppercase'
@@ -1853,8 +1868,8 @@ export function buildHighFidelitySvg(
         .filter(Boolean)
         .join(' ');
       const todoPrefix = l.node.todo ? (l.node.todo.checked ? '☑ ' : '☐ ') : '';
-      const fullTitle = `${todoPrefix}${numLabel ? `${numLabel} ` : ''}${markerPrefix ? `${markerPrefix} ` : ''}${transformedTitle}`;
-      const lines = fullTitle.split('\n');
+      const bodyWithMarkers = `${markerPrefix ? `${markerPrefix} ` : ''}${transformedTitle}`;
+      const lines = bodyWithMarkers.split('\n');
       const align = resolved.textAlign;
       const textX =
         align === 'left'
@@ -1867,12 +1882,26 @@ export function buildHighFidelitySvg(
       const hasImage = Boolean(l.node.image?.dataUrl);
       const imgH = l.node.image ? Math.min(130, Math.max(36, l.node.image.height)) : 0;
       const textBaseY = hasImage ? l.y + 18 : l.y + l.height / 2 - ((lines.length - 1) * (fontSize + 3)) / 2;
+      const numColor = themeProfile.surfaceMode === 'light' ? '#0369A1' : '#7DD3FC';
+      const numFontSize = Math.max(10, Math.round(fontSize * 0.88));
 
       const textSvg = lines
-        .map(
-          (line, idx) =>
-            `<text x="${textX}" y="${textBaseY + idx * (fontSize + 3)}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="${escapeXml(fontFamilyCss)}" text-anchor="${textAnchor}" dominant-baseline="central"${textDecoAttr}>${escapeXml(line)}</text>`
-        )
+        .map((line, idx) => {
+          const yPos = textBaseY + idx * (fontSize + 3);
+          if (idx === 0 && (todoPrefix || numLabel)) {
+            const innerContent = `${todoPrefix ? `<tspan>${escapeXml(todoPrefix)}</tspan>` : ''}${
+              numLabel
+                ? `<tspan data-svg-numbering="${escapeXml(numLabel)}" fill="${escapeXml(numColor)}" font-size="${numFontSize}" font-weight="600">${escapeXml(numLabel)}</tspan>`
+                : ''
+            }${
+              line
+                ? `<tspan${numLabel ? ` dx="${numGap}"` : ''}${textDecoAttr}>${escapeXml(line)}</tspan>`
+                : ''
+            }`;
+            return `<text x="${textX}" y="${yPos}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="${escapeXml(fontFamilyCss)}" text-anchor="${textAnchor}" dominant-baseline="central">${innerContent}</text>`;
+          }
+          return `<text x="${textX}" y="${yPos}" fill="${escapeXml(textColor)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="${escapeXml(fontFamilyCss)}" text-anchor="${textAnchor}" dominant-baseline="central"${textDecoAttr}>${escapeXml(line)}</text>`;
+        })
         .join('');
 
       const imageSvg = l.node.image?.dataUrl

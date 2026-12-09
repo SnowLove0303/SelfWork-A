@@ -33,8 +33,12 @@ import {
   NodeLayout,
 } from '../../types/mindmap.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
-import { resolveRainbowPalette, SURFACE_DEFAULT_CANVAS_BG } from './themeCatalog.ts';
-import { countTotalDescendants } from './focusAndFilter.ts';
+import {
+  DEFAULT_NUMBERING_GAP,
+  resolveRainbowPalette,
+  SURFACE_DEFAULT_CANVAS_BG,
+} from './themeCatalog.ts';
+import { countTotalDescendants, type NodeNumberingEntry } from './focusAndFilter.ts';
 import {
   computeContinuousDragDelta,
   computeSnapGuidelines,
@@ -383,6 +387,7 @@ interface MindMapCanvasProps {
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
   numberingMap?: ReadonlyMap<string, string>;
+  numberingEntryMap?: ReadonlyMap<string, NodeNumberingEntry>;
   spotlightActive?: boolean;
   spotlightMatchedIds?: ReadonlySet<string>;
   spotlightVisiblePathIds?: ReadonlySet<string>;
@@ -483,6 +488,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onJumpTopicLink,
   onFilterLabel,
   numberingMap,
+  numberingEntryMap,
   spotlightActive = false,
   spotlightMatchedIds,
   spotlightVisiblePathIds,
@@ -2324,7 +2330,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             onCancelEdit={onCancelEdit}
             isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
             isActiveSearch={activeSearchId === layout.node.id}
-            numberingLabel={numberingMap?.get(layout.node.id)}
+            numberingLabel={
+              numberingEntryMap?.get(layout.node.id)?.label ?? numberingMap?.get(layout.node.id)
+            }
+            numberingGap={numberingEntryMap?.get(layout.node.id)?.gap}
             isSpotlightDimmed={
               spotlightActive && !spotlightVisiblePathIds?.has(layout.node.id)
             }
@@ -3683,6 +3692,7 @@ interface NodeCardItemProps {
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
   numberingLabel?: string;
+  numberingGap?: number;
   isSpotlightDimmed?: boolean;
   isSpotlightMatched?: boolean;
   showTopicCount?: boolean;
@@ -3736,6 +3746,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   onRemoveLabel,
   onResizeImage,
   numberingLabel,
+  numberingGap = DEFAULT_NUMBERING_GAP,
   isSpotlightDimmed = false,
   isSpotlightMatched = false,
   showTopicCount = false,
@@ -4183,17 +4194,6 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </span>
         )}
 
-        {numberingLabel && (
-          <span
-            data-numbering={numberingLabel}
-            className={`text-[10.5px] font-mono font-semibold tabular-nums shrink-0 ${
-              isLightSurface ? 'text-sky-700' : 'text-sky-300/90'
-            }`}
-          >
-            {numberingLabel}
-          </span>
-        )}
-
         {markers.length > 0 && (
           <div className="flex items-center gap-1 shrink-0">
             {markers.map((m) =>
@@ -4233,72 +4233,92 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           </div>
         )}
 
-        {isEditing ? (
-          <div className="flex-1 min-w-0 grid">
+        <div
+          data-node-title-group="true"
+          className={`flex-1 min-w-0 flex ${
+            numberingLabel ? 'items-baseline' : 'items-center'
+          } ${justifyContentClass}`}
+          style={numberingLabel ? { columnGap: `${numberingGap}px` } : undefined}
+        >
+          {numberingLabel && (
             <span
-              aria-hidden="true"
-              style={{
-                textAlign: resolved.textAlign,
-                lineHeight: `${exactLineHeight}px`,
-              }}
-              className="col-start-1 row-start-1 invisible whitespace-pre-wrap break-words pointer-events-none select-none"
+              data-numbering={numberingLabel}
+              data-numbering-gap={numberingGap}
+              className={`text-[10.5px] font-mono font-semibold tabular-nums shrink-0 ${
+                isLightSurface ? 'text-sky-700' : 'text-sky-300/90'
+              }`}
             >
-              {(editText || ' ') + (editText.endsWith('\n') ? '\u200b' : '')}
+              {numberingLabel}
             </span>
-            <textarea
-              ref={inputRef}
-              data-node-inline-editor="true"
-              rows={1}
-              value={editText}
-              onChange={(e) => {
-                const val = e.target.value;
-                setEditText(val);
-                onLiveDraftChange?.(val);
-              }}
-              onCompositionStart={() => {
-                isComposingRef.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                isComposingRef.current = false;
-                const val = e.currentTarget.value;
-                setEditText(val);
-                onLiveDraftChange?.(val);
-              }}
-              onKeyDown={handleKeyDown}
-              onBlur={handleCommitEdit}
+          )}
+
+          {isEditing ? (
+            <div className={`${numberingLabel ? 'min-w-[16px]' : 'flex-1 min-w-0'} grid`}>
+              <span
+                aria-hidden="true"
+                style={{
+                  textAlign: resolved.textAlign,
+                  lineHeight: `${exactLineHeight}px`,
+                }}
+                className="col-start-1 row-start-1 invisible whitespace-pre-wrap break-words pointer-events-none select-none"
+              >
+                {(editText || '\u00a0') + (editText.endsWith('\n') ? '\u200b' : '')}
+              </span>
+              <textarea
+                ref={inputRef}
+                data-node-inline-editor="true"
+                rows={1}
+                value={editText}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditText(val);
+                  onLiveDraftChange?.(val);
+                }}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isComposingRef.current = false;
+                  const val = e.currentTarget.value;
+                  setEditText(val);
+                  onLiveDraftChange?.(val);
+                }}
+                onKeyDown={handleKeyDown}
+                onBlur={handleCommitEdit}
+                style={{
+                  textAlign: resolved.textAlign,
+                  lineHeight: `${exactLineHeight}px`,
+                }}
+                className="vk-inline-editor col-start-1 row-start-1 w-full h-full p-0 m-0 text-inherit resize-none overflow-hidden whitespace-pre-wrap break-words select-text cursor-text"
+              />
+            </div>
+          ) : (
+            <span
+              data-node-title="true"
               style={{
                 textAlign: resolved.textAlign,
                 lineHeight: `${exactLineHeight}px`,
+                textTransform:
+                  resolved.textTransform !== 'none' ? resolved.textTransform : undefined,
+                textDecoration: [
+                  resolved.strikethrough || node.todo?.checked ? 'line-through' : '',
+                  resolved.underline ? 'underline' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined,
               }}
-              className="vk-inline-editor col-start-1 row-start-1 w-full h-full p-0 m-0 text-inherit resize-none overflow-hidden whitespace-pre-wrap break-words select-text cursor-text"
-            />
-          </div>
-        ) : (
-          <span
-            data-node-title="true"
-            style={{
-              textAlign: resolved.textAlign,
-              lineHeight: `${exactLineHeight}px`,
-              textTransform:
-                resolved.textTransform !== 'none' ? resolved.textTransform : undefined,
-              textDecoration: [
-                resolved.strikethrough || node.todo?.checked ? 'line-through' : '',
-                resolved.underline ? 'underline' : '',
-              ]
-                .filter(Boolean)
-                .join(' ') || undefined,
-            }}
-            className={`${
-              node.title.includes('\n') || resolved.fixedWidth
-                ? 'whitespace-pre-wrap break-words'
-                : 'truncate'
-            } flex-1 min-w-0 ${
-              node.todo?.checked || resolved.strikethrough ? 'opacity-65' : ''
-            } ${dataMasking || node.masked ? 'blur-[4px] select-none' : ''}`}
-          >
-            {node.title}
-          </span>
-        )}
+              className={`${
+                node.title.includes('\n') || resolved.fixedWidth
+                  ? 'whitespace-pre-wrap break-words'
+                  : 'truncate'
+              } ${numberingLabel ? 'min-w-0' : 'flex-1 min-w-0'} ${
+                node.todo?.checked || resolved.strikethrough ? 'opacity-65' : ''
+              } ${dataMasking || node.masked ? 'blur-[4px] select-none' : ''}`}
+            >
+              {node.title}
+            </span>
+          )}
+        </div>
 
         {showTopicCount && totalDescendantCount > 0 && !node.collapsed && (
           <span
