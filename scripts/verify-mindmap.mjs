@@ -1464,14 +1464,239 @@ async function runProbes() {
       'Probe 17: Xmind Style/Canvas/Theme Suite verified (0px/5px dash-dot, branch arrows, fixedWidth, uppercase, sibling numbering, rounded-elbow+4px+CJK, Light Paper × Underline Skeleton, Theme Editor modal CRUD)'
     );
 
-    // PROBE 18: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 18: Multi-Selection Management Tools & Vector Shape Editor Parity (ISSUE-01..06)
+    // Open docked Outline sidebar and Ctrl-select styledTarget.nodeId (main) + styledTarget.childNodeId (sub)
+    const outlineOpenAlready = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mindmap-outline-sidebar"]'))`);
+    if (!outlineOpenAlready) {
+      await clickSelector(cdp, 'button[title*="大纲导航"]', 'Open docked Outline sidebar for multi-select probe');
+      await cdp.waitLayoutSettle(150);
+    }
+
+    // Plain click main branch first, then Ctrl-click its child sub-topic (under logic-underline they have different shapes!)
+    await clickSelector(cdp, `[data-outline-nav-node="${styledTarget.nodeId}"]`, 'Select main branch via outline');
+    await cdp.waitLayoutSettle(120);
+    const ctrlOutlinePt = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-outline-nav-node="${styledTarget.childNodeId}"]');
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(ctrlOutlinePt), 'Child branch row must exist in outline sidebar for Ctrl multi-select');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: ctrlOutlinePt.x, y: ctrlOutlinePt.y, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: ctrlOutlinePt.x, y: ctrlOutlinePt.y, button: 'left', buttons: 1, modifiers: 2, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: ctrlOutlinePt.x, y: ctrlOutlinePt.y, button: 'left', buttons: 0, modifiers: 2, clickCount: 1 });
+    await cdp.waitLayoutSettle(160);
+
+    // Ensure Format panel is open
+    const formatToggleOpen = await cdp.evalJson(`Boolean(document.querySelector('button[title="展开格式面板"]'))`);
+    if (formatToggleOpen) {
+      await clickSelector(cdp, 'button[title="展开格式面板"]', 'Open Format panel for multi-select probe');
+      await cdp.waitLayoutSettle(140);
+    }
+
+    const multiInitCheck = await cdp.evalJson(`(() => {
+      const shapeBtn = document.querySelector('[data-control-id="topic-shape"]');
+      const glyph = shapeBtn?.querySelector('[data-shape-glyph]');
+      const outlineSelCount = document.querySelectorAll('[data-outline-selected="true"]').length;
+      return {
+        outlineSelCount,
+        hasBatchBadge: (document.body.textContent || '').includes('已选 2 主题'),
+        shapeBtnText: (shapeBtn?.textContent || '').trim(),
+        shapeGlyph: glyph?.getAttribute('data-shape-glyph') || null,
+        shapeMixed: shapeBtn?.getAttribute('data-mixed') || null,
+        hasFixedWidthInput: Boolean(document.querySelector('[data-testid="topic-fixed-width-input"]')),
+        hasBranchSection: Boolean(document.querySelector('[data-testid="topic-branch-section"]')),
+        hasNumberingSection: Boolean(document.querySelector('[data-testid="topic-numbering-section"]')),
+      };
+    })()`);
+    assert(
+      multiInitCheck.outlineSelCount === 2 &&
+        multiInitCheck.hasBatchBadge &&
+        multiInitCheck.shapeMixed === 'true' &&
+        multiInitCheck.shapeGlyph === 'mixed' &&
+        multiInitCheck.shapeBtnText.includes('多种形状') &&
+        multiInitCheck.hasFixedWidthInput &&
+        multiInitCheck.hasBranchSection &&
+        multiInitCheck.hasNumberingSection,
+      `Multi-select inspector parity initial state failed: ${JSON.stringify(multiInitCheck)}`
+    );
+    await saveShot(cdp, '22-multiselect-shape-branch-inspector');
+
+    // Open vector shape grid -> assert 16 vector SVG options -> pick Hexagon -> verify both canvas cards update
+    await clickSelector(cdp, '[data-control-id="topic-shape"]', 'Open multi-select vector shape grid');
+    const shapeGridInfo = await cdp.evalJson(`(() => {
+      const opts = Array.from(document.querySelectorAll('[data-style-popover-portal="true"] [data-shape-option]'));
+      const svgCount = opts.filter((o) => Boolean(o.querySelector('svg[data-shape-glyph]'))).length;
+      return { total: opts.length, svgCount };
+    })()`);
+    assert(
+      shapeGridInfo.total === 16 && shapeGridInfo.svgCount === 16,
+      `Shape grid must render 16 miniature SVG vector glyphs, got ${JSON.stringify(shapeGridInfo)}`
+    );
+    await clickSelector(cdp, '[data-style-popover-portal="true"] [data-shape-option="hexagon"]', 'Apply hexagon shape to both selected branches');
+    await cdp.waitLayoutSettle(160);
+    const afterHexagon = await cdp.evalJson(`(() => {
+      const s1 = document.querySelector('[data-node-id="${styledTarget.nodeId}"] svg[data-node-shape-svg]')?.getAttribute('data-node-shape-svg');
+      const s2 = document.querySelector('[data-node-id="${styledTarget.childNodeId}"] svg[data-node-shape-svg]')?.getAttribute('data-node-shape-svg');
+      const shapeBtn = document.querySelector('[data-control-id="topic-shape"]');
+      return {
+        s1,
+        s2,
+        btnText: (shapeBtn?.textContent || '').trim(),
+        btnGlyph: shapeBtn?.querySelector('[data-shape-glyph]')?.getAttribute('data-shape-glyph'),
+      };
+    })()`);
+    assert(
+      afterHexagon.s1 === 'hexagon' &&
+        afterHexagon.s2 === 'hexagon' &&
+        afterHexagon.btnGlyph === 'hexagon' &&
+        afterHexagon.btnText.includes('六边形'),
+      `Batch hexagon shape must apply to both branches and update trigger glyph/label: ${JSON.stringify(afterHexagon)}`
+    );
+
+    // Multi-select fixed width commit & reset + batch branch line pattern & arrow end
+    await setInputValue(cdp, '[data-testid="topic-fixed-width-input"]', '170');
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(140);
+    const batchFw = await cdp.evalJson(`({
+      w1: document.querySelector('[data-node-id="${styledTarget.nodeId}"]')?.getAttribute('data-fixed-width'),
+      w2: document.querySelector('[data-node-id="${styledTarget.childNodeId}"]')?.getAttribute('data-fixed-width'),
+    })`);
+    assert(batchFw.w1 === '170' && batchFw.w2 === '170', `Batch fixedWidth=170 failed: ${JSON.stringify(batchFw)}`);
+    await clickSelector(cdp, '[data-testid="topic-fixed-width-reset"]', 'Reset batch fixed width');
+    await cdp.waitLayoutSettle(120);
+
+    await clickSelector(cdp, '#topic-branch-line-pattern', 'Open multi-select branch line pattern');
+    await clickSelector(cdp, '[data-select-option="dashed"]', 'Apply dashed branch pattern to both branches');
+    await clickSelector(cdp, '#topic-branch-arrow-end', 'Open multi-select branch arrow end');
+    await clickSelector(cdp, '[data-select-option="spearhead"]', 'Apply spearhead arrow end to both branches');
+    await cdp.waitLayoutSettle(140);
+    const batchBranchDom = await cdp.evalJson(`(() => {
+      const e1 = document.querySelector('path[data-to-node-id="${styledTarget.nodeId}"]');
+      const e2 = document.querySelector('path[data-to-node-id="${styledTarget.childNodeId}"]');
+      return {
+        p1: e1?.getAttribute('data-line-style'),
+        p2: e2?.getAttribute('data-line-style'),
+        a1: e1?.getAttribute('data-arrow-end'),
+        a2: e2?.getAttribute('data-arrow-end'),
+      };
+    })()`);
+    assert(
+      batchBranchDom.p1 === 'dashed' &&
+        batchBranchDom.p2 === 'dashed' &&
+        batchBranchDom.a1 === 'spearhead' &&
+        batchBranchDom.a2 === 'spearhead',
+      `Batch branch pattern & arrow must apply to both selected branches: ${JSON.stringify(batchBranchDom)}`
+    );
+
+    // Heterogeneous Central + 2 Branches check: Ctrl-click central root in outline -> branch section stays visible with "2 分支" badge
+    const rootOutlinePt = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-outline-nav-node="${rootNodeId}"]');
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(rootOutlinePt), 'Central root row must exist in outline sidebar');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rootOutlinePt.x, y: rootOutlinePt.y, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rootOutlinePt.x, y: rootOutlinePt.y, button: 'left', buttons: 1, modifiers: 2, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rootOutlinePt.x, y: rootOutlinePt.y, button: 'left', buttons: 0, modifiers: 2, clickCount: 1 });
+    await cdp.waitLayoutSettle(140);
+    const heteroBadge = await cdp.evalJson(`({
+      selected3: (document.body.textContent || '').includes('已选 3 主题'),
+      branchBadge: (document.querySelector('[data-testid="branch-eligible-badge"]')?.textContent || '').trim(),
+    })`);
+    assert(
+      heteroBadge.selected3 && heteroBadge.branchBadge === '2 分支',
+      `Central + 2 branches must keep Branch section visible with "2 分支" badge: ${JSON.stringify(heteroBadge)}`
+    );
+    // Ctrl-click central root again to deselect it back to the 2 branches
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rootOutlinePt.x, y: rootOutlinePt.y, button: 'left', buttons: 1, modifiers: 2, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rootOutlinePt.x, y: rootOutlinePt.y, button: 'left', buttons: 0, modifiers: 2, clickCount: 1 });
+    await cdp.waitLayoutSettle(120);
+
+    // Batch numbering check
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Open multi-select numbering pattern');
+    await clickSelector(cdp, '[data-select-option="upper-alpha"]', 'Apply upper-alpha numbering to both selected branches');
+    await cdp.waitLayoutSettle(120);
+    const hasNumToggle = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="numbering-tiered-toggle"]'))`);
+    assert(hasNumToggle, 'Multi-select numbering must reveal tiered toggle after selecting upper-alpha');
+
+    // Batch Marker panel tri-state + Floating Toolbar batch Label popover
+    await clickSelector(cdp, 'button[title="展开标记面板"]', 'Switch to Marker panel in multi-select');
+    await cdp.waitLayoutSettle(140);
+    const markerIndicator = await cdp.evalJson(`(document.querySelector('[data-testid="marker-selection-indicator"]')?.textContent || '').trim()`);
+    assert(markerIndicator === '已选 2 主题', `Marker panel must show "已选 2 主题", got "${markerIndicator}"`);
+    await clickSelector(cdp, '[data-marker-btn="flag-red"]', 'Batch-add red flag marker to both branches');
+    await cdp.waitLayoutSettle(120);
+    const flagStateAll = await cdp.evalJson(`document.querySelector('[data-marker-btn="flag-red"]')?.getAttribute('data-marker-state')`);
+    assert(flagStateAll === 'all', `Red flag marker state must converge to "all", got "${flagStateAll}"`);
+
+    const labelBtnEnabled = await cdp.evalJson(`(() => {
+      const btn = document.querySelector('button[title="标签 (F3)"]');
+      return Boolean(btn && !btn.disabled);
+    })()`);
+    assert(labelBtnEnabled, 'Top floating toolbar Label button must be enabled during multi-selection');
+    await clickSelector(cdp, 'button[title="标签 (F3)"]', 'Open batch label popover from floating toolbar');
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, '[data-testid="label-popover-input"]', '批量验证');
+    await clickSelector(cdp, '[data-testid="label-popover-submit"]', 'Add batch label to both branches');
+    await cdp.waitLayoutSettle(140);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+    const batchLabelsDom = await cdp.evalJson(`({
+      has1: (document.querySelector('[data-node-id="${styledTarget.nodeId}"]')?.textContent || '').includes('批量验证'),
+      has2: (document.querySelector('[data-node-id="${styledTarget.childNodeId}"]')?.textContent || '').includes('批量验证'),
+    })`);
+    assert(
+      batchLabelsDom.has1 && batchLabelsDom.has2,
+      `Batch label "批量验证" must appear on both selected branch cards: ${JSON.stringify(batchLabelsDom)}`
+    );
+
+    // Context menu batch style reset + single-step Ctrl+Z undo
+    await clickSelector(cdp, 'button[title="收起大纲导航"]', 'Collapse outline sidebar before context menu check');
+    await cdp.waitLayoutSettle(120);
+    await rightClickSelector(cdp, `[data-node-id="${styledTarget.nodeId}"]`, 'Right-click selected branch in multi-selection');
+    await cdp.waitLayoutSettle(120);
+    const ctxResetLabel = await cdp.evalJson(`(() => {
+      const btn = Array.from(document.querySelectorAll('[data-testid="mindmap-context-menu"] button')).find((b) => (b.textContent || '').includes('重置样式'));
+      return btn ? btn.textContent.trim() : '';
+    })()`);
+    assert(ctxResetLabel.includes('重置样式 (2)'), `Multi-select context menu must display "重置样式 (2)", got "${ctxResetLabel}"`);
+    await clickButtonByText(cdp, '重置样式 (2)', '[data-testid="mindmap-context-menu"]');
+    await cdp.waitLayoutSettle(160);
+    const afterBatchReset = await cdp.evalJson(`({
+      s1: document.querySelector('[data-node-id="${styledTarget.nodeId}"] svg[data-node-shape-svg]')?.getAttribute('data-node-shape-svg') || null,
+      s2: document.querySelector('[data-node-id="${styledTarget.childNodeId}"] svg[data-node-shape-svg]')?.getAttribute('data-node-shape-svg') || null,
+    })`);
+    assert(
+      afterBatchReset.s1 !== 'hexagon' && afterBatchReset.s2 !== 'hexagon',
+      `Context menu batch reset must reset BOTH selected nodes, got ${JSON.stringify(afterBatchReset)}`
+    );
+
+    // Single Ctrl+Z undo must restore hexagon on BOTH selected branches atomically
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'z', code: 'KeyZ', modifiers: 2, windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', modifiers: 2, windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90 });
+    await cdp.waitLayoutSettle(160);
+    const afterBatchUndo = await cdp.evalJson(`({
+      s1: document.querySelector('[data-node-id="${styledTarget.nodeId}"] svg[data-node-shape-svg]')?.getAttribute('data-node-shape-svg') || null,
+      s2: document.querySelector('[data-node-id="${styledTarget.childNodeId}"] svg[data-node-shape-svg]')?.getAttribute('data-node-shape-svg') || null,
+    })`);
+    assert(
+      afterBatchUndo.s1 === 'hexagon' && afterBatchUndo.s2 === 'hexagon',
+      `Single Ctrl+Z must atomically restore hexagon on BOTH branches, got ${JSON.stringify(afterBatchUndo)}`
+    );
+    passed.push('Probe 18: Multi-selection management parity verified (Outline Ctrl multi-select, explicit 16-SVG vector shape editor + mixed state, batch fixedWidth, batch Branch section + central/branch role safety, batch numbering, tri-state Marker/Label popover, Context Menu batch reset & atomic Ctrl+Z undo)');
+
+    // PROBE 19: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 18: Zero uncaught browser/runtime exceptions across all 17 user journeys');
+    passed.push('Probe 19: Zero uncaught browser/runtime exceptions across all 18 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/18)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/19)`);
 }
 
 runProbes().catch((err) => {

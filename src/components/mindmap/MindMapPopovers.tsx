@@ -7,6 +7,10 @@ import type {
   MindMapNode,
   MindMapTask,
 } from '../../types/mindmap.ts';
+import {
+  BatchLabelOp,
+  summarizeBatchLabels,
+} from './multiSelectEngine.ts';
 
 export type MindMapPopoverKind =
   | { type: 'note'; nodeId: string }
@@ -20,11 +24,13 @@ export type MindMapPopoverKind =
 interface MindMapPopoversProps {
   popover: MindMapPopoverKind | null;
   node: MindMapNode | null;
+  targetNodes?: MindMapNode[];
   allNodes: Array<{ id: string; title: string; scopeLabel: string }>;
   allLabels?: string[];
   onClose: () => void;
   onSaveNote: (nodeId: string, note: string) => void;
   onUpdateLabels: (nodeId: string, labels: string[]) => void;
+  onBatchMutateLabels?: (nodeIds: string[], op: BatchLabelOp) => void;
   onUpdateTopicLink: (nodeId: string, targetId?: string) => void;
   onUpdateNodeLink?: (nodeId: string, link: string) => void;
   onOpenLink?: (link: string) => void;
@@ -49,11 +55,13 @@ const EQ_SNIPPETS: Array<{ label: string; tex: string }> = [
 export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
   popover,
   node,
+  targetNodes,
   allNodes,
   allLabels = [],
   onClose,
   onSaveNote,
   onUpdateLabels,
+  onBatchMutateLabels,
   onUpdateTopicLink,
   onUpdateNodeLink,
   onOpenLink,
@@ -153,8 +161,24 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     attachment: '附件',
   };
 
+  const labelTargets =
+    popover.type === 'label' &&
+    targetNodes &&
+    targetNodes.length >= 2 &&
+    targetNodes.some((n) => n.id === node.id)
+      ? targetNodes
+      : [node];
+  const isBatchLabel = popover.type === 'label' && labelTargets.length >= 2;
+  const labelTargetIds = labelTargets.map((n) => n.id);
+  const labelEntries = summarizeBatchLabels(labelTargets);
+  const labelStateMap = new Map(labelEntries.map((e) => [e.label, e.state]));
   const nodeLabels = node.labels ?? [];
+
   const toggleLabel = (lbl: string) => {
+    if (isBatchLabel && onBatchMutateLabels) {
+      onBatchMutateLabels(labelTargetIds, { kind: 'toggle', label: lbl });
+      return;
+    }
     if (nodeLabels.includes(lbl)) {
       onUpdateLabels(
         node.id,
@@ -163,6 +187,17 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     } else {
       onUpdateLabels(node.id, [...nodeLabels, lbl]);
     }
+  };
+
+  const removeLabel = (lbl: string) => {
+    if (isBatchLabel && onBatchMutateLabels) {
+      onBatchMutateLabels(labelTargetIds, { kind: 'remove', label: lbl });
+      return;
+    }
+    onUpdateLabels(
+      node.id,
+      nodeLabels.filter((x) => x !== lbl)
+    );
   };
 
   return (
@@ -177,8 +212,8 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
         <div className="h-10 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[13px] font-semibold text-fg-primary">{titles[popover.type]}</span>
-            <span className="text-[11px] text-fg-muted truncate">
-              · {node.title}
+            <span className="text-[11px] text-fg-muted truncate tabular-nums">
+              · {isBatchLabel ? `已选 ${labelTargets.length} 主题` : node.title}
             </span>
           </div>
           <button
@@ -233,32 +268,41 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
           </div>
         )}
 
-        {/* 2. 标签 (Labels - 无 # 前缀，支持批量输入与导图已有标签一键复用) */}
+        {/* 2. 标签 (Labels - 无 # 前缀，支持单选与多选三态批量增删) */}
         {popover.type === 'label' && (
-          <div className="p-3.5 flex flex-col gap-3">
+          <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-label-popover">
             <div className="flex flex-wrap items-center gap-1.5 min-h-[28px]">
-              {nodeLabels.length > 0 ? (
-                nodeLabels.map((lbl) => (
-                  <span
-                    key={lbl}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-200 border border-sky-500/35"
-                  >
-                    <span>{lbl}</span>
-                    <button
-                      type="button"
-                      title="删除标签"
-                      onClick={() =>
-                        onUpdateLabels(
-                          node.id,
-                          nodeLabels.filter((x) => x !== lbl)
-                        )
-                      }
-                      className="hover:text-rose-300 cursor-pointer"
+              {labelEntries.length > 0 ? (
+                labelEntries.map((entry) => {
+                  const isPartial = entry.state === 'partial';
+                  return (
+                    <span
+                      key={entry.label}
+                      data-popover-label={entry.label}
+                      data-label-state={entry.state}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border ${
+                        isPartial
+                          ? 'bg-sky-500/10 text-sky-200/90 border-sky-400/40 border-dashed'
+                          : 'bg-sky-500/15 text-sky-200 border-sky-500/35'
+                      }`}
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))
+                      <span>{entry.label}</span>
+                      {isBatchLabel && isPartial && (
+                        <span className="text-[10px] font-mono tabular-nums opacity-75">
+                          {entry.count}/{labelTargets.length}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        title="删除标签"
+                        onClick={() => removeLabel(entry.label)}
+                        className="hover:text-rose-300 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  );
+                })
               ) : (
                 <span className="text-[11px] text-slate-500">暂无标签，输入名称或从下方点选添加</span>
               )}
@@ -271,26 +315,32 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   .map((s) => s.trim().replace(/^#+/, ''))
                   .filter(Boolean);
                 if (parts.length === 0) return;
-                const merged = [...nodeLabels];
-                for (const p of parts) {
-                  if (!merged.includes(p)) merged.push(p);
+                if (isBatchLabel && onBatchMutateLabels) {
+                  onBatchMutateLabels(labelTargetIds, { kind: 'add', labels: parts });
+                } else {
+                  const merged = [...nodeLabels];
+                  for (const p of parts) {
+                    if (!merged.includes(p)) merged.push(p);
+                  }
+                  onUpdateLabels(node.id, merged);
                 }
-                onUpdateLabels(node.id, merged);
                 setLabelInput('');
               }}
               className="flex gap-1.5"
             >
               <input
                 ref={inputRef}
+                data-testid="label-popover-input"
                 type="text"
                 value={labelInput}
                 onChange={(e) => setLabelInput(e.target.value)}
-                placeholder="输入标签名（支持逗号分隔多条）"
+                placeholder="输入标签名（逗号分隔）"
                 className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
               />
               <button
                 type="submit"
-                className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-xs flex items-center gap-1"
+                data-testid="label-popover-submit"
+                className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-xs flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>添加</span>
@@ -298,19 +348,21 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             </form>
             {allLabels.length > 0 && (
               <div className="pt-2 border-t border-white/10 flex flex-col gap-1.5">
-                <span className="text-[10px] text-slate-400">本导图已有标签（点击开关）</span>
+                <span className="text-[10px] text-slate-400">已有标签</span>
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                   {allLabels.map((lbl) => {
-                    const active = nodeLabels.includes(lbl);
+                    const state = labelStateMap.get(lbl) ?? 'none';
                     return (
                       <button
                         key={lbl}
                         type="button"
                         onClick={() => toggleLabel(lbl)}
                         className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
-                          active
+                          state === 'all'
                             ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
-                            : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
+                            : state === 'partial'
+                              ? 'bg-sky-500/10 border-sky-400/40 border-dashed text-sky-200'
+                              : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
                         }`}
                       >
                         {lbl}
@@ -320,14 +372,20 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 </div>
               </div>
             )}
-            {nodeLabels.length > 0 && (
+            {labelEntries.length > 0 && (
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => onUpdateLabels(node.id, [])}
-                  className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+                  onClick={() => {
+                    if (isBatchLabel && onBatchMutateLabels) {
+                      onBatchMutateLabels(labelTargetIds, { kind: 'clear' });
+                    } else {
+                      onUpdateLabels(node.id, []);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                 >
-                  清空当前节点标签
+                  {isBatchLabel ? '清空已选标签' : '清空当前标签'}
                 </button>
               </div>
             )}

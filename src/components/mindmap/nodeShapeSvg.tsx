@@ -372,3 +372,185 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
     </svg>
   );
 };
+
+/**
+ * SSOT miniature vector outline glyph for all 16 MindMapNodeShape values.
+ * Shared across inspector trigger rows and 16-shape picker grids so every shape
+ * is rendered with crisp geometry rather than fallback Unicode symbols.
+ */
+export const TopicShapeGlyph: React.FC<{
+  shape: MindMapNodeShape;
+  className?: string;
+}> = ({ shape, className = 'w-6 h-3.5 shrink-0' }) => {
+  const strokeProps = {
+    stroke: 'currentColor',
+    strokeWidth: 1.45,
+    strokeLinejoin: 'round' as const,
+    strokeLinecap: 'round' as const,
+    fill: 'currentColor',
+    fillOpacity: 0.14,
+  };
+
+  const renderGlyphBody = () => {
+    switch (shape) {
+      case 'rect':
+        return <rect x="2" y="2" width="24" height="12" rx="0.5" {...strokeProps} />;
+      case 'pill':
+        return <rect x="2" y="2" width="24" height="12" rx="6" {...strokeProps} />;
+      case 'underline':
+        return (
+          <>
+            <line
+              x1="7"
+              y1="7.5"
+              x2="21"
+              y2="7.5"
+              stroke="currentColor"
+              strokeWidth={1.2}
+              strokeOpacity={0.45}
+              strokeLinecap="round"
+            />
+            <line
+              x1="2.5"
+              y1="12.5"
+              x2="25.5"
+              y2="12.5"
+              stroke="currentColor"
+              strokeWidth={1.7}
+              strokeLinecap="round"
+            />
+          </>
+        );
+      case 'none':
+        return (
+          <>
+            <rect
+              x="2"
+              y="2"
+              width="24"
+              height="12"
+              rx="2.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.1}
+              strokeDasharray="2 2.4"
+              strokeOpacity={0.4}
+            />
+            <line
+              x1="8"
+              y1="8"
+              x2="20"
+              y2="8"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              strokeLinecap="round"
+            />
+          </>
+        );
+      case 'parallelogram':
+        return <polygon points="6.5,2 26,2 21.5,14 2,14" {...strokeProps} />;
+      case 'diamond':
+        return <polygon points="14,1.5 26.5,8 14,14.5 1.5,8" {...strokeProps} />;
+      case 'hexagon':
+        return <polygon points="7,2 21,2 26.5,8 21,14 7,14 1.5,8" {...strokeProps} />;
+      case 'ellipse':
+        return <ellipse cx="14" cy="8" rx="12" ry="6" {...strokeProps} />;
+      case 'cloud':
+        return (
+          <g transform="translate(2, 2)">
+            <path d={buildCloudBoundaryPath(24, 12)} {...strokeProps} />
+          </g>
+        );
+      case 'card':
+        return (
+          <>
+            <rect x="2" y="2" width="24" height="12" rx="2.5" {...strokeProps} />
+            <rect
+              x="2"
+              y="2"
+              width="24"
+              height="3.2"
+              rx="1"
+              fill="currentColor"
+              fillOpacity={0.75}
+            />
+          </>
+        );
+      case 'database':
+        return (
+          <>
+            <path
+              d="M 4 4.5 V 11.8 C 4 13.3 8.5 14.3 14 14.3 C 19.5 14.3 24 13.3 24 11.8 V 4.5"
+              {...strokeProps}
+            />
+            <ellipse cx="14" cy="4.5" rx="10" ry="2.4" {...strokeProps} />
+          </>
+        );
+      case 'bracket':
+        return (
+          <path
+            d="M 7.5 2 H 3 V 14 H 7.5 M 20.5 2 H 25 V 14 H 20.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      case 'flag':
+        return <polygon points="3,2 25.5,2 21,8 25.5,14 3,14" {...strokeProps} />;
+      case 'arrow-right':
+        return <polygon points="2.5,2 20.5,2 26,8 20.5,14 2.5,14" {...strokeProps} />;
+      case 'trapezoid':
+        return <polygon points="6.5,2 21.5,2 26,14 2,14" {...strokeProps} />;
+      case 'rounded':
+      default:
+        return <rect x="2" y="2" width="24" height="12" rx="3.5" {...strokeProps} />;
+    }
+  };
+
+  return (
+    <svg
+      viewBox="0 0 28 16"
+      data-shape-glyph={shape}
+      className={className}
+      aria-hidden="true"
+    >
+      {renderGlyphBody()}
+    </svg>
+  );
+};
+
+/**
+ * Vector glyph representing a heterogeneous multi-selection with mixed node shapes.
+ */
+export const MixedShapeGlyph: React.FC<{ className?: string }> = ({
+  className = 'w-6 h-3.5 shrink-0',
+}) => (
+  <svg
+    viewBox="0 0 28 16"
+    data-shape-glyph="mixed"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect
+      x="2"
+      y="2"
+      width="14"
+      height="9.5"
+      rx="2.5"
+      fill="currentColor"
+      fillOpacity={0.14}
+      stroke="currentColor"
+      strokeWidth={1.35}
+    />
+    <polygon
+      points="19,4 26.5,9.2 19,14.5 11.5,9.2"
+      fill="currentColor"
+      fillOpacity={0.2}
+      stroke="currentColor"
+      strokeWidth={1.35}
+      strokeLinejoin="round"
+    />
+  </svg>
+);

@@ -79,6 +79,19 @@ import { MindMapTemplateModal } from './mindmap/MindMapTemplateModal.tsx';
 import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
 import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
 import {
+  applyBatchMutateLabels,
+  applyBatchNodeImagePatch,
+  applyBatchNodeNumbering,
+  applyBatchNodeStructure,
+  applyBatchToggleCollapse,
+  applyBatchToggleMarker,
+  applyBatchToggleTodo,
+  BatchImageUpdate,
+  BatchLabelOp,
+  BatchNumberingUpdate,
+  computeLinearMultiSelection,
+} from './mindmap/multiSelectEngine.ts';
+import {
   MINDMAP_SKELETON_PRESETS,
   SURFACE_DEFAULT_CANVAS_BG,
 } from './mindmap/themeCatalog.ts';
@@ -232,6 +245,7 @@ export const MindMapView: React.FC = () => {
   // 多选与排他性辅助对象选中态
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
+  const outlineSelectionAnchorRef = useRef<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
   const [selectedBoundaryRef, setSelectedBoundaryRef] = useState<{
@@ -1708,6 +1722,83 @@ export const MindMapView: React.FC = () => {
     [commitSnapshot]
   );
 
+  const handleBatchUpdateNodeStructure = useCallback(
+    (nodeIds: string[], structure?: MindMapStructureType) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchNodeStructure(snap, nodeIds, structure);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleBatchUpdateNodeNumbering = useCallback(
+    (nodeIds: string[], update: BatchNumberingUpdate) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchNodeNumbering(snap, nodeIds, update);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleBatchUpdateImage = useCallback(
+    (nodeIds: string[], update: BatchImageUpdate) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchNodeImagePatch(snap, nodeIds, update);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleBatchToggleMarker = useCallback(
+    (nodeIds: string[], markerId: string) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchToggleMarker(snap, nodeIds, markerId);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleBatchMutateLabels = useCallback(
+    (nodeIds: string[], op: BatchLabelOp) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchMutateLabels(snap, nodeIds, op);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleBatchToggleTodoPresence = useCallback(
+    (nodeIds: string[]) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchToggleTodo(snap, nodeIds);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleBatchToggleCollapse = useCallback(
+    (nodeIds: string[]) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        const next = applyBatchToggleCollapse(snap, nodeIds);
+        return next === snap ? null : next;
+      });
+    },
+    [commitSnapshot]
+  );
+
   const handleCopyStyle = useCallback(() => {
     if (!selectedNode) return;
     const role = selectedNodeMeta?.role ?? (selectedNode.isRoot ? 'central' : 'sub');
@@ -3093,7 +3184,11 @@ export const MindMapView: React.FC = () => {
       }
       if (keyLower === 't' && mod && !e.shiftKey && selectedId) {
         e.preventDefault();
-        handleToggleTodoPresence(selectedId);
+        if (selectedIds.length >= 2) {
+          handleBatchToggleTodoPresence(selectedIds);
+        } else {
+          handleToggleTodoPresence(selectedId);
+        }
         return;
       }
       if (keyLower === 't' && e.shiftKey && !mod && selectedId) {
@@ -3244,7 +3339,11 @@ export const MindMapView: React.FC = () => {
         if (selectedBoundaryRef && !selectedId) {
           setAutoEditBoundaryKey({ id: selectedBoundaryRef.boundaryId, seq: Date.now() });
         } else if (selectedId) {
-          handleToggleCollapse(selectedId);
+          if (selectedIds.length >= 2) {
+            handleBatchToggleCollapse(selectedIds);
+          } else {
+            handleToggleCollapse(selectedId);
+          }
         }
       }
     };
@@ -3284,6 +3383,7 @@ export const MindMapView: React.FC = () => {
     handleMoveNode,
     navigateToNeighbor,
     handleToggleCollapse,
+    handleBatchToggleCollapse,
     handleCollapseAll,
     handleExpandAll,
     handleResetViewAndRecenter,
@@ -3298,6 +3398,7 @@ export const MindMapView: React.FC = () => {
     selectedIds,
     handleCreateFloatingTopic,
     handleToggleTodoPresence,
+    handleBatchToggleTodoPresence,
     handleSetPriority,
     activeDocument,
     handleSelectSheet,
@@ -3441,11 +3542,16 @@ export const MindMapView: React.FC = () => {
                 data-testid="mindmap-outline-sidebar"
                 className="flex-1 overflow-y-auto p-2 space-y-0.5"
               >
-                {buildDocumentOutlineGroups({
-                  root: activeSnapshot.root,
-                  floatingTopics: activeSnapshot.floatingTopics,
-                  zones: activeSnapshot.zones,
-                }).map((group) => (
+                {(() => {
+                  const outlineGroups = buildDocumentOutlineGroups({
+                    root: activeSnapshot.root,
+                    floatingTopics: activeSnapshot.floatingTopics,
+                    zones: activeSnapshot.zones,
+                  });
+                  const orderedOutlineIds = outlineGroups.flatMap((g) =>
+                    g.rows.map((r) => r.node.id)
+                  );
+                  return outlineGroups.map((group) => (
                   <React.Fragment key={group.id}>
                     {group.kind !== 'main' && (
                       <div
@@ -3478,7 +3584,28 @@ export const MindMapView: React.FC = () => {
                           data-outline-nav-node={node.id}
                           data-outline-nav-depth={depth}
                           data-outline-nav-kind={treeKind ?? 'main'}
-                          onClick={() => focusNodeInViewport(node.id)}
+                          data-outline-selected={isCur ? 'true' : undefined}
+                          aria-selected={isCur}
+                          onClick={(e) => {
+                            if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                              e.preventDefault();
+                              const res = computeLinearMultiSelection({
+                                orderedIds: orderedOutlineIds,
+                                selectedIds,
+                                anchorId: outlineSelectionAnchorRef.current,
+                                clickedId: node.id,
+                                ctrlOrMeta: e.ctrlKey || e.metaKey,
+                                shift: e.shiftKey,
+                              });
+                              outlineSelectionAnchorRef.current = res.nextAnchorId;
+                              selectOnlyNodes(res.nextSelectedIds);
+                              setEditingId(null);
+                              setContextMenuTarget(null);
+                              return;
+                            }
+                            outlineSelectionAnchorRef.current = node.id;
+                            focusNodeInViewport(node.id);
+                          }}
                           style={{ paddingLeft: `${8 + depth * 14}px` }}
                           className={`w-full text-left pr-2 py-1 rounded-[5px] text-[12px] truncate transition-colors flex items-center gap-1.5 ${
                             isCur
@@ -3514,7 +3641,8 @@ export const MindMapView: React.FC = () => {
                       );
                     })}
                   </React.Fragment>
-                ))}
+                  ));
+                })()}
               </div>
             </div>
             <PanelResizeHandle
@@ -3629,8 +3757,8 @@ export const MindMapView: React.FC = () => {
                   canSummary={summaryEligibleIds.length >= 1}
                   canBoundary={selectedIds.length >= 1 && Boolean(selectedNode)}
                   canTask={selectedIds.length === 1 && Boolean(selectedNode)}
-                  hasLabels={Boolean(selectedNode?.labels && selectedNode.labels.length > 0)}
-                  hasTaskOrTodo={Boolean(selectedNode?.task || selectedNode?.todo)}
+                  hasLabels={selectedNodes.some((n) => Boolean(n.labels && n.labels.length > 0))}
+                  hasTaskOrTodo={selectedNodes.some((n) => Boolean(n.task || n.todo))}
                   isRelationshipMode={Boolean(relationshipCreation)}
                   onRelationship={() =>
                     relationshipCreation
@@ -3655,7 +3783,13 @@ export const MindMapView: React.FC = () => {
                   onFloatingTopic={() => handleCreateFloatingTopic()}
                   onCallout={handleAddCallout}
                   onNote={() => selectedId && setPopover({ type: 'note', nodeId: selectedId })}
-                  onTodo={() => selectedId && handleToggleTodoPresence(selectedId)}
+                  onTodo={() => {
+                    if (selectedIds.length >= 2) {
+                      handleBatchToggleTodoPresence(selectedIds);
+                    } else if (selectedId) {
+                      handleToggleTodoPresence(selectedId);
+                    }
+                  }}
                   onTopicLink={() =>
                     selectedId && setPopover({ type: 'topicLink', nodeId: selectedId })
                   }
@@ -3849,16 +3983,19 @@ export const MindMapView: React.FC = () => {
             relationshipCreation={relationshipCreation}
             onCompleteRelationshipCreation={handleCompleteRelationshipCreation}
             onSelectNode={(id) => {
+              outlineSelectionAnchorRef.current = id;
               selectOnlyNodes([id]);
               setEditingId(null);
               setContextMenuTarget(null);
             }}
             onSelectNodes={(ids) => {
+              outlineSelectionAnchorRef.current = ids[ids.length - 1] ?? null;
               selectOnlyNodes(ids);
               setEditingId(null);
               setContextMenuTarget(null);
             }}
             onClearSelection={() => {
+              outlineSelectionAnchorRef.current = null;
               setSelectedIds([]);
               clearSecondarySelections();
               setEditingId(null);
@@ -4249,6 +4386,11 @@ export const MindMapView: React.FC = () => {
             onExpandAllNotesChange={(v) => updateActiveDocConfig({ expandAllNotes: v })}
             onDataMaskingChange={(v) => updateActiveDocConfig({ dataMasking: v })}
             onBatchUpdateNodeStyle={handleBatchUpdateNodeStyle}
+            onBatchUpdateNodeStructure={handleBatchUpdateNodeStructure}
+            onBatchUpdateNodeNumbering={handleBatchUpdateNodeNumbering}
+            onBatchUpdateImage={handleBatchUpdateImage}
+            onBatchToggleMarker={handleBatchToggleMarker}
+            onBatchMutateLabels={handleBatchMutateLabels}
             onCopyStyle={handleCopyStyle}
             onPasteStyle={handlePasteStyle}
             onSyncStyleToSiblings={handleSyncStyleToSiblings}
@@ -4376,12 +4518,26 @@ export const MindMapView: React.FC = () => {
           onMoveDown={() => handleMoveNode(1)}
           onToggleCollapse={() => {
             if (contextMenuTarget.kind === 'node') {
-              handleToggleCollapse(contextMenuTarget.node.id);
+              if (
+                selectedIds.length >= 2 &&
+                selectedIds.includes(contextMenuTarget.node.id)
+              ) {
+                handleBatchToggleCollapse(selectedIds);
+              } else {
+                handleToggleCollapse(contextMenuTarget.node.id);
+              }
             }
           }}
           onResetStyle={() => {
             if (contextMenuTarget.kind === 'node') {
-              handleResetNodeStyle(contextMenuTarget.node.id);
+              if (
+                selectedIds.length >= 2 &&
+                selectedIds.includes(contextMenuTarget.node.id)
+              ) {
+                handleResetBatchStyles(selectedIds);
+              } else {
+                handleResetNodeStyle(contextMenuTarget.node.id);
+              }
             }
           }}
           onDelete={handleDeleteSelection}
@@ -4396,7 +4552,14 @@ export const MindMapView: React.FC = () => {
           }}
           onToggleTodo={() => {
             if (contextMenuTarget.kind === 'node') {
-              handleToggleTodoPresence(contextMenuTarget.node.id);
+              if (
+                selectedIds.length >= 2 &&
+                selectedIds.includes(contextMenuTarget.node.id)
+              ) {
+                handleBatchToggleTodoPresence(selectedIds);
+              } else {
+                handleToggleTodoPresence(contextMenuTarget.node.id);
+              }
             }
           }}
           onPickImage={() => {
@@ -4464,6 +4627,9 @@ export const MindMapView: React.FC = () => {
           }}
           hasCopiedStyle={Boolean(copiedStyle)}
           canSyncSiblings={(selectedNodeMeta?.siblingIds.length ?? 0) >= 2}
+          canBatchCollapse={selectedNodes.some(
+            (n) => !n.isRoot && Boolean(n.children && n.children.length > 0)
+          )}
           onCopyStyle={handleCopyStyle}
           onPasteStyle={handlePasteStyle}
           onSyncStyleToSiblings={handleSyncStyleToSiblings}
@@ -4528,11 +4694,13 @@ export const MindMapView: React.FC = () => {
       <MindMapPopovers
         popover={popover}
         node={popoverNode}
+        targetNodes={selectedNodes}
         allNodes={allNodeOptions}
         allLabels={allDocLabels}
         onClose={() => setPopover(null)}
         onSaveNote={handleSaveNote}
         onUpdateLabels={handleUpdateLabels}
+        onBatchMutateLabels={handleBatchMutateLabels}
         onUpdateTopicLink={handleUpdateTopicLink}
         onUpdateNodeLink={handleUpdateNodeLink}
         onOpenLink={handleOpenLink}

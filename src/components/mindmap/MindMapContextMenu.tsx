@@ -144,6 +144,7 @@ interface MindMapContextMenuProps {
   onDeleteCallout?: (hostNodeId: string, calloutId: string) => void;
   hasCopiedStyle?: boolean;
   canSyncSiblings?: boolean;
+  canBatchCollapse?: boolean;
   onCopyStyle?: () => void;
   onPasteStyle?: () => void;
   onSyncStyleToSiblings?: () => void;
@@ -264,6 +265,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onDeleteCallout,
   hasCopiedStyle = false,
   canSyncSiblings = false,
+  canBatchCollapse = false,
   onCopyStyle,
   onPasteStyle,
   onSyncStyleToSiblings,
@@ -703,8 +705,14 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
       </div>
       <MenuItem
         icon={<ChevronsDownUp className="w-3.5 h-3.5" />}
-        label={node.collapsed ? '展开子树' : '折叠子树'}
-        disabled={isMainRoot || !hasChildren}
+        label={
+          selectedCount >= 2
+            ? `折叠/展开 (${selectedCount})`
+            : node.collapsed
+              ? '展开子树'
+              : '折叠子树'
+        }
+        disabled={selectedCount >= 2 ? !canBatchCollapse : isMainRoot || !hasChildren}
         onClick={() => run(onToggleCollapse)}
       />
       {(onCopyStyle || onPasteStyle) && (
@@ -737,7 +745,7 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
       )}
       <MenuItem
         icon={<RotateCcw className="w-3.5 h-3.5" />}
-        label="重置样式"
+        label={selectedCount >= 2 ? `重置样式 (${selectedCount})` : '重置样式'}
         onClick={() => run(onResetStyle)}
       />
       {onKeepTextOnly && (
@@ -749,9 +757,9 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
       )}
       <MenuItem
         icon={<Trash2 className="w-3.5 h-3.5" />}
-        label="删除"
+        label={selectedCount >= 2 ? `删除 (${selectedCount})` : '删除'}
         shortcut="Del"
-        disabled={isMainRoot}
+        disabled={selectedCount === 1 && isMainRoot}
         danger
         onClick={() => run(onDelete)}
       />

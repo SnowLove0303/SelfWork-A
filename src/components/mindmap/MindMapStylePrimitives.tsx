@@ -171,28 +171,30 @@ export const DividerLine: React.FC = () => (
   <div className="mx-5 my-2 h-px bg-border-subtle shrink-0" />
 );
 
-/** 对应 Xmind section-collapse: padding 12px 20px，折叠箭头 + 标题 + 右侧同行 72px 插槽 */
+/** 对应 Xmind section-collapse: padding 12px 20px，折叠箭头 + 标题 + 可选精简计数 + 右侧同行插槽 */
 export const SectionCollapse: React.FC<{
   title: string;
+  badge?: React.ReactNode;
   defaultOpen?: boolean;
   rightSlot?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ title, defaultOpen = true, rightSlot, children }) => {
+}> = ({ title, badge, defaultOpen = true, rightSlot, children }) => {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="px-5 py-3">
-      <div className="flex items-center justify-between min-h-[24px]">
+      <div className="flex items-center justify-between gap-2 min-h-[24px]">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex items-center gap-1.5 text-left text-[12px] font-semibold text-slate-100 hover:text-white transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 min-w-0 text-left text-[12px] font-semibold text-slate-100 hover:text-white transition-colors cursor-pointer"
         >
           <ChevronDown
-            className={`w-3 h-3 text-slate-400 transition-transform duration-150 -ml-1 ${
+            className={`w-3 h-3 text-slate-400 transition-transform duration-150 -ml-1 shrink-0 ${
               open ? 'rotate-0' : '-rotate-90'
             }`}
           />
-          <span>{title}</span>
+          <span className="truncate">{title}</span>
+          {badge && <span className="shrink-0">{badge}</span>}
         </button>
         {rightSlot && (
           <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -204,6 +206,48 @@ export const SectionCollapse: React.FC<{
     </div>
   );
 };
+
+/** 通用三态开关（支持确定态 true/false 及多选混合态 mixed） */
+export const PanelToggle: React.FC<{
+  checked: boolean;
+  mixed?: boolean;
+  disabled?: boolean;
+  title?: string;
+  testId?: string;
+  onChange: (v: boolean) => void;
+}> = ({ checked, mixed = false, disabled = false, title, testId, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    data-testid={testId}
+    aria-checked={mixed ? 'mixed' : checked}
+    disabled={disabled}
+    title={mixed ? `${title || ''}（多选混合，点击统一开启）` : title}
+    onClick={() => onChange(mixed ? true : !checked)}
+    className={`relative shrink-0 rounded-full transition-colors ${
+      disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+    }`}
+    style={{ width: 30, height: 17 }}
+  >
+    <div
+      className={`absolute inset-0 rounded-full transition-colors duration-150 ${
+        mixed ? 'bg-sky-500/45' : checked ? 'bg-sky-500' : 'bg-white/15'
+      }`}
+    />
+    <div
+      className="absolute top-[2px] rounded-full bg-white shadow transition-transform duration-150"
+      style={{
+        width: 13,
+        height: 13,
+        transform: mixed
+          ? 'translateX(8.5px)'
+          : checked
+            ? 'translateX(15px)'
+            : 'translateX(2px)',
+      }}
+    />
+  </button>
+);
 
 /** 对应 Xmind uk-format-panel-sub-section：左标签 + 右控件行 */
 export const XmindFieldRow: React.FC<{
@@ -624,7 +668,7 @@ export const ColorWell: React.FC<{
   );
 };
 
-/** 对应 Xmind shape-group-popover：侧栏占 72px x 24px 触发按钮 */
+/** 对应 Xmind shape-group-popover：支持紧凑图标触发或独立表单行（矢量图标 + 中文名 / 混合态图标） */
 export interface ShapeOptionItem<T extends string> {
   value: T;
   label: string;
@@ -635,6 +679,9 @@ export function ShapeGroupPopover<T extends string>({
   id,
   value,
   mixed = false,
+  mixedLabel = '多种形状',
+  mixedIcon,
+  showLabel = false,
   disabled = false,
   title = '选择造型',
   options,
@@ -646,6 +693,9 @@ export function ShapeGroupPopover<T extends string>({
   id: string;
   value: T;
   mixed?: boolean;
+  mixedLabel?: string;
+  mixedIcon?: React.ReactNode;
+  showLabel?: boolean;
   disabled?: boolean;
   title?: string;
   options: Array<ShapeOptionItem<T>>;
@@ -664,20 +714,35 @@ export function ShapeGroupPopover<T extends string>({
       <button
         ref={triggerRef}
         data-control-id={id}
+        data-mixed={mixed ? 'true' : undefined}
         type="button"
         disabled={disabled}
-        title={mixed ? `${title}（混合态）` : `${title}: ${current?.label ?? ''}`}
-        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 240)}
-        className={`h-6 px-2 rounded-md border flex items-center justify-between gap-1 text-[11px] transition-colors shrink-0 ${widthClass} ${
+        title={mixed ? `${title}（${mixedLabel}）` : `${title}: ${current?.label ?? ''}`}
+        onClick={() => triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, 300)}
+        className={`h-7 px-2 rounded-md border flex items-center justify-between gap-1.5 text-[11px] transition-colors shrink-0 ${widthClass} ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02]'
             : isOpen
               ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 cursor-pointer'
-              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
+              : mixed
+                ? 'border-sky-400/40 bg-sky-500/10 hover:bg-sky-500/15 text-sky-200 cursor-pointer'
+                : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
         }`}
       >
-        <span className="font-mono text-[11px] leading-none truncate">
-          {mixed ? '多值' : current?.symbol}
+        <span className="flex items-center gap-1.5 min-w-0 truncate">
+          {mixed ? (
+            <>
+              {mixedIcon && <span className="shrink-0 flex items-center">{mixedIcon}</span>}
+              <span className="truncate">{mixedLabel}</span>
+            </>
+          ) : (
+            <>
+              <span className="shrink-0 flex items-center font-mono text-[11px] leading-none">
+                {current?.symbol}
+              </span>
+              {showLabel && <span className="truncate">{current?.label}</span>}
+            </>
+          )}
         </span>
         <ChevronDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
       </button>
@@ -696,17 +761,20 @@ export function ShapeGroupPopover<T extends string>({
                   <button
                     key={opt.value}
                     type="button"
+                    data-shape-option={opt.value}
                     onClick={() => {
                       onChange(opt.value);
                       close();
                     }}
-                    className={`py-1.5 px-1 rounded-md border flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                    className={`py-1.5 px-1 rounded-md border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                       active
                         ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
                         : 'bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/10'
                     }`}
                   >
-                    <span className="font-mono text-xs leading-none">{opt.symbol}</span>
+                    <span className="flex items-center justify-center font-mono text-xs leading-none">
+                      {opt.symbol}
+                    </span>
                     <span className="text-[9px] opacity-85 truncate max-w-full">{opt.label}</span>
                   </button>
                 );

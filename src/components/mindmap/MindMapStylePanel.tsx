@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Trash2,
-  ImagePlus,
   Copy,
   ClipboardPaste,
   Layers,
@@ -11,8 +10,6 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
-  RotateCw,
-  Maximize,
   Palette,
   Pencil,
   Check,
@@ -49,9 +46,14 @@ import {
   resolveArrowMarkerGeometry,
   resolveEffectiveNodeStyle,
   resolveEffectiveThemeProfile,
-  resolveMultiSelectionStyleSummary,
   XMIND_NODE_SHAPES,
 } from './styleEngine.ts';
+import {
+  BatchImageUpdate,
+  BatchLabelOp,
+  BatchNumberingUpdate,
+  resolveMultiSelectionInspectorSummary,
+} from './multiSelectEngine.ts';
 import {
   ARROW_SHAPE_SPECS,
   BORDER_WIDTH_VALUES,
@@ -60,10 +62,7 @@ import {
   MINDMAP_SKELETON_PRESETS,
   RAINBOW_PALETTE_PRESETS,
 } from './themeCatalog.ts';
-import {
-  MINDMAP_MARKER_CATEGORIES,
-  MINDMAP_STRUCTURE_SPECS,
-} from './catalogs.ts';
+import { MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
 import type { CanvasAlignment } from './canvasTools.ts';
 import {
   ColorWell,
@@ -71,6 +70,7 @@ import {
   DividerLine,
   FontSizeCombo,
   PanelField,
+  PanelToggle,
   QuickStylePopover,
   SectionCollapse,
   SegmentBar,
@@ -82,6 +82,13 @@ import {
   UpdateStylePopover,
   XmindFieldRow,
 } from './MindMapStylePrimitives.tsx';
+import { MixedShapeGlyph, TopicShapeGlyph } from './nodeShapeSvg.tsx';
+import {
+  MarkerBatchPanel,
+  TopicBranchSection,
+  TopicImageSection,
+  TopicNumberingSection,
+} from './MindMapInspectorSections.tsx';
 
 const BOUNDARY_PRESETS: Array<{
   id: string;
@@ -289,7 +296,11 @@ const GLOBAL_BRANCH_WIDTH_FUSION_OPTIONS: Array<SelectDropdownOption<string>> = 
 ];
 
 const TOPIC_SHAPE_OPTIONS: Array<ShapeOptionItem<NonNullable<MindMapNodeStyle['shape']>>> =
-  XMIND_NODE_SHAPES.map((s) => ({ value: s.v, label: s.label, symbol: s.symbol }));
+  XMIND_NODE_SHAPES.map((s) => ({
+    value: s.v,
+    label: s.label,
+    symbol: <TopicShapeGlyph shape={s.v} className="w-5 h-3 shrink-0" />,
+  }));
 
 const SUMMARY_BRACKET_OPTIONS: Array<ShapeOptionItem<MindMapSummaryShape>> = [
   { value: 'brace', label: '花括号', symbol: '{' },
@@ -372,6 +383,11 @@ interface MindMapStylePanelProps {
     style: Partial<MindMapNodeStyle>,
     replaceAll?: boolean
   ) => void;
+  onBatchUpdateNodeStructure?: (nodeIds: string[], structure?: MindMapStructureType) => void;
+  onBatchUpdateNodeNumbering?: (nodeIds: string[], update: BatchNumberingUpdate) => void;
+  onBatchUpdateImage?: (nodeIds: string[], update: BatchImageUpdate) => void;
+  onBatchToggleMarker?: (nodeIds: string[], markerId: string) => void;
+  onBatchMutateLabels?: (nodeIds: string[], op: BatchLabelOp) => void;
   onCopyStyle?: () => void;
   onPasteStyle?: () => void;
   onSyncStyleToSiblings?: () => void;
@@ -442,33 +458,7 @@ interface MindMapStylePanelProps {
   onResetNodeStyle: (nodeId: string) => void;
 }
 
-const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void }> = ({
-  checked,
-  onChange,
-}) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={() => onChange(!checked)}
-    className="relative cursor-pointer shrink-0 rounded-full transition-colors"
-    style={{ width: 30, height: 17 }}
-  >
-    <div
-      className={`absolute inset-0 rounded-full transition-colors duration-150 ${
-        checked ? 'bg-sky-500' : 'bg-white/15'
-      }`}
-    />
-    <div
-      className="absolute top-[2px] rounded-full bg-white shadow transition-transform duration-150"
-      style={{
-        width: 13,
-        height: 13,
-        transform: checked ? 'translateX(15px)' : 'translateX(2px)',
-      }}
-    />
-  </button>
-);
+const Toggle = PanelToggle;
 
 interface MixedState {
   quickStyle?: boolean;
@@ -478,6 +468,9 @@ interface MixedState {
   lineStyle?: boolean;
   borderWidth?: boolean;
   shadow?: boolean;
+  fillPattern?: boolean;
+  handDrawn?: boolean;
+  fixedWidth?: boolean;
   fontFamily?: boolean;
   fontSize?: boolean;
   bold?: boolean;
@@ -524,16 +517,19 @@ const TopicVisualSections: React.FC<{
     themeProfile,
   });
   const [fixedWidthDraft, setFixedWidthDraft] = useState<string>(
-    resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : ''
+    !mixed.fixedWidth && resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : ''
   );
 
   useEffect(() => {
-    setFixedWidthDraft(resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : '');
-  }, [representativeNode.id, resolved.fixedWidth]);
+    setFixedWidthDraft(
+      !mixed.fixedWidth && resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : ''
+    );
+  }, [representativeNode.id, resolved.fixedWidth, mixed.fixedWidth]);
 
   const commitFixedWidth = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) {
+      if (mixed.fixedWidth) return;
       onPatchStyle({ fixedWidth: undefined });
       return;
     }
@@ -573,21 +569,24 @@ const TopicVisualSections: React.FC<{
         </>
       )}
 
-      <SectionCollapse
-        title="形状"
-        rightSlot={
+      <SectionCollapse title="形状">
+        <XmindFieldRow label="造型">
           <ShapeGroupPopover
             id="topic-shape"
-            title="主题形状"
+            title="主题造型"
             value={resolved.shape}
             mixed={mixed.shape}
+            mixedLabel="多种形状"
+            mixedIcon={<MixedShapeGlyph className="w-5 h-3 shrink-0" />}
+            showLabel
             options={TOPIC_SHAPE_OPTIONS}
             columns={4}
-            popoverWidth={232}
+            popoverWidth={248}
+            widthClass="w-[144px]"
             onChange={(shape) => onPatchStyle({ shape })}
           />
-        }
-      >
+        </XmindFieldRow>
+
         <XmindFieldRow label="填充">
           <ColorWell
             id="topic-fill-color"
@@ -648,6 +647,7 @@ const TopicVisualSections: React.FC<{
             id="topic-fill-pattern"
             title="填充纹理"
             value={resolved.fillPattern ?? 'solid'}
+            mixed={mixed.fillPattern}
             options={[
               { value: 'solid', label: '纯色填充' },
               { value: 'diagonal', label: '斜线纹理' },
@@ -660,13 +660,15 @@ const TopicVisualSections: React.FC<{
           <button
             type="button"
             data-testid="toggle-handdrawn-btn"
-            aria-pressed={Boolean(resolved.handDrawn)}
-            onClick={() => onPatchStyle({ handDrawn: !resolved.handDrawn })}
-            title="手绘风边框"
-            className={`h-7 px-2 rounded-md text-[11px] border transition-colors shrink-0 ${
-              resolved.handDrawn
-                ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
+            aria-pressed={mixed.handDrawn ? 'mixed' : Boolean(resolved.handDrawn)}
+            onClick={() => onPatchStyle({ handDrawn: mixed.handDrawn ? true : !resolved.handDrawn })}
+            title={mixed.handDrawn ? '手绘风边框（多选混合，点击统一开启）' : '手绘风边框'}
+            className={`h-7 px-2 rounded-md text-[11px] border transition-colors shrink-0 cursor-pointer ${
+              mixed.handDrawn
+                ? 'bg-sky-500/10 border-sky-400/40 border-dashed text-sky-200'
+                : resolved.handDrawn
+                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                  : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
             }`}
           >
             手绘
@@ -681,7 +683,7 @@ const TopicVisualSections: React.FC<{
                 data-testid="topic-fixed-width-input"
                 min={80}
                 max={600}
-                placeholder="自动"
+                placeholder={mixed.fixedWidth ? '多值' : '自动'}
                 value={fixedWidthDraft}
                 onChange={(e) => setFixedWidthDraft(e.target.value)}
                 onBlur={() => commitFixedWidth(fixedWidthDraft)}
@@ -695,7 +697,9 @@ const TopicVisualSections: React.FC<{
                     e.preventDefault();
                     e.stopPropagation();
                     setFixedWidthDraft(
-                      resolved.fixedWidth !== undefined ? String(resolved.fixedWidth) : ''
+                      !mixed.fixedWidth && resolved.fixedWidth !== undefined
+                        ? String(resolved.fixedWidth)
+                        : ''
                     );
                     (e.currentTarget as HTMLInputElement).blur();
                   }
@@ -776,28 +780,32 @@ const TopicVisualSections: React.FC<{
               title: '加粗',
               label: <span className="font-bold">B</span>,
               active: !mixed.bold && resolved.bold,
-              onClick: () => onPatchStyle({ bold: !resolved.bold }),
+              onClick: () => onPatchStyle({ bold: mixed.bold ? true : !resolved.bold }),
             },
             {
               key: 'italic',
               title: '斜体',
               label: <span className="italic font-serif">I</span>,
               active: !mixed.italic && resolved.italic,
-              onClick: () => onPatchStyle({ italic: !resolved.italic }),
+              onClick: () => onPatchStyle({ italic: mixed.italic ? true : !resolved.italic }),
             },
             {
               key: 'strike',
               title: '删除线',
               label: <span className="line-through">S</span>,
               active: !mixed.strikethrough && resolved.strikethrough,
-              onClick: () => onPatchStyle({ strikethrough: !resolved.strikethrough }),
+              onClick: () =>
+                onPatchStyle({
+                  strikethrough: mixed.strikethrough ? true : !resolved.strikethrough,
+                }),
             },
             {
               key: 'underline',
               title: '下划线',
               label: <span className="underline">U</span>,
               active: !mixed.underline && resolved.underline,
-              onClick: () => onPatchStyle({ underline: !resolved.underline }),
+              onClick: () =>
+                onPatchStyle({ underline: mixed.underline ? true : !resolved.underline }),
             },
           ]}
         />
@@ -887,6 +895,11 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onExpandAllNotesChange,
   onDataMaskingChange,
   onBatchUpdateNodeStyle,
+  onBatchUpdateNodeStructure,
+  onBatchUpdateNodeNumbering,
+  onBatchUpdateImage,
+  onBatchToggleMarker,
+  onBatchMutateLabels,
   onCopyStyle,
   onPasteStyle,
   onSyncStyleToSiblings,
@@ -973,114 +986,49 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
 
   const panelSizeStyle: React.CSSProperties = { width: 268, minWidth: 268 };
 
-  // ==================== A. 独立右栏「标记 Marker」视图 ====================
+  // ==================== A. 独立右栏「标记 Marker」视图（单选/多选统一三态批处理） ====================
   if (panelMode === 'marker') {
-    const activeMarkers = selectedNode?.markers ?? [];
+    const markerTargets =
+      selectedNodes.length > 0 ? selectedNodes : selectedNode ? [selectedNode] : [];
+    const targetIds = markerTargets.map((n) => n.id);
+    const firstId = markerTargets[0]?.id;
     return (
-      <div className={PANEL_WRAP_CLS} style={panelSizeStyle}>
-        <div className="px-5 py-3 border-b border-white/[0.08] flex items-center justify-between shrink-0">
-          <span className="text-xs font-semibold text-slate-100">标记</span>
-          {selectedNode && (
-            <span className="text-[10px] text-slate-400 truncate max-w-[140px]">
-              {selectedNode.title || '未命名'}
-            </span>
-          )}
-        </div>
-
-        {selectedNode ? (
-          <>
-            {MINDMAP_MARKER_CATEGORIES.map((group) => (
-              <React.Fragment key={group.id}>
-                <SectionCollapse title={group.label}>
-                  <div className="flex flex-wrap gap-1.5">
-                    {group.markers.map((m) => {
-                      const active = activeMarkers.includes(m.id);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          data-marker-btn={m.id}
-                          title={m.label}
-                          onClick={() => onToggleMarker(selectedNode.id, m.id)}
-                          className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-all cursor-pointer flex items-center gap-1 ${
-                            active
-                              ? 'ring-1 ring-white/50'
-                              : 'bg-white/[0.03] border-white/10 opacity-80 hover:opacity-100'
-                          }`}
-                          style={
-                            active
-                              ? {
-                                  color: m.color,
-                                  borderColor: `${m.color}88`,
-                                  backgroundColor: `${m.color}24`,
-                                }
-                              : { color: m.color }
-                          }
-                        >
-                          {m.progress !== undefined ? (
-                            <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0">
-                              <circle cx="8" cy="8" r="6.5" fill="none" stroke={m.color} strokeWidth="1.6" strokeOpacity="0.4" />
-                              {m.progress >= 100 ? (
-                                <circle cx="8" cy="8" r="5" fill={m.color} />
-                              ) : m.progress > 0 ? (
-                                <path
-                                  d={`M 8 8 L 8 2.5 A 5.5 5.5 0 ${m.progress > 50 ? 1 : 0} 1 ${(8 + 5.5 * Math.sin((m.progress / 100) * Math.PI * 2)).toFixed(2)} ${(8 - 5.5 * Math.cos((m.progress / 100) * Math.PI * 2)).toFixed(2)} Z`}
-                                  fill={m.color}
-                                />
-                              ) : null}
-                            </svg>
-                          ) : m.symbol ? (
-                            <span>{m.symbol}</span>
-                          ) : null}
-                          <span>{m.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </SectionCollapse>
-                <DividerLine />
-              </React.Fragment>
-            ))}
-
-            <SectionCollapse title="标签">
-              <div className="flex flex-wrap gap-1.5 items-center">
-                {(selectedNode.labels ?? []).map((lbl) => (
-                  <span
-                    key={lbl}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-sky-500/15 text-sky-200 border border-sky-500/35"
-                  >
-                    <span>{lbl}</span>
-                    <button
-                      type="button"
-                      title="移除标签"
-                      onClick={() =>
-                        onUpdateLabels?.(
-                          selectedNode.id,
-                          (selectedNode.labels ?? []).filter((x) => x !== lbl)
-                        )
-                      }
-                      className="hover:text-rose-300 cursor-pointer"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  </span>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => onOpenPopover?.('label', selectedNode.id)}
-                  className="px-2 py-0.5 rounded-full text-[10px] bg-white/5 border border-white/15 text-slate-300 hover:border-white/35 cursor-pointer"
-                >
-                  + 标签
-                </button>
-              </div>
-            </SectionCollapse>
-          </>
-        ) : (
-          <div className="px-5 py-10 text-center text-[11px] text-slate-500">
-            请在画布中选中节点后添加标记
-          </div>
-        )}
-      </div>
+      <MarkerBatchPanel
+        selectedNodes={markerTargets}
+        panelWrapCls={PANEL_WRAP_CLS}
+        panelSizeStyle={panelSizeStyle}
+        onToggleMarker={(markerId) => {
+          if (targetIds.length >= 2 && onBatchToggleMarker) {
+            onBatchToggleMarker(targetIds, markerId);
+          } else if (firstId) {
+            onToggleMarker(firstId, markerId);
+          }
+        }}
+        onToggleLabel={(label) => {
+          if (targetIds.length >= 2 && onBatchMutateLabels) {
+            onBatchMutateLabels(targetIds, { kind: 'toggle', label });
+          } else if (markerTargets[0]) {
+            const cur = markerTargets[0].labels ?? [];
+            onUpdateLabels?.(
+              markerTargets[0].id,
+              cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]
+            );
+          }
+        }}
+        onRemoveLabel={(label) => {
+          if (targetIds.length >= 2 && onBatchMutateLabels) {
+            onBatchMutateLabels(targetIds, { kind: 'remove', label });
+          } else if (markerTargets[0]) {
+            onUpdateLabels?.(
+              markerTargets[0].id,
+              (markerTargets[0].labels ?? []).filter((x) => x !== label)
+            );
+          }
+        }}
+        onOpenLabelPopover={
+          firstId && onOpenPopover ? () => onOpenPopover('label', firstId) : undefined
+        }
+      />
     );
   }
 
@@ -2423,14 +2371,15 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
       );
     }
 
-    // 6. 多选主题批量样式模式（含 mixed 混合态检出）
+    // 6. 多选主题批量样式模式（完整对齐单选：形状/固定宽度/纹理/手绘/分支/编号/图片 + mixed 混合态检出）
     if (selectedNodes.length >= 2) {
       const targetIds = selectedNodes.map((n) => n.id);
       const resolveMultiNodeRole = (node: MindMapNode): MindMapNodeRole =>
         selectedNodeRoleMap?.get(node.id) ?? (node.isRoot ? 'central' : 'sub');
-      const summary = resolveMultiSelectionStyleSummary(selectedNodes, (node) => {
-        const nodeRole = resolveMultiNodeRole(node);
-        return {
+      const inspector = resolveMultiSelectionInspectorSummary(
+        selectedNodes,
+        resolveMultiNodeRole,
+        (_node, nodeRole) => ({
           depth: nodeRole === 'central' ? 0 : nodeRole === 'main' ? 1 : 2,
           isRoot: nodeRole === 'central',
           isFloatingRoot: nodeRole === 'floating',
@@ -2439,8 +2388,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           cjkFontFamily,
           branchColor,
           themeProfile,
-        };
-      });
+        })
+      );
+      const summary = inspector?.base ?? null;
       const mixedState: MixedState = summary
         ? {
             quickStyle: summary.quickStyleId.mixed,
@@ -2450,6 +2400,9 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             lineStyle: summary.lineStyle.mixed,
             borderWidth: summary.borderWidth.mixed,
             shadow: summary.shadow.mixed,
+            fillPattern: inspector?.fillPattern.mixed,
+            handDrawn: inspector?.handDrawn.mixed,
+            fixedWidth: inspector?.fixedWidth.mixed,
             fontFamily: summary.fontFamily.mixed,
             fontSize: summary.fontSize.mixed,
             bold: summary.bold.mixed,
@@ -2461,11 +2414,30 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             color: summary.localColor.mixed || summary.color.mixed,
           }
         : {};
+      const roleTooltip = inspector
+        ? (
+            [
+              ['central', '中心主题'],
+              ['main', '主分支'],
+              ['sub', '子主题'],
+              ['floating', '自由主题'],
+              ['summary', '概要主题'],
+            ] as const
+          )
+            .filter(([k]) => inspector.roleCounts[k] > 0)
+            .map(([k, label]) => `${label}×${inspector.roleCounts[k]}`)
+            .join(' · ')
+        : undefined;
+      const branchSummary = inspector?.branch ?? null;
+      const imageSummary = inspector?.image ?? null;
 
       return (
         <>
           <div className="px-5 py-2 border-b border-white/[0.06] flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30 tabular-nums">
+            <span
+              title={roleTooltip}
+              className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30 tabular-nums"
+            >
               <Layers className="w-3 h-3" />
               <span>已选 {selectedNodes.length} 主题</span>
             </span>
@@ -2505,10 +2477,96 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             cjkFontFamily={cjkFontFamily}
             branchColor={branchColor}
             themeProfile={themeProfile}
-            showFixedWidth={false}
+            showFixedWidth
             mixed={mixedState}
             onPatchStyle={(s) => onBatchUpdateNodeStyle?.(targetIds, s)}
           />
+
+          {branchSummary && (
+            <TopicBranchSection
+              lineStyle={branchSummary.lineStyle.value}
+              lineWidth={branchSummary.lineWidth.value}
+              color={branchSummary.color.value}
+              fallbackBranchColor={branchColor}
+              linePattern={branchSummary.linePattern.value}
+              arrowEnd={branchSummary.arrowEnd.value}
+              structure={branchSummary.structure.value}
+              multiBranchColors={branchSummary.multiBranchColors.value}
+              mixed={{
+                lineStyle: branchSummary.lineStyle.mixed,
+                lineWidth: branchSummary.lineWidth.mixed,
+                color: branchSummary.color.mixed,
+                linePattern: branchSummary.linePattern.mixed,
+                arrowEnd: branchSummary.arrowEnd.mixed,
+                structure: branchSummary.structure.mixed,
+                multiBranchColors: branchSummary.multiBranchColors.mixed,
+              }}
+              subsetCountLabel={
+                branchSummary.eligibleIds.length < selectedNodes.length
+                  ? `${branchSummary.eligibleIds.length} 分支`
+                  : undefined
+              }
+              lineClassOptions={BRANCH_LINE_CLASS_OPTIONS}
+              lineWidthOptions={BRANCH_LINE_WIDTH_OPTIONS}
+              linePatternOptions={BRANCH_LINE_PATTERN_OPTIONS}
+              arrowOptions={ARROW_SHAPE_OPTIONS}
+              onPatchBranchStyle={(patch) =>
+                onBatchUpdateNodeStyle?.(branchSummary.eligibleIds, patch)
+              }
+              onChangeStructure={
+                onBatchUpdateNodeStructure
+                  ? (structure) =>
+                      onBatchUpdateNodeStructure(branchSummary.eligibleIds, structure)
+                  : undefined
+              }
+            />
+          )}
+
+          {imageSummary && onBatchUpdateImage && (
+            <TopicImageSection
+              width={imageSummary.width.value}
+              height={imageSummary.height.value}
+              borderStyle={imageSummary.borderStyle.value}
+              borderColor={imageSummary.borderColor.value}
+              borderWidth={imageSummary.borderWidth.value}
+              shadow={imageSummary.shadow.value}
+              opacityPct={imageSummary.opacity.value}
+              mixed={{
+                width: imageSummary.width.mixed,
+                height: imageSummary.height.mixed,
+                borderStyle: imageSummary.borderStyle.mixed,
+                borderColor: imageSummary.borderColor.mixed,
+                borderWidth: imageSummary.borderWidth.mixed,
+                shadow: imageSummary.shadow.mixed,
+                opacity: imageSummary.opacity.mixed,
+              }}
+              subsetCountLabel={
+                imageSummary.eligibleIds.length < selectedNodes.length
+                  ? `${imageSummary.eligibleIds.length} 图`
+                  : undefined
+              }
+              linePatternOptions={LINE_PATTERN_OPTIONS}
+              borderWidthOptions={BORDER_WIDTH_OPTIONS}
+              onPatchImage={(patch) => onBatchUpdateImage(imageSummary.eligibleIds, patch)}
+              onRotate90={() => onBatchUpdateImage(imageSummary.eligibleIds, 'rotate-90')}
+              onRemoveImage={() => onBatchUpdateImage(imageSummary.eligibleIds, undefined)}
+            />
+          )}
+
+          {inspector && onBatchUpdateNodeNumbering && (
+            <TopicNumberingSection
+              pattern={inspector.numbering.pattern.value}
+              tiered={inspector.numbering.tiered.value}
+              startsHere={inspector.numbering.startsHere.value}
+              anyActive={inspector.numbering.anyActive}
+              mixed={{
+                pattern: inspector.numbering.pattern.mixed,
+                tiered: inspector.numbering.tiered.mixed,
+                startsHere: inspector.numbering.startsHere.mixed,
+              }}
+              onUpdateNumbering={(update) => onBatchUpdateNodeNumbering(targetIds, update)}
+            />
+          )}
 
           {onAlignFloatingTopics && (
             <div data-testid="floating-align-section">
@@ -2689,104 +2747,26 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           )}
 
           {(role === 'main' || role === 'sub') && (
-            <>
-              <DividerLine />
-              <SectionCollapse
-                title="分支"
-                rightSlot={
-                  <SelectDropdown
-                    id="topic-branch-line-class"
-                    title="分支连线形态"
-                    value={style.branchLineStyle ?? 'inherited'}
-                    options={BRANCH_LINE_CLASS_OPTIONS}
-                    widthClass="w-[72px]"
-                    popoverWidth={140}
-                    onChange={(val) =>
-                      patch({ branchLineStyle: val === 'inherited' ? undefined : val })
-                    }
-                  />
-                }
-              >
-                <div className="flex items-center gap-2">
-                  <SelectDropdown
-                    id="topic-branch-line-width"
-                    title="分支线宽"
-                    value={branchWidthVal}
-                    options={BRANCH_LINE_WIDTH_OPTIONS}
-                    widthClass="flex-1 min-w-0"
-                    popoverWidth={156}
-                    onChange={(val) =>
-                      patch({
-                        branchLineWidth:
-                          val === 'inherited' ? undefined : Number(val),
-                      })
-                    }
-                  />
-                  <ColorWell
-                    id="topic-branch-color"
-                    title="分支颜色覆写"
-                    emptyLabel="继承主题色"
-                    value={style.branchColor ?? branchColor}
-                    onChange={(val) => patch({ branchColor: val })}
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <SelectDropdown
-                    id="topic-branch-line-pattern"
-                    title="分支线型"
-                    value={style.branchLinePattern ?? 'inherited'}
-                    options={BRANCH_LINE_PATTERN_OPTIONS}
-                    widthClass="flex-1 min-w-0"
-                    popoverWidth={156}
-                    onChange={(val) =>
-                      patch({
-                        branchLinePattern: val === 'inherited' ? undefined : val,
-                      })
-                    }
-                  />
-                  <SelectDropdown
-                    id="topic-branch-arrow-end"
-                    title="分支末端箭头"
-                    value={style.branchArrowEnd ?? 'none'}
-                    options={ARROW_SHAPE_OPTIONS}
-                    widthClass="w-[108px]"
-                    popoverWidth={164}
-                    onChange={(val) =>
-                      patch({
-                        branchArrowEnd: val === 'none' ? undefined : val,
-                      })
-                    }
-                  />
-                </div>
-                {onUpdateNodeStructure && (
-                  <XmindFieldRow label="分支结构">
-                    <SelectDropdown
-                      id="topic-local-structure"
-                      title="局部混排结构"
-                      value={(selectedNode.structure ?? 'inherit') as 'inherit' | MindMapStructureType}
-                      options={[
-                        { value: 'inherit', label: '跟随上级' },
-                        ...MINDMAP_STRUCTURE_SPECS.filter((s) => s.allowOnBranch).map((s) => ({
-                          value: s.id,
-                          label: s.label,
-                        })),
-                      ]}
-                      widthClass="w-[118px]"
-                      popoverWidth={164}
-                      onChange={(val) =>
-                        onUpdateNodeStructure(nodeId, val === 'inherit' ? undefined : val)
-                      }
-                    />
-                  </XmindFieldRow>
-                )}
-                <PanelField label="局部多彩分支" inline>
-                  <Toggle
-                    checked={Boolean(style.multiBranchColors)}
-                    onChange={(v) => patch({ multiBranchColors: v || undefined })}
-                  />
-                </PanelField>
-              </SectionCollapse>
-            </>
+            <TopicBranchSection
+              lineStyle={style.branchLineStyle ?? 'inherited'}
+              lineWidth={branchWidthVal}
+              color={style.branchColor}
+              fallbackBranchColor={branchColor}
+              linePattern={style.branchLinePattern ?? 'inherited'}
+              arrowEnd={style.branchArrowEnd ?? 'none'}
+              structure={(selectedNode.structure ?? 'inherit') as 'inherit' | MindMapStructureType}
+              multiBranchColors={Boolean(style.multiBranchColors)}
+              lineClassOptions={BRANCH_LINE_CLASS_OPTIONS}
+              lineWidthOptions={BRANCH_LINE_WIDTH_OPTIONS}
+              linePatternOptions={BRANCH_LINE_PATTERN_OPTIONS}
+              arrowOptions={ARROW_SHAPE_OPTIONS}
+              onPatchBranchStyle={patch}
+              onChangeStructure={
+                onUpdateNodeStructure
+                  ? (structure) => onUpdateNodeStructure(nodeId, structure)
+                  : undefined
+              }
+            />
           )}
 
           {role === 'summary' && relatedSummary && onUpdateSummary && (
@@ -2829,163 +2809,29 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           )}
 
           {selectedNode.image && (
-            <>
-              <DividerLine />
-              <SectionCollapse title="图片样式与尺寸">
-                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-md px-2 py-1">
-                    <span className="text-slate-500">W</span>
-                    <input
-                      type="number"
-                      min={48}
-                      max={360}
-                      value={Math.round(selectedNode.image.width)}
-                      onChange={(e) => {
-                        const nw = Math.max(48, Math.min(360, Number(e.target.value) || 48));
-                        onUpdateImage?.(nodeId, { ...selectedNode.image!, width: nw });
-                      }}
-                      className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
-                    />
-                  </label>
-                  <label className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-md px-2 py-1">
-                    <span className="text-slate-500">H</span>
-                    <input
-                      type="number"
-                      min={36}
-                      max={280}
-                      value={Math.round(selectedNode.image.height)}
-                      onChange={(e) => {
-                        const nh = Math.max(36, Math.min(280, Number(e.target.value) || 36));
-                        onUpdateImage?.(nodeId, { ...selectedNode.image!, height: nh });
-                      }}
-                      className="w-full bg-transparent text-slate-200 font-mono tabular-nums outline-none select-text"
-                    />
-                  </label>
-                </div>
-                <XmindFieldRow label="图片边框">
-                  <SelectDropdown
-                    id="image-border-pattern"
-                    title="图片边框线型"
-                    value={selectedNode.image.borderStyle ?? 'solid'}
-                    options={LINE_PATTERN_OPTIONS}
-                    widthClass="w-[82px]"
-                    popoverWidth={150}
-                    onChange={(borderStyle) =>
-                      onUpdateImage?.(nodeId, {
-                        ...selectedNode.image!,
-                        borderStyle,
-                        borderWidth: selectedNode.image!.borderWidth || 2,
-                      })
-                    }
-                  />
-                  <ColorWell
-                    id="image-border-color"
-                    title="图片边框色"
-                    value={selectedNode.image.borderColor || '#38BDF8'}
-                    onChange={(val) =>
-                      onUpdateImage?.(nodeId, {
-                        ...selectedNode.image!,
-                        borderColor: val,
-                        borderWidth: selectedNode.image!.borderWidth || 2,
-                      })
-                    }
-                  />
-                </XmindFieldRow>
-                <div className="flex items-center gap-2">
-                  <SelectDropdown
-                    id="image-border-width"
-                    title="图片边框粗细"
-                    value={selectedNode.image.borderWidth ?? 0}
-                    options={BORDER_WIDTH_OPTIONS}
-                    widthClass="flex-1 min-w-0"
-                    popoverWidth={156}
-                    onChange={(borderWidth) =>
-                      onUpdateImage?.(nodeId, { ...selectedNode.image!, borderWidth })
-                    }
-                  />
-                  <button
-                    type="button"
-                    data-testid="image-shadow-toggle"
-                    onClick={() =>
-                      onUpdateImage?.(nodeId, {
-                        ...selectedNode.image!,
-                        shadow: !selectedNode.image!.shadow,
-                      })
-                    }
-                    className={`h-7 px-2 rounded-md text-[10px] border cursor-pointer shrink-0 ${
-                      selectedNode.image.shadow
-                        ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                        : 'bg-white/5 border-white/10 text-slate-300'
-                    }`}
-                  >
-                    投影
-                  </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-slate-400 shrink-0">不透明度</span>
-                  <input
-                    type="range"
-                    data-testid="image-opacity-slider"
-                    min={10}
-                    max={100}
-                    step={5}
-                    value={Math.round((selectedNode.image.opacity ?? 1) * 100)}
-                    onChange={(e) =>
-                      onUpdateImage?.(nodeId, {
-                        ...selectedNode.image!,
-                        opacity: Math.max(0.1, Math.min(1, Number(e.target.value) / 100)),
-                      })
-                    }
-                    className="flex-1 accent-sky-400 cursor-pointer"
-                  />
-                  <span className="text-[10px] font-mono tabular-nums text-slate-300 w-8 text-right">
-                    {Math.round((selectedNode.image.opacity ?? 1) * 100)}%
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="image-rotate-btn"
-                    onClick={() =>
-                      onUpdateImage?.(nodeId, {
-                        ...selectedNode.image!,
-                        rotation: ((selectedNode.image!.rotation ?? 0) + 90) % 360,
-                      })
-                    }
-                    className="h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <RotateCw className="w-3 h-3" />
-                    <span>旋转 90°</span>
-                  </button>
-                  {onPreviewImage && (
-                    <button
-                      type="button"
-                      data-testid="image-preview-btn"
-                      onClick={() => onPreviewImage(nodeId)}
-                      className="h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-sky-300 hover:border-sky-400/40 flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Maximize className="w-3 h-3" />
-                      <span>大图预览</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => imgInputRef.current?.click()}
-                    className="h-6 rounded-md text-[10px] bg-white/5 border border-white/10 text-slate-300 hover:border-white/25 flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <ImagePlus className="w-3 h-3" />
-                    <span>换图</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateImage?.(nodeId, undefined)}
-                    className="h-6 rounded-md text-[10px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 cursor-pointer"
-                  >
-                    移除
-                  </button>
-                </div>
-              </SectionCollapse>
-            </>
+            <TopicImageSection
+              width={selectedNode.image.width}
+              height={selectedNode.image.height}
+              borderStyle={selectedNode.image.borderStyle ?? 'solid'}
+              borderColor={selectedNode.image.borderColor}
+              borderWidth={selectedNode.image.borderWidth ?? 0}
+              shadow={Boolean(selectedNode.image.shadow)}
+              opacityPct={Math.round((selectedNode.image.opacity ?? 1) * 100)}
+              linePatternOptions={LINE_PATTERN_OPTIONS}
+              borderWidthOptions={BORDER_WIDTH_OPTIONS}
+              onPatchImage={(imgPatch) =>
+                onUpdateImage?.(nodeId, { ...selectedNode.image!, ...imgPatch })
+              }
+              onRotate90={() =>
+                onUpdateImage?.(nodeId, {
+                  ...selectedNode.image!,
+                  rotation: ((selectedNode.image!.rotation ?? 0) + 90) % 360,
+                })
+              }
+              onRemoveImage={() => onUpdateImage?.(nodeId, undefined)}
+              onPreviewImage={onPreviewImage ? () => onPreviewImage(nodeId) : undefined}
+              onPickReplacementImage={() => imgInputRef.current?.click()}
+            />
           )}
 
           <input
@@ -3018,75 +2864,34 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           />
 
           {onUpdateNodeNumbering && (
-            <>
-              <DividerLine />
-              <SectionCollapse title="子主题编号">
-                <XmindFieldRow label="格式">
-                  <SelectDropdown
-                    id="topic-numbering-pattern"
-                    title="子主题编号格式"
-                    value={selectedNode.numbering?.pattern ?? 'none'}
-                    options={[
-                      { value: 'none', label: '无编号' },
-                      { value: 'arabic', label: '1, 2, 3' },
-                      { value: 'upper-alpha', label: 'A, B, C' },
-                      { value: 'lower-alpha', label: 'a, b, c' },
-                      { value: 'roman', label: 'I, II, III' },
-                    ]}
-                    widthClass="w-[110px]"
-                    popoverWidth={148}
-                    onChange={(pattern) =>
-                      onUpdateNodeNumbering(
-                        nodeId,
-                        pattern === 'none'
-                          ? undefined
-                          : {
-                              ...(selectedNode.numbering ?? {}),
-                              pattern,
-                              tiered: selectedNode.numbering?.tiered ?? true,
-                            }
-                      )
-                    }
-                  />
-                </XmindFieldRow>
-                {selectedNode.numbering && selectedNode.numbering.pattern !== 'none' && (
-                  <>
-                    <PanelField label="分级递增 (1.1)" inline>
-                      <Toggle
-                        checked={Boolean(selectedNode.numbering.tiered)}
-                        onChange={(tiered) =>
-                          onUpdateNodeNumbering(nodeId, {
-                            ...selectedNode.numbering!,
-                            tiered,
-                          })
-                        }
-                      />
-                    </PanelField>
-                    <PanelField label="从此处起算" inline>
-                      <Toggle
-                        checked={Boolean(selectedNode.numbering.startsHere)}
-                        onChange={(startsHere) =>
-                          onUpdateNodeNumbering(nodeId, {
-                            ...selectedNode.numbering!,
-                            startsHere,
-                          })
-                        }
-                      />
-                    </PanelField>
-                    {onApplyNumberingToSiblings && siblingCount >= 2 && (
-                      <button
-                        type="button"
-                        data-testid="numbering-sync-siblings-btn"
-                        onClick={() => onApplyNumberingToSiblings(nodeId)}
-                        className="w-full h-7 rounded-md text-[10px] border border-sky-400/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 cursor-pointer"
-                      >
-                        应用编号到所有同级 ({siblingCount})
-                      </button>
-                    )}
-                  </>
-                )}
-              </SectionCollapse>
-            </>
+            <TopicNumberingSection
+              pattern={selectedNode.numbering?.pattern ?? 'none'}
+              tiered={Boolean(selectedNode.numbering?.tiered)}
+              startsHere={Boolean(selectedNode.numbering?.startsHere)}
+              anyActive={Boolean(
+                selectedNode.numbering && selectedNode.numbering.pattern !== 'none'
+              )}
+              siblingCount={siblingCount}
+              onUpdateNumbering={(update) => {
+                if (update === undefined || update.pattern === 'none') {
+                  onUpdateNodeNumbering(nodeId, undefined);
+                  return;
+                }
+                const nextPattern = update.pattern ?? selectedNode.numbering?.pattern;
+                if (!nextPattern || nextPattern === 'none') return;
+                onUpdateNodeNumbering(nodeId, {
+                  ...(selectedNode.numbering ?? {}),
+                  pattern: nextPattern,
+                  tiered: update.tiered ?? selectedNode.numbering?.tiered ?? true,
+                  startsHere: update.startsHere ?? selectedNode.numbering?.startsHere,
+                });
+              }}
+              onApplyToSiblings={
+                onApplyNumberingToSiblings
+                  ? () => onApplyNumberingToSiblings(nodeId)
+                  : undefined
+              }
+            />
           )}
 
           <UpdateStylePopover

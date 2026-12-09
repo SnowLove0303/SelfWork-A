@@ -93,6 +93,20 @@ import {
   resolveStrokeDashArray,
 } from '../src/components/mindmap/styleEngine.ts';
 import {
+  applyBatchMutateLabels,
+  applyBatchNodeImagePatch,
+  applyBatchNodeNumbering,
+  applyBatchNodeStructure,
+  applyBatchToggleCollapse,
+  applyBatchToggleMarker,
+  applyBatchToggleTodo,
+  computeLinearMultiSelection,
+  resolveMultiSelectionInspectorSummary,
+  summarizeBatchLabels,
+  summarizeBatchMarkers,
+  summarizeTriState,
+} from '../src/components/mindmap/multiSelectEngine.ts';
+import {
   MINDMAP_SKELETON_PRESETS,
   RAINBOW_PALETTE_PRESETS,
   resolveRainbowPalette,
@@ -1661,6 +1675,335 @@ await test('xmindCodec: preserves 5 line patterns, 6 arrow shapes, rounded-elbow
   assert.ok(svg.includes('HELLO WORLD'), 'SVG export must apply textTransform uppercase');
   assert.ok(svg.includes('marker-end='), 'SVG export must emit arrow markers');
   assert.ok(svg.includes('opacity="0.75"') && svg.includes('stroke="#10B981"'), 'SVG export must render image border & opacity');
+});
+
+// === Multi-Selection Inspector Parity & Batch Engine L2 Tests (Positive + >=30% Negative) ===
+
+await test('multiSelectEngine: summarizes homogeneous & heterogeneous selections with role-safe branch/image partitioning', async () => {
+  const doc = makeRichDocument();
+  const sheet = getActiveSheet(doc);
+  const root = sheet.root;
+  const b1 = root.children[0];
+  const b2 = root.children[1];
+  const c1 = b1.children[0];
+  const flt = sheet.floatingTopics[0].node;
+  const sumTopic = b1.summaries[0].topic;
+  const roleMap = new Map([
+    [root.id, 'central'],
+    [b1.id, 'main'],
+    [b2.id, 'main'],
+    [c1.id, 'sub'],
+    [flt.id, 'floating'],
+    [sumTopic.id, 'summary'],
+  ]);
+  const resolveRole = (n) => roleMap.get(n.id) ?? 'sub';
+  const resolveCtx = (_n, role) => ({
+    depth: role === 'central' ? 0 : role === 'main' ? 1 : 2,
+    isRoot: role === 'central',
+    isFloatingRoot: role === 'floating',
+    isSummaryTopic: role === 'summary',
+    branchColor: '#4F87FF',
+  });
+
+  // Scenario A: Homogeneous sibling main branches (b1, b2)
+  b1.style = { shape: 'rounded', fillPattern: 'diagonal', handDrawn: true, fixedWidth: 160, branchLineStyle: 'elbow', branchLineWidth: 3 };
+  b2.style = { shape: 'rounded', fillPattern: 'diagonal', handDrawn: true, fixedWidth: 160, branchLineStyle: 'elbow', branchLineWidth: 3 };
+  const homo = resolveMultiSelectionInspectorSummary([b1, b2], resolveRole, resolveCtx);
+  assert.ok(homo);
+  assert.equal(homo.base.shape.mixed, false);
+  assert.equal(homo.fillPattern.mixed, false);
+  assert.equal(homo.fillPattern.value, 'diagonal');
+  assert.equal(homo.handDrawn.mixed, false);
+  assert.equal(homo.handDrawn.value, true);
+  assert.equal(homo.fixedWidth.mixed, false);
+  assert.equal(homo.fixedWidth.value, 160);
+  assert.deepEqual(homo.branchEligibleIds, [b1.id, b2.id]);
+  assert.equal(homo.branch.lineStyle.mixed, false);
+  assert.equal(homo.branch.lineStyle.value, 'elbow');
+  assert.equal(homo.branch.lineWidth.mixed, false);
+  assert.equal(homo.branch.lineWidth.value, '3');
+  assert.equal(homo.branch.structure.mixed, true); // b1 inherit vs b2 timeline-h
+  assert.deepEqual(homo.imageNodeIds, [b1.id]);
+
+  // Scenario B: Heterogeneous mix (central + main + sub + floating + summary)
+  c1.style = { shape: 'underline' };
+  const hetero = resolveMultiSelectionInspectorSummary(
+    [root, b1, c1, flt, sumTopic],
+    resolveRole,
+    resolveCtx
+  );
+  assert.ok(hetero);
+  assert.equal(hetero.count, 5);
+  assert.deepEqual(hetero.branchEligibleIds, [b1.id, c1.id]);
+  assert.equal(hetero.roleCounts.central, 1);
+  assert.equal(hetero.roleCounts.main, 1);
+  assert.equal(hetero.roleCounts.sub, 1);
+  assert.equal(hetero.roleCounts.floating, 1);
+  assert.equal(hetero.roleCounts.summary, 1);
+  assert.equal(hetero.base.shape.mixed, true);
+  assert.equal(hetero.fillPattern.mixed, true);
+  assert.equal(hetero.handDrawn.mixed, true);
+  assert.equal(hetero.fixedWidth.mixed, true);
+  assert.equal(hetero.branch.lineStyle.mixed, true);
+  assert.deepEqual(hetero.imageNodeIds, [b1.id]);
+  assert.equal(hetero.numbering.anyActive, true);
+  assert.equal(hetero.numbering.pattern.mixed, true);
+});
+
+await test('multiSelectEngine: batch structure, numbering, and image mutators preserve structural role safety', async () => {
+  const doc = makeRichDocument();
+  const s = getActiveSheet(doc);
+  const snap0 = {
+    root: s.root,
+    relationships: s.relationships,
+    floatingTopics: s.floatingTopics,
+    zones: s.zones,
+  };
+  const allIds = [s.root.id, 'b-1', 'b-2', 'flt-1', 'sum-t-1'];
+
+  // Batch structure: must update b-1 & b-2 AND summary child (IMP-04), never central root / floating root / summary root
+  s.root.children[0].summaries[0].topic.children = [{ id: 'sum-c-1', title: '概要子节点' }];
+  const snapStruct = applyBatchNodeStructure(snap0, [...allIds, 'sum-c-1'], 'org-down');
+  assert.equal(snapStruct.root.structure, undefined);
+  assert.equal(snapStruct.root.children[0].structure, 'org-down');
+  assert.equal(snapStruct.root.children[1].structure, 'org-down');
+  assert.equal(snapStruct.floatingTopics[0].node.structure, undefined);
+  assert.equal(snapStruct.root.children[0].summaries[0].topic.structure, undefined);
+  assert.equal(snapStruct.root.children[0].summaries[0].topic.children[0].structure, 'org-down');
+
+  // Batch numbering: set pattern on both branches, idempotent repeat returns identical ref (IMP-01B), toggle startsHere preserving pattern, then clear
+  let snapNum = applyBatchNodeNumbering(snap0, ['b-1', 'b-2'], { pattern: 'roman', tiered: true });
+  assert.equal(snapNum.root.children[0].numbering?.pattern, 'roman');
+  assert.equal(snapNum.root.children[1].numbering?.pattern, 'roman');
+  assert.equal(applyBatchNodeNumbering(snapNum, ['b-1', 'b-2'], { pattern: 'roman', tiered: true }), snapNum);
+  snapNum = applyBatchNodeNumbering(snapNum, ['b-1', 'b-2'], { startsHere: true });
+  assert.equal(snapNum.root.children[0].numbering?.startsHere, true);
+  assert.equal(snapNum.root.children[1].numbering?.pattern, 'roman');
+  snapNum = applyBatchNodeNumbering(snapNum, ['b-1', 'b-2'], undefined);
+  assert.equal(snapNum.root.children[0].numbering, undefined);
+  assert.equal(snapNum.root.children[1].numbering, undefined);
+
+  // Batch image patch: updates b-1 (has image), clamps extremes, preserves existing 5px border on b-2 while defaulting 0px on b-1 (IMP-02), idempotent repeat returns identical ref (IMP-01B), rotates 90°
+  const snapWithTwoImgs = {
+    ...snap0,
+    root: {
+      ...snap0.root,
+      children: [
+        snap0.root.children[0],
+        {
+          ...snap0.root.children[1],
+          image: { dataUrl: TINY_PNG_DATA_URL, width: 100, height: 80, borderWidth: 5, borderStyle: 'solid' },
+        },
+      ],
+    },
+  };
+  let snapImg = applyBatchNodeImagePatch(snapWithTwoImgs, ['b-1', 'b-2'], {
+    width: 999,
+    height: 10,
+    borderStyle: 'dashed',
+    borderColor: '#10B981',
+    shadow: true,
+    opacity: 0.5,
+  });
+  assert.equal(snapImg.root.children[0].image?.width, 360);
+  assert.equal(snapImg.root.children[0].image?.height, 36);
+  assert.equal(snapImg.root.children[0].image?.borderWidth, 2);
+  assert.equal(snapImg.root.children[1].image?.borderWidth, 5);
+  assert.equal(snapImg.root.children[0].image?.shadow, true);
+  assert.equal(snapImg.root.children[0].image?.opacity, 0.5);
+  assert.equal(
+    applyBatchNodeImagePatch(snapImg, ['b-1', 'b-2'], { borderStyle: 'dashed', borderColor: '#10B981' }),
+    snapImg
+  );
+  // Original snap0 has no image on b-2 -> never fabricates image
+  const snapSingleImg = applyBatchNodeImagePatch(snap0, ['b-1', 'b-2'], { borderStyle: 'dashed' });
+  assert.equal(snapSingleImg.root.children[1].image, undefined);
+
+  snapImg = applyBatchNodeImagePatch(snapImg, ['b-1', 'b-2'], 'rotate-90');
+  assert.equal(snapImg.root.children[0].image?.rotation, 180);
+
+  snapImg = applyBatchNodeImagePatch(snapImg, ['b-1', 'b-2'], undefined);
+  assert.equal(snapImg.root.children[0].image, undefined);
+  assert.equal(snapImg.root.children[1].image, undefined);
+});
+
+await test('multiSelectEngine: tri-state marker, label, todo, and collapse batch toggles converge deterministically', async () => {
+  const doc = makeRichDocument();
+  const s = getActiveSheet(doc);
+  const snap0 = {
+    root: s.root,
+    relationships: s.relationships,
+    floatingTopics: s.floatingTopics,
+    zones: s.zones,
+  };
+
+  // Markers: b-1 has 'p0', b-2 does not -> partial -> click 1 adds to b-2 (all) -> click 2 removes from both (none)
+  assert.equal(summarizeTriState([s.root.children[0], s.root.children[1]], (n) => Boolean(n.markers?.includes('p0'))), 'partial');
+  const mMap0 = summarizeBatchMarkers([s.root.children[0], s.root.children[1]]);
+  assert.equal(mMap0.get('p0'), 'partial');
+  assert.equal(mMap0.get('star'), 'partial');
+
+  const snapM1 = applyBatchToggleMarker(snap0, ['b-1', 'b-2'], 'p0');
+  assert.equal(summarizeBatchMarkers([snapM1.root.children[0], snapM1.root.children[1]]).get('p0'), 'all');
+  const snapM2 = applyBatchToggleMarker(snapM1, ['b-1', 'b-2'], 'p0');
+  assert.equal(summarizeBatchMarkers([snapM2.root.children[0], snapM2.root.children[1]]).has('p0'), false);
+
+  // Labels: partial toggle -> all -> none; union add sanitizes #; clear wipes atomically
+  const lbl0 = summarizeBatchLabels([s.root.children[0], s.root.children[1]]);
+  assert.equal(lbl0.find((e) => e.label === '架构')?.state, 'partial');
+  let snapL = applyBatchMutateLabels(snap0, ['b-1', 'b-2'], { kind: 'toggle', label: '架构' });
+  assert.ok(snapL.root.children[1].labels?.includes('架构'));
+  snapL = applyBatchMutateLabels(snapL, ['b-1', 'b-2'], { kind: 'add', labels: ['#重要', '重要', '  '] });
+  assert.deepEqual(snapL.root.children[1].labels, ['架构', '重要']);
+  snapL = applyBatchMutateLabels(snapL, ['b-1', 'b-2'], { kind: 'clear' });
+  assert.equal(snapL.root.children[0].labels, undefined);
+  assert.equal(snapL.root.children[1].labels, undefined);
+
+  // Todo tri-state: c-1 has checked:true, c-2 has none -> toggle 1 attaches unchecked to c-2 while preserving c-1 checked:true -> toggle 2 clears both
+  let snapT = applyBatchToggleTodo(snap0, ['c-1', 'c-2']);
+  assert.equal(snapT.root.children[0].children[0].todo?.checked, true);
+  assert.equal(snapT.root.children[0].children[1].todo?.checked, false);
+  snapT = applyBatchToggleTodo(snapT, ['c-1', 'c-2']);
+  assert.equal(snapT.root.children[0].children[0].todo, undefined);
+  assert.equal(snapT.root.children[0].children[1].todo, undefined);
+
+  // Collapse tri-state: skips main root & leaf-only b-2; collapses b-1 then expands b-1
+  const snapC1 = applyBatchToggleCollapse(snap0, [s.root.id, 'b-1', 'b-2']);
+  assert.equal(snapC1.root.collapsed, undefined);
+  assert.equal(snapC1.root.children[0].collapsed, true);
+  assert.equal(snapC1.root.children[1].collapsed, undefined);
+  const snapC2 = applyBatchToggleCollapse(snapC1, [s.root.id, 'b-1', 'b-2']);
+  assert.equal(snapC2.root.children[0].collapsed, false);
+});
+
+await test('multiSelectEngine: computeLinearMultiSelection supports plain, Ctrl toggle, Shift range, and Ctrl+Shift additive range', async () => {
+  const ordered = ['r', 'a', 'a1', 'b', 'c', 'flt'];
+
+  // Plain click sets single selection + anchor
+  const s1 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: ['r'],
+    anchorId: 'r',
+    clickedId: 'a',
+    ctrlOrMeta: false,
+    shift: false,
+  });
+  assert.deepEqual(s1, { nextSelectedIds: ['a'], nextAnchorId: 'a' });
+
+  // Ctrl click adds 'b'
+  const s2 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: s1.nextSelectedIds,
+    anchorId: s1.nextAnchorId,
+    clickedId: 'b',
+    ctrlOrMeta: true,
+    shift: false,
+  });
+  assert.deepEqual(s2, { nextSelectedIds: ['a', 'b'], nextAnchorId: 'b' });
+
+  // Ctrl click removes 'a'
+  const s3 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: s2.nextSelectedIds,
+    anchorId: s2.nextAnchorId,
+    clickedId: 'a',
+    ctrlOrMeta: true,
+    shift: false,
+  });
+  assert.deepEqual(s3, { nextSelectedIds: ['b'], nextAnchorId: 'a' });
+
+  // Shift click from anchor 'a' to 'c' selects contiguous ['a', 'a1', 'b', 'c'] and preserves anchor 'a'
+  const s4 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: ['a'],
+    anchorId: 'a',
+    clickedId: 'c',
+    ctrlOrMeta: false,
+    shift: true,
+  });
+  assert.deepEqual(s4, { nextSelectedIds: ['a', 'a1', 'b', 'c'], nextAnchorId: 'a' });
+
+  // Reverse Shift click to 'r' keeps anchor 'a' and selects ['r', 'a']
+  const s5 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: s4.nextSelectedIds,
+    anchorId: s4.nextAnchorId,
+    clickedId: 'r',
+    ctrlOrMeta: false,
+    shift: true,
+  });
+  assert.deepEqual(s5, { nextSelectedIds: ['r', 'a'], nextAnchorId: 'a' });
+
+  // Ctrl+Shift unions ['r', 'a'] with ['a', 'a1', 'b'] -> preserves existing selection
+  const s6 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: ['flt'],
+    anchorId: 'a',
+    clickedId: 'b',
+    ctrlOrMeta: true,
+    shift: true,
+  });
+  assert.deepEqual(s6, { nextSelectedIds: ['flt', 'a', 'a1', 'b'], nextAnchorId: 'a' });
+});
+
+await test('multiSelectEngine negative: invalid/empty targets and ineligible role ops return identical snapshot ref (zero phantom undo)', async () => {
+  const doc = makeRichDocument();
+  const s = getActiveSheet(doc);
+  const snap0 = {
+    root: s.root,
+    relationships: s.relationships,
+    floatingTopics: s.floatingTopics,
+    zones: s.zones,
+  };
+
+  assert.equal(resolveMultiSelectionInspectorSummary([], () => 'sub', () => ({ depth: 1 })), null);
+  assert.equal(summarizeTriState([], () => true), 'none');
+  assert.equal(applyBatchNodeStructure(snap0, [], 'org-down'), snap0);
+  assert.equal(applyBatchNodeStructure(snap0, [s.root.id, 'flt-1', 'sum-t-1'], 'org-down'), snap0);
+  assert.equal(applyBatchNodeNumbering(snap0, ['b-1', 'b-2'], { tiered: false }), snap0);
+  assert.equal(applyBatchNodeImagePatch(snap0, ['b-2', 'c-1'], { width: 120 }), snap0);
+  assert.equal(applyBatchToggleMarker(snap0, ['missing-id'], 'p0'), snap0);
+  assert.equal(applyBatchToggleMarker(snap0, ['b-1'], ''), snap0);
+  assert.equal(applyBatchMutateLabels(snap0, ['b-1'], { kind: 'add', labels: ['###', '  '] }), snap0);
+  assert.equal(applyBatchMutateLabels(snap0, ['b-2'], { kind: 'clear' }), snap0);
+  assert.equal(applyBatchToggleCollapse(snap0, [s.root.id, 'b-2', 'c-1']), snap0);
+});
+
+await test('multiSelectEngine negative: linear selection guards unknown clickedId, stale anchor, and last-item Ctrl unselect', async () => {
+  const ordered = ['r', 'a', 'b'];
+
+  // Unknown clickedId -> unchanged
+  const r1 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: ['a'],
+    anchorId: 'a',
+    clickedId: 'ghost',
+    ctrlOrMeta: true,
+    shift: false,
+  });
+  assert.deepEqual(r1, { nextSelectedIds: ['a'], nextAnchorId: 'a' });
+
+  // Ctrl-clicking the ONLY selected item must NOT empty selection
+  const r2 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: ['a'],
+    anchorId: 'a',
+    clickedId: 'a',
+    ctrlOrMeta: true,
+    shift: false,
+  });
+  assert.deepEqual(r2.nextSelectedIds, ['a']);
+
+  // Stale anchor not in orderedIds falls back cleanly to last valid selectedId
+  const r3 = computeLinearMultiSelection({
+    orderedIds: ordered,
+    selectedIds: ['a'],
+    anchorId: 'deleted-node',
+    clickedId: 'b',
+    ctrlOrMeta: false,
+    shift: true,
+  });
+  assert.deepEqual(r3, { nextSelectedIds: ['a', 'b'], nextAnchorId: 'a' });
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

@@ -204,7 +204,7 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
         <PillIconBtn
           icon={<Tag className="w-4 h-4" />}
           title="标签 (F3)"
-          disabled={!hasSingleNode}
+          disabled={selectedCount < 1}
           active={hasLabels}
           onClick={onLabel}
         />
@@ -261,7 +261,7 @@ export const MindMapFloatingToolbar: React.FC<MindMapFloatingToolbarProps> = ({
             icon={<CheckSquare className="w-3.5 h-3.5 text-emerald-400" />}
             label="待办复选"
             shortcut="Ctrl+T"
-            disabled={!hasSingleNode}
+            disabled={selectedCount < 1}
             onClick={() => runInsert(onTodo)}
           />
           <div className="my-1 h-px bg-white/10" />
