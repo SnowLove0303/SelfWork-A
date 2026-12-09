@@ -19,11 +19,49 @@ export interface OutlinerRow {
   indexInParent: number;
   siblingCount: number;
   hasChildren: boolean;
+  descendantCount: number;
   collapsed: boolean;
   treeKind?: 'main' | 'floating';
   floatingId?: string;
   zoneId?: string;
   zoneTitle?: string;
+}
+
+function countDescendants(node: MindMapNode): number {
+  let total = 0;
+  for (const child of node.children ?? []) {
+    total += 1 + countDescendants(child);
+  }
+  return total;
+}
+
+/**
+ * Collect IDs of every non-leaf ancestor node (all parent levels above leaf nodes)
+ * across the main tree and optional floating topics.
+ */
+export function collectCollapsibleNodeIds(
+  root: MindMapNode,
+  floatingTopics: readonly MindMapFloatingNode[] = [],
+  options: { includeRoot?: boolean } = {}
+): string[] {
+  const includeRoot = options.includeRoot ?? true;
+  const ids: string[] = [];
+  const walk = (node: MindMapNode, depth: number) => {
+    const kids = node.children ?? [];
+    if (kids.length > 0) {
+      if (depth > 0 || includeRoot) {
+        ids.push(node.id);
+      }
+      for (const child of kids) {
+        walk(child, depth + 1);
+      }
+    }
+  };
+  walk(root, 0);
+  for (const ft of floatingTopics) {
+    walk(ft.node, 0);
+  }
+  return ids;
 }
 
 export interface DocumentOutlineGroup {
@@ -37,10 +75,12 @@ export interface DocumentOutlineGroup {
 
 export function flattenTreeForOutliner(
   root: MindMapNode,
-  searchQuery = ''
+  searchQuery = '',
+  isNodeCollapsed?: (node: MindMapNode) => boolean
 ): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
   const needle = searchQuery.trim().toLowerCase();
+  const checkCollapsed = isNodeCollapsed ?? ((n: MindMapNode) => Boolean(n.collapsed));
 
   const matchesSelfOrDescendant = (node: MindMapNode): boolean => {
     if (!needle) return true;
@@ -59,14 +99,16 @@ export function flattenTreeForOutliner(
   ) => {
     if (needle && !matchesSelfOrDescendant(node)) return;
     const kids = node.children ?? [];
-    const collapsed = needle ? false : Boolean(node.collapsed);
+    const hasChildren = kids.length > 0;
+    const collapsed = needle || !hasChildren ? false : Boolean(checkCollapsed(node));
     rows.push({
       node,
       depth,
       parentId,
       indexInParent,
       siblingCount,
-      hasChildren: kids.length > 0,
+      hasChildren,
+      descendantCount: hasChildren ? countDescendants(node) : 0,
       collapsed,
     });
     if (!collapsed) {
@@ -91,6 +133,7 @@ export function buildDocumentOutlineGroups(params: {
   floatingTopics?: MindMapFloatingNode[];
   zones?: MindMapZone[];
   searchQuery?: string;
+  isNodeCollapsed?: (node: MindMapNode) => boolean;
   resolveFloatingRect?: (ft: MindMapFloatingNode) => {
     x: number;
     y: number;
@@ -98,10 +141,17 @@ export function buildDocumentOutlineGroups(params: {
     height: number;
   };
 }): DocumentOutlineGroup[] {
-  const { root, floatingTopics = [], zones = [], searchQuery = '', resolveFloatingRect } = params;
+  const {
+    root,
+    floatingTopics = [],
+    zones = [],
+    searchQuery = '',
+    isNodeCollapsed,
+    resolveFloatingRect,
+  } = params;
   const groups: DocumentOutlineGroup[] = [];
 
-  const mainRows = flattenTreeForOutliner(root, searchQuery).map((r) => ({
+  const mainRows = flattenTreeForOutliner(root, searchQuery, isNodeCollapsed).map((r) => ({
     ...r,
     treeKind: 'main' as const,
   }));
@@ -137,7 +187,7 @@ export function buildDocumentOutlineGroups(params: {
 
   for (const ft of floatingTopics) {
     const enclosing = findEnclosingZone(ft);
-    const ftRows = flattenTreeForOutliner(ft.node, searchQuery).map((r) => ({
+    const ftRows = flattenTreeForOutliner(ft.node, searchQuery, isNodeCollapsed).map((r) => ({
       ...r,
       treeKind: 'floating' as const,
       floatingId: ft.id,

@@ -35,6 +35,7 @@ import {
   normalizeDocumentSheets,
   VALID_STRUCTURE_SET,
 } from './catalogs.ts';
+import { routeRelationshipGeometry } from './relationshipRouter.ts';
 import {
   buildBoundaryOutlinePath,
   buildCalloutOutlinePath,
@@ -1617,6 +1618,37 @@ export function buildHighFidelitySvg(
     bounds.maxX = Math.max(bounds.maxX, z.x + z.width);
     bounds.maxY = Math.max(bounds.maxY, z.y + (z.folded ? 34 : z.height));
   }
+
+  const layoutById = new Map(result.layouts.map((l) => [l.node.id, l]));
+  const allNodeRects = Array.from(layoutById.entries()).map(([id, l]) => ({
+    id,
+    rect: { x: l.x, y: l.y, width: l.width, height: l.height },
+  }));
+  const routedRelationships = (sheet.relationships ?? [])
+    .map((rel, idx) => {
+      const src = layoutById.get(rel.sourceId);
+      const dst = layoutById.get(rel.targetId);
+      if (!src || !dst) return null;
+      const obstacles = allNodeRects
+        .filter((item) => item.id !== rel.sourceId && item.id !== rel.targetId)
+        .map((item) => item.rect);
+      const routed = routeRelationshipGeometry({
+        srcRect: { x: src.x, y: src.y, width: src.width, height: src.height },
+        dstRect: { x: dst.x, y: dst.y, width: dst.width, height: dst.height },
+        obstacles,
+        rel,
+        defaultStyle: themeProfile.roles.relationship.style,
+      });
+      if (!cropRect) {
+        bounds.minX = Math.min(bounds.minX, routed.bounds.minX);
+        bounds.minY = Math.min(bounds.minY, routed.bounds.minY);
+        bounds.maxX = Math.max(bounds.maxX, routed.bounds.maxX);
+        bounds.maxY = Math.max(bounds.maxY, routed.bounds.maxY);
+      }
+      return { rel, idx, routed };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
   bounds.width = Math.max(200, bounds.maxX - bounds.minX);
   bounds.height = Math.max(200, bounds.maxY - bounds.minY);
 
@@ -1626,7 +1658,6 @@ export function buildHighFidelitySvg(
   const svgH = Math.max(160, Math.ceil(cropRect ? cropRect.height : bounds.height + padding * 2));
 
   const bgColor = sheet.canvasBgColor || SURFACE_DEFAULT_CANVAS_BG[themeProfile.surfaceMode];
-  const layoutById = new Map(result.layouts.map((l) => [l.node.id, l]));
   const extraDefs: string[] = [];
   const appendSvgMarker = (id: string, shape: MindMapArrowShape | undefined, color: string): string => {
     const geom = resolveArrowMarkerGeometry(shape);
@@ -1732,25 +1763,12 @@ export function buildHighFidelitySvg(
     })
     .join('\n    ');
 
-  const relationshipsSvg = (sheet.relationships ?? [])
-    .map((rel, idx) => {
-      const src = layoutById.get(rel.sourceId);
-      const dst = layoutById.get(rel.targetId);
-      if (!src || !dst) return '';
+  const relationshipsSvg = routedRelationships
+    .map(({ rel, idx, routed }) => {
       const rTheme = themeProfile.roles.relationship;
-      const sx = src.x + src.width / 2;
-      const sy = src.y + src.height / 2;
-      const tx = dst.x + dst.width / 2;
-      const ty = dst.y + dst.height / 2;
-      const mx = (sx + tx) / 2 + (rel.controlOffset?.dx ?? 0);
-      const my = (sy + ty) / 2 - 40 + (rel.controlOffset?.dy ?? 0);
-      const effStyle = rel.style ?? rTheme.style;
-      const path =
-        effStyle === 'straight'
-          ? `M ${sx} ${sy} L ${tx} ${ty}`
-          : effStyle === 'angled'
-          ? `M ${sx} ${sy} L ${mx} ${sy} L ${mx} ${ty} L ${tx} ${ty}`
-          : `M ${sx} ${sy} Q ${mx} ${my} ${tx} ${ty}`;
+      const path = routed.pathD;
+      const mx = routed.labelX;
+      const my = routed.labelY;
       const color = rel.color || rTheme.color;
       const lw = rel.lineWidth ?? rTheme.lineWidth;
       const rPat =

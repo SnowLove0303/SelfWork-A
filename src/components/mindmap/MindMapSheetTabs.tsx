@@ -42,7 +42,7 @@ export const MindMapSheetTabs: React.FC<MindMapSheetTabsProps> = ({
   return (
     <div
       data-testid="mindmap-sheet-tabs"
-      className="absolute bottom-3.5 left-3.5 z-30 h-8 max-w-[52%] flex items-center gap-1 px-1.5 rounded-[10px] vk-surface-popover select-none overflow-x-auto"
+      className="absolute bottom-5 left-3.5 z-30 h-8 max-w-[52%] flex items-center gap-1 px-1.5 rounded-[10px] vk-surface-popover select-none overflow-x-auto"
     >
       {sheets.map((sheet) => {
         const isActive = sheet.id === activeSheetId;

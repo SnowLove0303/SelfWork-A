@@ -14,7 +14,12 @@ import {
   Upload,
   Keyboard,
   Crosshair,
+  ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Link2,
+  Unlink2,
   EyeOff,
   Network,
   AlignLeft,
@@ -85,6 +90,7 @@ import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
 import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
 import { MindMapSnapshotModal } from './mindmap/MindMapSnapshotModal.tsx';
 import { MindMapMarkerLegend } from './mindmap/MindMapMarkerLegend.tsx';
+import { MindMapCanvasScrollbars } from './mindmap/MindMapCanvasScrollbars.tsx';
 import { OPEN_SETTINGS_EVENT } from './settings/settingsCatalog.ts';
 import { MindMapQuickEntryModal } from './mindmap/MindMapQuickEntryModal.tsx';
 import { useMindMapExternalSync } from './mindmap/useMindMapExternalSync.ts';
@@ -128,6 +134,7 @@ import {
   applyOutlinerIndent,
   applyOutlinerOutdent,
   buildDocumentOutlineGroups,
+  collectCollapsibleNodeIds,
 } from './mindmap/outlinerOps.ts';
 import {
   syncMindMapPullFromDb,
@@ -350,6 +357,20 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [branchFocusId, setBranchFocusId] = useState<string | null>(null);
   const [filterCriteria, setFilterCriteria] = useState<MindMapFilterCriteria>({});
   const [isOutlineOpen, setIsOutlineOpen] = useState(false);
+  const [outlineCollapsedIds, setOutlineCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [syncOutlineFoldToCanvas, setSyncOutlineFoldToCanvas] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sw_mindmap_outline_fold_sync') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [layoutBounds, setLayoutBounds] = useState<{
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  } | null>(null);
   const [isZenMode, setIsZenMode] = useState(false);
   const [ioModal, setIoModal] = useState<{ open: boolean; mode: 'import' | 'export' }>({
     open: false,
@@ -3434,9 +3455,26 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, isSearchOpen]);
 
+  useEffect(() => {
+    setOutlineCollapsedIds(new Set());
+  }, [activeDocId, activeDocument?.activeSheetId]);
+
   const handleLayoutResultChange = useCallback(
     (result: MindMapLayoutResult) => {
       layoutResultRef.current = result;
+      const nextB = result.bounds;
+      setLayoutBounds((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.minX - nextB.minX) < 1 &&
+          Math.abs(prev.maxX - nextB.maxX) < 1 &&
+          Math.abs(prev.minY - nextB.minY) < 1 &&
+          Math.abs(prev.maxY - nextB.maxY) < 1
+        ) {
+          return prev;
+        }
+        return { minX: nextB.minX, maxX: nextB.maxX, minY: nextB.minY, maxY: nextB.maxY };
+      });
       const pendingId = pendingFocusNodeIdRef.current;
       if (pendingId) {
         const layout = result.layouts.find((l) => l.node.id === pendingId);
@@ -3937,9 +3975,79 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               style={{ width: outlinePanelResize.width }}
               className="shrink-0 h-full vk-seam-r bg-canvas-sidebar flex flex-col overflow-hidden select-none min-w-0"
             >
-              <div className="h-[49px] px-3.5 vk-header-bar border-b border-border-subtle flex items-center justify-between shrink-0">
-                <span className="text-[12.5px] font-semibold text-fg-primary">大纲导航</span>
-                <div className="flex items-center gap-0.5">
+              <div className="h-[49px] px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-1 shrink-0">
+                <span className="text-[12.5px] font-semibold text-fg-primary truncate">大纲导航</span>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="outline-fold-sync-toggle"
+                    aria-pressed={syncOutlineFoldToCanvas}
+                    onClick={() => {
+                      setSyncOutlineFoldToCanvas((prev) => {
+                        const next = !prev;
+                        try {
+                          localStorage.setItem('sw_mindmap_outline_fold_sync', next ? '1' : '0');
+                        } catch {
+                          // ignore storage quota errors
+                        }
+                        return next;
+                      });
+                    }}
+                    title={
+                      syncOutlineFoldToCanvas
+                        ? '已开启：大纲折叠与画布同步（点击切回独立折叠）'
+                        : '当前：大纲独立折叠，不影响画布（点击切换为同步画布）'
+                    }
+                    className={`p-1 rounded-[5px] transition-colors ${
+                      syncOutlineFoldToCanvas
+                        ? 'bg-brand-subtle text-[#69aeee]'
+                        : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
+                    }`}
+                  >
+                    {syncOutlineFoldToCanvas ? (
+                      <Link2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Unlink2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="outline-expand-all-btn"
+                    onClick={() => {
+                      if (syncOutlineFoldToCanvas) {
+                        handleExpandAll();
+                      } else {
+                        setOutlineCollapsedIds(new Set());
+                      }
+                    }}
+                    title="全部展开"
+                    className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                  >
+                    <ChevronsUpDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="outline-collapse-all-btn"
+                    onClick={() => {
+                      if (syncOutlineFoldToCanvas) {
+                        handleCollapseAll();
+                      } else if (activeSnapshot) {
+                        setOutlineCollapsedIds(
+                          new Set(
+                            collectCollapsibleNodeIds(
+                              activeSnapshot.root,
+                              activeSnapshot.floatingTopics,
+                              { includeRoot: false }
+                            )
+                          )
+                        );
+                      }
+                    }}
+                    title="全部折叠（保留一级分支）"
+                    className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                  >
+                    <ChevronsDownUp className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     data-testid="outline-sidebar-add-floating-btn"
@@ -3961,13 +4069,29 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               </div>
               <div
                 data-testid="mindmap-outline-sidebar"
-                className="flex-1 overflow-y-auto p-2 space-y-0.5"
+                className="flex-1 overflow-auto p-2"
               >
+                <div role="tree" aria-label="大纲导航" className="min-w-max space-y-0.5">
                 {(() => {
+                  const toggleOutlineRowFold = (nodeId: string) => {
+                    if (syncOutlineFoldToCanvas) {
+                      handleToggleCollapse(nodeId);
+                    } else {
+                      setOutlineCollapsedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(nodeId)) next.delete(nodeId);
+                        else next.add(nodeId);
+                        return next;
+                      });
+                    }
+                  };
                   const outlineGroups = buildDocumentOutlineGroups({
                     root: activeSnapshot.root,
                     floatingTopics: activeSnapshot.floatingTopics,
                     zones: activeSnapshot.zones,
+                    isNodeCollapsed: syncOutlineFoldToCanvas
+                      ? (n) => Boolean(n.collapsed)
+                      : (n) => outlineCollapsedIds.has(n.id),
                   });
                   const orderedOutlineIds = outlineGroups.flatMap((g) =>
                     g.rows.map((r) => r.node.id)
@@ -3989,24 +4113,44 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                               group.kind === 'zone' ? group.zoneColor || '#38BDF8' : '#A78BFA',
                           }}
                         />
-                        <span className="text-[10.5px] font-medium text-fg-muted truncate">
+                        <span className="text-[10.5px] font-medium text-fg-muted whitespace-nowrap">
                           {group.kind === 'zone' ? `分区 · ${group.label}` : group.label}
                         </span>
                       </div>
                     )}
                     {group.rows.map((row) => {
-                      const { node, depth, treeKind } = row;
+                      const { node, depth, treeKind, hasChildren, collapsed, descendantCount } = row;
                       const isCur = selectedIds.includes(node.id);
                       const isFloatingRoot = treeKind === 'floating' && depth === 0;
+                      const isRootLockedInSync = hasChildren && syncOutlineFoldToCanvas && Boolean(node.isRoot);
+                      const canToggleFold = hasChildren && !isRootLockedInSync;
                       return (
-                        <button
+                        <div
                           key={node.id}
-                          type="button"
+                          role="treeitem"
+                          tabIndex={0}
                           data-outline-nav-node={node.id}
                           data-outline-nav-depth={depth}
                           data-outline-nav-kind={treeKind ?? 'main'}
+                          data-outline-has-children={hasChildren ? 'true' : 'false'}
+                          data-outline-collapsed={collapsed ? 'true' : 'false'}
                           data-outline-selected={isCur ? 'true' : undefined}
                           aria-selected={isCur}
+                          aria-expanded={canToggleFold ? !collapsed : undefined}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              outlineSelectionAnchorRef.current = node.id;
+                              focusNodeInViewport(node.id);
+                            } else if (e.key === 'ArrowLeft' && canToggleFold && !collapsed) {
+                              e.preventDefault();
+                              toggleOutlineRowFold(node.id);
+                            } else if (e.key === 'ArrowRight' && canToggleFold && collapsed) {
+                              e.preventDefault();
+                              toggleOutlineRowFold(node.id);
+                            }
+                          }}
                           onClick={(e) => {
                             if (e.ctrlKey || e.metaKey || e.shiftKey) {
                               e.preventDefault();
@@ -4027,8 +4171,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                             outlineSelectionAnchorRef.current = node.id;
                             focusNodeInViewport(node.id);
                           }}
-                          style={{ paddingLeft: `${8 + depth * 14}px` }}
-                          className={`w-full text-left pr-2 py-1 rounded-[5px] text-[12px] truncate transition-colors flex items-center gap-1.5 ${
+                          style={{ paddingLeft: `${6 + depth * 14}px` }}
+                          className={`w-full text-left pr-2.5 py-1 rounded-[5px] text-[12px] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                             isCur
                               ? 'bg-brand-subtle text-[#99c7f2] font-medium'
                               : depth === 0
@@ -4037,33 +4181,72 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                           }`}
                           title={node.title}
                         >
-                          {isFloatingRoot ? (
+                          {canToggleFold ? (
+                            <button
+                              type="button"
+                              data-outline-fold-toggle={node.id}
+                              aria-label={collapsed ? '展开下级' : '折叠下级'}
+                              aria-expanded={!collapsed}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleOutlineRowFold(node.id);
+                              }}
+                              className="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 text-fg-muted hover:text-fg-primary hover:bg-white/10 transition-colors"
+                            >
+                              {collapsed ? (
+                                <ChevronRight className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                            </button>
+                          ) : isRootLockedInSync ? (
                             <span
-                              className={`w-1.5 h-1.5 rotate-45 rounded-[1px] shrink-0 ${
-                                isCur ? 'bg-brand-primary' : 'bg-violet-400'
-                              }`}
-                            />
+                              data-outline-root-sync-locked="true"
+                              title="同步画布模式下中心主题始终展开（请折叠一级分支或切回独立折叠）"
+                              className="w-4 h-4 flex items-center justify-center shrink-0 text-fg-muted opacity-40"
+                            >
+                              <ChevronDown className="w-3 h-3" />
+                            </span>
                           ) : (
+                            <span className="w-4 h-4 flex items-center justify-center shrink-0">
+                              {isFloatingRoot ? (
+                                <span
+                                  className={`w-1.5 h-1.5 rotate-45 rounded-[1px] ${
+                                    isCur ? 'bg-brand-primary' : 'bg-violet-400'
+                                  }`}
+                                />
+                              ) : (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    isCur
+                                      ? 'bg-brand-primary'
+                                      : depth === 0
+                                      ? 'bg-fg-secondary'
+                                      : 'bg-fg-subtle'
+                                  }`}
+                                />
+                              )}
+                            </span>
+                          )}
+                          <span className="whitespace-nowrap">{node.title || '未命名主题'}</span>
+                          {hasChildren && collapsed && descendantCount > 0 && (
                             <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                isCur
-                                  ? 'bg-brand-primary'
-                                  : depth === 0
-                                  ? 'bg-fg-secondary'
-                                  : 'bg-fg-subtle'
-                              }`}
-                            />
+                              data-outline-collapsed-count={descendantCount}
+                              className="ml-1 px-1 py-0 rounded text-[10px] font-mono bg-white/10 text-fg-muted shrink-0"
+                            >
+                              +{descendantCount}
+                            </span>
                           )}
-                          <span className="truncate flex-1">{node.title || '未命名主题'}</span>
                           {isFloatingRoot && (
-                            <span className="text-[9px] text-violet-300/80 shrink-0">自由</span>
+                            <span className="text-[9px] text-violet-300/80 shrink-0 ml-1">自由</span>
                           )}
-                        </button>
+                        </div>
                       );
                     })}
                   </React.Fragment>
                   ));
                 })()}
+                </div>
               </div>
             </div>
             <PanelResizeHandle
@@ -4674,8 +4857,19 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             />
           )}
 
+          {/* 画布底部水平滑动框 + 右侧垂直滑动轨（双向同步平移与视口比例） */}
+          {viewMode === 'map' && (
+            <MindMapCanvasScrollbars
+              bounds={layoutBounds}
+              viewportSize={viewportSize}
+              pan={pan}
+              zoom={zoom}
+              onPanChange={setPan}
+            />
+          )}
+
           {/* 右下角 Xmind 风格计数、检索、打码、快捷键、缩放步进、适应画布与专注模式 HUD */}
-          <div className="absolute bottom-3.5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
+          <div className="absolute bottom-5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
             <span className="px-1 text-fg-muted">主题 {allNodeOptions.length}</span>
             <div className="w-px h-3.5 bg-border-default mx-0.5" />
             <button

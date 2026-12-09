@@ -44,6 +44,11 @@ import {
   type NodeNumberingEntry,
 } from './focusAndFilter.ts';
 import {
+  getSideAnchorPoint,
+  routeRelationshipGeometry,
+  type RectBox,
+} from './relationshipRouter.ts';
+import {
   computeContinuousDragDelta,
   computeSnapGuidelines,
   isRectInsideZone,
@@ -203,17 +208,6 @@ function collectSubtreeNodeIds(node: MindMapNode, out: Set<string>): void {
   }
 }
 
-type RectBox = { x: number; y: number; width: number; height: number };
-
-function getSideAnchorPoint(rect: RectBox, side: Exclude<MindMapRelAnchorSide, 'auto'>) {
-  const cx = rect.x + rect.width / 2;
-  const cy = rect.y + rect.height / 2;
-  if (side === 'top') return { x: cx, y: rect.y };
-  if (side === 'bottom') return { x: cx, y: rect.y + rect.height };
-  if (side === 'left') return { x: rect.x, y: cy };
-  return { x: rect.x + rect.width, y: cy };
-}
-
 function detectAnchorSide(
   rect: RectBox,
   px: number,
@@ -235,27 +229,6 @@ function detectAnchorSide(
     }
   }
   return best;
-}
-
-function computeEdgeAnchors(
-  src: RectBox,
-  dst: RectBox,
-  sourceAnchor: MindMapRelAnchorSide = 'auto',
-  targetAnchor: MindMapRelAnchorSide = 'auto'
-): { sx: number; sy: number; tx: number; ty: number } {
-  const scx = src.x + src.width / 2;
-  const scy = src.y + src.height / 2;
-  const dcx = dst.x + dst.width / 2;
-  const dcy = dst.y + dst.height / 2;
-  const dx = dcx - scx;
-  const dy = dcy - scy;
-  const autoSrcSide: Exclude<MindMapRelAnchorSide, 'auto'> =
-    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : dy >= 0 ? 'bottom' : 'top';
-  const autoDstSide: Exclude<MindMapRelAnchorSide, 'auto'> =
-    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'left' : 'right') : dy >= 0 ? 'top' : 'bottom';
-  const sp = getSideAnchorPoint(src, sourceAnchor !== 'auto' ? sourceAnchor : autoSrcSide);
-  const tp = getSideAnchorPoint(dst, targetAnchor !== 'auto' ? targetAnchor : autoDstSide);
-  return { sx: sp.x, sy: sp.y, tx: tp.x, ty: tp.y };
 }
 
 type ZoneResizeDir = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -746,6 +719,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     anchorY: number;
     otherNodeId: string;
     currentNodeId: string;
+    basePatch?: Partial<MindMapRelationship>;
     lastPatch: Partial<MindMapRelationship> | null;
   } | null>(null);
   const [relDragPreview, setRelDragPreview] = useState<{
@@ -1162,8 +1136,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           };
           const patch: Partial<MindMapRelationship> =
             drag.mode === 'c1'
-              ? { style: 'curve', controlOffset: offset }
-              : { style: 'curve', control2Offset: offset };
+              ? { ...(drag.basePatch ?? {}), style: 'curve', controlOffset: offset }
+              : { ...(drag.basePatch ?? {}), style: 'curve', control2Offset: offset };
           drag.lastPatch = patch;
           setRelDragPreview({ relId: drag.relId, patch });
         } else {
@@ -1747,6 +1721,69 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     }
     return l;
   };
+
+  // Memoize obstacle-aware relationship routing so pan/zoom/hover/selection stay 0ms routing cost
+  const routedRelationshipsById = useMemo(() => {
+    const map = new Map<
+      string,
+      { rel: MindMapRelationship; routed: ReturnType<typeof routeRelationshipGeometry> }
+    >();
+    const relList = relationships ?? [];
+    if (relList.length === 0) return map;
+    const resolveRect = (l: NodeLayout): RectBox => {
+      if (!l.floatingId && mainDragDelta) {
+        return { x: l.x + mainDragDelta.dx, y: l.y + mainDragDelta.dy, width: l.width, height: l.height };
+      }
+      if (l.floatingId && floatingDragDelta?.floatingId === l.floatingId) {
+        return {
+          x: l.x + floatingDragDelta.dx,
+          y: l.y + floatingDragDelta.dy,
+          width: l.width,
+          height: l.height,
+        };
+      }
+      return { x: l.x, y: l.y, width: l.width, height: l.height };
+    };
+    const effectiveRectEntries = layoutResult.layouts.map((l) => ({
+      id: l.node.id,
+      rect: resolveRect(l),
+    }));
+    const defaultStyle = themeProfile.roles.relationship.style;
+    for (const rawRel of relList) {
+      const rel =
+        relDragPreview?.relId === rawRel.id
+          ? { ...rawRel, ...relDragPreview.patch }
+          : rawRel;
+      const rawSrc = layoutById.get(rel.sourceId);
+      const rawDst = layoutById.get(rel.targetId);
+      if (!rawSrc || !rawDst) continue;
+      const obstacles: RectBox[] = [];
+      for (const entry of effectiveRectEntries) {
+        if (entry.id !== rel.sourceId && entry.id !== rel.targetId) {
+          obstacles.push(entry.rect);
+        }
+      }
+      const routed = routeRelationshipGeometry({
+        srcRect: resolveRect(rawSrc),
+        dstRect: resolveRect(rawDst),
+        obstacles,
+        rel,
+        defaultStyle,
+        freeEndPt:
+          relDragPreview?.relId === rawRel.id ? relDragPreview.freeEndPt ?? null : null,
+      });
+      map.set(rawRel.id, { rel, routed });
+    }
+    return map;
+  }, [
+    relationships,
+    layoutResult,
+    layoutById,
+    mainDragDelta,
+    floatingDragDelta,
+    relDragPreview,
+    themeProfile.roles.relationship.style,
+  ]);
 
   const startBoundaryRangeDrag = (
     handle: 'start' | 'end',
@@ -3081,157 +3118,107 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             })}
           </defs>
 
-          {/* 关联线 Relationships（Xmind 双三次贝塞尔控制柄 + 折线/直线 + 端点重连 + 5线型/6箭头） */}
+          {/* 关联线 Relationships（L2 障碍物感知外绕路由 + Xmind 双三次贝塞尔控制柄 + 折线/直线 + 端点重连） */}
           {(relationships ?? []).map((rawRel) => {
-            const rel =
-              relDragPreview?.relId === rawRel.id
-                ? { ...rawRel, ...relDragPreview.patch }
-                : rawRel;
-            const rawSrc = layoutById.get(rel.sourceId);
-            const rawDst = layoutById.get(rel.targetId);
-            if (!rawSrc || !rawDst) return null;
-            const srcLayout = getEffectiveNodeRect(rawSrc);
-            const dstLayout = getEffectiveNodeRect(rawDst);
-
-            const anchors = computeEdgeAnchors(
-              srcLayout,
-              dstLayout,
-              rel.sourceAnchor ?? 'auto',
-              rel.targetAnchor ?? 'auto'
-            );
-            const sx =
-              relDragPreview?.relId === rawRel.id &&
-              relDragPreview.freeEndPt?.mode === 'sourceEnd'
-                ? relDragPreview.freeEndPt.x
-                : anchors.sx;
-            const sy =
-              relDragPreview?.relId === rawRel.id &&
-              relDragPreview.freeEndPt?.mode === 'sourceEnd'
-                ? relDragPreview.freeEndPt.y
-                : anchors.sy;
-            const tx =
-              relDragPreview?.relId === rawRel.id &&
-              relDragPreview.freeEndPt?.mode === 'targetEnd'
-                ? relDragPreview.freeEndPt.x
-                : anchors.tx;
-            const ty =
-              relDragPreview?.relId === rawRel.id &&
-              relDragPreview.freeEndPt?.mode === 'targetEnd'
-                ? relDragPreview.freeEndPt.y
-                : anchors.ty;
-
-            const dx = tx - sx;
-            const dy = ty - sy;
-            const len = Math.max(1, Math.hypot(dx, dy));
-            const defaultOff1 = {
-              dx: (-dy / len) * Math.min(48, len * 0.18),
-              dy: (dx / len) * Math.min(48, len * 0.18),
-            };
-            const off1 = rel.controlOffset ?? defaultOff1;
-            const off2 = rel.control2Offset ?? rel.controlOffset ?? defaultOff1;
-
-            const anchor1X = sx + dx * 0.3;
-            const anchor1Y = sy + dy * 0.3;
-            const anchor2X = sx + dx * 0.7;
-            const anchor2Y = sy + dy * 0.7;
-            const c1x = anchor1X + off1.dx;
-            const c1y = anchor1Y + off1.dy;
-            const c2x = anchor2X + off2.dx;
-            const c2y = anchor2Y + off2.dy;
-            const midX = (sx + tx) / 2;
-            const midY = (sy + ty) / 2;
-
+            const entry = routedRelationshipsById.get(rawRel.id);
+            if (!entry) return null;
+            const { rel, routed } = entry;
             const relStyle = rel.style ?? themeProfile.roles.relationship.style;
             const isStraight = relStyle === 'straight';
             const isAngled = relStyle === 'angled';
-            const pathD = isStraight
-              ? `M ${sx} ${sy} L ${tx} ${ty}`
-              : isAngled
-              ? Math.abs(dx) >= Math.abs(dy)
-                ? `M ${sx} ${sy} L ${midX} ${sy} L ${midX} ${ty} L ${tx} ${ty}`
-                : `M ${sx} ${sy} L ${sx} ${midY} L ${tx} ${midY} L ${tx} ${ty}`
-              : `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${tx} ${ty}`;
+            const {
+              sx,
+              sy,
+              tx,
+              ty,
+              c1x,
+              c1y,
+              c2x,
+              c2y,
+              anchor1X,
+              anchor1Y,
+              anchor2X,
+              anchor2Y,
+              pathD,
+              labelX,
+              labelY,
+            } = routed;
+            const midX = (sx + tx) / 2;
+            const midY = (sy + ty) / 2;
 
-            const labelX =
-              isStraight || isAngled
-                ? midX
-                : 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * tx;
-            const labelY =
-              isStraight || isAngled
-                ? midY
-                : 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ty;
+              const isRSel = selectedRelationshipId === rawRel.id;
+              const strokeCol = resolveRelStrokeColor(rel);
+              const relLineStyle =
+                rel.lineStyle ??
+                (rel.dashed === false
+                  ? 'solid'
+                  : rel.dashed === true
+                  ? 'dashed'
+                  : themeProfile.roles.relationship.lineStyle);
+              const relStrokeW = rel.lineWidth ?? themeProfile.roles.relationship.lineWidth;
+              const relDash = resolveStrokeDashArray(relLineStyle, relStrokeW);
+              const arrowEndShape = rel.arrowEnd ?? themeProfile.roles.relationship.arrowEnd;
+              const arrowStartShape = rel.arrowStart ?? themeProfile.roles.relationship.arrowStart;
+              const useEndArrow = arrowEndShape !== 'none';
+              const useStartArrow = arrowStartShape !== 'none';
 
-            const isRSel = selectedRelationshipId === rawRel.id;
-            const strokeCol = resolveRelStrokeColor(rel);
-            const relLineStyle =
-              rel.lineStyle ??
-              (rel.dashed === false
-                ? 'solid'
-                : rel.dashed === true
-                ? 'dashed'
-                : themeProfile.roles.relationship.lineStyle);
-            const relStrokeW = rel.lineWidth ?? themeProfile.roles.relationship.lineWidth;
-            const relDash = resolveStrokeDashArray(relLineStyle, relStrokeW);
-            const arrowEndShape = rel.arrowEnd ?? themeProfile.roles.relationship.arrowEnd;
-            const arrowStartShape = rel.arrowStart ?? themeProfile.roles.relationship.arrowStart;
-            const useEndArrow = arrowEndShape !== 'none';
-            const useStartArrow = arrowStartShape !== 'none';
-
-            return (
-              <g key={rawRel.id} className="mindmap-interactive pointer-events-auto">
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={16}
-                  className="cursor-pointer"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectRelationship?.(rawRel.id);
-                  }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    onSelectRelationship?.(rawRel.id);
-                    setEditingRelId(rawRel.id);
-                    setRelLabelDraft(rel.label ?? '');
-                  }}
-                  onContextMenu={(e) => {
-                    if (!onRelationshipContextMenu) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onSelectRelationship?.(rawRel.id);
-                    onRelationshipContextMenu(rawRel.id, e.clientX, e.clientY);
-                  }}
-                />
-                {isRSel && (
+              return (
+                <g key={rawRel.id} className="mindmap-interactive pointer-events-auto">
                   <path
                     d={pathD}
                     fill="none"
-                    stroke="#38BDF8"
-                    strokeOpacity={0.28}
-                    strokeWidth={relStrokeW + 5}
+                    stroke="transparent"
+                    strokeWidth={16}
+                    className="cursor-pointer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectRelationship?.(rawRel.id);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      onSelectRelationship?.(rawRel.id);
+                      setEditingRelId(rawRel.id);
+                      setRelLabelDraft(rel.label ?? '');
+                    }}
+                    onContextMenu={(e) => {
+                      if (!onRelationshipContextMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelectRelationship?.(rawRel.id);
+                      onRelationshipContextMenu(rawRel.id, e.clientX, e.clientY);
+                    }}
+                  />
+                  {isRSel && (
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="#38BDF8"
+                      strokeOpacity={0.28}
+                      strokeWidth={relStrokeW + 5}
+                      className="pointer-events-none"
+                    />
+                  )}
+                  <path
+                    data-relationship-id={rawRel.id}
+                    data-rel-style={relStyle}
+                    data-rel-line-style={relLineStyle}
+                    data-rel-arrow-start={arrowStartShape}
+                    data-rel-arrow-end={arrowEndShape}
+                    data-rel-collisions={routed.collisionCount}
+                    data-rel-auto-bypass={routed.usedAutoBypass ? 'true' : 'false'}
+                    d={pathD}
+                    fill="none"
+                    stroke={strokeCol}
+                    strokeWidth={
+                      relLineStyle === 'double' ? Math.max(3.2, relStrokeW + 2) : relStrokeW
+                    }
+                    strokeDasharray={relDash}
+                    strokeLinecap={relLineStyle === 'dotted' ? 'round' : 'butt'}
+                    strokeLinejoin={isAngled ? 'round' : undefined}
+                    markerEnd={useEndArrow ? `url(#mm-rel-end-${rawRel.id})` : undefined}
+                    markerStart={useStartArrow ? `url(#mm-rel-start-${rawRel.id})` : undefined}
                     className="pointer-events-none"
                   />
-                )}
-                <path
-                  data-relationship-id={rawRel.id}
-                  data-rel-style={relStyle}
-                  data-rel-line-style={relLineStyle}
-                  data-rel-arrow-start={arrowStartShape}
-                  data-rel-arrow-end={arrowEndShape}
-                  d={pathD}
-                  fill="none"
-                  stroke={strokeCol}
-                  strokeWidth={
-                    relLineStyle === 'double' ? Math.max(3.2, relStrokeW + 2) : relStrokeW
-                  }
-                  strokeDasharray={relDash}
-                  strokeLinecap={relLineStyle === 'dotted' ? 'round' : 'butt'}
-                  strokeLinejoin={isAngled ? 'round' : undefined}
-                  markerEnd={useEndArrow ? `url(#mm-rel-end-${rawRel.id})` : undefined}
-                  markerStart={useStartArrow ? `url(#mm-rel-start-${rawRel.id})` : undefined}
-                  className="pointer-events-none"
-                />
                 {relLineStyle === 'double' && (
                   <path
                     d={pathD}
@@ -3278,6 +3265,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                             fill="transparent"
                             onMouseDown={(e) => {
                               e.stopPropagation();
+                              const needsAnchorFreeze =
+                                !rel.controlOffset && !rel.control2Offset;
                               relDragRef.current = {
                                 relId: rawRel.id,
                                 mode: 'c1',
@@ -3285,6 +3274,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                                 anchorY: anchor1Y,
                                 otherNodeId: rel.targetId,
                                 currentNodeId: rel.sourceId,
+                                basePatch: needsAnchorFreeze
+                                  ? {
+                                      sourceAnchor: routed.resolvedSourceAnchor,
+                                      targetAnchor: routed.resolvedTargetAnchor,
+                                      control2Offset: {
+                                        dx: Math.round(c2x - anchor2X),
+                                        dy: Math.round(c2y - anchor2Y),
+                                      },
+                                    }
+                                  : undefined,
                                 lastPatch: null,
                               };
                             }}
@@ -3308,6 +3307,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                             fill="transparent"
                             onMouseDown={(e) => {
                               e.stopPropagation();
+                              const needsAnchorFreeze =
+                                !rel.controlOffset && !rel.control2Offset;
                               relDragRef.current = {
                                 relId: rawRel.id,
                                 mode: 'c2',
@@ -3315,6 +3316,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                                 anchorY: anchor2Y,
                                 otherNodeId: rel.sourceId,
                                 currentNodeId: rel.targetId,
+                                basePatch: needsAnchorFreeze
+                                  ? {
+                                      sourceAnchor: routed.resolvedSourceAnchor,
+                                      targetAnchor: routed.resolvedTargetAnchor,
+                                      controlOffset: {
+                                        dx: Math.round(c1x - anchor1X),
+                                        dy: Math.round(c1y - anchor1Y),
+                                      },
+                                    }
+                                  : undefined,
                                 lastPatch: null,
                               };
                             }}
@@ -3347,6 +3358,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                               anchorY: anchor1Y,
                               otherNodeId: rel.targetId,
                               currentNodeId: rel.sourceId,
+                              basePatch: {
+                                sourceAnchor: routed.resolvedSourceAnchor,
+                                targetAnchor: routed.resolvedTargetAnchor,
+                              },
                               lastPatch: null,
                             };
                           }}

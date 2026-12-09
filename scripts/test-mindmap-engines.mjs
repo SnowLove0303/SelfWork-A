@@ -29,6 +29,16 @@ import {
   calculateFullDocumentLayout,
 } from '../src/components/mindmap/layout.ts';
 import {
+  routeRelationshipGeometry,
+  segmentIntersectsRect,
+} from '../src/components/mindmap/relationshipRouter.ts';
+import {
+  clampPanForScrollSpan,
+  computeAxisScrollbar,
+  computePanDeltaFromThumbDelta,
+  computePanFromTrackClick,
+} from '../src/components/mindmap/canvasViewportMath.ts';
+import {
   clampNumberingGap,
   computeNodeNumberingEntryMap,
   computeNodeNumberingMap,
@@ -50,6 +60,7 @@ import {
   applyOutlinerIndent,
   applyOutlinerOutdent,
   buildDocumentOutlineGroups,
+  collectCollapsibleNodeIds,
   flattenTreeForOutliner,
 } from '../src/components/mindmap/outlinerOps.ts';
 import {
@@ -2585,6 +2596,234 @@ await test('xmindCodec: round-trips chinese/paren-arabic/circled + gap and emits
   assert.ok(svg.includes('<tspan dx="12" text-decoration="underline">一章</tspan>'), 'SVG must apply exact gap=12 and scope text-decoration strictly to title tspan');
   assert.ok(svg.includes('data-svg-numbering="(1)"') && svg.includes('<tspan dx="0">括号节</tspan>'), 'SVG must render paren-arabic with gap=0');
   assert.ok(svg.includes('data-svg-numbering="①"') && svg.includes('<tspan dx="16">圆圈节</tspan>'), 'SVG must render circled with gap=16');
+});
+
+await test('relationshipRouter: obstacle-aware bypass eliminates node crossings for vertical skip & cross-central pairs while honoring manual offsets', async () => {
+  // 1. Vertical skip-sibling case (mirrors screenshot right box: middle obstacle sits directly between top & bottom nodes)
+  const topNode = { x: 420, y: 80, width: 160, height: 42 };
+  const midObstacle = { x: 420, y: 260, width: 170, height: 42 };
+  const botNode = { x: 420, y: 440, width: 160, height: 42 };
+  const routedVert = routeRelationshipGeometry({
+    srcRect: topNode,
+    dstRect: botNode,
+    obstacles: [midObstacle],
+    rel: { label: '100% 能力图谱覆盖' },
+  });
+  assert.equal(routedVert.collisionCount, 0, 'Vertical skip relationship must route around middle obstacle with 0 collisions');
+  assert.equal(routedVert.usedAutoBypass, true);
+
+  // 2. Cross-central diagonal case (mirrors screenshot left box: bottom-left -> top-right across central & left-mid obstacles)
+  const leftBot = { x: 40, y: 440, width: 160, height: 42 };
+  const leftMid = { x: 40, y: 260, width: 160, height: 42 };
+  const centerNode = { x: 240, y: 260, width: 180, height: 46 };
+  const rightTop = { x: 480, y: 80, width: 160, height: 42 };
+  const routedDiag = routeRelationshipGeometry({
+    srcRect: leftBot,
+    dstRect: rightTop,
+    obstacles: [leftMid, centerNode],
+    rel: { label: '双向任务同步' },
+  });
+  assert.equal(routedDiag.collisionCount, 0, 'Cross-central relationship must avoid center & sibling obstacles cleanly');
+
+  // 3. Orthogonal (angled) style also avoids middle obstacle
+  const routedAngled = routeRelationshipGeometry({
+    srcRect: topNode,
+    dstRect: botNode,
+    obstacles: [midObstacle],
+    rel: { style: 'angled', label: '正交绕行' },
+  });
+  assert.equal(routedAngled.collisionCount, 0, 'Angled relationship must route around middle obstacle');
+
+  // 4. Manual controlOffset preserved verbatim (never overridden by auto-bypass)
+  const manual = routeRelationshipGeometry({
+    srcRect: topNode,
+    dstRect: botNode,
+    obstacles: [midObstacle],
+    rel: { controlOffset: { dx: 12, dy: 8 }, control2Offset: { dx: -10, dy: 4 } },
+  });
+  assert.equal(manual.usedAutoBypass, false);
+  assert.equal(manual.c1x, manual.anchor1X + 12);
+  assert.equal(manual.c2x, manual.anchor2X - 10);
+
+  // 5. First-drag transition from auto-bypass to manual control preserves endpoints & opposite handle with 0px jump
+  const frozenManual = routeRelationshipGeometry({
+    srcRect: topNode,
+    dstRect: botNode,
+    obstacles: [midObstacle],
+    rel: {
+      sourceAnchor: routedVert.resolvedSourceAnchor,
+      targetAnchor: routedVert.resolvedTargetAnchor,
+      controlOffset: {
+        dx: Math.round(routedVert.c1x - routedVert.anchor1X) + 5,
+        dy: Math.round(routedVert.c1y - routedVert.anchor1Y),
+      },
+      control2Offset: {
+        dx: Math.round(routedVert.c2x - routedVert.anchor2X),
+        dy: Math.round(routedVert.c2y - routedVert.anchor2Y),
+      },
+    },
+  });
+  assert.equal(frozenManual.sx, routedVert.sx, 'First drag must keep source anchor exact');
+  assert.equal(frozenManual.sy, routedVert.sy, 'First drag must keep source anchor Y exact');
+  assert.equal(frozenManual.tx, routedVert.tx, 'First drag must keep target anchor exact');
+  assert.equal(frozenManual.ty, routedVert.ty, 'First drag must keep target anchor Y exact');
+  assert.ok(Math.abs(frozenManual.c2x - routedVert.c2x) <= 1, 'Sibling c2 handle must not teleport');
+  assert.ok(Math.abs(frozenManual.c2y - routedVert.c2y) <= 1, 'Sibling c2 handle Y must not teleport');
+
+  // 6. Exported SVG viewBox encloses outer-bypassed relationship curve & label bounds without clipping
+  const bypassSheet = {
+    id: 'sheet-bypass-svg',
+    title: 'Bypass SVG',
+    layout: 'right',
+    root: {
+      id: 'root',
+      title: 'Root',
+      isRoot: true,
+      children: [
+        { id: 'c1', title: 'Top Branch', children: [] },
+        { id: 'c2', title: 'Middle Blocker Topic Very Wide Title', children: [] },
+        { id: 'c3', title: 'Bottom Branch', children: [] },
+      ],
+    },
+    relationships: [
+      { id: 'rel-skip', sourceId: 'c1', targetId: 'c3', label: '外绕关联标签' },
+    ],
+  };
+  const svgWithoutRel = buildHighFidelitySvg({
+    sheet: { ...bypassSheet, relationships: [] },
+  });
+  const svgWithRel = buildHighFidelitySvg({ sheet: bypassSheet });
+  assert.ok(
+    svgWithRel.width >= svgWithoutRel.width,
+    'SVG export width must expand (never clip) when outer-bypassed relationship extends past node bounds'
+  );
+  assert.ok(svgWithRel.svg.includes('外绕关联标签'));
+
+  // 7. Degenerate segment-AABB check
+  assert.equal(segmentIntersectsRect(0, 0, 100, 0, { x: 40, y: -10, width: 20, height: 20 }), true);
+  assert.equal(segmentIntersectsRect(0, 50, 100, 50, { x: 40, y: -10, width: 20, height: 20 }), false);
+});
+
+await test('canvasViewportMath: scrollbar clamping, monotonicity and inverse thumb-to-pan kinematics', async () => {
+  const fit = computeAxisScrollbar({
+    contentMin: 100,
+    contentMax: 500,
+    viewMin: -200,
+    viewMax: 900,
+    trackPx: 800,
+  });
+  assert.equal(fit.needed, false, 'Content fitting inside viewport needs no scrollbar');
+
+  const wide = computeAxisScrollbar({
+    contentMin: -600,
+    contentMax: 1400,
+    viewMin: 0,
+    viewMax: 800,
+    trackPx: 760,
+    paddingWorld: 100,
+    minThumbPx: 40,
+  });
+  assert.equal(wide.needed, true);
+  assert.ok(wide.thumbStartPx >= 0 && wide.thumbStartPx + wide.thumbLengthPx <= 760);
+
+  const panDelta = computePanDeltaFromThumbDelta({
+    deltaPx: 60,
+    trackPx: 760,
+    thumbLengthPx: wide.thumbLengthPx,
+    scrollSpan: wide.scrollSpan,
+    viewSpan: wide.viewSpan,
+    zoom: 1,
+  });
+  assert.ok(panDelta < 0, 'Dragging thumb right (+deltaPx) must pan canvas left (-panDelta)');
+
+  const clickedPan = computePanFromTrackClick({
+    clickPx: 700,
+    trackPx: 760,
+    thumbLengthPx: wide.thumbLengthPx,
+    scrollMin: wide.scrollMin,
+    scrollSpan: wide.scrollSpan,
+    viewSpan: wide.viewSpan,
+    zoom: 1,
+  });
+  assert.ok(clickedPan < 0, 'Clicking right end of track must move pan to reveal right content');
+
+  // Narrow track <= minThumbPx must not emit 1px overflow
+  const tinyTrack = computeAxisScrollbar({
+    contentMin: -600,
+    contentMax: 1400,
+    viewMin: 0,
+    viewMax: 800,
+    trackPx: 44,
+    minThumbPx: 48,
+  });
+  assert.equal(tinyTrack.needed, false);
+  assert.equal(tinyTrack.thumbStartPx, 0);
+  assert.ok(tinyTrack.thumbStartPx + tinyTrack.thumbLengthPx <= 44);
+
+  // Overshoot drag must clamp strictly inside frozen [scrollMin, scrollMax]
+  const clampedRight = clampPanForScrollSpan({
+    panPx: -99999,
+    scrollMin: wide.scrollMin,
+    scrollMax: wide.scrollMax,
+    viewSpan: wide.viewSpan,
+    zoom: 1,
+  });
+  const clampedLeft = clampPanForScrollSpan({
+    panPx: 99999,
+    scrollMin: wide.scrollMin,
+    scrollMax: wide.scrollMax,
+    viewSpan: wide.viewSpan,
+    zoom: 1,
+  });
+  assert.equal(clampedRight, -(wide.scrollMax - wide.viewSpan));
+  assert.equal(clampedLeft, -wide.scrollMin);
+});
+
+await test('outlinerOps: full ancestor-chain foldability, independent vs synced fold predicate & descendantCount', async () => {
+  const deepRoot = {
+    id: 'r0',
+    title: '根',
+    isRoot: true,
+    children: [
+      {
+        id: 'b1',
+        title: '一级',
+        children: [
+          {
+            id: 'b1-1',
+            title: '二级',
+            children: [{ id: 'leaf-1', title: '最末子级' }],
+          },
+        ],
+      },
+      { id: 'leaf-2', title: '直接末级' },
+    ],
+  };
+
+  // Every ancestor above leaf nodes (r0, b1, b1-1) must be collapsible; leaves (leaf-1, leaf-2) must NOT
+  const collapsibleAll = collectCollapsibleNodeIds(deepRoot);
+  assert.deepEqual(collapsibleAll, ['r0', 'b1', 'b1-1']);
+  const collapsibleBranches = collectCollapsibleNodeIds(deepRoot, [], { includeRoot: false });
+  assert.deepEqual(collapsibleBranches, ['b1', 'b1-1']);
+
+  // Independent fold set hides descendants & reports accurate descendantCount without mutating node.collapsed
+  const independentSet = new Set(['b1-1']);
+  const rowsFoldL2 = flattenTreeForOutliner(deepRoot, '', (n) => independentSet.has(n.id));
+  assert.deepEqual(rowsFoldL2.map((r) => r.node.id), ['r0', 'b1', 'b1-1', 'leaf-2']);
+  const b11Row = rowsFoldL2.find((r) => r.node.id === 'b1-1');
+  assert.equal(b11Row?.collapsed, true);
+  assert.equal(b11Row?.descendantCount, 1);
+
+  // Folding b1 hides both b1-1 and leaf-1 (descendantCount = 2), while independentSet still remembers b1-1!
+  independentSet.add('b1');
+  const rowsFoldL1 = flattenTreeForOutliner(deepRoot, '', (n) => independentSet.has(n.id));
+  assert.deepEqual(rowsFoldL1.map((r) => r.node.id), ['r0', 'b1', 'leaf-2']);
+  assert.equal(rowsFoldL1.find((r) => r.node.id === 'b1')?.descendantCount, 2);
+
+  // Re-expanding b1 restores b1-1 in its remembered folded state
+  independentSet.delete('b1');
+  const rowsAfterReexpand = flattenTreeForOutliner(deepRoot, '', (n) => independentSet.has(n.id));
+  assert.deepEqual(rowsAfterReexpand.map((r) => r.node.id), ['r0', 'b1', 'b1-1', 'leaf-2']);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

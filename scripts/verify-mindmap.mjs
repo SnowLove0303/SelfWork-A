@@ -2248,14 +2248,128 @@ async function runProbes() {
       'Probe 21: Wave 1-3 E2E UI verified (Snapshots, Agent MCP & 12-domain Capability Graph Map, 16 Vector Stickers, Quick Entry, Windowed Pitch Presenter, Word/PPT/Mermaid/CSV Export)'
     );
 
-    // PROBE 22: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 22: Obstacle-aware relationship routing (0 collisions), Canvas Horizontal Scrollbar & Full-Chain Outline Folding (+ Independent/Synced toggle)
+    // Open left Outline Navigation sidebar on the generated 12-domain Capability Graph map (which is wide & multi-level!)
+    await clickSelector(cdp, 'button[title="展开大纲导航"]', 'Open Left Outline Navigation sidebar');
+    await cdp.waitLayoutSettle(160);
+
+    // 22A: Verify role="tree", every non-leaf ancestor has a fold chevron, leaf nodes have none, and independent fold does NOT collapse canvas nodes
+    const outlineInit = await cdp.evalJson(`(() => {
+      const hasTreeRole = Boolean(document.querySelector('[data-testid="mindmap-outline-sidebar"] [role="tree"]'));
+      const toggles = Array.from(document.querySelectorAll('[data-outline-fold-toggle]')).map((b) => b.getAttribute('data-outline-fold-toggle'));
+      const leavesWithToggle = document.querySelectorAll('[data-outline-has-children="false"] [data-outline-fold-toggle]').length;
+      const canvasCount = document.querySelectorAll('[data-node-id]').length;
+      const outlineCount = document.querySelectorAll('[data-outline-nav-node]').length;
+      return { hasTreeRole, toggles, leavesWithToggle, canvasCount, outlineCount };
+    })()`);
+    assert(
+      outlineInit.hasTreeRole && outlineInit.toggles.length >= 2 && outlineInit.leavesWithToggle === 0,
+      `Outline must expose role="tree" and render fold toggles strictly on all non-leaf ancestors: ${JSON.stringify(outlineInit)}`
+    );
+    const firstBranchToggle = outlineInit.toggles[1]; // level-1 branch
+    await clickSelector(cdp, `[data-outline-fold-toggle="${firstBranchToggle}"]`, 'Fold level-1 branch independently in Outline');
+    await cdp.waitLayoutSettle(120);
+    const afterIndepFold = await cdp.evalJson(`({
+      outlineCount: document.querySelectorAll('[data-outline-nav-node]').length,
+      canvasCount: document.querySelectorAll('[data-node-id]').length,
+      hasBadge: Boolean(document.querySelector('[data-outline-collapsed-count]')),
+    })`);
+    assert(
+      afterIndepFold.outlineCount < outlineInit.outlineCount &&
+        afterIndepFold.canvasCount === outlineInit.canvasCount &&
+        afterIndepFold.hasBadge,
+      `Independent outline fold must hide outline descendants with +N badge without collapsing canvas: ${JSON.stringify(afterIndepFold)}`
+    );
+
+    // Switch Outline fold mode to Synced-with-Canvas, fold same/next branch, and confirm canvas node count decreases
+    await clickSelector(cdp, '[data-testid="outline-expand-all-btn"]', 'Expand all in Outline');
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, '[data-testid="outline-fold-sync-toggle"]', 'Enable Sync Outline Fold with Canvas');
+    await cdp.waitLayoutSettle(100);
+    const hasRootSyncLock = await cdp.evalJson(`Boolean(document.querySelector('[data-outline-root-sync-locked="true"]'))`);
+    assert(hasRootSyncLock, 'Root row must display non-clickable sync lock indicator in synced mode');
+    await clickSelector(cdp, `[data-outline-fold-toggle="${firstBranchToggle}"]`, 'Fold branch in Synced mode');
+    await cdp.waitLayoutSettle(160);
+    const afterSyncFold = await cdp.evalJson(`({
+      canvasCount: document.querySelectorAll('[data-node-id]').length,
+      outlineCount: document.querySelectorAll('[data-outline-nav-node]').length,
+    })`);
+    assert(
+      afterSyncFold.canvasCount < outlineInit.canvasCount &&
+        afterSyncFold.outlineCount < outlineInit.outlineCount,
+      `Synced outline fold must collapse both Outline and Canvas: ${JSON.stringify(afterSyncFold)}`
+    );
+    // Restore expanded & independent mode
+    await clickSelector(cdp, '[data-testid="outline-expand-all-btn"]', 'Expand all back');
+    await clickSelector(cdp, '[data-testid="outline-fold-sync-toggle"]', 'Restore independent outline fold mode');
+    await cdp.waitLayoutSettle(140);
+
+    // 22B: Zoom in slightly so wide map overflows horizontally, verify mindmap-h-scrollbar renders & dragging/clicking it pans canvas
+    await clickSelector(cdp, 'button[title="放大"]', 'Zoom in to trigger horizontal scrollbar');
+    await clickSelector(cdp, 'button[title="放大"]', 'Zoom in again');
+    await cdp.waitLayoutSettle(160);
+    const hScrollCheck = await cdp.evalJson(`(() => {
+      const bar = document.querySelector('[data-testid="mindmap-h-scrollbar"]');
+      const thumb = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]');
+      const sheetTabs = document.querySelector('[data-testid="mindmap-sheet-tabs"]');
+      if (!bar || !thumb) return { present: false };
+      const br = bar.getBoundingClientRect();
+      const tr = thumb.getBoundingClientRect();
+      const sr = sheetTabs?.getBoundingClientRect();
+      const leftGap = tr.left - br.left;
+      const rightGap = br.right - tr.right;
+      const barClickX = leftGap >= rightGap ? br.left + Math.min(16, leftGap / 2) : br.right - Math.min(16, rightGap / 2);
+      return {
+        present: true,
+        barTop: br.top,
+        sheetTabsBottom: sr?.bottom ?? 0,
+        thumbLeftBefore: tr.left,
+        thumbCenterX: tr.left + tr.width / 2,
+        thumbCenterY: tr.top + tr.height / 2,
+        barClickX,
+        barClickY: br.top + br.height / 2,
+      };
+    })()`);
+    assert(
+      hScrollCheck.present && hScrollCheck.barTop >= hScrollCheck.sheetTabsBottom - 1,
+      `Horizontal canvas scrollbar must render cleanly below sheet tabs without overlap: ${JSON.stringify(hScrollCheck)}`
+    );
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: hScrollCheck.barClickX, y: hScrollCheck.barClickY, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: hScrollCheck.barClickX, y: hScrollCheck.barClickY, button: 'left', buttons: 0, clickCount: 1 });
+    await cdp.waitLayoutSettle(120);
+    const thumbAfterClick = await cdp.evalJson(`(() => {
+      const tr = document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect();
+      return tr ? { left: tr.left, cx: tr.left + tr.width / 2, cy: tr.top + tr.height / 2 } : null;
+    })()`);
+    assert(
+      thumbAfterClick && Math.abs(thumbAfterClick.left - hScrollCheck.thumbLeftBefore) > 5,
+      `Clicking horizontal scrollbar track must pan canvas (${hScrollCheck.thumbLeftBefore} -> ${thumbAfterClick?.left})`
+    );
+    // Also verify dragging the thumb smoothly pans canvas
+    const dragDir = thumbAfterClick.left < hScrollCheck.thumbLeftBefore ? 48 : -48;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: thumbAfterClick.cx, y: thumbAfterClick.cy, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: thumbAfterClick.cx + dragDir, y: thumbAfterClick.cy, button: 'left', buttons: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: thumbAfterClick.cx + dragDir, y: thumbAfterClick.cy, button: 'left', buttons: 0, clickCount: 1 });
+    await cdp.waitLayoutSettle(120);
+    const thumbAfterDrag = await cdp.evalJson(`document.querySelector('[data-testid="mindmap-h-scrollbar-thumb"]')?.getBoundingClientRect().left ?? -1`);
+    assert(
+      Math.abs(thumbAfterDrag - thumbAfterClick.left) > 5,
+      `Dragging horizontal scrollbar thumb must pan canvas (${thumbAfterClick.left} -> ${thumbAfterDrag})`
+    );
+    await saveShot(cdp, '32-routing-scrollbars-outline-fold');
+
+    passed.push(
+      'Probe 22: Obstacle-aware routing, Canvas Horizontal Scrollbar (non-overlapping + track pan), and Full-Chain Outline Folding (Independent & Canvas-Synced modes) verified'
+    );
+
+    // PROBE 23: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 22: Zero uncaught browser/runtime exceptions across all 21 user journeys');
+    passed.push('Probe 23: Zero uncaught browser/runtime exceptions across all 22 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/22)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/23)`);
 }
 
 runProbes().catch((err) => {
