@@ -33,6 +33,11 @@ import {
 } from './layout.ts';
 import { uid } from './treeOps.ts';
 import {
+  generateSmartColorTheme,
+  parseHexColor,
+  rgbToHex,
+} from './smartColorEngine.ts';
+import {
   resolveArrowMarkerGeometry,
   resolveEffectiveThemeProfile,
   resolveStrokeDashArray,
@@ -231,6 +236,10 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
     buildInitialDraft(initialTheme, sheetSeed)
   );
   const [activeTab, setActiveTab] = useState<ThemeEditorTab>('canvas');
+  const [smartSeedColor, setSmartSeedColor] = useState<string>(() => {
+    const parsed = parseHexColor(initialTheme?.branchColor || sheetSeed?.branchColor || '#0D9488');
+    return parsed ? rgbToHex(parsed.r, parsed.g, parsed.b) : '#0D9488';
+  });
   const prevOpenRef = useRef(false);
   const prevInitIdRef = useRef<string | null>(initialTheme?.id ?? null);
 
@@ -554,21 +563,76 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
       >
         <div className="w-[840px] max-w-[95vw] h-[570px] max-h-[88vh] rounded-xl bg-[#161b22] border border-white/15 shadow-2xl flex flex-col overflow-hidden text-slate-100">
           {/* Header */}
-          <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2">
-              <Palette className="w-4 h-4 text-sky-400" />
-              <span className="text-sm font-semibold">思维导图主题编辑器</span>
-              <span className="text-[11px] text-slate-400">
-                点击左侧预览元素或右侧角色标签定制专属视觉体系
-              </span>
+          <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Palette className="w-4 h-4 text-sky-400 shrink-0" />
+              <span className="text-sm font-semibold shrink-0">思维导图主题编辑器</span>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <label
+                title="选择种子主色一键智能生成全角色和谐配色"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-white/5 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <input
+                  type="color"
+                  data-testid="theme-smart-seed-input"
+                  value={smartSeedColor}
+                  onChange={(e) => {
+                    const seed = e.target.value;
+                    setSmartSeedColor(seed);
+                    const generated = generateSmartColorTheme({
+                      seedColor: seed,
+                      surfaceMode: draft.surfaceMode ?? 'dark',
+                      id: draft.id,
+                      label: draft.label,
+                    });
+                    setDraft(generated);
+                  }}
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+                <span>智能配色</span>
+              </label>
+              <button
+                type="button"
+                data-testid="theme-smart-generate-light-btn"
+                onClick={() => {
+                  const generated = generateSmartColorTheme({
+                    seedColor: smartSeedColor,
+                    surfaceMode: 'light',
+                    id: draft.id,
+                    label: draft.label,
+                  });
+                  setDraft(generated);
+                }}
+                className="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-[11px] text-amber-200 cursor-pointer"
+              >
+                浅色和谐
+              </button>
+              <button
+                type="button"
+                data-testid="theme-smart-generate-dark-btn"
+                onClick={() => {
+                  const generated = generateSmartColorTheme({
+                    seedColor: smartSeedColor,
+                    surfaceMode: 'dark',
+                    id: draft.id,
+                    label: draft.label,
+                  });
+                  setDraft(generated);
+                }}
+                className="px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[11px] text-sky-200 cursor-pointer"
+              >
+                深色和谐
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Body: Left Live Preview + Right Role Inspector */}

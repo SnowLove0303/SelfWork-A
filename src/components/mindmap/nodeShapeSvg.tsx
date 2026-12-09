@@ -26,6 +26,14 @@ const SVG_SHAPES = new Set<MindMapNodeShape>([
   'accent-left',
   'top-bracket',
   'circle-badge',
+  'star',
+  'heart',
+  'shield',
+  'document',
+  'multi-doc',
+  'waterdrop',
+  'quote',
+  'curly-box',
 ]);
 
 export function usesSvgNodeShell(
@@ -432,6 +440,133 @@ export const NodeShapeSvg: React.FC<NodeShapeSvgProps> = ({
             )}
           </>
         );
+      case 'star': {
+        const mx = width / 2;
+        const my = height / 2;
+        return (
+          <polygon
+            points={`${mx},0 ${width * 0.68},${height * 0.22} ${width},${height * 0.25} ${width * 0.84},${my} ${width},${height * 0.78} ${width * 0.68},${height * 0.82} ${mx},${height} ${width * 0.32},${height * 0.82} 0,${height * 0.78} ${width * 0.16},${my} 0,${height * 0.25} ${width * 0.32},${height * 0.22}`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinejoin="round"
+          />
+        );
+      }
+      case 'heart': {
+        const w = width;
+        const h = height;
+        return (
+          <path
+            d={`M ${w / 2} ${h * 0.94} C ${w * 0.18} ${h * 0.78} 0 ${h * 0.56} 0 ${h * 0.32} C 0 ${h * 0.1} ${w * 0.18} 0 ${w * 0.34} 0 C ${w * 0.44} 0 ${w * 0.48} ${h * 0.1} ${w / 2} ${h * 0.18} C ${w * 0.52} ${h * 0.1} ${w * 0.56} 0 ${w * 0.66} 0 C ${w * 0.82} 0 ${w} ${h * 0.1} ${w} ${h * 0.32} C ${w} ${h * 0.56} ${w * 0.82} ${h * 0.78} ${w / 2} ${h * 0.94} Z`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinejoin="round"
+          />
+        );
+      }
+      case 'shield':
+        return (
+          <path
+            d={`M ${width / 2} 0 L ${width} ${height * 0.18} V ${height * 0.58} C ${width} ${height * 0.82} ${width * 0.74} ${height * 0.94} ${width / 2} ${height} C ${width * 0.26} ${height * 0.94} 0 ${height * 0.82} 0 ${height * 0.58} V ${height * 0.18} Z`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinejoin="round"
+          />
+        );
+      case 'document':
+        return (
+          <path
+            d={`M 0 4 Q 0 0 4 0 H ${width - 4} Q ${width} 0 ${width} 4 V ${height - 6} Q ${width * 0.75} ${height + 3} ${width * 0.5} ${height - 5} T 0 ${height - 4} Z`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinejoin="round"
+          />
+        );
+      case 'multi-doc':
+        return (
+          <>
+            {!isCutout && (
+              <rect
+                x={4}
+                y={-3}
+                width={Math.max(8, width - 4)}
+                height={Math.max(8, height - 3)}
+                rx={4}
+                fill={passFill}
+                fillOpacity={0.55}
+                stroke={passStroke}
+                strokeWidth={Math.max(1, passSw * 0.8)}
+              />
+            )}
+            <path
+              d={`M 0 4 Q 0 0 4 0 H ${width - 6} Q ${width - 2} 0 ${width - 2} 4 V ${height - 5} Q ${width * 0.72} ${height + 2} ${width * 0.48} ${height - 4} T 0 ${height - 3} Z`}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+              strokeLinejoin="round"
+            />
+          </>
+        );
+      case 'waterdrop':
+        return (
+          <path
+            d={`M 0 ${height / 2} C ${width * 0.16} ${height * 0.06} ${width * 0.42} 0 ${width * 0.66} 0 C ${width * 0.88} 0 ${width} ${height * 0.22} ${width} ${height / 2} C ${width} ${height * 0.78} ${width * 0.88} ${height} ${width * 0.66} ${height} C ${width * 0.42} ${height} ${width * 0.16} ${height * 0.94} 0 ${height / 2} Z`}
+            fill={passFill}
+            stroke={passStroke}
+            strokeWidth={passSw}
+            strokeDasharray={passDash}
+            strokeLinejoin="round"
+          />
+        );
+      case 'quote':
+        return (
+          <>
+            <rect
+              x={0}
+              y={0}
+              width={width}
+              height={height}
+              rx={8}
+              fill={passFill}
+              stroke={passStroke}
+              strokeWidth={passSw}
+              strokeDasharray={passDash}
+            />
+            {!isCutout && safeStroke !== 'none' && (
+              <path
+                d={`M 8 ${height * 0.34} Q 8 ${height * 0.22} 12 ${height * 0.22} M 13 ${height * 0.34} Q 13 ${height * 0.22} 17 ${height * 0.22}`}
+                fill="none"
+                stroke={safeStroke}
+                strokeWidth={1.8}
+                strokeLinecap="round"
+              />
+            )}
+          </>
+        );
+      case 'curly-box': {
+        const bw = Math.min(10, width * 0.16);
+        const my = height / 2;
+        return (
+          <path
+            d={`M ${bw} 0 Q ${bw * 0.45} 0 ${bw * 0.45} ${my * 0.5} Q ${bw * 0.45} ${my} 0 ${my} Q ${bw * 0.45} ${my} ${bw * 0.45} ${my * 1.5} Q ${bw * 0.45} ${height} ${bw} ${height} M ${width - bw} 0 Q ${width - bw * 0.45} 0 ${width - bw * 0.45} ${my * 0.5} Q ${width - bw * 0.45} ${my} ${width} ${my} Q ${width - bw * 0.45} ${my} ${width - bw * 0.45} ${my * 1.5} Q ${width - bw * 0.45} ${height} ${width - bw} ${height}`}
+            fill="none"
+            stroke={passStroke}
+            strokeWidth={isCutout ? passSw : Math.max(1.8, passSw)}
+            strokeDasharray={passDash}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      }
       case 'pill':
         return (
           <rect
@@ -780,6 +915,40 @@ export const TopicShapeGlyph: React.FC<{
             <rect x="2" y="2" width="24" height="12" rx="6" {...strokeProps} />
             <circle cx="7.5" cy="8" r="2.1" fill="currentColor" />
           </>
+        );
+      case 'star':
+        return <polygon points="14,1.5 18.5,4.2 25,4.5 22,8 25,11.5 18.5,11.8 14,14.5 9.5,11.8 3,11.5 6,8 3,4.5 9.5,4.2" {...strokeProps} />;
+      case 'heart':
+        return <path d="M 14 14.2 C 7 11.8 3 9 3 5.5 C 3 3 5.5 1.8 8.5 1.8 C 11 1.8 12.8 3 14 4.5 C 15.2 3 17 1.8 19.5 1.8 C 22.5 1.8 25 3 25 5.5 C 25 9 21 11.8 14 14.2 Z" {...strokeProps} />;
+      case 'shield':
+        return <path d="M 14 1.5 L 24 4.2 V 9.2 C 24 12.2 19.5 13.8 14 14.8 C 8.5 13.8 4 12.2 4 9.2 V 4.2 Z" {...strokeProps} />;
+      case 'document':
+        return <path d="M 3 2 H 25 V 12 Q 19 15 14 12 T 3 12 Z" {...strokeProps} />;
+      case 'multi-doc':
+        return (
+          <>
+            <rect x="5" y="1" width="20" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth={1} opacity={0.6} />
+            <path d="M 3 3.5 H 23 V 12.5 Q 18 15 13 12.5 T 3 12.5 Z" {...strokeProps} />
+          </>
+        );
+      case 'waterdrop':
+        return <path d="M 3 8 C 7 2.5 13 2 18.5 2 C 23 2 25.5 4.6 25.5 8 C 25.5 11.4 23 14 18.5 14 C 13 14 7 13.5 3 8 Z" {...strokeProps} />;
+      case 'quote':
+        return (
+          <>
+            <rect x="2" y="2" width="24" height="12" rx="3" {...strokeProps} />
+            <path d="M 6.5 6.5 Q 6.5 4.8 8.2 4.8 M 9.5 6.5 Q 9.5 4.8 11.2 4.8" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" />
+          </>
+        );
+      case 'curly-box':
+        return (
+          <path
+            d="M 8 2 Q 5 2 5 5 Q 5 8 2.5 8 Q 5 8 5 11 Q 5 14 8 14 M 20 2 Q 23 2 23 5 Q 23 8 25.5 8 Q 23 8 23 11 Q 23 14 20 14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+          />
         );
       case 'rounded':
       default:

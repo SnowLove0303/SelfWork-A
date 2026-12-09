@@ -7,6 +7,16 @@
 import assert from 'node:assert/strict';
 import { INITIAL_MINDMAP, DEFAULT_PARTITION_ID } from '../src/types/mindmap.ts';
 import { createDefaultMindMapSheet } from '../src/components/mindmap/catalogs.ts';
+import { MINDMAP_STICKERS } from '../src/components/mindmap/stickerCatalog.ts';
+import {
+  computeContrastRatio,
+  generateSmartColorTheme,
+} from '../src/components/mindmap/smartColorEngine.ts';
+import {
+  buildHighFidelitySvg,
+  exportDocumentToXmindBytes,
+  importXmindBytesToDocument,
+} from '../src/components/mindmap/xmindCodec.ts';
 import { MINDMAP_CAPABILITY_GRAPH } from '../src/components/mindmap/mindmapCapabilityGraph.ts';
 import {
   buildCapabilityCatalogBundle,
@@ -32,8 +42,8 @@ import {
 } from '../src/components/mindmap/mindmapCommandExecutor.ts';
 
 let passed = 0;
-function test(name, fn) {
-  fn();
+async function test(name, fn) {
+  await fn();
   passed += 1;
   console.log(`  PASS: ${name}`);
 }
@@ -271,6 +281,58 @@ test('executeWorkspaceMutation creates, renames, soft-deletes, and restores docu
   assert.equal(d.storage.documents[0].isDeleted, true);
   const u = executeWorkspaceMutation(d.storage, { action: 'restore_document', docId });
   assert.equal(u.storage.documents[0].isDeleted, false);
+});
+
+test('Wave 2: smartColorEngine generates WCAG-AA light & dark themes and rejects invalid hex (negative)', () => {
+  const light = generateSmartColorTheme({ seedColor: '#0D9488', surfaceMode: 'light', label: '青瓷浅' });
+  const dark = generateSmartColorTheme({ seedColor: '#3B82F6', surfaceMode: 'dark', label: '星海深' });
+  assert.equal(light.surfaceMode, 'light');
+  assert.equal(dark.surfaceMode, 'dark');
+  assert.ok(computeContrastRatio(light.roleOverrides.central.background, light.roleOverrides.central.color) >= 4.5);
+  assert.ok(computeContrastRatio(light.roleOverrides.main.background, light.roleOverrides.main.color) >= 4.5);
+  assert.ok(computeContrastRatio(dark.roleOverrides.central.background, dark.roleOverrides.central.color) >= 4.5);
+  assert.ok(computeContrastRatio(dark.roleOverrides.sub.background, dark.roleOverrides.sub.color) >= 4.5);
+  assert.ok(light.roleOverrides.boundary.background.startsWith('rgba('));
+  assert.ok(dark.roleOverrides.boundary.background.startsWith('rgba('));
+  assert.throws(() => generateSmartColorTheme({ seedColor: 'not-a-color', surfaceMode: 'dark' }));
+});
+
+await test('Wave 2: 16 vector stickers + 8 new shapes render in SVG and round-trip via .xmind', async () => {
+  assert.equal(MINDMAP_STICKERS.length, 16);
+  const sheet = makeTestSheet();
+  sheet.root.sticker = 'stk-rocket';
+  sheet.root.localPath = 'D:\\Specs\\design.pdf';
+  sheet.root.crossSheetLink = { sheetId: 'sheet-2', nodeId: 'root-2' };
+  const newShapes = ['star', 'heart', 'shield', 'document', 'multi-doc', 'waterdrop', 'quote', 'curly-box'];
+  sheet.root.children = newShapes.map((shape, idx) => ({
+    id: `shape-${idx}`,
+    title: `造型 ${shape}`,
+    style: { shape },
+    sticker: idx === 0 ? 'stk-target' : undefined,
+  }));
+  const svgRes = buildHighFidelitySvg({ sheet });
+  assert.ok(svgRes.svg.includes('data-svg-sticker="stk-rocket"'));
+  assert.ok(svgRes.svg.includes('data-svg-sticker="stk-target"'));
+  const doc = {
+    id: 'doc-w2',
+    partitionId: DEFAULT_PARTITION_ID,
+    title: 'Wave2 Roundtrip',
+    root: sheet.root,
+    sheets: [sheet],
+    activeSheetId: sheet.id,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const bytes = await exportDocumentToXmindBytes(doc);
+  const imported = await importXmindBytesToDocument(bytes, 'fallback');
+  assert.equal(imported.ok, true);
+  const rtRoot = imported.value.sheets[0].root;
+  assert.equal(rtRoot.sticker, 'stk-rocket');
+  assert.equal(rtRoot.localPath, 'D:\\Specs\\design.pdf');
+  assert.equal(rtRoot.crossSheetLink?.sheetId, 'sheet-2');
+  for (let i = 0; i < newShapes.length; i += 1) {
+    assert.equal(rtRoot.children[i].style?.shape, newShapes[i]);
+  }
 });
 
 console.log(`[test-capability-graph-and-executor] ALL ${passed} TESTS PASSED!`);

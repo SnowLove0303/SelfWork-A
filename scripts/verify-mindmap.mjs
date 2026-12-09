@@ -1532,8 +1532,8 @@ async function runProbes() {
       return { total: opts.length, svgCount };
     })()`);
     assert(
-      shapeGridInfo.total === 24 && shapeGridInfo.svgCount === 24,
-      `Shape grid must render 24 miniature SVG vector glyphs, got ${JSON.stringify(shapeGridInfo)}`
+      shapeGridInfo.total === 32 && shapeGridInfo.svgCount === 32,
+      `Shape grid must render 32 miniature SVG vector glyphs, got ${JSON.stringify(shapeGridInfo)}`
     );
     await clickSelector(cdp, '[data-style-popover-portal="true"] [data-shape-option="hexagon"]', 'Apply hexagon shape to both selected branches');
     await cdp.waitLayoutSettle(160);

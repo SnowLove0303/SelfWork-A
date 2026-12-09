@@ -115,6 +115,30 @@ export function pickReadableTextColor(bgHex: string, lightInk = '#F8FAFC', darkI
   return cLight >= cDark ? lightInk : darkInk;
 }
 
+/**
+ * Adjusts surface lightness strictly until WCAG AA contrast (>= minRatio) holds for ALL 360° hues
+ * (including perceptually bright yellow/cyan/teal hues).
+ */
+export function enforceContrastSurface(
+  h: number,
+  s: number,
+  initialL: number,
+  stepDirection: -1 | 1,
+  minRatio = 4.6,
+): { bg: string; fg: string } {
+  let l = initialL;
+  for (let i = 0; i < 16; i += 1) {
+    const bg = hslToHex(h, s, l);
+    const fg = pickReadableTextColor(bg);
+    if (computeContrastRatio(bg, fg) >= minRatio) {
+      return { bg, fg };
+    }
+    l = Math.max(6, Math.min(96, l + stepDirection * 4));
+  }
+  const bg = hslToHex(h, s, l);
+  return { bg, fg: pickReadableTextColor(bg) };
+}
+
 export interface SmartThemeOptions {
   seedColor: string;
   surfaceMode: MindMapSurfaceMode;
@@ -141,47 +165,71 @@ export function generateSmartColorTheme(options: SmartThemeOptions): MindMapColo
     ? hslToHex(hMain, Math.min(18, sat * 0.35), 97)
     : hslToHex(hMain, Math.min(26, sat * 0.4), 9);
 
-  const centralBg = isLight
-    ? hslToHex(hMain, Math.min(72, sat + 8), 32)
-    : hslToHex(hMain, Math.min(78, sat + 10), 46);
+  const centralPair = enforceContrastSurface(
+    hMain,
+    isLight ? Math.min(72, sat + 8) : Math.min(78, sat + 10),
+    isLight ? 28 : 38,
+    -1,
+  );
+  const centralBg = centralPair.bg;
   const centralBorder = isLight
-    ? hslToHex(hMain, Math.min(75, sat + 10), 26)
+    ? hslToHex(hMain, Math.min(75, sat + 10), 22)
     : hslToHex(hMain, Math.min(82, sat + 12), 62);
-  const centralColor = pickReadableTextColor(centralBg);
+  const centralColor = centralPair.fg;
 
-  const mainBg = isLight
-    ? hslToHex(hMain, Math.min(45, sat * 0.65), 92)
-    : hslToHex(hMain, Math.min(38, sat * 0.55), 18);
+  const mainPair = enforceContrastSurface(
+    hMain,
+    isLight ? Math.min(45, sat * 0.65) : Math.min(38, sat * 0.55),
+    isLight ? 92 : 18,
+    isLight ? 1 : -1,
+  );
+  const mainBg = mainPair.bg;
   const mainBorder = isLight
     ? hslToHex(hMain, Math.min(62, sat), 52)
     : hslToHex(hMain, Math.min(68, sat), 58);
-  const mainColor = pickReadableTextColor(mainBg);
+  const mainColor = mainPair.fg;
 
-  const subBg = isLight
-    ? hslToHex(hMain, Math.min(14, sat * 0.25), 99)
-    : hslToHex(hMain, Math.min(24, sat * 0.38), 14);
+  const subPair = enforceContrastSurface(
+    hMain,
+    isLight ? Math.min(14, sat * 0.25) : Math.min(24, sat * 0.38),
+    isLight ? 99 : 14,
+    isLight ? 1 : -1,
+  );
+  const subBg = subPair.bg;
   const subBorder = isLight
     ? hslToHex(hMain, Math.min(28, sat * 0.42), 78)
     : hslToHex(hMain, Math.min(34, sat * 0.5), 34);
-  const subColor = pickReadableTextColor(subBg);
+  const subColor = subPair.fg;
 
-  const floatingBg = isLight
-    ? hslToHex(hAnalog, Math.min(48, sat * 0.7), 93)
-    : hslToHex(hAnalog, Math.min(40, sat * 0.6), 20);
+  const floatingPair = enforceContrastSurface(
+    hAnalog,
+    isLight ? Math.min(48, sat * 0.7) : Math.min(40, sat * 0.6),
+    isLight ? 93 : 20,
+    isLight ? 1 : -1,
+  );
+  const floatingBg = floatingPair.bg;
   const floatingBorder = hslToHex(hAnalog, Math.min(68, sat), isLight ? 48 : 62);
-  const floatingColor = pickReadableTextColor(floatingBg);
+  const floatingColor = floatingPair.fg;
 
-  const summaryBg = isLight
-    ? hslToHex(hAccent, Math.min(45, sat * 0.65), 92)
-    : hslToHex(hAccent, Math.min(36, sat * 0.55), 19);
+  const summaryPair = enforceContrastSurface(
+    hAccent,
+    isLight ? Math.min(45, sat * 0.65) : Math.min(36, sat * 0.55),
+    isLight ? 92 : 19,
+    isLight ? 1 : -1,
+  );
+  const summaryBg = summaryPair.bg;
   const summaryBorder = hslToHex(hAccent, Math.min(65, sat), isLight ? 44 : 58);
-  const summaryColor = pickReadableTextColor(summaryBg);
+  const summaryColor = summaryPair.fg;
 
-  const calloutBg = isLight
-    ? hslToHex(hWarn, Math.min(55, sat * 0.75), 91)
-    : hslToHex(hWarn, Math.min(45, sat * 0.65), 22);
+  const calloutPair = enforceContrastSurface(
+    hWarn,
+    isLight ? Math.min(55, sat * 0.75) : Math.min(45, sat * 0.65),
+    isLight ? 91 : 22,
+    isLight ? 1 : -1,
+  );
+  const calloutBg = calloutPair.bg;
   const calloutBorder = hslToHex(hWarn, Math.min(72, sat), isLight ? 45 : 62);
-  const calloutColor = pickReadableTextColor(calloutBg);
+  const calloutColor = calloutPair.fg;
 
   const branchColor = isLight
     ? hslToHex(hMain, Math.min(70, sat), 42)
@@ -191,6 +239,9 @@ export function generateSmartColorTheme(options: SmartThemeOptions): MindMapColo
     options.id?.trim() ||
     `smart-theme-${options.surfaceMode}-${rgbToHex(rgb.r, rgb.g, rgb.b).slice(1).toLowerCase()}-${Date.now().toString(36)}`;
   const label = options.label?.trim() || `智能配色 (${isLight ? '浅色' : '深色'})`;
+
+  const branchRgb = parseHexColor(branchColor) ?? rgb;
+  const boundaryBg = `rgba(${branchRgb.r}, ${branchRgb.g}, ${branchRgb.b}, ${isLight ? 0.08 : 0.14})`;
 
   return {
     id,
@@ -233,7 +284,7 @@ export function generateSmartColorTheme(options: SmartThemeOptions): MindMapColo
       },
       boundary: {
         borderColor: branchColor,
-        background: mainBg,
+        background: boundaryBg,
       },
       relationship: {
         color: floatingBorder,

@@ -41,7 +41,7 @@ export const VALID_STRUCTURE_SET = new Set<MindMapStructureType>(
 );
 
 /**
- * L1 Expanded 24 Node Shapes Catalog.
+ * L1 Expanded 32 Node Shapes Catalog.
  */
 export const EXPANDED_NODE_SHAPES: readonly {
   v: MindMapNodeShape;
@@ -72,6 +72,14 @@ export const EXPANDED_NODE_SHAPES: readonly {
   { v: 'database', label: '数据库', symbol: '⌸' },
   { v: 'bracket', label: '括弧', symbol: '[ ]' },
   { v: 'top-bracket', label: '上括弧', symbol: '⎴' },
+  { v: 'star', label: '星徽', symbol: '★' },
+  { v: 'heart', label: '心形', symbol: '♥' },
+  { v: 'shield', label: '护盾', symbol: '🛡' },
+  { v: 'document', label: '波纹文档', symbol: '📄' },
+  { v: 'multi-doc', label: '叠页文档', symbol: '📑' },
+  { v: 'waterdrop', label: '水滴', symbol: '💧' },
+  { v: 'quote', label: '引言框', symbol: '❝' },
+  { v: 'curly-box', label: '花括弧', symbol: '{ }' },
 ];
 
 /**

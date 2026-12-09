@@ -69,6 +69,7 @@ import {
   resolveStrokeDashArray,
 } from './styleEngine.ts';
 import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
+import { MindMapStickerGlyph } from './MindMapStickerGlyph.tsx';
 import { countDescendantTodos, isDescendantNode } from './treeOps.ts';
 
 export type NodeDropPosition = 'before' | 'inside' | 'after';
@@ -387,6 +388,7 @@ interface MindMapCanvasProps {
     nodeId: string
   ) => void;
   onJumpTopicLink?: (targetId: string) => void;
+  onJumpCrossSheetLink?: (target: { docId?: string; sheetId: string; nodeId: string }) => void;
   onFilterLabel?: (label: string) => void;
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
@@ -490,6 +492,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onUpdateImage,
   onOpenPopover,
   onJumpTopicLink,
+  onJumpCrossSheetLink,
   onFilterLabel,
   numberingMap,
   numberingEntryMap,
@@ -2448,6 +2451,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               onOpenPopover ? (kind) => onOpenPopover(kind, layout.node.id) : undefined
             }
             onJumpTopicLink={onJumpTopicLink}
+            onJumpCrossSheetLink={onJumpCrossSheetLink}
             onFilterLabel={onFilterLabel}
             onRemoveLabel={
               onUpdateLabels
@@ -3692,6 +3696,7 @@ interface NodeCardItemProps {
     kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment'
   ) => void;
   onJumpTopicLink?: (targetId: string) => void;
+  onJumpCrossSheetLink?: (target: { docId?: string; sheetId: string; nodeId: string }) => void;
   onFilterLabel?: (label: string) => void;
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
@@ -3746,6 +3751,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   onToggleTodo,
   onOpenPopover,
   onJumpTopicLink,
+  onJumpCrossSheetLink,
   onFilterLabel,
   onRemoveLabel,
   onResizeImage,
@@ -4244,6 +4250,9 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           } ${justifyContentClass}`}
           style={numberingLabel ? { columnGap: `${numberingGap}px` } : undefined}
         >
+          {node.sticker && (
+            <MindMapStickerGlyph stickerId={node.sticker} size={18} className="mr-1 shrink-0 self-center" />
+          )}
           {numberingLabel && (() => {
             const numFontSize = resolveNumberingFontSize(resolved.fontSize, numberingLabel);
             return (
@@ -4374,6 +4383,44 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
             } ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
           >
             <Link2 className="w-3 h-3" />
+          </button>
+        )}
+
+        {node.crossSheetLink && (
+          <button
+            type="button"
+            data-cross-sheet-badge={node.crossSheetLink.sheetId}
+            title={`跨画布跳转: ${node.crossSheetLink.sheetId}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onJumpCrossSheetLink?.(node.crossSheetLink!);
+            }}
+            className={`px-1 py-0.5 rounded text-[9px] font-mono shrink-0 ${
+              isLightSurface
+                ? 'bg-amber-500/15 text-amber-800 hover:bg-amber-500/25'
+                : 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+            } ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
+          >
+            ↗表
+          </button>
+        )}
+
+        {node.localPath?.trim() && (
+          <button
+            type="button"
+            data-local-path-badge="true"
+            title={`打开本地路径: ${node.localPath}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLink?.(node.localPath!.trim());
+            }}
+            className={`px-1 py-0.5 rounded text-[9px] font-mono shrink-0 ${
+              isLightSurface
+                ? 'bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/25'
+                : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+            } ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
+          >
+            📁
           </button>
         )}
 

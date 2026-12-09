@@ -1,16 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
-import { X, Plus, Link2, Unlink, Trash2 } from 'lucide-react';
+import { X, Plus, Link2, Unlink, Trash2, Eye, Edit3, FolderOpen, Layers } from 'lucide-react';
 import type {
   MindMapAttachment,
   MindMapNode,
+  MindMapSheet,
   MindMapTask,
 } from '../../types/mindmap.ts';
 import {
   BatchLabelOp,
   summarizeBatchLabels,
 } from './multiSelectEngine.ts';
+import { parseMemoBlocks, parseMemoInline } from '../../utils/memoMarkdown.ts';
 
 export type MindMapPopoverKind =
   | { type: 'note'; nodeId: string }
@@ -26,13 +28,20 @@ interface MindMapPopoversProps {
   node: MindMapNode | null;
   targetNodes?: MindMapNode[];
   allNodes: Array<{ id: string; title: string; scopeLabel: string }>;
+  allSheets?: MindMapSheet[];
+  activeSheetId?: string;
   allLabels?: string[];
   onClose: () => void;
   onSaveNote: (nodeId: string, note: string) => void;
   onUpdateLabels: (nodeId: string, labels: string[]) => void;
   onBatchMutateLabels?: (nodeIds: string[], op: BatchLabelOp) => void;
   onUpdateTopicLink: (nodeId: string, targetId?: string) => void;
+  onUpdateCrossSheetLink?: (
+    nodeId: string,
+    target?: { docId?: string; sheetId: string; nodeId: string }
+  ) => void;
   onUpdateNodeLink?: (nodeId: string, link: string) => void;
+  onUpdateLocalPath?: (nodeId: string, localPath: string) => void;
   onOpenLink?: (link: string) => void;
   onUpdateEquation: (nodeId: string, equation?: string) => void;
   onUpdateTask: (nodeId: string, task?: MindMapTask) => void;
@@ -57,22 +66,28 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
   node,
   targetNodes,
   allNodes,
+  allSheets = [],
+  activeSheetId,
   allLabels = [],
   onClose,
   onSaveNote,
   onUpdateLabels,
   onBatchMutateLabels,
   onUpdateTopicLink,
+  onUpdateCrossSheetLink,
   onUpdateNodeLink,
+  onUpdateLocalPath,
   onOpenLink,
   onUpdateEquation,
   onUpdateTask,
   onUpdateAttachments,
 }) => {
   const [noteDraft, setNoteDraft] = useState('');
+  const [notePreviewMode, setNotePreviewMode] = useState(false);
   const [labelInput, setLabelInput] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
   const [webLinkDraft, setWebLinkDraft] = useState('');
+  const [localPathDraft, setLocalPathDraft] = useState('');
   const [eqDraft, setEqDraft] = useState('');
   const [taskDraft, setTaskDraft] = useState<MindMapTask>({
     status: 'todo',
@@ -88,6 +103,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     if (!popover || !node) return;
     if (popover.type === 'note') {
       setNoteDraft(node.note ?? '');
+      setNotePreviewMode(false);
       requestAnimationFrame(() => textareaRef.current?.focus());
     } else if (popover.type === 'label') {
       setLabelInput('');
@@ -97,6 +113,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
       requestAnimationFrame(() => inputRef.current?.focus());
     } else if (popover.type === 'webLink') {
       setWebLinkDraft(node.link ?? '');
+      setLocalPathDraft(node.localPath ?? '');
       requestAnimationFrame(() => {
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -225,24 +242,118 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
           </button>
         </div>
 
-        {/* 1. 笔记 (Notes) */}
+        {/* 1. 笔记 (Notes - 支持 Markdown 富文本预览与源码编辑切换) */}
         {popover.type === 'note' && (
-          <div className="p-3.5 flex flex-col gap-3">
-            <textarea
-              ref={textareaRef}
-              rows={7}
-              value={noteDraft}
-              onChange={(e) => setNoteDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault();
-                  onSaveNote(node.id, noteDraft);
-                  onClose();
-                }
-              }}
-              placeholder="输入节点备注（Ctrl+Enter 保存）"
-              className="w-full p-2.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 resize-y select-text"
-            />
+          <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-note-popover">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">支持 Markdown 标题 / 列表 / 待办 / 代码块</span>
+              <button
+                type="button"
+                data-testid="mindmap-note-preview-toggle"
+                onClick={() => setNotePreviewMode((v) => !v)}
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 flex items-center gap-1 cursor-pointer"
+              >
+                {notePreviewMode ? <Edit3 className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                <span>{notePreviewMode ? '编辑源码' : 'Markdown 预览'}</span>
+              </button>
+            </div>
+            {notePreviewMode ? (
+              <div
+                data-testid="mindmap-note-markdown-preview"
+                className="min-h-[156px] max-h-64 overflow-y-auto p-3 rounded-lg bg-black/35 border border-white/10 text-xs text-slate-200 space-y-1.5 select-text"
+              >
+                {noteDraft.trim() ? (
+                  parseMemoBlocks(noteDraft).map((block, bIdx) => {
+                    const renderInline = (txt: string) =>
+                      parseMemoInline(txt).map((tok, tIdx) => {
+                        if (tok.type === 'bold') return <strong key={tIdx} className="font-semibold text-white">{tok.text}</strong>;
+                        if (tok.type === 'italic') return <em key={tIdx} className="italic text-slate-200">{tok.text}</em>;
+                        if (tok.type === 'strike') return <del key={tIdx} className="line-through text-slate-400">{tok.text}</del>;
+                        if (tok.type === 'highlight') return <mark key={tIdx} className="px-0.5 rounded bg-amber-400/25 text-amber-200">{tok.text}</mark>;
+                        if (tok.type === 'code') return <code key={tIdx} className="px-1 py-0.5 rounded bg-white/10 font-mono text-[11px] text-sky-300">{tok.text}</code>;
+                        if (tok.type === 'link') {
+                          return (
+                            <button
+                              key={tIdx}
+                              type="button"
+                              onClick={() => onOpenLink?.(tok.href)}
+                              className="text-sky-400 underline hover:text-sky-300"
+                            >
+                              {tok.label}
+                            </button>
+                          );
+                        }
+                        return <React.Fragment key={tIdx}>{tok.text}</React.Fragment>;
+                      });
+                    if (block.type === 'heading') {
+                      return (
+                        <div key={bIdx} className={block.level === 1 ? 'text-sm font-bold text-white' : 'text-xs font-semibold text-amber-200'}>
+                          {renderInline(block.text)}
+                        </div>
+                      );
+                    }
+                    if (block.type === 'code') {
+                      return (
+                        <pre key={bIdx} className="p-2 rounded bg-black/50 border border-white/10 font-mono text-[11px] text-emerald-300 overflow-x-auto">
+                          {block.code}
+                        </pre>
+                      );
+                    }
+                    if (block.type === 'quote') {
+                      return (
+                        <blockquote key={bIdx} className="pl-2.5 border-l-2 border-amber-400/60 text-slate-300 italic">
+                          {renderInline(block.lines.join('\n'))}
+                        </blockquote>
+                      );
+                    }
+                    if (block.type === 'divider') {
+                      return <hr key={bIdx} className="border-white/10 my-1" />;
+                    }
+                    if (block.type === 'checkbox') {
+                      return (
+                        <div key={bIdx} className="flex items-start gap-1.5">
+                          <span className={block.checked ? 'text-emerald-400' : 'text-slate-500'}>
+                            {block.checked ? '☑' : '☐'}
+                          </span>
+                          <span className={block.checked ? 'line-through text-slate-400' : ''}>
+                            {renderInline(block.text)}
+                          </span>
+                        </div>
+                      );
+                    }
+                    if (block.type === 'bullet' || block.type === 'numbered') {
+                      return (
+                        <div key={bIdx} className="pl-2 flex items-start gap-1.5">
+                          <span className="text-slate-400 shrink-0">
+                            {block.type === 'numbered' ? `${block.order}.` : '•'}
+                          </span>
+                          <span>{renderInline(block.text)}</span>
+                        </div>
+                      );
+                    }
+                    return <p key={bIdx}>{renderInline(block.lines.join('\n'))}</p>;
+                  })
+                ) : (
+                  <span className="text-slate-500">暂无笔记内容</span>
+                )}
+              </div>
+            ) : (
+              <textarea
+                ref={textareaRef}
+                rows={7}
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    onSaveNote(node.id, noteDraft);
+                    onClose();
+                  }
+                }}
+                placeholder="输入 Markdown 节点笔记（Ctrl+Enter 保存）"
+                className="w-full p-2.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 resize-y select-text"
+              />
+            )}
             <div className="flex items-center justify-between">
               <button
                 type="button"
@@ -454,43 +565,138 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   );
                 })}
             </div>
+            {allSheets.length > 1 && onUpdateCrossSheetLink && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                    <Layers className="w-3 h-3 text-amber-400" />
+                    <span>跨画布直跳 (Cross-Sheet Link)</span>
+                  </span>
+                  {node.crossSheetLink && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateCrossSheetLink(node.id, undefined);
+                        onClose();
+                      }}
+                      className="text-[10px] text-rose-300 hover:underline"
+                    >
+                      解绑跨画布
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {allSheets
+                    .filter((s) => s.id !== activeSheetId)
+                    .map((s) => {
+                      const active = node.crossSheetLink?.sheetId === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateCrossSheetLink(node.id, {
+                              sheetId: s.id,
+                              nodeId: s.root.id,
+                            });
+                            onClose();
+                          }}
+                          className={`px-2 py-1 rounded-md text-[11px] border transition-colors ${
+                            active
+                              ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                              : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          ↗ {s.title}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* 3.5 网页 / 本地路径链接 (Web Link) */}
+        {/* 3.5 网页 / 本地文件目录链接 (Web & Native Local Link) */}
         {popover.type === 'webLink' && (
-          <div className="p-3.5 flex flex-col gap-3">
-            <input
-              ref={inputRef}
-              type="text"
-              value={webLinkDraft}
-              onChange={(e) => setWebLinkDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  onUpdateNodeLink?.(node.id, webLinkDraft.trim());
-                  onClose();
-                }
-              }}
-              placeholder="输入 https:// 网址或本地文件/目录路径"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
-            />
+          <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-weblink-popover">
+            <div className="space-y-1">
+              <label className="text-[10px] text-slate-400">网页链接 (HTTPS / URL)</label>
+              <input
+                ref={inputRef}
+                type="text"
+                value={webLinkDraft}
+                onChange={(e) => setWebLinkDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onUpdateNodeLink?.(node.id, webLinkDraft.trim());
+                    onUpdateLocalPath?.(node.id, localPathDraft.trim());
+                    onClose();
+                  }
+                }}
+                placeholder="https://example.com"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <FolderOpen className="w-3 h-3 text-emerald-400" />
+                  <span>本地文件 / 目录直链 (原生调用打开)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+                    try {
+                      const { invoke } = await import('@tauri-apps/api/core');
+                      const picked = await invoke<string | null>('pick_launcher_file');
+                      if (picked) setLocalPathDraft(picked);
+                    } catch {
+                      // user cancelled or unavailable
+                    }
+                  }}
+                  className="text-[10px] text-emerald-300 hover:underline cursor-pointer"
+                >
+                  选择本地文件...
+                </button>
+              </div>
+              <input
+                type="text"
+                value={localPathDraft}
+                onChange={(e) => setLocalPathDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onUpdateNodeLink?.(node.id, webLinkDraft.trim());
+                    onUpdateLocalPath?.(node.id, localPathDraft.trim());
+                    onClose();
+                  }
+                }}
+                placeholder="例如 D:\Projects\Spec.pdf 或目录路径"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-emerald-400/60 select-text"
+              />
+            </div>
+
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     onUpdateNodeLink?.(node.id, '');
+                    onUpdateLocalPath?.(node.id, '');
                     onClose();
                   }}
                   className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
                 >
-                  清除链接
+                  全部清除
                 </button>
-                {webLinkDraft.trim() && (
+                {(localPathDraft.trim() || webLinkDraft.trim()) && (
                   <button
                     type="button"
-                    onClick={() => onOpenLink?.(webLinkDraft.trim())}
+                    onClick={() => onOpenLink?.(localPathDraft.trim() || webLinkDraft.trim())}
                     className="px-2.5 py-1 rounded text-[11px] text-slate-300 border border-white/15 hover:bg-white/10"
                   >
                     打开测试
@@ -501,6 +707,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 type="button"
                 onClick={() => {
                   onUpdateNodeLink?.(node.id, webLinkDraft.trim());
+                  onUpdateLocalPath?.(node.id, localPathDraft.trim());
                   onClose();
                 }}
                 className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"

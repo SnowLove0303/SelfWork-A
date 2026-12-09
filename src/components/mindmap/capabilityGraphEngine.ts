@@ -18,6 +18,7 @@ import {
   MINDMAP_TEMPLATES,
 } from './catalogs.ts';
 import { FONT_FAMILY_OPTIONS, QUICK_STYLE_PRESETS, XMIND_NODE_SHAPES } from './styleEngine.ts';
+import { MINDMAP_STICKERS } from './stickerCatalog.ts';
 import {
   ARROW_SHAPE_SPECS,
   BORDER_WIDTH_VALUES,
@@ -55,6 +56,7 @@ export interface CapabilityCatalogBundle {
   numberingPatterns: Array<{ id: string; label: string }>;
   numberingGap: { default: number; min: number; max: number; presets: readonly number[] };
   markerCategories: Array<{ id: string; label: string; markerIds: string[] }>;
+  stickers: Array<{ id: string; label: string; category: string }>;
   templates: Array<{ id: string; title: string; category: string }>;
   boundaryShapes: readonly string[];
   calloutShapes: readonly string[];
@@ -98,6 +100,11 @@ export function buildCapabilityCatalogBundle(
       id: c.id,
       label: c.label,
       markerIds: c.markers.map((m) => m.id),
+    })),
+    stickers: MINDMAP_STICKERS.map((s) => ({
+      id: s.id,
+      label: s.label,
+      category: s.category,
     })),
     templates: MINDMAP_TEMPLATES.map((t) => ({
       id: t.id,

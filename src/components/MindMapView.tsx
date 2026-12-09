@@ -84,6 +84,7 @@ import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
 import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
 import { MindMapSnapshotModal } from './mindmap/MindMapSnapshotModal.tsx';
 import { MindMapAgentMcpModal } from './mindmap/MindMapAgentMcpModal.tsx';
+import { MindMapMarkerLegend } from './mindmap/MindMapMarkerLegend.tsx';
 import { useMindMapExternalSync } from './mindmap/useMindMapExternalSync.ts';
 import { MINDMAP_CAPABILITY_GRAPH } from './mindmap/mindmapCapabilityGraph.ts';
 import { exportCapabilityGraphAsMindMap } from './mindmap/capabilityGraphEngine.ts';
@@ -465,6 +466,7 @@ export const MindMapView: React.FC = () => {
   const autoColorFloating: boolean = activeSheet?.autoColorFloating ?? false;
   const autoColorRelationships: boolean = activeSheet?.autoColorRelationships ?? false;
   const showTopicCount: boolean = activeSheet?.showTopicCount ?? false;
+  const showMarkerLegend: boolean = activeSheet?.showMarkerLegend ?? false;
   const expandAllNotes: boolean = activeSheet?.expandAllNotes ?? false;
   const dataMasking: boolean = activeSheet?.dataMasking ?? false;
 
@@ -538,6 +540,7 @@ export const MindMapView: React.FC = () => {
           | 'autoColorFloating'
           | 'autoColorRelationships'
           | 'showTopicCount'
+          | 'showMarkerLegend'
           | 'expandAllNotes'
           | 'dataMasking'
         >
@@ -3172,6 +3175,122 @@ export const MindMapView: React.FC = () => {
     [activeDocument, pushUndoSnapshot]
   );
 
+  // Wave 2: 贴纸、本地路径、跨画布跳转与矩阵行列快捷编辑
+  const handleSetNodeSticker = useCallback(
+    (nodeIds: string[], stickerId: string | undefined) => {
+      if (nodeIds.length === 0) return;
+      commitSnapshot((snap) => {
+        let changed = false;
+        for (const nid of nodeIds) {
+          const hit = findNodeInSnapshot(snap, nid);
+          if (hit && hit.node.sticker !== stickerId) {
+            hit.node.sticker = stickerId;
+            changed = true;
+          }
+        }
+        return changed ? snap : null;
+      });
+    },
+    [commitSnapshot]
+  );
+
+  const handleUpdateLocalPath = useCallback(
+    (nodeId: string, localPath: string) => {
+      const cleaned = localPath.trim();
+      mutateNode(nodeId, (node) => {
+        node.localPath = cleaned || undefined;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleUpdateCrossSheetLink = useCallback(
+    (nodeId: string, target?: { docId?: string; sheetId: string; nodeId: string }) => {
+      mutateNode(nodeId, (node) => {
+        node.crossSheetLink = target;
+      });
+    },
+    [mutateNode]
+  );
+
+  const handleJumpCrossSheetLink = useCallback(
+    (target: { docId?: string; sheetId: string; nodeId: string }) => {
+      if (!activeDocument) return;
+      const targetDoc =
+        target.docId && target.docId !== activeDocument.id
+          ? storage.documents.find((d) => d.id === target.docId && !d.isDeleted)
+          : activeDocument;
+      if (!targetDoc) {
+        setIoNotice({ kind: 'error', text: '目标文档不存在或已移入回收站' });
+        return;
+      }
+      const normTarget = normalizeDocumentSheets(targetDoc);
+      const targetSheet = (normTarget.sheets ?? []).find((s) => s.id === target.sheetId);
+      if (!targetSheet) {
+        setIoNotice({ kind: 'error', text: '目标画布不存在或已被删除' });
+        return;
+      }
+      if (normTarget.id !== activeDocument.id) {
+        setStorage((prev) => ({
+          ...prev,
+          activeDocumentId: normTarget.id,
+          documents: prev.documents.map((d) =>
+            d.id === normTarget.id
+              ? { ...normTarget, activeSheetId: targetSheet.id, root: targetSheet.root }
+              : d
+          ),
+        }));
+        setActiveDocId(normTarget.id);
+      } else {
+        handleSelectSheet(target.sheetId);
+      }
+      pendingFocusNodeIdRef.current = target.nodeId;
+      setTimeout(() => focusNodeInViewport(target.nodeId), 90);
+    },
+    [activeDocument, storage.documents, handleSelectSheet, focusNodeInViewport]
+  );
+
+  const handleMatrixAddRow = useCallback(() => {
+    commitSnapshot((snap) => {
+      const rows = snap.root.children ?? [];
+      const colCount = Math.max(1, rows[0]?.children?.length ?? 2);
+      const newRow: MindMapNode = {
+        id: uid('row'),
+        title: `新行 ${rows.length + 1}`,
+        children: Array.from({ length: colCount }, (_, idx) => ({
+          id: uid('cell'),
+          title: `内容 ${idx + 1}`,
+        })),
+      };
+      snap.root.children = [...rows, newRow];
+      return snap;
+    });
+  }, [commitSnapshot]);
+
+  const handleMatrixAddCol = useCallback(() => {
+    commitSnapshot((snap) => {
+      const rows = snap.root.children ?? [];
+      if (rows.length === 0) {
+        snap.root.children = [
+          {
+            id: uid('row'),
+            title: '行 1',
+            children: [{ id: uid('cell'), title: '新列 1' }],
+          },
+        ];
+        return snap;
+      }
+      for (const row of rows) {
+        const curCols = row.children ?? [];
+        row.children = [
+          ...curCols,
+          { id: uid('cell'), title: `新列 ${curCols.length + 1}` },
+        ];
+      }
+      return snap;
+    });
+  }, [commitSnapshot]);
+
   const handleGenerateCapabilityGraphMap = useCallback(() => {
     const graphRoot = exportCapabilityGraphAsMindMap(MINDMAP_CAPABILITY_GRAPH);
     const now = Date.now();
@@ -4352,6 +4471,7 @@ export const MindMapView: React.FC = () => {
             onUpdateImage={handleUpdateImage}
             onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
             onJumpTopicLink={(targetId) => focusNodeInViewport(targetId)}
+            onJumpCrossSheetLink={handleJumpCrossSheetLink}
             onFilterLabel={(label) => {
               setSearchQuery(label);
               setIsSearchOpen(true);
@@ -4376,6 +4496,52 @@ export const MindMapView: React.FC = () => {
               onDropNode={handleDropNode}
             />
           )}
+
+          {/* 交互式矩阵 / 树形表格快捷增行/增列浮条 */}
+          {viewMode === 'map' &&
+            (layoutDirection === 'matrix' || layoutDirection === 'treetable') && (
+              <div
+                data-testid="mindmap-matrix-controls"
+                className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 h-8 px-2 rounded-[10px] vk-surface-popover border border-white/15 flex items-center gap-1.5 text-[11px] text-slate-200 shadow-lg select-none"
+              >
+                <span className="text-slate-400 px-1">
+                  {layoutDirection === 'matrix' ? '矩阵编辑' : '树表编辑'}
+                </span>
+                <button
+                  type="button"
+                  data-testid="mindmap-matrix-add-row-btn"
+                  onClick={handleMatrixAddRow}
+                  className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer"
+                >
+                  + 新增行
+                </button>
+                <button
+                  type="button"
+                  data-testid="mindmap-matrix-add-col-btn"
+                  onClick={handleMatrixAddCol}
+                  className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 cursor-pointer"
+                >
+                  + 新增列
+                </button>
+              </div>
+            )}
+
+          {/* 标记与贴纸浮动图例卡片 */}
+          <MindMapMarkerLegend
+            visible={showMarkerLegend && viewMode === 'map'}
+            root={activeSnapshot.root}
+            floatingTopics={activeSnapshot.floatingTopics}
+            onFilterByMarker={(markerId) => {
+              setFilterCriteria((prev) => ({
+                ...prev,
+                markers: prev.markers?.includes(markerId)
+                  ? prev.markers.filter((x) => x !== markerId)
+                  : [...(prev.markers ?? []), markerId],
+              }));
+              setIsSearchOpen(true);
+            }}
+            onClose={() => updateActiveDocConfig({ showMarkerLegend: false })}
+          />
 
           {/* 查找 / 替换 / 属性过滤高亮浮层 (Ctrl+F / Ctrl+H) */}
           <MindMapFilterBar
@@ -4607,9 +4773,12 @@ export const MindMapView: React.FC = () => {
             onUpdateNodeNumbering={handleUpdateNodeNumbering}
             onApplyNumberingToSiblings={handleApplyNumberingToSiblings}
             showTopicCount={showTopicCount}
+            showMarkerLegend={showMarkerLegend}
             expandAllNotes={expandAllNotes}
             dataMasking={dataMasking}
             onShowTopicCountChange={(v) => updateActiveDocConfig({ showTopicCount: v })}
+            onShowMarkerLegendChange={(v) => updateActiveDocConfig({ showMarkerLegend: v })}
+            onSetSticker={handleSetNodeSticker}
             onExpandAllNotesChange={(v) => updateActiveDocConfig({ expandAllNotes: v })}
             onDataMaskingChange={(v) => updateActiveDocConfig({ dataMasking: v })}
             onBatchUpdateNodeStyle={handleBatchUpdateNodeStyle}
@@ -4944,13 +5113,17 @@ export const MindMapView: React.FC = () => {
         node={popoverNode}
         targetNodes={selectedNodes}
         allNodes={allNodeOptions}
+        allSheets={activeDocument.sheets}
+        activeSheetId={activeDocument.activeSheetId}
         allLabels={allDocLabels}
         onClose={() => setPopover(null)}
         onSaveNote={handleSaveNote}
         onUpdateLabels={handleUpdateLabels}
         onBatchMutateLabels={handleBatchMutateLabels}
         onUpdateTopicLink={handleUpdateTopicLink}
+        onUpdateCrossSheetLink={handleUpdateCrossSheetLink}
         onUpdateNodeLink={handleUpdateNodeLink}
+        onUpdateLocalPath={handleUpdateLocalPath}
         onOpenLink={handleOpenLink}
         onUpdateEquation={handleUpdateEquation}
         onUpdateTask={handleUpdateTask}

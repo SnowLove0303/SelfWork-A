@@ -2032,7 +2032,7 @@ await test('multiSelectEngine negative: linear selection guards unknown clickedI
 
 // === Visual Galleries & Expanded Catalogs L2 Tests (Positive + >=30% Negative) ===
 
-await test('L1 expanded catalogs: 20 themes (10D+10L), 10 skeletons, 12 rainbow, 24 shapes, 12 quick styles, 63 swatches, 18 font sizes, 9 fonts', async () => {
+await test('L1 expanded catalogs: 20 themes (10D+10L), 10 skeletons, 12 rainbow, 32 shapes, 12 quick styles, 63 swatches, 18 font sizes, 9 fonts', async () => {
   assert.equal(MINDMAP_COLOR_THEMES.length, 20);
   const darkThemes = MINDMAP_COLOR_THEMES.filter((t) => (t.surfaceMode ?? 'dark') === 'dark');
   const lightThemes = MINDMAP_COLOR_THEMES.filter((t) => t.surfaceMode === 'light');
@@ -2053,8 +2053,8 @@ await test('L1 expanded catalogs: 20 themes (10D+10L), 10 skeletons, 12 rainbow,
     assert.ok(pal.colors.length >= 6, `Rainbow palette ${pal.id} must have >= 6 colors`);
   }
 
-  assert.equal(EXPANDED_NODE_SHAPES.length, 24);
-  assert.equal(new Set(EXPANDED_NODE_SHAPES.map((s) => s.v)).size, 24);
+  assert.equal(EXPANDED_NODE_SHAPES.length, 32);
+  assert.equal(new Set(EXPANDED_NODE_SHAPES.map((s) => s.v)).size, 32);
   assert.equal(QUICK_STYLE_PRESETS.length, 12);
   assert.equal(new Set(QUICK_STYLE_PRESETS.map((q) => q.id)).size, 12);
 

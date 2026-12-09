@@ -66,6 +66,7 @@ import {
   type NodeNumberingEntry,
 } from './focusAndFilter.ts';
 import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
+import { renderStickerSvgMarkup, STICKER_BY_ID } from './stickerCatalog.ts';
 
 const VALID_NUMBERING_PATTERNS = new Set<string>(NUMBERING_PATTERN_SPECS.map((s) => s.id));
 
@@ -234,6 +235,14 @@ const SHAPE_TO_XMIND_CLASS: Record<MindMapNodeShape, string> = {
   'accent-left': 'org.xmind.topicShape.accentLeft',
   'top-bracket': 'org.xmind.topicShape.topBracket',
   'circle-badge': 'org.xmind.topicShape.circleBadge',
+  star: 'org.xmind.topicShape.star',
+  heart: 'org.xmind.topicShape.heart',
+  shield: 'org.xmind.topicShape.shield',
+  document: 'org.xmind.topicShape.document',
+  'multi-doc': 'org.xmind.topicShape.multiDoc',
+  waterdrop: 'org.xmind.topicShape.waterdrop',
+  quote: 'org.xmind.topicShape.quote',
+  'curly-box': 'org.xmind.topicShape.curlyBox',
 };
 
 const XMIND_CLASS_TO_SHAPE = new Map<string, MindMapNodeShape>(
@@ -555,6 +564,16 @@ function serializeNodeToXmind(
       })),
     });
   }
+  if (node.sticker || node.localPath || node.crossSheetLink) {
+    extensions.push({
+      provider: 'selfwork.nodeMeta',
+      content: {
+        ...(node.sticker ? { sticker: node.sticker } : {}),
+        ...(node.localPath ? { localPath: node.localPath } : {}),
+        ...(node.crossSheetLink ? { crossSheetLink: node.crossSheetLink } : {}),
+      },
+    });
+  }
   if (extensions.length > 0) out.extensions = extensions;
 
   const attached = (node.children ?? []).map((c) => serializeNodeToXmind(c, resources));
@@ -695,6 +714,24 @@ function deserializeXmindTopic(
         extStyle = ext.content as MindMapNodeStyle;
       } else if (ext.provider === 'selfwork.attachments' && Array.isArray(ext.content)) {
         node.attachments = ext.content as MindMapNode['attachments'];
+      } else if (ext.provider === 'selfwork.nodeMeta' && ext.content && typeof ext.content === 'object') {
+        const meta = ext.content as Record<string, unknown>;
+        if (typeof meta.sticker === 'string' && meta.sticker.trim()) {
+          node.sticker = meta.sticker.trim();
+        }
+        if (typeof meta.localPath === 'string' && meta.localPath.trim()) {
+          node.localPath = meta.localPath.trim();
+        }
+        if (meta.crossSheetLink && typeof meta.crossSheetLink === 'object') {
+          const csl = meta.crossSheetLink as Record<string, unknown>;
+          if (typeof csl.sheetId === 'string' && typeof csl.nodeId === 'string') {
+            node.crossSheetLink = {
+              ...(typeof csl.docId === 'string' ? { docId: csl.docId } : {}),
+              sheetId: csl.sheetId,
+              nodeId: csl.nodeId,
+            };
+          }
+        }
       } else if (ext.provider === 'selfwork.imageMeta' && ext.content && typeof ext.content === 'object') {
         const im = ext.content as Record<string, unknown>;
         if (typeof im.rotation === 'number') imageRotation = im.rotation;
@@ -1499,6 +1536,32 @@ function buildShapeSvg(
       return isCutout
         ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
         : `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><circle cx="${x + 10}" cy="${y + h / 2}" r="3.2" fill="${s}" /></g>`;
+    case 'star': {
+      const mx = x + w / 2;
+      const my = y + h / 2;
+      return `<polygon points="${mx},${y} ${x + w * 0.68},${y + h * 0.22} ${x + w},${y + h * 0.25} ${x + w * 0.84},${my} ${x + w},${y + h * 0.78} ${x + w * 0.68},${y + h * 0.82} ${mx},${y + h} ${x + w * 0.32},${y + h * 0.82} ${x},${y + h * 0.78} ${x + w * 0.16},${my} ${x},${y + h * 0.25} ${x + w * 0.32},${y + h * 0.22}" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    }
+    case 'heart':
+      return `<path d="M ${x + w / 2} ${y + h * 0.94} C ${x + w * 0.18} ${y + h * 0.78} ${x} ${y + h * 0.56} ${x} ${y + h * 0.32} C ${x} ${y + h * 0.1} ${x + w * 0.18} ${y} ${x + w * 0.34} ${y} C ${x + w * 0.44} ${y} ${x + w * 0.48} ${y + h * 0.1} ${x + w / 2} ${y + h * 0.18} C ${x + w * 0.52} ${y + h * 0.1} ${x + w * 0.56} ${y} ${x + w * 0.66} ${y} C ${x + w * 0.82} ${y} ${x + w} ${y + h * 0.1} ${x + w} ${y + h * 0.32} C ${x + w} ${y + h * 0.56} ${x + w * 0.82} ${y + h * 0.78} ${x + w / 2} ${y + h * 0.94} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'shield':
+      return `<path d="M ${x + w / 2} ${y} L ${x + w} ${y + h * 0.18} V ${y + h * 0.58} C ${x + w} ${y + h * 0.82} ${x + w * 0.74} ${y + h * 0.94} ${x + w / 2} ${y + h} C ${x + w * 0.26} ${y + h * 0.94} ${x} ${y + h * 0.82} ${x} ${y + h * 0.58} V ${y + h * 0.18} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'document':
+      return `<path d="M ${x} ${y + 4} Q ${x} ${y} ${x + 4} ${y} H ${x + w - 4} Q ${x + w} ${y} ${x + w} ${y + 4} V ${y + h - 6} Q ${x + w * 0.75} ${y + h + 3} ${x + w * 0.5} ${y + h - 5} T ${x} ${y + h - 4} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'multi-doc':
+      return isCutout
+        ? `<path d="M ${x} ${y + 4} Q ${x} ${y} ${x + 4} ${y} H ${x + w - 6} Q ${x + w - 2} ${y} ${x + w - 2} ${y + 4} V ${y + h - 5} Q ${x + w * 0.72} ${y + h + 2} ${x + w * 0.48} ${y + h - 4} T ${x} ${y + h - 3} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><rect x="${x + 4}" y="${y - 3}" width="${Math.max(8, w - 4)}" height="${Math.max(8, h - 3)}" rx="4" fill="${f}" fill-opacity="0.55" stroke="${s}" stroke-width="${Math.max(1, strokeWidth * 0.8)}" /><path d="M ${x} ${y + 4} Q ${x} ${y} ${x + 4} ${y} H ${x + w - 6} Q ${x + w - 2} ${y} ${x + w - 2} ${y + 4} V ${y + h - 5} Q ${x + w * 0.72} ${y + h + 2} ${x + w * 0.48} ${y + h - 4} T ${x} ${y + h - 3} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /></g>`;
+    case 'waterdrop':
+      return `<path d="M ${x} ${y + h / 2} C ${x + w * 0.16} ${y + h * 0.06} ${x + w * 0.42} ${y} ${x + w * 0.66} ${y} C ${x + w * 0.88} ${y} ${x + w} ${y + h * 0.22} ${x + w} ${y + h / 2} C ${x + w} ${y + h * 0.78} ${x + w * 0.88} ${y + h} ${x + w * 0.66} ${y + h} C ${x + w * 0.42} ${y + h} ${x + w * 0.16} ${y + h * 0.94} ${x} ${y + h / 2} Z" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
+    case 'quote':
+      return isCutout
+        ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`
+        : `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} /><path d="M ${x + 8} ${y + h * 0.34} Q ${x + 8} ${y + h * 0.22} ${x + 12} ${y + h * 0.22} M ${x + 13} ${y + h * 0.34} Q ${x + 13} ${y + h * 0.22} ${x + 17} ${y + h * 0.22}" fill="none" stroke="${s}" stroke-width="1.8" stroke-linecap="round" /></g>`;
+    case 'curly-box': {
+      const bw = Math.min(10, w * 0.16);
+      const my = y + h / 2;
+      return `<path d="M ${x + bw} ${y} Q ${x + bw * 0.45} ${y} ${x + bw * 0.45} ${y + h * 0.25} Q ${x + bw * 0.45} ${my} ${x} ${my} Q ${x + bw * 0.45} ${my} ${x + bw * 0.45} ${y + h * 0.75} Q ${x + bw * 0.45} ${y + h} ${x + bw} ${y + h} M ${x + w - bw} ${y} Q ${x + w - bw * 0.45} ${y} ${x + w - bw * 0.45} ${y + h * 0.25} Q ${x + w - bw * 0.45} ${my} ${x + w} ${my} Q ${x + w - bw * 0.45} ${my} ${x + w - bw * 0.45} ${y + h * 0.75} Q ${x + w - bw * 0.45} ${y + h} ${x + w - bw} ${y + h}" fill="none" stroke="${s}" stroke-width="${isCutout ? strokeWidth : Math.max(1.8, strokeWidth)}" stroke-linecap="round" />`;
+    }
     default:
       return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${f}" stroke="${s}" stroke-width="${strokeWidth}" ${dashAttr} />`;
   }
@@ -1872,12 +1935,13 @@ export function buildHighFidelitySvg(
       const bodyWithMarkers = `${markerPrefix ? `${markerPrefix} ` : ''}${transformedTitle}`;
       const lines = bodyWithMarkers.split('\n');
       const align = resolved.textAlign;
+      const hasValidSticker = Boolean(l.node.sticker && STICKER_BY_ID.has(l.node.sticker));
       const textX =
         align === 'left'
-          ? l.x + 12
+          ? l.x + (hasValidSticker ? 34 : 12)
           : align === 'right'
           ? l.x + l.width - 12
-          : l.x + l.width / 2;
+          : l.x + l.width / 2 + (hasValidSticker ? 10 : 0);
       const textAnchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
       const cx = l.x + l.width / 2;
       const hasImage = Boolean(l.node.image?.dataUrl);
@@ -1934,7 +1998,11 @@ export function buildHighFidelitySvg(
         ? `<text x="${cx}" y="${l.y + l.height - 10}" fill="#93C5FD" font-size="10" font-family="monospace" text-anchor="middle">${escapeXml(l.node.equation)}</text>`
         : '';
 
-      return `<g data-node-id="${escapeXml(l.node.id)}">${wrappedShapeEl}${textSvg}${imageSvg}${eqSvg}</g>`;
+      const stickerSvg = l.node.sticker
+        ? renderStickerSvgMarkup(l.node.sticker, l.x + 6, l.y + Math.max(3, (l.height - 20) / 2), 20)
+        : '';
+
+      return `<g data-node-id="${escapeXml(l.node.id)}">${wrappedShapeEl}${stickerSvg}${textSvg}${imageSvg}${eqSvg}</g>`;
     })
     .join('\n    ');
 

@@ -518,9 +518,12 @@ interface MindMapStylePanelProps {
   ) => void;
   onApplyNumberingToSiblings?: (nodeId: string) => void;
   showTopicCount?: boolean;
+  showMarkerLegend?: boolean;
   expandAllNotes?: boolean;
   dataMasking?: boolean;
   onShowTopicCountChange?: (val: boolean) => void;
+  onShowMarkerLegendChange?: (val: boolean) => void;
+  onSetSticker?: (nodeIds: string[], stickerId: string | undefined) => void;
   onExpandAllNotesChange?: (val: boolean) => void;
   onDataMaskingChange?: (val: boolean) => void;
   onBatchUpdateNodeStyle?: (
@@ -1043,9 +1046,12 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onUpdateNodeNumbering,
   onApplyNumberingToSiblings,
   showTopicCount = false,
+  showMarkerLegend = false,
   expandAllNotes = false,
   dataMasking = false,
   onShowTopicCountChange,
+  onShowMarkerLegendChange,
+  onSetSticker,
   onExpandAllNotesChange,
   onDataMaskingChange,
   onBatchUpdateNodeStyle,
@@ -1229,6 +1235,11 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
         }}
         onOpenLabelPopover={
           firstId && onOpenPopover ? () => onOpenPopover('label', firstId) : undefined
+        }
+        onSetSticker={
+          onSetSticker && targetIds.length > 0
+            ? (stickerId) => onSetSticker(targetIds, stickerId)
+            : undefined
         }
       />
     );
@@ -1709,6 +1720,11 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
           {onShowTopicCountChange && (
             <PanelField label="主题计数" inline>
               <Toggle checked={showTopicCount} onChange={onShowTopicCountChange} />
+            </PanelField>
+          )}
+          {onShowMarkerLegendChange && (
+            <PanelField label="标记图例" inline>
+              <Toggle checked={showMarkerLegend} onChange={onShowMarkerLegendChange} />
             </PanelField>
           )}
           {onExpandAllNotesChange && (

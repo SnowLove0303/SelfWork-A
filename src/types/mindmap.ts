@@ -49,7 +49,15 @@ export type MindMapNodeShape =
   | 'folded-note'
   | 'accent-left'
   | 'top-bracket'
-  | 'circle-badge';
+  | 'circle-badge'
+  | 'star'
+  | 'heart'
+  | 'shield'
+  | 'document'
+  | 'multi-doc'
+  | 'waterdrop'
+  | 'quote'
+  | 'curly-box';
 
 export type MindMapNodeLineStyle =
   | 'solid'

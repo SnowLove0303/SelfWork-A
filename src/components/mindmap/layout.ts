@@ -342,7 +342,12 @@ export function getNodeDimensions(
     dimCtx?.showTopicCount && node && !node.collapsed && node.children && node.children.length > 0
   );
 
+  const hasSticker = Boolean(node?.sticker && node.sticker.trim().length > 0);
+  const hasCrossSheet = Boolean(node?.crossSheetLink?.sheetId);
+  const hasLocalPath = Boolean(node?.localPath && node.localPath.trim().length > 0);
+
   const leftExtraW =
+    (hasSticker ? 24 : 0) +
     (hasTodo ? 22 : 0) +
     (hasPriority ? 26 : 0) +
     numberingW +
@@ -350,25 +355,37 @@ export function getNodeDimensions(
   const rightExtraW =
     (hasNote ? 20 : 0) +
     (hasLink ? 20 : 0) +
+    (hasCrossSheet ? 26 : 0) +
+    (hasLocalPath ? 22 : 0) +
     (hasAttachments ? 20 : 0) +
     (hasTopicCountPill ? 24 : 0);
   const shape = resolveLayoutShape(node, depth, dimCtx?.themeProfile);
   const shapeExtraW =
-    shape === 'diamond'
+    shape === 'diamond' || shape === 'star' || shape === 'heart'
       ? 36
-      : shape === 'parallelogram' || shape === 'hexagon' || shape === 'arrow-right' || shape === 'trapezoid'
+      : shape === 'parallelogram' ||
+          shape === 'hexagon' ||
+          shape === 'arrow-right' ||
+          shape === 'trapezoid' ||
+          shape === 'waterdrop'
       ? 24
-      : shape === 'ellipse' || shape === 'cloud'
+      : shape === 'ellipse' || shape === 'cloud' || shape === 'shield' || shape === 'curly-box'
       ? 22
-      : shape === 'octagon' || shape === 'folded-note' || shape === 'circle-badge'
+      : shape === 'octagon' ||
+          shape === 'folded-note' ||
+          shape === 'circle-badge' ||
+          shape === 'quote' ||
+          shape === 'multi-doc'
       ? 18
+      : shape === 'document'
+      ? 10
       : 0;
   const shapeExtraH =
-    shape === 'diamond'
+    shape === 'diamond' || shape === 'star' || shape === 'heart'
       ? 14
-      : shape === 'database' || shape === 'cloud'
+      : shape === 'database' || shape === 'cloud' || shape === 'shield' || shape === 'multi-doc'
       ? 8
-      : shape === 'bookmark' || shape === 'speech'
+      : shape === 'bookmark' || shape === 'speech' || shape === 'document'
       ? 6
       : 0;
 

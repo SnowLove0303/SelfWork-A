@@ -11,6 +11,8 @@ import type {
   MindMapStructureType,
 } from '../../types/mindmap.ts';
 import { MINDMAP_MARKER_CATEGORIES, MINDMAP_STRUCTURE_SPECS } from './catalogs.ts';
+import { MINDMAP_STICKERS } from './stickerCatalog.ts';
+import { MindMapStickerGlyph } from './MindMapStickerGlyph.tsx';
 import { clampNumberingGap } from './focusAndFilter.ts';
 import {
   DEFAULT_NUMBERING_GAP,
@@ -714,6 +716,7 @@ export const MarkerBatchPanel: React.FC<{
   onToggleLabel: (label: string) => void;
   onRemoveLabel: (label: string) => void;
   onOpenLabelPopover?: () => void;
+  onSetSticker?: (stickerId: string | undefined) => void;
 }> = ({
   selectedNodes,
   panelWrapCls,
@@ -722,6 +725,7 @@ export const MarkerBatchPanel: React.FC<{
   onToggleLabel,
   onRemoveLabel,
   onOpenLabelPopover,
+  onSetSticker,
 }) => {
   const isMulti = selectedNodes.length >= 2;
   const markerStates = summarizeBatchMarkers(selectedNodes);
@@ -890,6 +894,55 @@ export const MarkerBatchPanel: React.FC<{
               )}
             </div>
           </SectionCollapse>
+
+          {onSetSticker && (
+            <>
+              <DividerLine />
+              <SectionCollapse title="矢量贴纸">
+                <div className="grid grid-cols-4 gap-1.5" data-testid="mindmap-sticker-grid">
+                  {MINDMAP_STICKERS.map((stk) => {
+                    const allActive =
+                      selectedNodes.length > 0 && selectedNodes.every((n) => n.sticker === stk.id);
+                    const partial = !allActive && selectedNodes.some((n) => n.sticker === stk.id);
+                    return (
+                      <button
+                        key={stk.id}
+                        type="button"
+                        data-sticker-btn={stk.id}
+                        data-sticker-state={allActive ? 'all' : partial ? 'partial' : 'none'}
+                        aria-pressed={partial ? 'mixed' : allActive}
+                        title={
+                          partial
+                            ? `${stk.label}（部分已选，点击统一添加）`
+                            : `${stk.label} (${stk.category})`
+                        }
+                        onClick={() => onSetSticker(allActive ? undefined : stk.id)}
+                        className={`p-1.5 rounded-lg border flex flex-col items-center gap-0.5 transition-colors cursor-pointer ${
+                          allActive
+                            ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                            : partial
+                              ? 'bg-amber-500/10 border-amber-400/40 border-dashed text-amber-200'
+                              : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                        }`}
+                      >
+                        <MindMapStickerGlyph stickerId={stk.id} size={22} />
+                        <span className="text-[9px] truncate w-full text-center">{stk.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedNodes.some((n) => Boolean(n.sticker)) && (
+                  <button
+                    type="button"
+                    onClick={() => onSetSticker(undefined)}
+                    className="mt-2 w-full py-1 rounded text-[10px] text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 cursor-pointer"
+                  >
+                    清除已选节点贴纸
+                  </button>
+                )}
+              </SectionCollapse>
+            </>
+          )}
         </>
       ) : (
         <div className="px-5 py-10 text-center text-[11px] text-slate-500">
