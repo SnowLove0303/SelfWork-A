@@ -2,7 +2,13 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Titlebar } from './components/Titlebar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { SlotContainer } from './components/SlotContainer.tsx';
-import { AppearanceDrawer } from './components/AppearanceDrawer.tsx';
+import { SettingsModal } from './components/settings/SettingsModal.tsx';
+import {
+  OPEN_SETTINGS_EVENT,
+  SETTINGS_NAV_SECTIONS,
+  resolveSettingsSectionId,
+  type SettingsSectionId,
+} from './components/settings/settingsCatalog.ts';
 import { AmbientBackdrop } from './components/ui/AmbientBackdrop.tsx';
 import { PanelResizeHandle } from './components/ui/PanelResizeHandle.tsx';
 import { useResizablePanel } from './hooks/useResizablePanel.ts';
@@ -12,6 +18,7 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
 } from './types/settings.ts';
 import {
+  getLocalApiStatus,
   loadAppearanceSettings,
   saveAppearanceSettings,
   SETTINGS_STORAGE_KEY,
@@ -62,7 +69,7 @@ export default function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
     () => typeof window !== 'undefined' && window.innerWidth < 1080
   );
-  const [_kernelStatus, setKernelStatus] = useState<WorkbenchKernelStatus>({
+  const [kernelStatus, setKernelStatus] = useState<WorkbenchKernelStatus>({
     status: 'connecting',
     version: '...',
     osFamily: '...',
@@ -101,7 +108,70 @@ export default function App(): React.JSX.Element {
       }
       return { ...DEFAULT_APPEARANCE_SETTINGS };
     });
-  const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('appearance');
+  const [localApiRunning, setLocalApiRunning] = useState(false);
+  const [pendingGraphGenSeq, setPendingGraphGenSeq] = useState(0);
+  const nextGraphGenSeqRef = useRef(0);
+
+  const handleOpenSettings = useCallback((section?: SettingsSectionId) => {
+    if (section) {
+      const resolved = resolveSettingsSectionId(section, SETTINGS_NAV_SECTIONS);
+      if (resolved) setSettingsSection(resolved);
+    }
+    setIsSettingsOpen(true);
+  }, []);
+
+  const handleGenerateCapabilityGraphFromSettings = useCallback(() => {
+    nextGraphGenSeqRef.current += 1;
+    setActiveModule('mindmap');
+    setPendingGraphGenSeq(nextGraphGenSeqRef.current);
+  }, []);
+
+  const handleConsumePendingGraphGen = useCallback(() => {
+    setPendingGraphGenSeq(0);
+  }, []);
+
+  const handleLocalApiStatusChange = useCallback((st: { running: boolean }) => {
+    setLocalApiRunning(Boolean(st.running));
+  }, []);
+
+  // 初始探测本地 HTTP API 在线态（用于侧边栏与设置导航的微光状态指示）
+  useEffect(() => {
+    let active = true;
+    getLocalApiStatus()
+      .then((info) => {
+        if (active) setLocalApiRunning(Boolean(info.running));
+      })
+      .catch(() => {
+        if (active) setLocalApiRunning(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 监听子模块派发的打开设置事件（如思维导图画布快捷跳转至 MCP 分区）以及全局 Ctrl+, 快捷键
+  useEffect(() => {
+    const onOpenEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ section?: string }>).detail;
+      const resolved = resolveSettingsSectionId(detail?.section, SETTINGS_NAV_SECTIONS);
+      if (resolved) setSettingsSection(resolved);
+      setIsSettingsOpen(true);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault();
+        setIsSettingsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpenEvent);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenEvent);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   const handleUpdateAppearance = useCallback((next: AppearanceSettings) => {
     const normalized = normalizeAppearanceSettings(next);
@@ -175,8 +245,9 @@ export default function App(): React.JSX.Element {
           onToggleCollapse={toggleSidebar}
           width={workspaceSidebarResize.width}
           isResizing={workspaceSidebarResize.isDragging}
-          isAppearanceOpen={isAppearanceOpen}
-          onToggleAppearance={() => setIsAppearanceOpen((prev) => !prev)}
+          isSettingsOpen={isSettingsOpen}
+          localApiRunning={localApiRunning}
+          onOpenSettings={() => handleOpenSettings()}
         />
 
         {!sidebarCollapsed && (
@@ -194,15 +265,24 @@ export default function App(): React.JSX.Element {
           <SlotContainer
             activeModule={activeModule}
             settings={appearanceSettings}
+            isGlobalSettingsOpen={isSettingsOpen}
+            pendingGraphGenSeq={pendingGraphGenSeq}
+            onConsumePendingGraphGen={handleConsumePendingGraphGen}
           />
         </div>
 
-        {/* 悬浮实时预览外观背景工作室 */}
-        <AppearanceDrawer
-          isOpen={isAppearanceOpen}
-          onClose={() => setIsAppearanceOpen(false)}
-          settings={appearanceSettings}
-          onChange={handleUpdateAppearance}
+        {/* 独立全局设置弹窗（内含独立左侧导航栏：外观背景 / MCP 接入 / 常规与数据） */}
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          activeSection={settingsSection}
+          onSelectSection={setSettingsSection}
+          onClose={() => setIsSettingsOpen(false)}
+          appearanceSettings={appearanceSettings}
+          onUpdateAppearance={handleUpdateAppearance}
+          kernelStatus={kernelStatus}
+          localApiRunning={localApiRunning}
+          onLocalApiStatusChange={handleLocalApiStatusChange}
+          onGenerateCapabilityGraphMap={handleGenerateCapabilityGraphFromSettings}
         />
       </div>
     </div>

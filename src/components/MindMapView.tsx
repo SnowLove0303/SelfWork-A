@@ -84,8 +84,8 @@ import { MindMapTemplateModal } from './mindmap/MindMapTemplateModal.tsx';
 import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
 import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
 import { MindMapSnapshotModal } from './mindmap/MindMapSnapshotModal.tsx';
-import { MindMapAgentMcpModal } from './mindmap/MindMapAgentMcpModal.tsx';
 import { MindMapMarkerLegend } from './mindmap/MindMapMarkerLegend.tsx';
+import { OPEN_SETTINGS_EVENT } from './settings/settingsCatalog.ts';
 import { MindMapQuickEntryModal } from './mindmap/MindMapQuickEntryModal.tsx';
 import { useMindMapExternalSync } from './mindmap/useMindMapExternalSync.ts';
 import { MINDMAP_CAPABILITY_GRAPH } from './mindmap/mindmapCapabilityGraph.ts';
@@ -238,7 +238,17 @@ function collectAllNodeOptions(
 
 const MAX_UNDO = 50;
 
-export const MindMapView: React.FC = () => {
+interface MindMapViewProps {
+  isGlobalSettingsOpen?: boolean;
+  pendingGraphGenSeq?: number;
+  onConsumePendingGraphGen?: () => void;
+}
+
+export const MindMapView: React.FC<MindMapViewProps> = ({
+  isGlobalSettingsOpen = false,
+  pendingGraphGenSeq = 0,
+  onConsumePendingGraphGen,
+}) => {
   const [storage, setStorage] = useState<MindMapStorageData>(() => {
     try {
       const cached = localStorage.getItem(MINDMAP_STORAGE_KEY_V2);
@@ -364,8 +374,8 @@ export const MindMapView: React.FC = () => {
   });
   const [isHydrated, setIsHydrated] = useState(false);
   const [isSnapshotModalOpen, setIsSnapshotModalOpen] = useState(false);
-  const [isAgentMcpModalOpen, setIsAgentMcpModalOpen] = useState(false);
   const [isQuickEntryOpen, setIsQuickEntryOpen] = useState(false);
+  const lastHandledGraphGenSeqRef = useRef(0);
   const [storageRevision, setStorageRevision] = useState(0);
   const suppressNextSaveRef = useRef(false);
 
@@ -3331,6 +3341,14 @@ export const MindMapView: React.FC = () => {
     setIoNotice({ kind: 'success', text: '已生成「玄枢思维导图能力图谱」交互导图' });
   }, [storage.activePartitionId, selectOnlyNodes]);
 
+  useEffect(() => {
+    if (!isHydrated || pendingGraphGenSeq <= 0) return;
+    if (lastHandledGraphGenSeqRef.current === pendingGraphGenSeq) return;
+    lastHandledGraphGenSeqRef.current = pendingGraphGenSeq;
+    onConsumePendingGraphGen?.();
+    handleGenerateCapabilityGraphMap();
+  }, [isHydrated, pendingGraphGenSeq, onConsumePendingGraphGen, handleGenerateCapabilityGraphMap]);
+
   const handleQuickEntryCapture = useCallback(
     (payload: { targetSheetId: string; targetParentId: string; lines: string[] }) => {
       if (!activeDocument || payload.lines.length === 0) return;
@@ -3452,6 +3470,7 @@ export const MindMapView: React.FC = () => {
     if (currentView !== 'canvas' || viewMode !== 'map') return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (isGlobalSettingsOpen) return;
       const mod = e.ctrlKey || e.metaKey;
       const keyLower = e.key.toLowerCase();
       if (mod && e.shiftKey && keyLower === 'm') {
@@ -3460,7 +3479,6 @@ export const MindMapView: React.FC = () => {
           isTemplateModalOpen ||
           ioModal.open ||
           isSnapshotModalOpen ||
-          isAgentMcpModalOpen ||
           Boolean(lightboxNodeId)
         ) {
           return;
@@ -3812,7 +3830,7 @@ export const MindMapView: React.FC = () => {
     isTemplateModalOpen,
     ioModal.open,
     isSnapshotModalOpen,
-    isAgentMcpModalOpen,
+    isGlobalSettingsOpen,
     lightboxNodeId,
     handleCancelEdit,
   ]);
@@ -4729,8 +4747,12 @@ export const MindMapView: React.FC = () => {
             <button
               type="button"
               data-testid="mindmap-agent-mcp-btn"
-              onClick={() => setIsAgentMcpModalOpen(true)}
-              title="Agent MCP 与能力图谱中心"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section: 'mcp' } })
+                )
+              }
+              title="打开设置 → MCP 接入与能力图谱"
               className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-sky-300 hover:bg-mist-hover transition-colors"
             >
               <Bot className="w-3.5 h-3.5" />
@@ -5159,14 +5181,6 @@ export const MindMapView: React.FC = () => {
         revision={storageRevision}
         onRestoreDocument={handleRestoreSnapshotDocument}
         onClose={() => setIsSnapshotModalOpen(false)}
-      />
-
-      {/* Agent MCP 与能力图谱中心 */}
-      <MindMapAgentMcpModal
-        open={isAgentMcpModalOpen}
-        activeDocId={activeDocument.id}
-        onGenerateCapabilityGraphMap={handleGenerateCapabilityGraphMap}
-        onClose={() => setIsAgentMcpModalOpen(false)}
       />
 
       {/* 灵感速记弹窗 (Quick Entry, Ctrl+Shift+M) */}

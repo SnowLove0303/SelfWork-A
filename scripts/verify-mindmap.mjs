@@ -2138,16 +2138,47 @@ async function runProbes() {
     await clickSelector(cdp, '[data-testid="mindmap-snapshot-modal"] button[title="关闭"]', 'Close Snapshots modal');
     await cdp.waitLayoutSettle(100);
 
-    // 21B: Agent MCP modal -> Generate Capability Graph MindMap
-    await clickSelector(cdp, '[data-testid="mindmap-agent-mcp-btn"]', 'Open Agent MCP Center modal');
-    await cdp.waitLayoutSettle(150);
-    const mcpModalInfo = await cdp.evalJson(`(() => {
-      const m = document.querySelector('[data-testid="mindmap-agent-mcp-modal"]');
-      return { open: Boolean(m), text: m?.textContent || '' };
+    // 21B: Global Settings Modal (Sidebar 设置 trigger -> independent nav: Appearance / General / MCP -> Esc isolation -> Canvas MCP deep-link -> Generate Capability Graph)
+    await clickSelector(cdp, '[data-testid="sidebar-settings-btn"]', 'Open Global Settings modal from Sidebar');
+    await cdp.waitLayoutSettle(160);
+    const settingsShell = await cdp.evalJson(`(() => {
+      const modal = document.querySelector('[data-testid="global-settings-modal"]');
+      const navItems = Array.from(document.querySelectorAll('[data-testid="settings-modal-nav"] button')).map((b) => b.textContent?.trim());
+      const appSec = Boolean(document.querySelector('[data-testid="settings-section-appearance"]'));
+      return { open: Boolean(modal), navItems, appSec };
     })()`);
     assert(
-      mcpModalInfo.open && mcpModalInfo.text.includes('12 域') && mcpModalInfo.text.includes('MCP Tools'),
-      `Agent MCP modal must display dynamic capability graph stats: ${JSON.stringify(mcpModalInfo)}`
+      settingsShell.open && settingsShell.appSec && settingsShell.navItems.length === 3,
+      `Global Settings modal must open with 3 nav items and Appearance section: ${JSON.stringify(settingsShell)}`
+    );
+    await clickSelector(cdp, '[data-testid="settings-preset-star-grid"]', 'Live switch ambient preset inside Settings');
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, '[data-testid="settings-appearance-reset-btn"]', 'Reset ambient preset inside Settings');
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, '[data-testid="settings-nav-general"]', 'Switch Settings nav to General');
+    await cdp.waitLayoutSettle(100);
+    const generalOk = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="settings-section-general"]'))`);
+    assert(generalOk, 'Settings General section must render cleanly');
+    await clickSelector(cdp, '[data-testid="settings-nav-mcp"]', 'Switch Settings nav to MCP');
+    await cdp.waitLayoutSettle(150);
+    await saveShot(cdp, '31-global-settings-modal');
+    // Verify capture-phase Escape closes ONLY the Settings modal
+    await cdp.pressKey('Escape');
+    await cdp.waitLayoutSettle(120);
+    const closedByEsc = await cdp.evalJson(`!document.querySelector('[data-testid="global-settings-modal"]')`);
+    assert(closedByEsc, 'Pressing Escape must close Global Settings modal cleanly');
+
+    // Verify MindMap canvas bottom-right shortcut deep-links directly into Global Settings -> MCP tab
+    await clickSelector(cdp, '[data-testid="mindmap-agent-mcp-btn"]', 'Deep-link to Settings MCP tab from Canvas HUD');
+    await cdp.waitLayoutSettle(160);
+    const mcpModalInfo = await cdp.evalJson(`(() => {
+      const modal = document.querySelector('[data-testid="global-settings-modal"]');
+      const m = document.querySelector('[data-testid="mindmap-agent-mcp-modal"]');
+      return { modalOpen: Boolean(modal), open: Boolean(m), text: m?.textContent || '' };
+    })()`);
+    assert(
+      mcpModalInfo.modalOpen && mcpModalInfo.open && mcpModalInfo.text.includes('12 域') && mcpModalInfo.text.includes('MCP Tools'),
+      `Settings MCP section must display dynamic capability graph stats: ${JSON.stringify(mcpModalInfo)}`
     );
     await clickSelector(cdp, '[data-testid="mindmap-generate-graph-map-btn"]', 'Generate Capability Graph MindMap');
     await cdp.waitLayoutSettle(260);

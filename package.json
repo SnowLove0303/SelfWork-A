@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs && node scripts/test-memo-rich-editor.mjs && node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs && node scripts/test-capability-graph-and-executor.mjs",
+    "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-settings-catalog.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs && node scripts/test-memo-rich-editor.mjs && node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs && node scripts/test-capability-graph-and-executor.mjs",
     "test:mcp": "node scripts/test-mcp-e2e.mjs",
     "check:graph": "node scripts/check-capability-graph-coverage.mjs",
     "check:layout": "node scripts/test-toolbar-density.mjs && node scripts/check-responsive-toolbar-contract.mjs",

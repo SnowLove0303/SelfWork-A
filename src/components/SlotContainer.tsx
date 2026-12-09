@@ -10,11 +10,17 @@ import { DocsView } from './DocsView.tsx';
 interface SlotContainerProps {
   activeModule: ModuleId;
   settings: AppearanceSettings;
+  isGlobalSettingsOpen?: boolean;
+  pendingGraphGenSeq?: number;
+  onConsumePendingGraphGen?: () => void;
 }
 
 export const SlotContainer: React.FC<SlotContainerProps> = ({
   activeModule,
   settings,
+  isGlobalSettingsOpen = false,
+  pendingGraphGenSeq = 0,
+  onConsumePendingGraphGen,
 }) => {
   return (
     <main className="flex-1 h-full w-full overflow-hidden box-border min-w-0 relative bg-transparent">
@@ -29,7 +35,11 @@ export const SlotContainer: React.FC<SlotContainerProps> = ({
         {activeModule === 'launcher' ? (
           <LauncherDashboard />
         ) : activeModule === 'mindmap' ? (
-          <MindMapView />
+          <MindMapView
+            isGlobalSettingsOpen={isGlobalSettingsOpen}
+            pendingGraphGenSeq={pendingGraphGenSeq}
+            onConsumePendingGraphGen={onConsumePendingGraphGen}
+          />
         ) : activeModule === 'docs' ? (
           <DocsView />
         ) : (

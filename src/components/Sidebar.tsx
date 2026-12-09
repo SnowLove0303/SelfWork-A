@@ -2,7 +2,7 @@ import React from 'react';
 import {
   PanelLeftClose,
   PanelLeftOpen,
-  Palette,
+  Settings,
 } from 'lucide-react';
 import { ModuleId, ModuleItem } from '../types/workbench.ts';
 import appIcon from '../assets/app-icon.png';
@@ -15,8 +15,9 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   width?: number;
   isResizing?: boolean;
-  isAppearanceOpen?: boolean;
-  onToggleAppearance?: () => void;
+  isSettingsOpen?: boolean;
+  localApiRunning?: boolean;
+  onOpenSettings?: () => void;
 }
 
 export const MODULES: ModuleItem[] = [
@@ -70,8 +71,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   width = 162,
   isResizing = false,
-  isAppearanceOpen = false,
-  onToggleAppearance,
+  isSettingsOpen = false,
+  localApiRunning = false,
+  onOpenSettings,
 }) => {
   return (
     <aside
@@ -151,28 +153,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* 底部独立外观背景入口（严格位于 <nav> 之外，保持四大模块导航索引纯净） */}
-      {onToggleAppearance && (
+      {/* 底部独立全局设置入口（严格位于 <nav> 之外，保持四大模块导航索引纯净） */}
+      {onOpenSettings && (
         <div className="p-2 border-t border-border-subtle shrink-0">
           <button
             type="button"
-            data-appearance-trigger="true"
-            aria-expanded={isAppearanceOpen}
-            onClick={onToggleAppearance}
-            title={collapsed ? '外观背景' : '切换氛围动效与自定义壁纸'}
-            className={`group flex w-full h-8 items-center rounded-[7px] text-[12.5px] transition-all overflow-hidden cursor-pointer ${
+            data-testid="sidebar-settings-btn"
+            data-settings-trigger="true"
+            aria-expanded={isSettingsOpen}
+            onClick={onOpenSettings}
+            title={collapsed ? '设置 (Ctrl+,)' : '系统设置：外观背景、MCP 接入与常规 (Ctrl+,)'}
+            className={`group relative flex w-full h-8 items-center rounded-[7px] text-[12.5px] transition-all overflow-hidden cursor-pointer ${
               collapsed ? 'justify-center px-0 gap-0' : 'px-2.5 gap-2.5'
             } ${
-              isAppearanceOpen
+              isSettingsOpen
                 ? 'vk-seg-active text-fg-primary font-medium'
                 : 'border border-transparent text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
             }`}
           >
-            <Palette
-              className={`w-4 h-4 shrink-0 transition-colors ${
-                isAppearanceOpen ? 'text-[#6cbaff]' : 'text-fg-muted group-hover:text-fg-secondary'
-              }`}
-            />
+            <span className="relative flex items-center justify-center shrink-0">
+              <Settings
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  isSettingsOpen ? 'text-[#6cbaff]' : 'text-fg-muted group-hover:text-fg-secondary'
+                }`}
+              />
+              {localApiRunning && collapsed && (
+                <span
+                  title="本地 MCP API 在线"
+                  className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400"
+                />
+              )}
+            </span>
             <span
               className={`truncate text-left transition-opacity duration-150 ${
                 collapsed
@@ -180,8 +191,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   : 'opacity-100 flex-1 min-w-0'
               }`}
             >
-              外观背景
+              设置
             </span>
+            {localApiRunning && !collapsed && (
+              <span
+                title="本地 MCP API 在线"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+              />
+            )}
           </button>
         </div>
       )}
