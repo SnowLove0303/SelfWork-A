@@ -63,6 +63,7 @@ import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { MindMapFloatingToolbar } from './mindmap/MindMapFloatingToolbar.tsx';
 import {
   MindMapStylePanel,
+  MultiSelectionNumberingMeta,
   SelectedNodeInspectorMeta,
 } from './mindmap/MindMapStylePanel.tsx';
 import { ContextMenuTarget, MindMapContextMenu } from './mindmap/MindMapContextMenu.tsx';
@@ -680,6 +681,34 @@ export const MindMapView: React.FC = () => {
       activeNumberingOwnerConfig,
     };
   }, [selectedNode, activeSnapshot, selectedIds.length, numberingEntryMap]);
+
+  const selectedMultiNumberingMeta = useMemo<MultiSelectionNumberingMeta | null>(() => {
+    if (!activeSnapshot || selectedIds.length < 2) return null;
+    const parentMap = new Map<string, MindMapNode>();
+    const inheritedOwnerMap = new Map<string, MindMapNode>();
+    let allHaveParent = true;
+    for (const id of selectedIds) {
+      const hit = findNodeInSnapshot(activeSnapshot, id);
+      if (!hit) continue;
+      if (hit.parent) {
+        parentMap.set(hit.parent.id, hit.parent);
+      } else {
+        allHaveParent = false;
+      }
+      const entry = numberingEntryMap.get(id);
+      if (entry && entry.ownerNodeId !== hit.parent?.id) {
+        const ownerHit = findNodeInSnapshot(activeSnapshot, entry.ownerNodeId);
+        if (ownerHit?.node.numbering && ownerHit.node.numbering.pattern !== 'none') {
+          inheritedOwnerMap.set(ownerHit.node.id, ownerHit.node);
+        }
+      }
+    }
+    return {
+      parentNodes: Array.from(parentMap.values()),
+      allHaveParent: allHaveParent && parentMap.size > 0,
+      inheritedOwnerNodes: Array.from(inheritedOwnerMap.values()),
+    };
+  }, [selectedIds, activeSnapshot, numberingEntryMap]);
 
   const canGroupSelectionAsOverlay = useMemo(() => {
     if (!activeSnapshot || selectedIds.length < 2) return false;
@@ -4387,6 +4416,7 @@ export const MindMapView: React.FC = () => {
             selectedNode={selectedNode}
             selectedNodes={selectedNodes}
             selectedNodeMeta={selectedNodeMeta}
+            selectedMultiNumberingMeta={selectedMultiNumberingMeta}
             selectedNodeRoleMap={selectedNodeRoleMap}
             selectedSummary={selectedSummaryObj}
             selectedRelationship={selectedRelationship}

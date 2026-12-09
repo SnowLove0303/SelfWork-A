@@ -151,6 +151,38 @@ function normalizeBranchWidthKey(raw?: number): string {
  * Partitions nodes by structural role so branch-only & image-only sections remain
  * visible and safe even under heterogeneous selections (e.g., central + main + sub).
  */
+/**
+ * Pure L2 numbering summary helper shared across selected nodes, deduplicated parent nodes
+ * (multi-select "当前同级" scope), and ancestor-inherited numbering owners.
+ */
+export function summarizeNodeNumbering(
+  nodes: readonly MindMapNode[]
+): MultiSelectionNumberingSummary {
+  const activeNumberingNodes = nodes.filter(
+    (n) => Boolean(n.numbering && n.numbering.pattern !== 'none')
+  );
+  return {
+    pattern: summarizeFieldValues(
+      nodes.map((n) => n.numbering?.pattern ?? ('none' as MindMapNumberingPattern))
+    ),
+    tiered:
+      activeNumberingNodes.length > 0
+        ? summarizeFieldValues(activeNumberingNodes.map((n) => Boolean(n.numbering?.tiered)))
+        : { mixed: false, value: true },
+    startsHere:
+      activeNumberingNodes.length > 0
+        ? summarizeFieldValues(activeNumberingNodes.map((n) => Boolean(n.numbering?.startsHere)))
+        : { mixed: false, value: false },
+    gap:
+      activeNumberingNodes.length > 0
+        ? summarizeFieldValues(
+            activeNumberingNodes.map((n) => clampNumberingGap(n.numbering?.gap))
+          )
+        : { mixed: false, value: DEFAULT_NUMBERING_GAP },
+    anyActive: activeNumberingNodes.length > 0,
+  };
+}
+
 export function resolveMultiSelectionInspectorSummary(
   nodes: readonly MindMapNode[],
   resolveRole: (node: MindMapNode) => MindMapNodeRole,
@@ -214,29 +246,7 @@ export function resolveMultiSelectionInspectorSummary(
         }
       : null;
 
-  const activeNumberingNodes = nodes.filter(
-    (n) => Boolean(n.numbering && n.numbering.pattern !== 'none')
-  );
-  const numbering: MultiSelectionNumberingSummary = {
-    pattern: summarizeFieldValues(
-      nodes.map((n) => n.numbering?.pattern ?? ('none' as MindMapNumberingPattern))
-    ),
-    tiered:
-      activeNumberingNodes.length > 0
-        ? summarizeFieldValues(activeNumberingNodes.map((n) => Boolean(n.numbering?.tiered)))
-        : { mixed: false, value: true },
-    startsHere:
-      activeNumberingNodes.length > 0
-        ? summarizeFieldValues(activeNumberingNodes.map((n) => Boolean(n.numbering?.startsHere)))
-        : { mixed: false, value: false },
-    gap:
-      activeNumberingNodes.length > 0
-        ? summarizeFieldValues(
-            activeNumberingNodes.map((n) => clampNumberingGap(n.numbering?.gap))
-          )
-        : { mixed: false, value: DEFAULT_NUMBERING_GAP },
-    anyActive: activeNumberingNodes.length > 0,
-  };
+  const numbering = summarizeNodeNumbering(nodes);
 
   const image: MultiSelectionImageSummary | null =
     imageNodes.length > 0

@@ -62,6 +62,7 @@ import {
 import {
   clampNumberingGap,
   computeNodeNumberingEntryMap,
+  resolveNumberingFontSize,
   type NodeNumberingEntry,
 } from './focusAndFilter.ts';
 import { decodeZip, encodeZip, type ZipEntryInput } from './zipCodec.ts';
@@ -1883,7 +1884,7 @@ export function buildHighFidelitySvg(
       const imgH = l.node.image ? Math.min(130, Math.max(36, l.node.image.height)) : 0;
       const textBaseY = hasImage ? l.y + 18 : l.y + l.height / 2 - ((lines.length - 1) * (fontSize + 3)) / 2;
       const numColor = themeProfile.surfaceMode === 'light' ? '#0369A1' : '#7DD3FC';
-      const numFontSize = Math.max(10, Math.round(fontSize * 0.88));
+      const numFontSize = resolveNumberingFontSize(fontSize, numLabel);
 
       const textSvg = lines
         .map((line, idx) => {

@@ -14,7 +14,11 @@ import type {
   NodeLayout,
 } from '../../types/mindmap.ts';
 import { layoutTreeWithStructure } from './structureLayout.ts';
-import { computeNodeNumberingEntryMap, type NodeNumberingEntry } from './focusAndFilter.ts';
+import {
+  computeNodeNumberingEntryMap,
+  resolveNumberingFontSize,
+  type NodeNumberingEntry,
+} from './focusAndFilter.ts';
 import { DEFAULT_NUMBERING_GAP, resolveRainbowPalette } from './themeCatalog.ts';
 import {
   clampTopicFixedWidth,
@@ -320,8 +324,9 @@ export function getNodeDimensions(
   const numberingGap = numberingEntry?.gap ?? DEFAULT_NUMBERING_GAP;
   let numberingTextW = 0;
   if (numberingLabel) {
+    const numFontSize = resolveNumberingFontSize(fontSize, numberingLabel);
     for (let i = 0; i < numberingLabel.length; i += 1) {
-      numberingTextW += numberingLabel.charCodeAt(i) > 0x7f ? 11.5 : 6.8;
+      numberingTextW += (numberingLabel.charCodeAt(i) > 0x7f ? 1.04 : 0.64) * numFontSize;
     }
   }
   const numberingW = numberingLabel ? Math.ceil(numberingTextW + numberingGap + 4) : 0;

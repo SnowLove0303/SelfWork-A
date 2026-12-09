@@ -37,6 +37,7 @@ import {
   foldTreeToLevel,
   formatNumberIndex,
   resolveBranchFocusSubtree,
+  resolveNumberingFontSize,
 } from '../src/components/mindmap/focusAndFilter.ts';
 import {
   applyInsertParentTopic,
@@ -112,6 +113,7 @@ import {
   resolveMultiSelectionInspectorSummary,
   summarizeBatchLabels,
   summarizeBatchMarkers,
+  summarizeNodeNumbering,
   summarizeTriState,
 } from '../src/components/mindmap/multiSelectEngine.ts';
 import {
@@ -2367,6 +2369,15 @@ await test('focusAndFilter: 7 numbering formats, arbitrary-depth recursive vs di
   assert.equal(formatNumberIndex(-4, 'circled'), '');
   assert.equal(formatNumberIndex(1, 'none'), '');
 
+  // Proportional badge font sizing (SSOT resolveNumberingFontSize + circled optical boost + floor/invalid guard)
+  assert.equal(resolveNumberingFontSize(12, '1.'), 11.5);
+  assert.equal(resolveNumberingFontSize(12, '①'), 12.5);
+  assert.equal(resolveNumberingFontSize(13, '①'), 14);
+  assert.equal(resolveNumberingFontSize(20, '一、'), 19);
+  assert.equal(resolveNumberingFontSize(20, '①'), 21);
+  assert.equal(resolveNumberingFontSize(9, '1.'), 11);
+  assert.equal(resolveNumberingFontSize(Number.NaN, '1.'), 11.5);
+
   // Gap clamping negative/boundary checks
   assert.equal(clampNumberingGap(undefined), DEFAULT_NUMBERING_GAP);
   assert.equal(clampNumberingGap(Number.NaN), DEFAULT_NUMBERING_GAP);
@@ -2504,6 +2515,18 @@ await test('layout & multiSelectEngine: dynamic numbering gap widens card monoto
     applyBatchNodeNumbering(legacySnap, ['lg-1'], { gap: DEFAULT_NUMBERING_GAP }),
     legacySnap
   );
+  // summarizeNodeNumbering on parent nodes powers multi-select "当前同级" cleanly
+  const parentSummary = summarizeNodeNumbering([
+    { id: 'p1', title: 'P1', numbering: { pattern: 'circled', tiered: true, gap: 6 } },
+    { id: 'p2', title: 'P2', numbering: { pattern: 'circled', tiered: true, gap: 6 } },
+  ]);
+  assert.equal(parentSummary.pattern.mixed, false);
+  assert.equal(parentSummary.pattern.value, 'circled');
+  assert.equal(parentSummary.gap.value, 6);
+  assert.equal(parentSummary.anyActive, true);
+  const emptyParentSummary = summarizeNodeNumbering([{ id: 'p0', title: 'P0' }]);
+  assert.equal(emptyParentSummary.anyActive, false);
+  assert.equal(emptyParentSummary.pattern.value, 'none');
 });
 
 await test('xmindCodec: round-trips chinese/paren-arabic/circled + gap and emits SVG <tspan dx="{gap}">', async () => {

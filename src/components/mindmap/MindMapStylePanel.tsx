@@ -53,6 +53,7 @@ import {
   BatchLabelOp,
   BatchNumberingUpdate,
   resolveMultiSelectionInspectorSummary,
+  summarizeNodeNumbering,
 } from './multiSelectEngine.ts';
 import {
   ARROW_SHAPE_SPECS,
@@ -470,11 +471,18 @@ export interface SelectedNodeInspectorMeta {
   activeNumberingOwnerConfig?: MindMapNumberingConfig;
 }
 
+export interface MultiSelectionNumberingMeta {
+  parentNodes: MindMapNode[];
+  allHaveParent: boolean;
+  inheritedOwnerNodes: MindMapNode[];
+}
+
 interface MindMapStylePanelProps {
   panelMode?: 'format' | 'marker';
   selectedNode: MindMapNode | null;
   selectedNodes?: MindMapNode[];
   selectedNodeMeta?: SelectedNodeInspectorMeta | null;
+  selectedMultiNumberingMeta?: MultiSelectionNumberingMeta | null;
   selectedNodeRoleMap?: ReadonlyMap<string, MindMapNodeRole>;
   selectedSummary?: { hostNodeId: string; summary: MindMapSummary } | null;
   selectedRelationship?: MindMapRelationship | null;
@@ -1003,6 +1011,7 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   selectedNode,
   selectedNodes = [],
   selectedNodeMeta,
+  selectedMultiNumberingMeta,
   selectedNodeRoleMap,
   selectedSummary,
   selectedRelationship,
@@ -1099,9 +1108,23 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
   onDeleteCustomTheme,
   onResetNodeStyle,
 }) => {
+  const selectedSingleChildCount =
+    selectedNodeMeta?.childCount ?? (selectedNode?.children?.length ?? 0);
+  const selectionNodeKey =
+    selectedNodes.length >= 2
+      ? selectedNodes.map((n) => n.id).join(',')
+      : selectedNode?.id ?? '';
+  const canDefaultNumberingToSiblings =
+    selectedNodes.length >= 2
+      ? Boolean(
+          selectedMultiNumberingMeta?.allHaveParent &&
+            selectedMultiNumberingMeta.parentNodes.length > 0
+        )
+      : Boolean(selectedNodeMeta?.parentId);
+
   const [formatView, setFormatView] = useState<'object' | 'map'>('object');
   const [numberingScope, setNumberingScope] = useState<NumberingTargetScope>(() =>
-    selectedNodes.length <= 1 && Boolean(selectedNodeMeta?.parentId) ? 'siblings' : 'children'
+    canDefaultNumberingToSiblings ? 'siblings' : 'children'
   );
   const [isAddingTheme, setIsAddingTheme] = useState(false);
   const [themeDraftName, setThemeDraftName] = useState('');
@@ -1155,17 +1178,13 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
     }
   }, [selectionSignature]);
 
-  const selectedSingleNodeId = selectedNodes.length <= 1 ? selectedNode?.id ?? null : null;
-  const selectedSingleChildCount =
-    selectedNodeMeta?.childCount ?? (selectedNode?.children?.length ?? 0);
-  const selectedSingleHasParent = Boolean(selectedNodeMeta?.parentId);
-
   useEffect(() => {
-    if (!selectedSingleNodeId) return;
-    // All non-root nodes default to numbering their own sibling group ("当前同级");
-    // roots (Central Topic / Floating Topic root, parentId == null) number their children.
-    setNumberingScope(selectedSingleHasParent ? 'siblings' : 'children');
-  }, [selectedSingleNodeId, selectedSingleHasParent]);
+    if (!selectionNodeKey) return;
+    // Unify single-select & multi-select defaults: any selection composed purely of non-root
+    // nodes defaults to numbering its own level ("当前同级"); selections containing roots default
+    // to numbering their children ("下级子主题").
+    setNumberingScope(canDefaultNumberingToSiblings ? 'siblings' : 'children');
+  }, [selectionNodeKey, canDefaultNumberingToSiblings]);
 
   const panelSizeStyle: React.CSSProperties = { width: 268, minWidth: 268 };
 
@@ -2724,24 +2743,93 @@ export const MindMapStylePanel: React.FC<MindMapStylePanelProps> = ({
             />
           )}
 
-          {inspector && onBatchUpdateNodeNumbering && (
-            <TopicNumberingSection
-              pattern={inspector.numbering.pattern.value}
-              tiered={inspector.numbering.tiered.value}
-              startsHere={inspector.numbering.startsHere.value}
-              gap={inspector.numbering.gap.value}
-              anyActive={inspector.numbering.anyActive}
-              mixed={{
-                pattern: inspector.numbering.pattern.mixed,
-                tiered: inspector.numbering.tiered.mixed,
-                startsHere: inspector.numbering.startsHere.mixed,
-                gap: inspector.numbering.gap.mixed,
-              }}
-              onUpdateNumbering={(update, options) =>
-                onBatchUpdateNodeNumbering(targetIds, update, options?.recordUndo ?? true)
-              }
-            />
-          )}
+          {inspector && onBatchUpdateNodeNumbering && (() => {
+            const parentNodes = selectedMultiNumberingMeta?.parentNodes ?? [];
+            const parentIds = parentNodes.map((n) => n.id);
+            const inheritedOwnerNodes = selectedMultiNumberingMeta?.inheritedOwnerNodes ?? [];
+            const inheritedOwnerIds = inheritedOwnerNodes.map((n) => n.id);
+            const canTargetSiblings = parentIds.length > 0;
+            const effectiveScope: NumberingTargetScope =
+              canTargetSiblings && numberingScope === 'siblings' ? 'siblings' : 'children';
+            const parentSummary =
+              parentNodes.length > 0 ? summarizeNodeNumbering(parentNodes) : null;
+            const inheritedSummary =
+              inheritedOwnerNodes.length > 0
+                ? summarizeNodeNumbering(inheritedOwnerNodes)
+                : null;
+            const activeSummary =
+              effectiveScope === 'siblings' && parentSummary
+                ? parentSummary
+                : inspector.numbering;
+            const inheritedGapActive = Boolean(
+              effectiveScope === 'siblings' &&
+                !activeSummary.anyActive &&
+                inheritedSummary &&
+                inheritedOwnerIds.length > 0
+            );
+            const scopeTargetIds =
+              effectiveScope === 'siblings' && parentIds.length > 0 ? parentIds : targetIds;
+            const siblingsScopeActive = Boolean(
+              parentSummary?.anyActive || inheritedSummary?.anyActive
+            );
+            const childrenScopeActive = inspector.numbering.anyActive;
+            return (
+              <TopicNumberingSection
+                pattern={activeSummary.pattern.value}
+                tiered={activeSummary.tiered.value}
+                startsHere={activeSummary.startsHere.value}
+                gap={inheritedGapActive ? inheritedSummary!.gap.value : activeSummary.gap.value}
+                anyActive={activeSummary.anyActive}
+                showGapControl={activeSummary.anyActive || inheritedGapActive}
+                mixed={{
+                  pattern: activeSummary.pattern.mixed,
+                  tiered: activeSummary.tiered.mixed,
+                  startsHere: activeSummary.startsHere.mixed,
+                  gap: inheritedGapActive ? inheritedSummary!.gap.mixed : activeSummary.gap.mixed,
+                }}
+                scopeMode={effectiveScope}
+                canTargetSiblings={canTargetSiblings}
+                siblingsScopeActive={siblingsScopeActive}
+                childrenScopeActive={childrenScopeActive}
+                inheritedFromAncestor={inheritedGapActive}
+                onScopeModeChange={setNumberingScope}
+                onUpdateNumbering={(update, options) => {
+                  const recordUndo = options?.recordUndo ?? true;
+                  if (update === undefined || update.pattern === 'none') {
+                    onBatchUpdateNodeNumbering(scopeTargetIds, update, recordUndo);
+                    return;
+                  }
+                  const isGapOnly =
+                    update.gap !== undefined &&
+                    update.pattern === undefined &&
+                    update.tiered === undefined &&
+                    update.startsHere === undefined;
+                  if (isGapOnly && inheritedGapActive && inheritedOwnerIds.length > 0) {
+                    onBatchUpdateNodeNumbering(inheritedOwnerIds, update, recordUndo);
+                    return;
+                  }
+                  if (inheritedGapActive && update.pattern && inheritedSummary) {
+                    onBatchUpdateNodeNumbering(
+                      scopeTargetIds,
+                      {
+                        ...update,
+                        startsHere:
+                          update.startsHere ??
+                          (inheritedSummary.pattern.mixed ||
+                          update.pattern !== inheritedSummary.pattern.value
+                            ? true
+                            : undefined),
+                        gap: update.gap ?? inheritedSummary.gap.value,
+                      },
+                      recordUndo
+                    );
+                    return;
+                  }
+                  onBatchUpdateNodeNumbering(scopeTargetIds, update, recordUndo);
+                }}
+              />
+            );
+          })()}
 
           {onAlignFloatingTopics && (
             <div data-testid="floating-align-section">

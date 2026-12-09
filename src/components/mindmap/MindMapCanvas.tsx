@@ -38,7 +38,11 @@ import {
   resolveRainbowPalette,
   SURFACE_DEFAULT_CANVAS_BG,
 } from './themeCatalog.ts';
-import { countTotalDescendants, type NodeNumberingEntry } from './focusAndFilter.ts';
+import {
+  countTotalDescendants,
+  resolveNumberingFontSize,
+  type NodeNumberingEntry,
+} from './focusAndFilter.ts';
 import {
   computeContinuousDragDelta,
   computeSnapGuidelines,
@@ -4240,17 +4244,22 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           } ${justifyContentClass}`}
           style={numberingLabel ? { columnGap: `${numberingGap}px` } : undefined}
         >
-          {numberingLabel && (
-            <span
-              data-numbering={numberingLabel}
-              data-numbering-gap={numberingGap}
-              className={`text-[10.5px] font-mono font-semibold tabular-nums shrink-0 ${
-                isLightSurface ? 'text-sky-700' : 'text-sky-300/90'
-              }`}
-            >
-              {numberingLabel}
-            </span>
-          )}
+          {numberingLabel && (() => {
+            const numFontSize = resolveNumberingFontSize(resolved.fontSize, numberingLabel);
+            return (
+              <span
+                data-numbering={numberingLabel}
+                data-numbering-gap={numberingGap}
+                data-numbering-font-size={numFontSize}
+                style={{ fontSize: `${numFontSize}px`, lineHeight: 1 }}
+                className={`font-semibold tabular-nums shrink-0 ${
+                  isLightSurface ? 'text-sky-700' : 'text-sky-300/90'
+                }`}
+              >
+                {numberingLabel}
+              </span>
+            );
+          })()}
 
           {isEditing ? (
             <div className={`${numberingLabel ? 'min-w-[16px]' : 'flex-1 min-w-0'} grid`}>

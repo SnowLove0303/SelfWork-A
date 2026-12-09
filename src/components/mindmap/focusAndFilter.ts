@@ -339,6 +339,18 @@ export function clampNumberingGap(raw?: number): number {
   return Math.max(MIN_NUMBERING_GAP, Math.min(MAX_NUMBERING_GAP, Math.round(raw)));
 }
 
+/**
+ * Pure L2 SSOT proportional numbering badge font size resolver.
+ * Scales smoothly with topic title font size and adds an optical boost for enclosed
+ * Unicode circled numerals (①..㊿) whose inner glyph sits inside a ring.
+ */
+export function resolveNumberingFontSize(titleFontSize: number, label?: string): number {
+  const base = Number.isFinite(titleFontSize) && titleFontSize > 0 ? titleFontSize : 12;
+  const isCircled = Boolean(label && /^[\u2460-\u2473\u3251-\u325f\u32b1-\u32bf]/.test(label));
+  const ratio = isCircled ? 1.06 : 0.94;
+  return Math.max(11, Math.round(base * ratio * 2) / 2);
+}
+
 function formatChainToken(index: number, pattern: MindMapNumberingPattern): string {
   if (pattern === 'none' || !Number.isFinite(index)) return '';
   const n = Math.floor(index);

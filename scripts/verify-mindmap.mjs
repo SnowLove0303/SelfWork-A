@@ -2064,8 +2064,65 @@ async function runProbes() {
         dualLevelLabels.childLabel.includes('、'),
       `Child-scope override must number children in Chinese while keeping branch itself as upper-alpha: ${JSON.stringify(dualLevelLabels)}`
     );
+
+    // 20F: Multi-selecting sibling main branches (user screenshot scenario!) defaults to "当前同级"
+    // so picking circled ("① ② ③") numbers the selected main branches THEMSELVES immediately with proportional font sizing.
+    const siblingBranchIds = await cdp.evalJson(`Array.from(document.querySelectorAll('path[data-connection-id^="conn-${rootNodeId}-"]')).map((p) => p.getAttribute('data-to-node-id')).filter(Boolean)`);
+    assert(siblingBranchIds.length >= 2, `Expected >=2 depth-1 sibling branches for multi-select probe, got ${JSON.stringify(siblingBranchIds)}`);
+    const needOutlineFor20F = await cdp.evalJson(`!document.querySelector('[data-testid="mindmap-outline-sidebar"]')`);
+    if (needOutlineFor20F) {
+      await clickSelector(cdp, 'button[title*="大纲导航"]', 'Open Outline sidebar for multi-select branch numbering probe');
+      await cdp.waitLayoutSettle(140);
+    }
+    await clickSelector(cdp, `[data-outline-nav-node="${siblingBranchIds[0]}"]`, 'Select first main branch via outline');
+    await cdp.waitLayoutSettle(100);
+    const secondSibPt = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-outline-nav-node="${siblingBranchIds[1]}"]');
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(secondSibPt), 'Second sibling branch row must exist in outline sidebar');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: secondSibPt.x, y: secondSibPt.y, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: secondSibPt.x, y: secondSibPt.y, button: 'left', buttons: 1, modifiers: 2, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: secondSibPt.x, y: secondSibPt.y, button: 'left', buttons: 0, modifiers: 2, clickCount: 1 });
+    await cdp.waitLayoutSettle(160);
+
+    const multiSibScope = await cdp.evalJson(`({
+      siblingsPressed: document.querySelector('[data-testid="numbering-target-siblings"]')?.getAttribute('aria-pressed'),
+      childrenPressed: document.querySelector('[data-testid="numbering-target-children"]')?.getAttribute('aria-pressed'),
+    })`);
+    assert(
+      multiSibScope.siblingsPressed === 'true' && multiSibScope.childrenPressed === 'false',
+      `Multi-selected sibling branches must default numbering scope to 当前同级: ${JSON.stringify(multiSibScope)}`
+    );
+    await clickSelector(cdp, '#topic-numbering-pattern', 'Open multi-select numbering pattern in 当前同级 scope');
+    await clickSelector(cdp, '[data-select-option="circled"]', 'Apply circled numbering to selected main branch level');
+    await cdp.waitLayoutSettle(160);
+    const multiSibResult = await cdp.evalJson(`(() => {
+      const b1 = document.querySelector('[data-node-id="${siblingBranchIds[0]}"] [data-numbering]');
+      const b2 = document.querySelector('[data-node-id="${siblingBranchIds[1]}"] [data-numbering]');
+      return {
+        lbl1: b1?.getAttribute('data-numbering') || null,
+        lbl2: b2?.getAttribute('data-numbering') || null,
+        fs1: parseFloat(b1?.getAttribute('data-numbering-font-size') || '0'),
+        fs2: parseFloat(b2?.getAttribute('data-numbering-font-size') || '0'),
+      };
+    })()`);
+    const multiSibLabels = new Set([multiSibResult.lbl1, multiSibResult.lbl2]);
+    assert(
+      multiSibLabels.has('①') &&
+        multiSibLabels.has('②') &&
+        multiSibResult.fs1 >= 12.5 &&
+        multiSibResult.fs2 >= 12.5,
+      `Multi-selected sibling branches must immediately render ①/② on THEMSELVES with proportional font size >=12.5px: ${JSON.stringify(multiSibResult)}`
+    );
+    await saveShot(cdp, '27-multiselect-branch-circled-numbering');
+    await clickSelector(cdp, 'button[title="收起大纲导航"]', 'Collapse Outline sidebar after Probe 20F');
+    await cdp.waitLayoutSettle(100);
     passed.push(
-      'Probe 20: Hierarchical numbering clarity & adjustable spacing verified (all non-root branches & leaves default to 当前同级, explicit 下级子主题 child override, leaf child hint, 8 formats incl. chinese/paren-arabic/circled, 240px centered card tight 4px gap with ZERO chasm, live 0/4/12px DOM gap verification, Central Topic whole-map numbering)'
+      'Probe 20: Hierarchical numbering clarity & adjustable spacing verified (single + multi-selected non-root branches default to 当前同级, explicit 下级子主题 child override, proportional circled/CJK badge sizing, 8 formats, 240px centered card tight 4px gap with ZERO chasm, live 0/4/12px DOM gap verification, Central Topic whole-map numbering)'
     );
 
     // PROBE 21: Zero uncaught page/runtime errors across entire user journey
