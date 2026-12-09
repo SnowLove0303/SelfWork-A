@@ -33,6 +33,9 @@ import {
   FolderTree,
   Crosshair,
   Eraser,
+  ArrowDownAZ,
+  Scale,
+  BookOpen,
 } from 'lucide-react';
 import type {
   MindMapNode,
@@ -149,6 +152,9 @@ interface MindMapContextMenuProps {
   onPasteStyle?: () => void;
   onSyncStyleToSiblings?: () => void;
   onNewSheetFromTopic?: () => void;
+  onSortChildren?: (criterion: 'title-asc' | 'priority' | 'progress' | 'children-count') => void;
+  onAutoBalance?: () => void;
+  onGenerateTocSheet?: () => void;
   onClose: () => void;
 }
 
@@ -270,6 +276,9 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onPasteStyle,
   onSyncStyleToSiblings,
   onNewSheetFromTopic,
+  onSortChildren,
+  onAutoBalance,
+  onGenerateTocSheet,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -399,6 +408,20 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           shortcut="/"
           onClick={() => run(onCollapseAll)}
         />
+        {onAutoBalance && (
+          <MenuItem
+            icon={<Scale className="w-3.5 h-3.5 text-amber-300" />}
+            label="左右自动平衡布局"
+            onClick={() => run(onAutoBalance)}
+          />
+        )}
+        {onGenerateTocSheet && (
+          <MenuItem
+            icon={<BookOpen className="w-3.5 h-3.5 text-sky-300" />}
+            label="生成目录总览画布"
+            onClick={() => run(onGenerateTocSheet)}
+          />
+        )}
         {onFoldToLevel && (
           <div className="pt-1 mt-1 border-t border-white/10 px-1 flex items-center justify-between gap-1">
             <span className="text-[10px] text-slate-400">按级</span>
@@ -703,6 +726,33 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
           onClick={() => run(onMoveDown)}
         />
       </div>
+      {hasChildren && onSortChildren && (
+        <div className="my-0.5 px-1 py-1 rounded bg-white/[0.02] border border-white/5 flex items-center justify-between gap-1">
+          <span className="flex items-center gap-1 text-[10px] text-slate-400">
+            <ArrowDownAZ className="w-3 h-3 text-sky-300" />
+            <span>排序子主题</span>
+          </span>
+          <div className="flex items-center gap-0.5">
+            {(
+              [
+                { id: 'title-asc', label: '名称' },
+                { id: 'priority', label: '优先级' },
+                { id: 'progress', label: '进度' },
+                { id: 'children-count', label: '规模' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => run(() => onSortChildren(opt.id))}
+                className="px-1.5 py-0.5 rounded text-[10px] text-slate-300 hover:bg-white/10"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <MenuItem
         icon={<ChevronsDownUp className="w-3.5 h-3.5" />}
         label={

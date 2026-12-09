@@ -22,6 +22,8 @@ import {
   Presentation,
   Camera,
   Hand,
+  Clock,
+  Bot,
 } from 'lucide-react';
 import {
   MindMapAttachment,
@@ -54,6 +56,7 @@ import {
   loadMindMapStorage,
   saveMindMapStorage,
   createDefaultMindMapStorage,
+  getMindMapRevision,
   MINDMAP_STORAGE_KEY_V2,
 } from '../services/db.ts';
 import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
@@ -79,6 +82,17 @@ import { MindMapPitchOverlay } from './mindmap/MindMapPitchOverlay.tsx';
 import { MindMapTemplateModal } from './mindmap/MindMapTemplateModal.tsx';
 import { MindMapImageLightbox } from './mindmap/MindMapImageLightbox.tsx';
 import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
+import { MindMapSnapshotModal } from './mindmap/MindMapSnapshotModal.tsx';
+import { MindMapAgentMcpModal } from './mindmap/MindMapAgentMcpModal.tsx';
+import { useMindMapExternalSync } from './mindmap/useMindMapExternalSync.ts';
+import { MINDMAP_CAPABILITY_GRAPH } from './mindmap/mindmapCapabilityGraph.ts';
+import { exportCapabilityGraphAsMindMap } from './mindmap/capabilityGraphEngine.ts';
+import {
+  autoBalanceMainBranches,
+  generateTocSheet,
+  sortNodeChildren,
+} from './mindmap/mindmapCommandExecutor.ts';
+import type { MindMapSortCriterion } from '../types/mindmapCapability.ts';
 import {
   applyBatchMutateLabels,
   applyBatchNodeImagePatch,
@@ -346,6 +360,10 @@ export const MindMapView: React.FC = () => {
     disabled: isZenMode || !isOutlineOpen,
   });
   const [isHydrated, setIsHydrated] = useState(false);
+  const [isSnapshotModalOpen, setIsSnapshotModalOpen] = useState(false);
+  const [isAgentMcpModalOpen, setIsAgentMcpModalOpen] = useState(false);
+  const [storageRevision, setStorageRevision] = useState(0);
+  const suppressNextSaveRef = useRef(false);
 
   // 文档级完整历史快照撤销栈
   const undoStackRef = useRef<MindMapHistorySnapshot[]>([]);
@@ -360,6 +378,9 @@ export const MindMapView: React.FC = () => {
         setIsHydrated(true);
       }
     });
+    getMindMapRevision().then((rev) => {
+      if (isMounted) setStorageRevision(rev);
+    });
     return () => {
       isMounted = false;
     };
@@ -370,15 +391,29 @@ export const MindMapView: React.FC = () => {
   const hydratedRef = useRef(false);
   hydratedRef.current = isHydrated;
   const pendingSaveRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isHydrated) return;
+    if (suppressNextSaveRef.current) {
+      suppressNextSaveRef.current = false;
+      return;
+    }
     pendingSaveRef.current = true;
     const timer = setTimeout(() => {
+      saveTimerRef.current = null;
       pendingSaveRef.current = false;
-      saveMindMapStorage(storage);
+      void saveMindMapStorage(storage).then(() => {
+        void getMindMapRevision().then((rev) => setStorageRevision(rev));
+      });
     }, 300);
-    return () => clearTimeout(timer);
+    saveTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (saveTimerRef.current === timer) {
+        saveTimerRef.current = null;
+      }
+    };
   }, [storage, isHydrated]);
 
   useEffect(() => {
@@ -3091,6 +3126,108 @@ export const MindMapView: React.FC = () => {
     [searchMatchIds, searchMatchIdx, focusNodeInViewport]
   );
 
+  // Wave 1: 排序子主题 / 自动平衡 / 目录画布 / 快照恢复 / 能力图谱生成
+  const handleSortChildren = useCallback(
+    (criterion: MindMapSortCriterion) => {
+      const targetId = selectedId ?? activeSnapshot?.root.id;
+      if (!targetId) return;
+      commitSnapshot((snap) => sortNodeChildren(snap, targetId, criterion));
+    },
+    [selectedId, activeSnapshot, commitSnapshot]
+  );
+
+  const handleAutoBalanceBranches = useCallback(() => {
+    commitSnapshot((snap) => autoBalanceMainBranches(snap));
+    setIoNotice({ kind: 'success', text: '已自动平衡左右主分支布局' });
+  }, [commitSnapshot]);
+
+  const handleGenerateTocSheet = useCallback(() => {
+    if (!activeDocument) return;
+    pushUndoSnapshot(activeDocument);
+    const updatedDoc = generateTocSheet(normalizeDocumentSheets(activeDocument));
+    setStorage((prev) => ({
+      ...prev,
+      documents: prev.documents.map((d) => (d.id === activeDocument.id ? updatedDoc : d)),
+    }));
+    setIoNotice({ kind: 'success', text: '已生成「目录总览」画布' });
+  }, [activeDocument, pushUndoSnapshot]);
+
+  const handleRestoreSnapshotDocument = useCallback(
+    (restoredDoc: MindMapDocument, label: string) => {
+      if (!activeDocument) return;
+      pushUndoSnapshot(activeDocument);
+      const normalized = normalizeDocumentSheets(restoredDoc);
+      const nextDoc: MindMapDocument = {
+        ...normalized,
+        id: activeDocument.id,
+        partitionId: activeDocument.partitionId,
+        updatedAt: Date.now(),
+      };
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => (d.id === activeDocument.id ? nextDoc : d)),
+      }));
+      setIoNotice({ kind: 'success', text: `已恢复至快照「${label}」（Ctrl+Z 可撤销）` });
+    },
+    [activeDocument, pushUndoSnapshot]
+  );
+
+  const handleGenerateCapabilityGraphMap = useCallback(() => {
+    const graphRoot = exportCapabilityGraphAsMindMap(MINDMAP_CAPABILITY_GRAPH);
+    const now = Date.now();
+    const newDocId = `doc-cap-graph-${now}`;
+    const sheet: MindMapSheet = {
+      id: `sheet-cap-graph-${now}`,
+      title: '能力图谱',
+      root: graphRoot,
+      layout: 'both',
+      branchStyle: 'curve',
+      rainbowBranch: true,
+      rainbowPaletteId: 'vivid',
+      skeletonId: 'classic',
+      themeId: 'midnight-gold',
+    };
+    const newDoc: MindMapDocument = {
+      id: newDocId,
+      partitionId: storage.activePartitionId || DEFAULT_PARTITION_ID,
+      title: '玄枢思维导图能力图谱',
+      root: graphRoot,
+      sheets: [sheet],
+      activeSheetId: sheet.id,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setStorage((prev) => ({
+      ...prev,
+      documents: [newDoc, ...prev.documents],
+      activeDocumentId: newDocId,
+    }));
+    setActiveDocId(newDocId);
+    setCurrentView('canvas');
+    setViewMode('map');
+    selectOnlyNodes([graphRoot.id]);
+    setIoNotice({ kind: 'success', text: '已生成「玄枢思维导图能力图谱」交互导图' });
+  }, [storage.activePartitionId, selectOnlyNodes]);
+
+  // 监听 Rust Local HTTP API 广播的外部 Agent 实时热更新与视口控制事件（独立内聚 Hook）
+  useMindMapExternalSync({
+    activeDocId,
+    storageRef,
+    saveTimerRef,
+    pendingSaveRef,
+    suppressNextSaveRef,
+    pendingFocusNodeIdRef,
+    pushUndoSnapshot,
+    setStorage,
+    setStorageRevision,
+    setActiveDocId,
+    setCurrentView,
+    setViewMode,
+    setIoNotice,
+    focusNodeInViewport,
+    handleFitToCanvas,
+  });
+
   useEffect(() => {
     setSearchMatchIdx(0);
     if (searchMatchIds.length > 0) {
@@ -4329,6 +4466,24 @@ export const MindMapView: React.FC = () => {
             </button>
             <button
               type="button"
+              data-testid="mindmap-snapshots-btn"
+              onClick={() => setIsSnapshotModalOpen(true)}
+              title="历史快照与差异对比"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-amber-300 hover:bg-mist-hover transition-colors"
+            >
+              <Clock className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-agent-mcp-btn"
+              onClick={() => setIsAgentMcpModalOpen(true)}
+              title="Agent MCP 与能力图谱中心"
+              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-sky-300 hover:bg-mist-hover transition-colors"
+            >
+              <Bot className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               data-testid="mindmap-keyassist-btn"
               onClick={() => setIsKeyAssistOpen(true)}
               title="快捷键速查 (Ctrl+/)"
@@ -4706,6 +4861,9 @@ export const MindMapView: React.FC = () => {
           onPasteStyle={handlePasteStyle}
           onSyncStyleToSiblings={handleSyncStyleToSiblings}
           onNewSheetFromTopic={handleNewSheetFromTopic}
+          onSortChildren={handleSortChildren}
+          onAutoBalance={handleAutoBalanceBranches}
+          onGenerateTocSheet={handleGenerateTocSheet}
           onClose={() => setContextMenuTarget(null)}
         />
       )}
@@ -4736,6 +4894,23 @@ export const MindMapView: React.FC = () => {
       <MindMapKeyAssistModal
         isOpen={isKeyAssistOpen}
         onClose={() => setIsKeyAssistOpen(false)}
+      />
+
+      {/* 历史快照与差异对比弹窗 */}
+      <MindMapSnapshotModal
+        open={isSnapshotModalOpen}
+        document={activeDocument}
+        revision={storageRevision}
+        onRestoreDocument={handleRestoreSnapshotDocument}
+        onClose={() => setIsSnapshotModalOpen(false)}
+      />
+
+      {/* Agent MCP 与能力图谱中心 */}
+      <MindMapAgentMcpModal
+        open={isAgentMcpModalOpen}
+        activeDocId={activeDocument.id}
+        onGenerateCapabilityGraphMap={handleGenerateCapabilityGraphMap}
+        onClose={() => setIsAgentMcpModalOpen(false)}
       />
 
       {/* 主题编辑器（实时预览 + 全角色自定义） */}

@@ -18,6 +18,10 @@ import {
   DEFAULT_PARTITION_ID,
 } from '../types/mindmap.ts';
 import { normalizeDocumentSheets } from '../components/mindmap/catalogs.ts';
+import type {
+  AgentAuditLogEntry,
+  MindMapSnapshotRecord,
+} from '../types/mindmapCapability.ts';
 import {
   LauncherStorageData,
   INITIAL_LAUNCHER_STORAGE,
@@ -34,6 +38,8 @@ export const MINDMAP_STORAGE_KEY = 'selfwork_mindmap_data';
 export const MINDMAP_INIT_KEY = 'selfwork_mindmap_initialized';
 export const MINDMAP_STORAGE_KEY_V2 = 'selfwork_mindmap_storage_v2';
 export const MINDMAP_STORAGE_SETTING_KEY_V2 = 'sw_mindmap_storage_v2';
+export const MINDMAP_SNAPSHOTS_LOCAL_KEY = 'selfwork_mindmap_snapshots_v1';
+export const MINDMAP_AUDIT_LOCAL_KEY = 'selfwork_mindmap_audit_v1';
 export const LAUNCHER_STORAGE_KEY_V2 = 'selfwork_launcher_storage_v2';
 export const LAUNCHER_STORAGE_SETTING_KEY_V2 = 'sw_launcher_storage_v2';
 
@@ -494,8 +500,195 @@ export async function saveMindMapStorage(
       value: json,
     });
   } catch (_err) {
-    // ignore
+    // Web preview / non-Tauri fallback already persisted to localStorage above
   }
+}
+
+export interface LocalApiStatusInfo {
+  running: boolean;
+  host: string;
+  port: number;
+  pid: number;
+  readOnly: boolean;
+  runtimeFile: string;
+  dbPath: string;
+  revision: number;
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function readLocalSnapshots(): MindMapSnapshotRecord[] {
+  try {
+    const raw = localStorage.getItem(MINDMAP_SNAPSHOTS_LOCAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalSnapshots(items: MindMapSnapshotRecord[]): void {
+  try {
+    localStorage.setItem(MINDMAP_SNAPSHOTS_LOCAL_KEY, JSON.stringify(items.slice(0, 60)));
+  } catch {
+    // localStorage quota best-effort in browser preview
+  }
+}
+
+export async function getMindMapRevision(): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  const rev = await tauriInvoke<number>('db_get_mindmap_revision');
+  return Number(rev) || 0;
+}
+
+export async function listMindMapSnapshots(
+  docId?: string,
+  limit = 40,
+): Promise<MindMapSnapshotRecord[]> {
+  if (!isTauriRuntime()) {
+    const all = readLocalSnapshots();
+    const filtered = docId ? all.filter((s) => s.docId === docId) : all;
+    return filtered.slice(0, limit).map(({ docJson: _ignored, ...rest }) => rest);
+  }
+  const rows = await tauriInvoke<MindMapSnapshotRecord[]>('db_list_mindmap_snapshots', {
+    docId: docId ?? null,
+    limit,
+  });
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function createMindMapSnapshot(input: {
+  id: string;
+  docId: string;
+  label: string;
+  actor: string;
+  summary: string;
+  revision: number;
+  docJson: string;
+}): Promise<MindMapSnapshotRecord> {
+  const record: MindMapSnapshotRecord = {
+    id: input.id,
+    docId: input.docId,
+    label: input.label,
+    actor: input.actor,
+    summary: input.summary,
+    revision: input.revision,
+    createdAt: Date.now(),
+    docJson: input.docJson,
+  };
+  if (!isTauriRuntime()) {
+    const next = [record, ...readLocalSnapshots().filter((s) => s.id !== record.id)];
+    writeLocalSnapshots(next);
+    return record;
+  }
+  await tauriInvoke('db_create_mindmap_snapshot', { snapshot: record });
+  return record;
+}
+
+export async function getMindMapSnapshot(
+  id: string,
+): Promise<MindMapSnapshotRecord | null> {
+  if (!isTauriRuntime()) {
+    return readLocalSnapshots().find((s) => s.id === id) ?? null;
+  }
+  const row = await tauriInvoke<MindMapSnapshotRecord | null>('db_get_mindmap_snapshot', { id });
+  return row ?? null;
+}
+
+export async function deleteMindMapSnapshot(id: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    writeLocalSnapshots(readLocalSnapshots().filter((s) => s.id !== id));
+    return;
+  }
+  await tauriInvoke('db_delete_mindmap_snapshot', { id });
+}
+
+export async function listAgentAuditLogs(
+  docId?: string,
+  limit = 40,
+): Promise<AgentAuditLogEntry[]> {
+  if (!isTauriRuntime()) {
+    try {
+      const raw = localStorage.getItem(MINDMAP_AUDIT_LOCAL_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const filtered = docId ? parsed.filter((r: AgentAuditLogEntry) => r.docId === docId) : parsed;
+      return filtered.slice(0, limit);
+    } catch {
+      return [];
+    }
+  }
+  const rows = await tauriInvoke<AgentAuditLogEntry[]>('db_list_agent_audit_logs', {
+    docId: docId ?? null,
+    limit,
+  });
+  return Array.isArray(rows) ? rows : [];
+}
+
+interface RawLocalApiRuntimeInfo {
+  host: string;
+  port: number;
+  pid: number;
+  readOnly: boolean;
+  runtimeFile: string;
+  dbPath: string;
+  revision: number;
+}
+
+export async function getLocalApiStatus(): Promise<LocalApiStatusInfo> {
+  if (!isTauriRuntime()) {
+    return {
+      running: false,
+      host: '127.0.0.1',
+      port: 17321,
+      pid: 0,
+      readOnly: false,
+      runtimeFile: '%APPDATA%\\SelfWork\\api-runtime.json',
+      dbPath: '%APPDATA%\\SelfWork\\selfwork.db',
+      revision: 0,
+    };
+  }
+  const raw = await tauriInvoke<RawLocalApiRuntimeInfo>('local_api_get_status');
+  return {
+    running: true,
+    host: raw.host || '127.0.0.1',
+    port: Number(raw.port) || 0,
+    pid: Number(raw.pid) || 0,
+    readOnly: Boolean(raw.readOnly),
+    runtimeFile: raw.runtimeFile,
+    dbPath: raw.dbPath,
+    revision: Number(raw.revision) || 0,
+  };
+}
+
+export async function setLocalApiReadOnly(readOnly: boolean): Promise<LocalApiStatusInfo> {
+  if (!isTauriRuntime()) {
+    return {
+      running: false,
+      host: '127.0.0.1',
+      port: 17321,
+      pid: 0,
+      readOnly,
+      runtimeFile: '%APPDATA%\\SelfWork\\api-runtime.json',
+      dbPath: '%APPDATA%\\SelfWork\\selfwork.db',
+      revision: 0,
+    };
+  }
+  const raw = await tauriInvoke<RawLocalApiRuntimeInfo>('local_api_set_read_only', { readOnly });
+  return {
+    running: true,
+    host: raw.host || '127.0.0.1',
+    port: Number(raw.port) || 0,
+    pid: Number(raw.pid) || 0,
+    readOnly: Boolean(raw.readOnly),
+    runtimeFile: raw.runtimeFile,
+    dbPath: raw.dbPath,
+    revision: Number(raw.revision) || 0,
+  };
 }
 
 /**

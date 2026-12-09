@@ -529,7 +529,40 @@ export function syncActiveSheetToDocFields(
     themeId: activeSheet.themeId,
     rootOffset: activeSheet.rootOffset,
     showTopicCount: activeSheet.showTopicCount ?? false,
+    showMarkerLegend: activeSheet.showMarkerLegend ?? false,
     expandAllNotes: activeSheet.expandAllNotes ?? false,
     dataMasking: activeSheet.dataMasking ?? false,
+  };
+}
+
+export function createDefaultMindMapSheet(
+  title = '画布 1',
+  root?: MindMapNode,
+): MindMapSheet {
+  const id = `sheet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const seedRoot: MindMapNode = root
+    ? JSON.parse(JSON.stringify(root))
+    : {
+        id: 'root-mindmap-topic',
+        title,
+        isRoot: true,
+        children: [
+          { id: `branch-${Date.now()}-1`, title: '分支主题 1' },
+          { id: `branch-${Date.now()}-2`, title: '分支主题 2' },
+        ],
+      };
+  seedRoot.isRoot = true;
+  return {
+    id,
+    title,
+    root: seedRoot,
+    relationships: [],
+    floatingTopics: [],
+    zones: [],
+    layout: 'right',
+    branchStyle: 'curve',
+    rainbowBranch: false,
+    branchColor: '#4F87FF',
+    canvasBg: 'dots',
   };
 }

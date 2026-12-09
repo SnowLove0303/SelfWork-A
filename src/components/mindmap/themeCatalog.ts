@@ -89,6 +89,28 @@ export const FILL_PATTERN_SPECS: readonly FillPatternSpec[] = [
   { id: 'horizontal', label: '水平条纹' },
 ];
 
+export const BOUNDARY_SHAPE_IDS = [
+  'rounded',
+  'rect',
+  'pill',
+  'cloud',
+  'chamfer',
+  'double',
+  'bracket',
+  'wave',
+] as const;
+
+export const CALLOUT_SHAPE_IDS = [
+  'rounded',
+  'rect',
+  'pill',
+  'cloud',
+  'chamfer',
+  'flag',
+] as const;
+
+export const SUMMARY_SHAPE_IDS = ['brace', 'square', 'straight'] as const;
+
 export const MAX_STROKE_WIDTH = 8;
 export const BORDER_WIDTH_VALUES: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 export const LINE_WIDTH_VALUES: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];

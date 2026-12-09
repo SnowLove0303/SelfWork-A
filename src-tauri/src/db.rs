@@ -100,6 +100,33 @@ pub struct MemoItem {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MindMapSnapshotItem {
+    pub id: String,
+    pub doc_id: String,
+    pub label: String,
+    pub actor: String,
+    pub summary: String,
+    pub revision: i64,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_json: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAuditLogItem {
+    pub id: String,
+    pub actor: String,
+    pub tool: String,
+    pub doc_id: Option<String>,
+    pub op_count: i64,
+    pub summary: String,
+    pub revision: i64,
+    pub created_at: i64,
+}
+
 /// 解析物理数据库落盘路径：%APPDATA%\SelfWork\selfwork.db
 pub fn get_db_path() -> PathBuf {
     let base_dir = std::env::var("APPDATA")
@@ -200,6 +227,7 @@ pub fn init_db_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
+         PRAGMA busy_timeout=5000;
          CREATE TABLE IF NOT EXISTS tasks (
              id TEXT PRIMARY KEY,
              title TEXT NOT NULL,
@@ -279,7 +307,31 @@ pub fn init_db_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
              sort_order REAL NOT NULL,
              created_at INTEGER NOT NULL,
              updated_at INTEGER NOT NULL
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS mindmap_snapshots (
+             id TEXT PRIMARY KEY,
+             doc_id TEXT NOT NULL,
+             label TEXT NOT NULL,
+             actor TEXT NOT NULL,
+             summary TEXT NOT NULL,
+             revision INTEGER NOT NULL,
+             doc_json TEXT NOT NULL,
+             created_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_mindmap_snapshots_doc_created
+             ON mindmap_snapshots (doc_id, created_at DESC);
+         CREATE TABLE IF NOT EXISTS agent_audit_logs (
+             id TEXT PRIMARY KEY,
+             actor TEXT NOT NULL,
+             tool TEXT NOT NULL,
+             doc_id TEXT,
+             op_count INTEGER NOT NULL DEFAULT 0,
+             summary TEXT NOT NULL,
+             revision INTEGER NOT NULL DEFAULT 0,
+             created_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_agent_audit_created
+             ON agent_audit_logs (created_at DESC);",
     )?;
     // 增量字段迁移兼容
     let _ = conn.execute("ALTER TABLE doc_pages ADD COLUMN partition_id TEXT DEFAULT 'private';", []);
@@ -438,6 +490,36 @@ pub fn save_setting(conn: &Connection, key: &str, value: &str) -> Result<(), rus
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64;
+    if key == MINDMAP_STORAGE_SETTING_KEY {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res: Result<(), rusqlite::Error> = (|| {
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;",
+                params![key, value, now],
+            )?;
+            let cur_rev = get_mindmap_revision(conn)?;
+            let next_rev = (cur_rev + 1).to_string();
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;",
+                params![MINDMAP_REVISION_SETTING_KEY, next_rev, now],
+            )?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                conn.execute_batch("COMMIT;")?;
+                return Ok(());
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                return Err(err);
+            }
+        }
+    }
     conn.execute(
         "INSERT INTO app_settings (key, value, updated_at)
          VALUES (?1, ?2, ?3)
@@ -445,6 +527,268 @@ pub fn save_setting(conn: &Connection, key: &str, value: &str) -> Result<(), rus
         params![key, value, now],
     )?;
     Ok(())
+}
+
+// ==================== MindMap Revision, Snapshots & Agent Audit Logs ====================
+
+pub const MINDMAP_STORAGE_SETTING_KEY: &str = "sw_mindmap_storage_v2";
+pub const MINDMAP_REVISION_SETTING_KEY: &str = "sw_mindmap_revision";
+
+pub fn get_mindmap_revision(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    match query_setting(conn, MINDMAP_REVISION_SETTING_KEY)? {
+        Some(raw) => Ok(raw.trim().parse::<i64>().unwrap_or(0)),
+        None => Ok(0),
+    }
+}
+
+pub fn insert_mindmap_snapshot(
+    conn: &Connection,
+    snap: &MindMapSnapshotItem,
+) -> Result<(), rusqlite::Error> {
+    let doc_json = snap.doc_json.as_deref().unwrap_or("{}");
+    conn.execute(
+        "INSERT OR REPLACE INTO mindmap_snapshots
+         (id, doc_id, label, actor, summary, revision, doc_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);",
+        params![
+            snap.id,
+            snap.doc_id,
+            snap.label,
+            snap.actor,
+            snap.summary,
+            snap.revision,
+            doc_json,
+            snap.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn list_mindmap_snapshots(
+    conn: &Connection,
+    doc_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<MindMapSnapshotItem>, rusqlite::Error> {
+    let safe_limit = limit.clamp(1, 200);
+    let mut results = Vec::new();
+    if let Some(did) = doc_id {
+        let mut stmt = conn.prepare(
+            "SELECT id, doc_id, label, actor, summary, revision, created_at
+             FROM mindmap_snapshots
+             WHERE doc_id = ?1
+             ORDER BY created_at DESC
+             LIMIT ?2",
+        )?;
+        let iter = stmt.query_map(params![did, safe_limit], |row| {
+            Ok(MindMapSnapshotItem {
+                id: row.get(0)?,
+                doc_id: row.get(1)?,
+                label: row.get(2)?,
+                actor: row.get(3)?,
+                summary: row.get(4)?,
+                revision: row.get(5)?,
+                created_at: row.get(6)?,
+                doc_json: None,
+            })
+        })?;
+        for r in iter {
+            results.push(r?);
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, doc_id, label, actor, summary, revision, created_at
+             FROM mindmap_snapshots
+             ORDER BY created_at DESC
+             LIMIT ?1",
+        )?;
+        let iter = stmt.query_map(params![safe_limit], |row| {
+            Ok(MindMapSnapshotItem {
+                id: row.get(0)?,
+                doc_id: row.get(1)?,
+                label: row.get(2)?,
+                actor: row.get(3)?,
+                summary: row.get(4)?,
+                revision: row.get(5)?,
+                created_at: row.get(6)?,
+                doc_json: None,
+            })
+        })?;
+        for r in iter {
+            results.push(r?);
+        }
+    }
+    Ok(results)
+}
+
+pub fn get_mindmap_snapshot_by_id(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<MindMapSnapshotItem>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, doc_id, label, actor, summary, revision, created_at, doc_json
+         FROM mindmap_snapshots WHERE id = ?1 LIMIT 1",
+    )?;
+    let mut rows = stmt.query(params![id])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(MindMapSnapshotItem {
+            id: row.get(0)?,
+            doc_id: row.get(1)?,
+            label: row.get(2)?,
+            actor: row.get(3)?,
+            summary: row.get(4)?,
+            revision: row.get(5)?,
+            created_at: row.get(6)?,
+            doc_json: Some(row.get(7)?),
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn delete_mindmap_snapshot(conn: &Connection, id: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM mindmap_snapshots WHERE id = ?1;", params![id])?;
+    Ok(())
+}
+
+pub fn insert_agent_audit_log(
+    conn: &Connection,
+    entry: &AgentAuditLogItem,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO agent_audit_logs
+         (id, actor, tool, doc_id, op_count, summary, revision, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);",
+        params![
+            entry.id,
+            entry.actor,
+            entry.tool,
+            entry.doc_id,
+            entry.op_count,
+            entry.summary,
+            entry.revision,
+            entry.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn list_agent_audit_logs(
+    conn: &Connection,
+    doc_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<AgentAuditLogItem>, rusqlite::Error> {
+    let safe_limit = limit.clamp(1, 200);
+    let mut out = Vec::new();
+    if let Some(did) = doc_id {
+        let mut stmt = conn.prepare(
+            "SELECT id, actor, tool, doc_id, op_count, summary, revision, created_at
+             FROM agent_audit_logs
+             WHERE doc_id = ?1
+             ORDER BY created_at DESC
+             LIMIT ?2",
+        )?;
+        let iter = stmt.query_map(params![did, safe_limit], |row| {
+            Ok(AgentAuditLogItem {
+                id: row.get(0)?,
+                actor: row.get(1)?,
+                tool: row.get(2)?,
+                doc_id: row.get(3)?,
+                op_count: row.get(4)?,
+                summary: row.get(5)?,
+                revision: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })?;
+        for item in iter {
+            out.push(item?);
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, actor, tool, doc_id, op_count, summary, revision, created_at
+             FROM agent_audit_logs
+             ORDER BY created_at DESC
+             LIMIT ?1",
+        )?;
+        let iter = stmt.query_map(params![safe_limit], |row| {
+            Ok(AgentAuditLogItem {
+                id: row.get(0)?,
+                actor: row.get(1)?,
+                tool: row.get(2)?,
+                doc_id: row.get(3)?,
+                op_count: row.get(4)?,
+                summary: row.get(5)?,
+                revision: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })?;
+        for item in iter {
+            out.push(item?);
+        }
+    }
+    Ok(out)
+}
+
+pub fn save_mindmap_storage_checked(
+    conn: &mut Connection,
+    expected_revision: Option<i64>,
+    storage_json: &str,
+    snapshot: Option<&MindMapSnapshotItem>,
+    audit: Option<&AgentAuditLogItem>,
+) -> Result<i64, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("DB_TX_BEGIN_FAILED: {}", e))?;
+
+    let current_rev = get_mindmap_revision(&tx).unwrap_or(0);
+    if let Some(exp) = expected_revision {
+        if exp != current_rev {
+            return Err(format!("REVISION_CONFLICT:expected={},current={}", exp, current_rev));
+        }
+    }
+
+    let next_rev = current_rev + 1;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+
+    if let Some(snap) = snapshot {
+        let mut s = snap.clone();
+        s.revision = current_rev;
+        if s.created_at <= 0 {
+            s.created_at = now;
+        }
+        insert_mindmap_snapshot(&tx, &s).map_err(|e| format!("SNAPSHOT_INSERT_FAILED: {}", e))?;
+    }
+
+    tx.execute(
+        "INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;",
+        params![MINDMAP_STORAGE_SETTING_KEY, storage_json, now],
+    )
+    .map_err(|e| format!("STORAGE_WRITE_FAILED: {}", e))?;
+
+    tx.execute(
+        "INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;",
+        params![MINDMAP_REVISION_SETTING_KEY, next_rev.to_string(), now],
+    )
+    .map_err(|e| format!("REVISION_WRITE_FAILED: {}", e))?;
+
+    if let Some(entry) = audit {
+        let mut a = entry.clone();
+        a.revision = next_rev;
+        if a.created_at <= 0 {
+            a.created_at = now;
+        }
+        insert_agent_audit_log(&tx, &a).map_err(|e| format!("AUDIT_INSERT_FAILED: {}", e))?;
+    }
+
+    tx.commit()
+        .map_err(|e| format!("DB_TX_COMMIT_FAILED: {}", e))?;
+    Ok(next_rev)
 }
 
 // ==================== 分区管理 (Partitions) CRUD ====================
@@ -939,6 +1283,74 @@ pub async fn db_get_doc_local_path(page_id: String, title: String) -> Result<Str
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn db_get_mindmap_revision() -> Result<i64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        get_mindmap_revision(&conn).map_err(|e| format!("查询导图版本号失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_list_mindmap_snapshots(
+    doc_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<MindMapSnapshotItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        list_mindmap_snapshots(&conn, doc_id.as_deref(), limit.unwrap_or(50))
+            .map_err(|e| format!("查询导图快照失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_create_mindmap_snapshot(snapshot: MindMapSnapshotItem) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        insert_mindmap_snapshot(&conn, &snapshot).map_err(|e| format!("保存导图快照失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_get_mindmap_snapshot(id: String) -> Result<Option<MindMapSnapshotItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        get_mindmap_snapshot_by_id(&conn, &id).map_err(|e| format!("读取导图快照失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_delete_mindmap_snapshot(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        delete_mindmap_snapshot(&conn, &id).map_err(|e| format!("删除导图快照失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_list_agent_audit_logs(
+    doc_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<AgentAuditLogItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        list_agent_audit_logs(&conn, doc_id.as_deref(), limit.unwrap_or(50))
+            .map_err(|e| format!("查询Agent审计日志失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
 // ==================== 单元测试验证 ====================
 
 #[cfg(test)]
@@ -1220,5 +1632,67 @@ mod tests {
         let calc_path = get_doc_local_path("test_page_123", test_title)
             .expect("calc path failed");
         assert_eq!(calc_path, local_path, "查询路径与落盘路径必须严格一致");
+    }
+
+    #[test]
+    fn test_mindmap_revision_lock_snapshots_and_audit() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        init_db_schema(&conn).expect("init schema");
+
+        assert_eq!(get_mindmap_revision(&conn).expect("initial rev"), 0);
+
+        let snap = MindMapSnapshotItem {
+            id: "snap-1".to_string(),
+            doc_id: "doc-1".to_string(),
+            label: "Agent 重构前".to_string(),
+            actor: "selfwork-mcp".to_string(),
+            summary: "pre-mutation backup".to_string(),
+            revision: 0,
+            created_at: 1000,
+            doc_json: Some(r#"{"id":"doc-1","title":"V0"}"#.to_string()),
+        };
+        let audit = AgentAuditLogItem {
+            id: "aud-1".to_string(),
+            actor: "selfwork-mcp".to_string(),
+            tool: "mindmap_batch_mutate".to_string(),
+            doc_id: Some("doc-1".to_string()),
+            op_count: 3,
+            summary: "+2 nodes".to_string(),
+            revision: 0,
+            created_at: 1001,
+        };
+
+        let rev1 = save_mindmap_storage_checked(
+            &mut conn,
+            Some(0),
+            r#"{"documents":[{"id":"doc-1"}]}"#,
+            Some(&snap),
+            Some(&audit),
+        )
+        .expect("checked save 0 -> 1");
+        assert_eq!(rev1, 1);
+
+        // Stale revision must be rejected atomically
+        let conflict = save_mindmap_storage_checked(
+            &mut conn,
+            Some(0),
+            r#"{"documents":[]}"#,
+            None,
+            None,
+        );
+        assert!(conflict.is_err());
+        assert!(conflict.unwrap_err().starts_with("REVISION_CONFLICT:"));
+
+        let snaps = list_mindmap_snapshots(&conn, Some("doc-1"), 10).expect("list snaps");
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].id, "snap-1");
+        let full = get_mindmap_snapshot_by_id(&conn, "snap-1")
+            .expect("get snap")
+            .expect("snap exists");
+        assert_eq!(full.doc_json.as_deref(), Some(r#"{"id":"doc-1","title":"V0"}"#));
+
+        let logs = list_agent_audit_logs(&conn, None, 10).expect("list audit");
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].revision, 1);
     }
 }

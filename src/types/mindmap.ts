@@ -884,8 +884,11 @@ export interface MindMapNode {
   style?: MindMapNodeStyle;
   markers?: string[];
   link?: string;
+  localPath?: string;
   topicLinkId?: string;
+  crossSheetLink?: { docId?: string; sheetId: string; nodeId: string };
   note?: string;
+  sticker?: string;
   labels?: string[];
   todo?: MindMapTodo;
   task?: MindMapTask;
@@ -940,6 +943,7 @@ export interface MindMapSheet {
   themeId?: string;
   rootOffset?: { x: number; y: number };
   showTopicCount?: boolean;
+  showMarkerLegend?: boolean;
   expandAllNotes?: boolean;
   dataMasking?: boolean;
 }
@@ -963,6 +967,7 @@ export interface MindMapDocument {
   activeSheetId?: string;
   createdAt: number;
   updatedAt: number;
+  revision?: number;
   isDeleted?: boolean;
   deletedAt?: number;
   layout?: MindMapStructureType;
@@ -984,6 +989,7 @@ export interface MindMapDocument {
   themeId?: string;
   rootOffset?: { x: number; y: number };
   showTopicCount?: boolean;
+  showMarkerLegend?: boolean;
   expandAllNotes?: boolean;
   dataMasking?: boolean;
 }

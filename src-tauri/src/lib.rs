@@ -1,4 +1,5 @@
 pub mod db;
+pub mod local_api;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1775,6 +1776,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
+            let _ = local_api::start_local_api_server(app.handle().clone());
             #[cfg(windows)]
             {
                 use tauri::Manager;
@@ -1845,7 +1847,15 @@ pub fn run() {
             db::db_save_collection_row,
             db::db_delete_collection_row,
             db::db_sync_doc_markdown_file,
-            db::db_get_doc_local_path
+            db::db_get_doc_local_path,
+            db::db_get_mindmap_revision,
+            db::db_list_mindmap_snapshots,
+            db::db_create_mindmap_snapshot,
+            db::db_get_mindmap_snapshot,
+            db::db_delete_mindmap_snapshot,
+            db::db_list_agent_audit_logs,
+            local_api::local_api_get_status,
+            local_api::local_api_set_read_only
         ])
         .run(tauri::generate_context!())
         .expect("error while running SelfWork desktop core");

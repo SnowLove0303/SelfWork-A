@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+/**
+ * L2 Unit Tests: MindMap Capability Graph Engine & Atomic Batch Command Executor.
+ * Includes >=30% negative/boundary tests (invalid op rejection, atomic rollback, root delete guard).
+ */
+
+import assert from 'node:assert/strict';
+import { INITIAL_MINDMAP, DEFAULT_PARTITION_ID } from '../src/types/mindmap.ts';
+import { createDefaultMindMapSheet } from '../src/components/mindmap/catalogs.ts';
+import { MINDMAP_CAPABILITY_GRAPH } from '../src/components/mindmap/mindmapCapabilityGraph.ts';
+import {
+  buildCapabilityCatalogBundle,
+  discoverCapabilities,
+  explainCapability,
+  exportCapabilityGraphAsMindMap,
+  getCapabilityOverview,
+  validateBatchOps,
+} from '../src/components/mindmap/capabilityGraphEngine.ts';
+import {
+  analyzeMindMapHealth,
+  applySheetDesignPatch,
+  autoBalanceMainBranches,
+  computeDocumentDiff,
+  countSubtreeNodes,
+  executeMindMapBatchOps,
+  executeWorkspaceMutation,
+  generateTocSheet,
+  renderCompactOutline,
+  resolveSemanticNodeSelector,
+  sortNodeChildren,
+  stripHeavyNodePayload,
+} from '../src/components/mindmap/mindmapCommandExecutor.ts';
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  PASS: ${name}`);
+}
+
+function makeTestSheet() {
+  return createDefaultMindMapSheet('测试画布', JSON.parse(JSON.stringify(INITIAL_MINDMAP)));
+}
+
+console.log('[test-capability-graph-and-executor] Running L2 tests...');
+
+test('Capability Graph overview covers 12 domains and 29+ operations', () => {
+  const ov = getCapabilityOverview(MINDMAP_CAPABILITY_GRAPH);
+  assert.equal(ov.domains.length, 12);
+  assert.ok(ov.totalOperations >= 29);
+  assert.ok(ov.totalRecipes >= 4);
+});
+
+test('discoverCapabilities matches CJK + Latin intent and expands transitive requires', () => {
+  const res = discoverCapabilities(
+    MINDMAP_CAPABILITY_GRAPH,
+    '重构分支 中文编号 纸感主题 外框 看图',
+  );
+  assert.ok(res.matchedOperations.length >= 3);
+  assert.ok(res.prerequisiteChain.length >= 1);
+  assert.ok(Object.keys(res.referencedCatalogs).length >= 1);
+  assert.ok(res.matchedRecipes.length >= 1);
+});
+
+test('explainCapability returns operation detail and returns found:false for unknown ID (negative)', () => {
+  const op = explainCapability(MINDMAP_CAPABILITY_GRAPH, 'overlay.upsert_boundary');
+  assert.equal(op.found, true);
+  assert.equal(op.kind, 'operation');
+  const recipe = explainCapability(
+    MINDMAP_CAPABILITY_GRAPH,
+    'recipe.deep_restructure_and_polish',
+  );
+  assert.equal(recipe.found, true);
+  assert.equal(recipe.kind, 'recipe');
+  const missing = explainCapability(MINDMAP_CAPABILITY_GRAPH, 'nonexistent.op.id');
+  assert.equal(missing.found, false);
+});
+
+test('exportCapabilityGraphAsMindMap builds valid navigable MindMapNode tree', () => {
+  const root = exportCapabilityGraphAsMindMap(MINDMAP_CAPABILITY_GRAPH);
+  assert.equal(root.isRoot, true);
+  assert.equal(root.children?.length, 12);
+  assert.ok(countSubtreeNodes(root) > 35);
+});
+
+test('validateBatchOps rejects empty/malformed/unknown ops (negative)', () => {
+  assert.equal(validateBatchOps([]).valid, false);
+  assert.equal(validateBatchOps([{ type: 'bogus_op_type' }]).valid, false);
+  assert.equal(validateBatchOps([{ type: 'add_subtree', parentId: '', nodes: [] }]).valid, false);
+  assert.equal(
+    validateBatchOps([
+      { type: 'add_subtree', parentId: 'root-mindmap-topic', nodes: [{ title: '合法子节点' }] },
+    ]).valid,
+    true,
+  );
+});
+
+test('executeMindMapBatchOps executes complex multi-op transaction atomically', () => {
+  const sheet = makeTestSheet();
+  const res = executeMindMapBatchOps(sheet, [
+    {
+      type: 'add_subtree',
+      parentId: 'branch-topic-1',
+      nodes: [
+        {
+          title: '原子新增节点 A',
+          markers: ['p0'],
+          todo: { checked: false },
+          children: [{ title: '叶子 A1' }],
+        },
+      ],
+    },
+    {
+      type: 'set_numbering',
+      targetId: 'root-mindmap-topic',
+      scope: 'children',
+      numbering: { pattern: 'chinese', tiered: true, gap: 6 },
+    },
+    {
+      type: 'upsert_boundary',
+      hostNodeId: 'root-mindmap-topic',
+      boundary: { rangeType: 'children', rangeStart: 0, rangeEnd: 1, title: '核心区', shape: 'cloud' },
+    },
+    {
+      type: 'upsert_relationship',
+      relationship: {
+        sourceId: 'sub-topic-1-1',
+        targetId: 'sub-topic-2-1',
+        label: '依赖',
+        style: 'curve',
+      },
+    },
+  ]);
+
+  assert.equal(res.ok, true);
+  assert.equal(res.appliedCount, 4);
+  assert.equal(res.createdNodeIds.length, 2);
+  assert.equal(res.sheet.root.numbering?.pattern, 'chinese');
+  assert.equal(res.sheet.root.numbering?.gap, 6);
+  assert.equal(res.sheet.root.boundaries?.length, 1);
+  assert.equal(res.sheet.relationships?.length, 1);
+});
+
+test('executeMindMapBatchOps rolls back completely on mid-batch error & guards root deletion (negative)', () => {
+  const sheet = makeTestSheet();
+  const beforeCount = countSubtreeNodes(sheet.root);
+  const res = executeMindMapBatchOps(sheet, [
+    {
+      type: 'add_subtree',
+      parentId: 'branch-topic-1',
+      nodes: [{ title: '临时节点' }],
+    },
+    {
+      type: 'delete_nodes',
+      nodeIds: ['root-mindmap-topic'],
+    },
+  ]);
+  assert.equal(res.ok, false);
+  assert.ok(Boolean(res.error));
+  // Original sheet must remain untouched
+  assert.equal(countSubtreeNodes(sheet.root), beforeCount);
+});
+
+test('executeMindMapBatchOps rolls back on missing target node ID (negative)', () => {
+  const sheet = makeTestSheet();
+  const res = executeMindMapBatchOps(sheet, [
+    { type: 'update_node', nodeId: 'does-not-exist-999', title: 'Should Fail' },
+  ]);
+  assert.equal(res.ok, false);
+});
+
+test('sortNodeChildren, autoBalanceMainBranches, generateTocSheet & analyzeMindMapHealth', () => {
+  const sheet = makeTestSheet();
+  const root = sheet.root;
+  root.children[0].markers = ['p2'];
+  root.children[1].markers = ['p0'];
+  root.children[2].markers = ['p1'];
+
+  const sortedSnap = sortNodeChildren(
+    { root, floatingTopics: [], relationships: [], zones: [] },
+    root.id,
+    'priority',
+  );
+  assert.equal(sortedSnap.root.children[0].id, 'branch-topic-2');
+  assert.equal(sortedSnap.root.children[1].id, 'branch-topic-3');
+  assert.equal(sortedSnap.root.children[2].id, 'branch-topic-1');
+
+  const balanced = autoBalanceMainBranches(sortedSnap);
+  assert.equal(balanced.root.children.length, 3);
+
+  const doc = {
+    id: 'doc-1',
+    partitionId: DEFAULT_PARTITION_ID,
+    title: '多画布文档',
+    root: sheet.root,
+    sheets: [sheet, createDefaultMindMapSheet('画布 2')],
+    activeSheetId: sheet.id,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  const withToc = generateTocSheet(doc);
+  assert.equal(withToc.sheets.length, 3);
+  assert.equal(withToc.sheets[0].title, '目录画布');
+  assert.equal(withToc.sheets[0].root.children.length, 2);
+
+  const health = analyzeMindMapHealth(sheet);
+  assert.equal(health.totalNodes, countSubtreeNodes(sheet.root));
+  assert.ok(health.maxDepth >= 2);
+});
+
+test('resolveSemanticNodeSelector, applySheetDesignPatch, renderCompactOutline, stripHeavyNodePayload & computeDocumentDiff', () => {
+  const sheet = makeTestSheet();
+  const depth1 = resolveSemanticNodeSelector(sheet, { depth: 1 });
+  assert.equal(depth1.length, 3);
+
+  const styledSheet = applySheetDesignPatch(sheet, {
+    layout: 'both',
+    skeletonId: 'logic-underline',
+    themeId: 'paper-ivory',
+    taperedBranch: true,
+  });
+  assert.equal(styledSheet.layout, 'both');
+  assert.equal(styledSheet.themeId, 'paper-ivory');
+
+  const outline = renderCompactOutline(styledSheet);
+  assert.ok(outline.includes('[root-mindmap-topic]'));
+  assert.ok(outline.includes('[branch-topic-1]'));
+
+  const nodeWithImg = {
+    ...JSON.parse(JSON.stringify(sheet.root)),
+    image: { dataUrl: 'data:image/png;base64,' + 'A'.repeat(2000), width: 100, height: 80, name: 'x.png' },
+  };
+  const stripped = stripHeavyNodePayload(nodeWithImg);
+  assert.equal(stripped.image.dataUrl, undefined);
+
+  const prevDoc = {
+    id: 'd1',
+    partitionId: DEFAULT_PARTITION_ID,
+    title: 'A',
+    root: sheet.root,
+    sheets: [sheet],
+    activeSheetId: sheet.id,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const nextSheet = executeMindMapBatchOps(sheet, [
+    { type: 'add_subtree', parentId: 'branch-topic-3', nodes: [{ title: '新增叶子' }] },
+    { type: 'update_node', nodeId: 'branch-topic-1', title: '分支主题 1 已改名' },
+  ]).sheet;
+  const nextDoc = { ...prevDoc, root: nextSheet.root, sheets: [nextSheet] };
+  const diff = computeDocumentDiff(prevDoc, nextDoc);
+  assert.equal(diff.addedNodeIds.length, 1);
+  assert.equal(diff.modifiedNodes.length, 1);
+  assert.equal(diff.removedNodeIds.length, 0);
+});
+
+test('executeWorkspaceMutation creates, renames, soft-deletes, and restores document', () => {
+  const base = {
+    partitions: [{ id: DEFAULT_PARTITION_ID, name: '全部导图', createdAt: 1, isDefault: true }],
+    documents: [],
+    activePartitionId: DEFAULT_PARTITION_ID,
+    activeDocumentId: null,
+  };
+  const c = executeWorkspaceMutation(base, { action: 'create_document', title: '架构图' });
+  assert.equal(c.ok, true);
+  assert.equal(c.storage.documents.length, 1);
+  const docId = c.createdId;
+  const r = executeWorkspaceMutation(c.storage, { action: 'rename_document', docId, title: '架构图 V2' });
+  assert.equal(r.storage.documents[0].title, '架构图 V2');
+  const d = executeWorkspaceMutation(r.storage, { action: 'soft_delete_document', docId });
+  assert.equal(d.storage.documents[0].isDeleted, true);
+  const u = executeWorkspaceMutation(d.storage, { action: 'restore_document', docId });
+  assert.equal(u.storage.documents[0].isDeleted, false);
+});
+
+console.log(`[test-capability-graph-and-executor] ALL ${passed} TESTS PASSED!`);
