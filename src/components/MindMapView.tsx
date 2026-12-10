@@ -1398,6 +1398,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           selectOnlyNodes([activeSnapshot.root.id]);
         }
       } else if (nextMode === 'doc') {
+        setIsOutlineOpen(true);
         setRightPanelMode('closed');
         if (!selectedId && activeSnapshot) {
           selectOnlyNodes([activeSnapshot.root.id]);
@@ -4098,18 +4099,15 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const renderDocSynergyPane = (paneMode: 'split' | 'doc') => (
     <MindMapDocSynergyPane
       mode={paneMode}
-      mindmapDocTitle={activeDocument.title}
-      sheetTitle={activeSheet?.title || '画布 1'}
       selectedNode={selectedNode}
-      nodeBreadcrumb={docSynergy.selectedNodeBreadcrumb}
-      activeLink={docSynergy.selectedNodeLink}
-      boundPage={docSynergy.selectedBoundPage}
+      activePage={docSynergy.activeEditorPage}
+      isVirtualDraft={docSynergy.isActivePageVirtualDraft}
+      isBound={Boolean(docSynergy.selectedBoundPage)}
       allPages={docSynergy.allDocPages}
       flushRef={docSynergy.flushRef}
       onSwitchMode={switchViewMode}
-      onSelectNode={(nid) => selectOnlyNodes([nid])}
       onSyncNodeAndPageTitle={docSynergy.syncTitleFromDocPane}
-      onCreateBoundDoc={docSynergy.createBoundDoc}
+      onBeforePersistBlocks={docSynergy.beforePersistBlocks}
       onBindExistingDoc={docSynergy.bindExistingDoc}
       onUnbindDoc={docSynergy.unbindDoc}
       onBlocksChange={docSynergy.handleBlocksChange}
@@ -4429,6 +4427,15 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                             </span>
                           )}
                           <span className="whitespace-nowrap">{node.title || '未命名主题'}</span>
+                          {docSynergy.nodeDocBadges.has(node.id) && (
+                            <span
+                              data-outline-doc-badge={node.id}
+                              title={`关联文档（${docSynergy.nodeDocBadges.get(node.id)?.wordCount ?? 0} 字）`}
+                              className="ml-1 text-sky-400/90 shrink-0 flex items-center"
+                            >
+                              <FileText className="w-3 h-3" />
+                            </span>
+                          )}
                           {hasChildren && collapsed && descendantCount > 0 && (
                             <span
                               data-outline-collapsed-count={descendantCount}
@@ -4851,6 +4858,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     setContextMenuTarget(null);
                   }}
                   onClearSelection={() => {
+                    void synergyFlushRef.current?.();
                     outlineSelectionAnchorRef.current = null;
                     setSelectedIds([]);
                     clearSecondarySelections();

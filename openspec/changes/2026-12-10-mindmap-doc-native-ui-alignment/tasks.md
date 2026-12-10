@@ -1,0 +1,9 @@
+# Tasks: Native BlockEditor UI Alignment
+
+- [x] 1.1 Add pure deterministic `buildDeterministicNodeDocPageId` to `src/components/mindmap/mindmapDocSynergyEngine.ts` and unit tests in `scripts/test-mindmap-engines.mjs`.
+- [x] 1.2 Extend `src/components/docs/editor/BlockEditor.tsx` with backwards-compatible `isVirtualDraft`, `onBeforePersistBlocks`, `headerActions` slot inside the existing 49px header bar, and unified `persistDocBlocks` routing.
+- [x] 1.3 Update `src/components/mindmap/useMindMapDocSynergy.ts` to expose `activeEditorPage`, `isActivePageVirtualDraft`, and `beforePersistBlocks` (transparent storage-layer lazy materialization with zero unmount / zero cursor loss).
+- [x] 1.4 Simplify `src/components/mindmap/MindMapDocSynergyPane.tsx` to remove the custom `<textarea>` lazy starter and duplicate 40px header bar, directly rendering native `BlockEditor` with compact `headerActions` in its 49px header.
+- [x] 1.5 Update `src/components/MindMapView.tsx` for Option A `文档` tab (auto-open left MindMap outline tree with bound-doc indicators + right full-width native `BlockEditor`; auto-close outline in `split` mode).
+- [x] 1.6 Update CDP Probe 23 in `scripts/verify-mindmap.mjs` to verify direct native `BlockEditor` mount on empty nodes (zero fake starter, zero empty DB rows on browse, transparent materialization on typing in real `BlockEditor`, Option A `文档` tab with left outline tree + right `BlockEditor`, delete confirmation guard + `Ctrl+Z` restore) and capture screenshots `35-mindmap-doc-split-synergy.png`, `36-mindmap-doc-tab-with-outline.png`, and `37-delete-doc-confirm-modal.png`.
+- [x] 1.7 Run full verification (`cargo test`, `pnpm run check`, `pnpm build`, `verify-mindmap.mjs` 24/24, `verify:geometry` 21/21, static guards, `openspec validate --strict`), visually inspect ALL 3 screenshots via `read_file`, pass independent `/ortho-audit` `APPROVED`, commit, push, build Tauri release & sync all 3 `.exe` binaries.

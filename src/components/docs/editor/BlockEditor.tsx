@@ -53,6 +53,12 @@ interface BlockEditorProps {
   onBlocksChange?: (pageId: string, blocks: DocBlock[]) => void;
   /** Optional imperative flush handle so host workspaces can force-persist before switching nodes. */
   flushRef?: React.MutableRefObject<(() => Promise<void>) | null>;
+  /** When true, initializes a clean blank in-memory draft without querying or writing DB until real edits occur. */
+  isVirtualDraft?: boolean;
+  /** Optional storage-layer gate invoked before persisting blocks; returning false suppresses saving blank drafts. */
+  onBeforePersistBlocks?: (pageId: string, blocks: DocBlock[]) => Promise<boolean>;
+  /** Optional compact action controls embedded directly into BlockEditor's existing 49px header bar (zero double header). */
+  headerActions?: React.ReactNode;
 }
 
 const EMOJI_OPTIONS = ['📝', '🚀', '🎯', '💡', '📌', '⚡', '📊', '🔥', '💻', '✨'];
@@ -84,6 +90,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   compact = false,
   onBlocksChange,
   flushRef,
+  isVirtualDraft = false,
+  onBeforePersistBlocks,
+  headerActions,
 }) => {
   const [blocks, setBlocks] = useState<DocBlock[]>([]);
   const [loading, setLoading] = useState(true);
@@ -177,6 +186,26 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     );
   };
 
+  const isVirtualDraftRef = useRef(isVirtualDraft);
+  isVirtualDraftRef.current = isVirtualDraft;
+  const onBeforePersistBlocksRef = useRef(onBeforePersistBlocks);
+  onBeforePersistBlocksRef.current = onBeforePersistBlocks;
+
+  const persistDocBlocks = useCallback(async (targetPageId: string, nextBlocks: DocBlock[]) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    hasPendingChangesRef.current = false;
+    if (onBeforePersistBlocksRef.current) {
+      const allowed = await onBeforePersistBlocksRef.current(targetPageId, nextBlocks);
+      if (!allowed) return false;
+    }
+    await saveDocBlocks(targetPageId, nextBlocks);
+    onBlocksChangeRef.current?.(targetPageId, nextBlocks);
+    return true;
+  }, []);
+
   // 全局折叠块统计与一键收展
   const toggleCount = blocks.filter((b) => b.blockType === 'toggle').length;
   const handleToggleFoldAll = (isOpen: boolean) => {
@@ -190,7 +219,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       return b;
     });
     setBlocks(nextBlocks);
-    saveDocBlocks(page.id, nextBlocks).catch(() => {});
+    void persistDocBlocks(page.id, nextBlocks).catch((err) => {
+      console.warn('[BlockEditor] handleToggleFoldAll persist failed:', err);
+    });
   };
 
   // 监听 Ctrl + F / Cmd + F 唤起查找与替换（compact 嵌入态仅在编辑器获得焦点时截获，不抢导图检索）
@@ -246,8 +277,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     setBlocks(previous);
     blocksRef.current = previous;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await saveDocBlocks(page.id, previous);
-  }, [page.id]);
+    await persistDocBlocks(page.id, previous);
+  }, [page.id, persistDocBlocks]);
 
   // 执行重做 (Ctrl+Y / Ctrl+Shift+Z)
   const handleRedo = useCallback(async () => {
@@ -257,8 +288,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     setBlocks(next);
     blocksRef.current = next;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await saveDocBlocks(page.id, next);
-  }, [page.id]);
+    await persistDocBlocks(page.id, next);
+  }, [page.id, persistDocBlocks]);
 
   // 导出为 Markdown 文件
   const handleExportMarkdown = useCallback(() => {
@@ -301,11 +332,16 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       pushUndo(blocksRef.current);
       setBlocks(newBlocks);
       blocksRef.current = newBlocks;
-      saveDocBlocks(page.id, newBlocks);
-      saveDocSnapshot(page.id, newBlocks, `应用模板: ${template.name}`);
+      void persistDocBlocks(page.id, newBlocks)
+        .then((saved) => {
+          if (saved) saveDocSnapshot(page.id, newBlocks, `应用模板: ${template.name}`);
+        })
+        .catch((err) => {
+          console.warn('[BlockEditor] handleSelectTemplate persist failed:', err);
+        });
       setShowTemplatePicker(false);
     },
-    [page.id, pushUndo]
+    [page.id, pushUndo, persistDocBlocks]
   );
 
   // 历史版本快照恢复
@@ -314,10 +350,12 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       pushUndo(blocksRef.current);
       setBlocks(restoredBlocks);
       blocksRef.current = restoredBlocks;
-      saveDocBlocks(page.id, restoredBlocks);
+      void persistDocBlocks(page.id, restoredBlocks).catch((err) => {
+        console.warn('[BlockEditor] handleRestoreSnapshot persist failed:', err);
+      });
       setPreviewSnapshot(null);
     },
-    [page.id, pushUndo]
+    [page.id, pushUndo, persistDocBlocks]
   );
 
   // 全局撤销/重做快捷键监听（compact 嵌入态仅在焦点位于编辑器内部时接管，避免干扰左侧导图 Ctrl+Z）
@@ -368,13 +406,12 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       }
       if (!hadTimer && !hasPendingChangesRef.current) return;
       hasPendingChangesRef.current = false;
-      await saveDocBlocks(page.id, blocksRef.current);
-      onBlocksChangeRef.current?.(page.id, blocksRef.current);
+      await persistDocBlocks(page.id, blocksRef.current);
     };
     return () => {
       flushRef.current = null;
     };
-  }, [flushRef, page.id]);
+  }, [flushRef, page.id, persistDocBlocks]);
 
   // 块流变化后回调宿主协同层更新徽标字数与摘要
   useEffect(() => {
@@ -382,9 +419,41 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     onBlocksChangeRef.current?.(page.id, blocks);
   }, [loading, page.id, blocks]);
 
-  // 1. 加载块流
+  // 1. 加载块流（虚拟草稿态直接内存初始化 1 个空白块，零 DB 读写、零闪烁）
   useEffect(() => {
     let isMounted = true;
+    const initDefaultBlankBlock = (): DocBlock => ({
+      id: 'b_' + Date.now(),
+      pageId: page.id,
+      blockType: 'p',
+      content: '',
+      sortOrder: 1,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    if (isVirtualDraftRef.current) {
+      hasPendingChangesRef.current = false;
+      const defaultBlock = initDefaultBlankBlock();
+      setBlocks([defaultBlock]);
+      blocksRef.current = [defaultBlock];
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      loadingRef.current = false;
+      setLoading(false);
+      return () => {
+        isMounted = false;
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+          if (!loadingRef.current && hasPendingChangesRef.current) {
+            hasPendingChangesRef.current = false;
+            void persistDocBlocks(page.id, blocksRef.current);
+          }
+        }
+      };
+    }
+
     const fetchBlocks = async () => {
       loadingRef.current = true;
       hasPendingChangesRef.current = false;
@@ -394,15 +463,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         if (isMounted) {
           if (fetched.length === 0) {
             // 若完全为空，提供默认初始块
-            const defaultBlock: DocBlock = {
-              id: 'b_' + Date.now(),
-              pageId: page.id,
-              blockType: 'p',
-              content: '',
-              sortOrder: 1,
-              createdAt: Date.now(),
-              updatedAt: Date.now(),
-            };
+            const defaultBlock = initDefaultBlankBlock();
             setBlocks([defaultBlock]);
             blocksRef.current = [defaultBlock];
           } else {
@@ -430,11 +491,11 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         saveTimerRef.current = null;
         if (!loadingRef.current && hasPendingChangesRef.current) {
           hasPendingChangesRef.current = false;
-          void saveDocBlocks(page.id, blocksRef.current);
+          void persistDocBlocks(page.id, blocksRef.current);
         }
       }
     };
-  }, [page.id]);
+  }, [page.id, persistDocBlocks]);
 
   // 2. 动态自动提取文档标题大纲索引 (纯文本清洗，杜绝 Markdown 与 HTML 符号污染)
   const outlineHeadings = useMemo<OutlineItem[]>(() => {
@@ -721,7 +782,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         nextBlocks.splice(Math.max(0, insertIndex), 0, newBlock);
         const sorted = nextBlocks.map((b, i) => ({ ...b, sortOrder: i }));
 
-        saveDocBlocks(page.id, sorted);
+        void persistDocBlocks(page.id, sorted);
         setBlocks(sorted);
         setCrossSelectedBlockIds(new Set());
         setFocusedBlockId(newBlock.id);
@@ -732,7 +793,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [compact, blocks, crossSelectedBlockIds, page.id, clearWordSelection]);
+  }, [compact, blocks, crossSelectedBlockIds, page.id, clearWordSelection, persistDocBlocks]);
 
   // 4. ScrollSpy: 监听正文滚动，计算视口内当前正在阅读的章节标题
   const handleScrollContent = useCallback(() => {
@@ -810,8 +871,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
       hasPendingChangesRef.current = false;
-      void saveDocBlocks(page.id, nextBlocks);
-      saveDocSnapshot(page.id, nextBlocks);
+      void persistDocBlocks(page.id, nextBlocks).then((saved) => {
+        if (saved) saveDocSnapshot(page.id, nextBlocks);
+      });
     }, 500);
   };
 
@@ -842,7 +904,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = nextBlocks;
     setFocusedBlockId(newBlockId);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await saveDocBlocks(page.id, nextBlocks);
+    await persistDocBlocks(page.id, nextBlocks);
   };
 
   // 5.1 在指定块下方批量插入一组新块（智能粘贴或多块导入）
@@ -867,7 +929,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       setFocusedBlockId(lastInsertedId);
     }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await saveDocBlocks(page.id, nextBlocks);
+    await persistDocBlocks(page.id, nextBlocks);
   };
 
   // 6. 删除块
@@ -888,7 +950,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       blocksRef.current = [resetBlock];
       setFocusedBlockId(resetBlock.id);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      await saveDocBlocks(page.id, [resetBlock]);
+      await persistDocBlocks(page.id, [resetBlock]);
       return;
     }
 
@@ -902,7 +964,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       setFocusedBlockId(prevBlock.id);
     }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await saveDocBlocks(page.id, nextBlocks);
+    await persistDocBlocks(page.id, nextBlocks);
   };
 
   // 7. 焦点移动
@@ -962,9 +1024,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       pushUndo(blocksRef.current);
       setBlocks(reordered);
       blocksRef.current = reordered;
-      saveDocBlocks(page.id, reordered);
+      void persistDocBlocks(page.id, reordered);
     },
-    [page.id, pushUndo]
+    [page.id, pushUndo, persistDocBlocks]
   );
 
   // 9. 键盘流快速上下交换块 (Alt + Up / Down)
@@ -991,9 +1053,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       setBlocks(reordered);
       blocksRef.current = reordered;
       setFocusedBlockId(blockId);
-      saveDocBlocks(page.id, reordered);
+      void persistDocBlocks(page.id, reordered);
     },
-    [page.id, pushUndo]
+    [page.id, pushUndo, persistDocBlocks]
   );
 
   // 全文匹配项计算 (实时检索当前页面的所有文本块)
@@ -1079,9 +1141,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     if (hasChanged) {
       setBlocks(nextBlocks);
       blocksRef.current = nextBlocks;
-      saveDocBlocks(page.id, nextBlocks);
+      void persistDocBlocks(page.id, nextBlocks);
     }
-  }, [findQuery, caseSensitive, replaceQuery, blocks, pushUndo, page.id]);
+  }, [findQuery, caseSensitive, replaceQuery, blocks, pushUndo, page.id, persistDocBlocks]);
 
   return (
     <div
@@ -1090,17 +1152,28 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       data-testid="doc-block-editor"
       className="flex-1 flex flex-col h-full bg-canvas-default text-fg-primary overflow-hidden select-text outline-none"
     >
-      {/* 顶部状态与动作栏 (49px 高度对齐基准线) */}
-      <div className="h-[49px] border-b border-border-subtle px-5 flex items-center justify-between bg-canvas-default shrink-0">
-        <div className="flex items-center gap-2 text-xs text-fg-muted">
-          <FileText size={14} className="text-fg-secondary" />
+      {/* 顶部状态与动作栏 (49px 高度对齐基准线；compact 分屏态精简尾部块数与大纲文字以保证 380px 零溢出) */}
+      <div
+        className={`h-[49px] border-b border-border-subtle ${
+          compact ? 'px-3' : 'px-5'
+        } flex items-center justify-between gap-2 bg-canvas-default shrink-0 min-w-0 overflow-hidden`}
+      >
+        <div className="flex items-center gap-1.5 text-xs text-fg-muted min-w-0 flex-1 overflow-hidden">
+          <FileText size={14} className="text-fg-secondary shrink-0" />
           <span className="truncate font-medium text-fg-primary">{page.title || '无标题文档'}</span>
-          <span className="text-fg-subtle">·</span>
-          <span className="text-[11px] text-fg-muted tabular-nums">{blocks.length} 个块</span>
+          {!compact && (
+            <>
+              <span className="text-fg-subtle shrink-0">·</span>
+              <span className="text-[11px] text-fg-muted tabular-nums shrink-0">
+                {blocks.length} 个块
+              </span>
+            </>
+          )}
         </div>
 
         {/* 右侧动作栏 */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {headerActions}
           <div className="flex items-center bg-canvas-elevated border border-border-default rounded-[6px] p-0.5 select-none">
             <button
               onClick={() => handleUndo()}
@@ -1230,7 +1303,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
           <button
             onClick={() => setShowOutline(!showOutline)}
-            className={`flex items-center gap-1.5 h-7 px-2.5 text-xs rounded-[6px] transition-colors select-none border ${
+            className={`flex items-center justify-center gap-1.5 h-7 ${
+              compact ? 'w-7 px-0' : 'px-2.5'
+            } text-xs rounded-[6px] transition-colors select-none border shrink-0 ${
               showOutline
                 ? 'bg-mist-active text-fg-primary border-border-emphasis font-medium'
                 : 'vk-btn'
@@ -1242,11 +1317,15 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             ) : (
               <PanelRightOpen size={13} className="text-fg-secondary" />
             )}
-            <span>大纲</span>
-            {outlineHeadings.length > 0 && (
-              <span className="text-[10.5px] tabular-nums text-fg-muted">
-                ({outlineHeadings.length})
-              </span>
+            {!compact && (
+              <>
+                <span>大纲</span>
+                {outlineHeadings.length > 0 && (
+                  <span className="text-[10.5px] tabular-nums text-fg-muted">
+                    ({outlineHeadings.length})
+                  </span>
+                )}
+              </>
             )}
           </button>
         </div>

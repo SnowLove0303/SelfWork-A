@@ -9,7 +9,6 @@ import type {
 import {
   loadDocBlocks,
   loadDocPages,
-  saveDocBlocks,
   saveDocPage,
 } from '../../services/docsDb.ts';
 import { softDeleteDocPage } from '../../services/docTrash.ts';
@@ -20,6 +19,7 @@ import {
   updateMindMapDocLinkStatus,
 } from '../../services/mindmapDocLinks.ts';
 import {
+  buildDeterministicNodeDocPageId,
   clampSplitMapRatio,
   DEFAULT_SPLIT_MAP_RATIO,
   findBoundDocsAffectedByNodeDeletion,
@@ -28,7 +28,7 @@ import {
   type AffectedBoundDocItem,
   type MindMapDocLinkRecord,
 } from './mindmapDocSynergyEngine.ts';
-import { findAncestorIdsInSnapshot, findNodeInSnapshot } from './treeOps.ts';
+import { findNodeInSnapshot } from './treeOps.ts';
 
 export const MINDMAP_DOC_PARTITION_ID = 'part_mindmap_docs';
 const SPLIT_RATIO_STORAGE_PREFIX = 'sw_mindmap_doc_split_ratio_v1_';
@@ -53,7 +53,10 @@ function readStoredSplitRatio(docId: string | null): number {
 function writeStoredSplitRatio(docId: string | null, ratio: number): void {
   if (!docId) return;
   try {
-    localStorage.setItem(`${SPLIT_RATIO_STORAGE_PREFIX}${docId}`, clampSplitMapRatio(ratio).toFixed(4));
+    localStorage.setItem(
+      `${SPLIT_RATIO_STORAGE_PREFIX}${docId}`,
+      clampSplitMapRatio(ratio).toFixed(4)
+    );
   } catch (err) {
     console.warn('[useMindMapDocSynergy] failed to persist split ratio:', err);
   }
@@ -99,6 +102,18 @@ export function useMindMapDocSynergy({
   const pendingSummaryWritesRef = useRef<Map<string, MindMapDocLinkRecord[]>>(new Map());
   const titleSyncOriginRef = useRef<'mindmap' | 'doc' | null>(null);
   const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const virtualDraftMetaByPageIdRef = useRef<
+    Map<
+      string,
+      {
+        mindmapDocId: string;
+        mindmapTitle: string;
+        sheetId: string;
+        nodeId: string;
+        nodeTitle: string;
+      }
+    >
+  >(new Map());
 
   const docLinksRef = useRef<MindMapDocLinkRecord[]>(docLinks);
   docLinksRef.current = docLinks;
@@ -142,7 +157,7 @@ export function useMindMapDocSynergy({
     });
   }, [enqueuePersistTask]);
 
-  // Load links & doc pages whenever active MindMap document changes (flushing prior queued summaries first!)
+  // Load links & doc pages whenever active MindMap document changes (flushing prior queued summaries first)
   useEffect(() => {
     void flushPendingLinkSummaries();
     setSplitMapRatioState(readStoredSplitRatio(activeDocId));
@@ -155,6 +170,8 @@ export function useMindMapDocSynergy({
     void Promise.all([loadMindMapDocLinks(activeDocId), loadDocPages()])
       .then(([links, pages]) => {
         if (!alive) return;
+        docLinksRef.current = links;
+        allDocPagesRef.current = pages;
         setDocLinks(links);
         setAllDocPages(pages);
         setLinksLoadedSeq((seq) => seq + 1);
@@ -167,7 +184,7 @@ export function useMindMapDocSynergy({
     };
   }, [activeDocId, flushPendingLinkSummaries]);
 
-  // Flush (never silently drop!) pending link summaries on unmount
+  // Flush (never silently drop) pending link summaries on unmount
   useEffect(() => {
     return () => {
       void flushPendingLinkSummaries();
@@ -221,17 +238,56 @@ export function useMindMapDocSynergy({
     return page;
   }, [selectedNodeLink, pagesById]);
 
-  const selectedNodeBreadcrumb = useMemo(() => {
-    if (!selectedNode || !activeSnapshot) return [];
-    const ancestorIds = findAncestorIdsInSnapshot(activeSnapshot, selectedNode.id) ?? [];
-    const titles: string[] = [];
-    for (const aid of ancestorIds) {
-      const hit = findNodeInSnapshot(activeSnapshot, aid);
-      if (hit) titles.push(hit.node.title || FALLBACK_UNTITLED_NODE);
+  // Direct native BlockEditor page: bound persisted DocPage OR collision-free deterministic virtual draft
+  // Skipping any ID already present in `pagesById` (including detached/trashed docs) guarantees unbind/trash
+  // rotates cleanly to a fresh BlockEditor key and never overwrites a detached document!
+  const activeEditorPage = useMemo<DocPage | null>(() => {
+    if (!selectedNode || !activeDocument || !activeSheet) return null;
+    if (selectedBoundPage) return selectedBoundPage;
+    let generation = 0;
+    let deterministicId = buildDeterministicNodeDocPageId(
+      activeDocument.id,
+      activeSheet.id,
+      selectedNode.id,
+      generation
+    );
+    while (pagesById.has(deterministicId) && generation < 1000) {
+      generation += 1;
+      deterministicId = buildDeterministicNodeDocPageId(
+        activeDocument.id,
+        activeSheet.id,
+        selectedNode.id,
+        generation
+      );
     }
-    titles.push(selectedNode.title || FALLBACK_UNTITLED_NODE);
-    return titles;
-  }, [selectedNode, activeSnapshot]);
+    virtualDraftMetaByPageIdRef.current.set(deterministicId, {
+      mindmapDocId: activeDocument.id,
+      mindmapTitle: activeDocument.title,
+      sheetId: activeSheet.id,
+      nodeId: selectedNode.id,
+      nodeTitle: selectedNode.title || FALLBACK_UNTITLED_NODE,
+    });
+    return {
+      id: deterministicId,
+      title: selectedNode.title || FALLBACK_UNTITLED_NODE,
+      icon: '📄',
+      partitionId: MINDMAP_DOC_PARTITION_ID,
+      isFavorite: false,
+      isArchived: false,
+      properties: {
+        mindmapSource: {
+          mindmapDocId: activeDocument.id,
+          mindmapTitle: activeDocument.title,
+          sheetId: activeSheet.id,
+          nodeId: selectedNode.id,
+        },
+      },
+      createdAt: activeDocument.createdAt,
+      updatedAt: activeDocument.updatedAt,
+    };
+  }, [selectedNode, activeDocument, activeSheet, selectedBoundPage, pagesById]);
+
+  const isActivePageVirtualDraft = Boolean(activeEditorPage && !selectedBoundPage);
 
   // Reconcile orphaned <-> active link statuses on initial link load AND snapshot mutations (e.g., Ctrl+Z undo)
   useEffect(() => {
@@ -254,7 +310,9 @@ export function useMindMapDocSynergy({
     if (effectiveChanged.length === 0) return;
 
     const changedById = new Map(effectiveChanged.map((l) => [l.id, l]));
-    setDocLinks((prev) => prev.map((l) => changedById.get(l.id) ?? l));
+    const nextLinks = docLinksRef.current.map((l) => changedById.get(l.id) ?? l);
+    docLinksRef.current = nextLinks;
+    setDocLinks(nextLinks);
 
     void enqueuePersistTask(async () => {
       for (const link of effectiveChanged) {
@@ -284,98 +342,110 @@ export function useMindMapDocSynergy({
     writeStoredSplitRatio(activeDocId, DEFAULT_SPLIT_MAP_RATIO);
   }, [activeDocId]);
 
-  const createBoundDoc = useCallback(
-    async (initialBlocks?: DocBlock[]) => {
-      if (!activeDocument || !activeSheet || !selectedNode) return;
-      const capturedDocId = activeDocument.id;
-      const capturedSheetId = activeSheet.id;
-      const capturedNodeId = selectedNode.id;
-      const capturedNodeTitle = selectedNode.title || FALLBACK_UNTITLED_NODE;
-      const capturedDocTitle = activeDocument.title;
+  /**
+   * Storage-layer transparent materialization: promotes an in-memory virtual draft
+   * into a persisted DocPage + mindmap_doc_links record using the immutable metadata
+   * captured for `pageId` (never reads mutable selection refs during unmount/clear-selection!).
+   */
+  const materializeDraftPage = useCallback(
+    async (
+      pageId: string,
+      summary: { wordCount: number; preview: string },
+      metaPatch?: Partial<Pick<DocPage, 'icon' | 'cover'>>
+    ): Promise<boolean> => {
+      const existingPage = allDocPagesRef.current.find((p) => p.id === pageId && !p.isDeleted);
+      const existingActiveLink = docLinksRef.current.find(
+        (l) => l.docPageId === pageId && l.status === 'active'
+      );
+      if (existingPage && existingActiveLink) return true;
 
-      await flushActiveDoc();
-      if (activeDocIdRef.current !== capturedDocId) return;
+      const meta = virtualDraftMetaByPageIdRef.current.get(pageId);
+      if (!meta) return false;
 
       const now = Date.now();
-      const pageId = `page_mm_${now}_${Math.random().toString(36).slice(2, 6)}`;
       const newPage: DocPage = {
         id: pageId,
-        title: capturedNodeTitle,
-        icon: '📄',
+        title: meta.nodeTitle || FALLBACK_UNTITLED_NODE,
+        icon: metaPatch?.icon ?? '📄',
+        cover: metaPatch?.cover,
         partitionId: MINDMAP_DOC_PARTITION_ID,
         isFavorite: false,
         isArchived: false,
         properties: {
           mindmapSource: {
-            mindmapDocId: capturedDocId,
-            mindmapTitle: capturedDocTitle,
-            sheetId: capturedSheetId,
-            nodeId: capturedNodeId,
+            mindmapDocId: meta.mindmapDocId,
+            mindmapTitle: meta.mindmapTitle,
+            sheetId: meta.sheetId,
+            nodeId: meta.nodeId,
           },
         },
         createdAt: now,
         updatedAt: now,
       };
 
-      const blocksToPersist: DocBlock[] =
-        initialBlocks && initialBlocks.length > 0
-          ? initialBlocks.map((b, idx) => ({
-              ...b,
-              pageId,
-              sortOrder: b.sortOrder ?? idx + 1,
-            }))
-          : [
-              {
-                id: `blk_${now}_${Math.random().toString(36).slice(2, 6)}`,
-                pageId,
-                blockType: 'p',
-                content: '',
-                sortOrder: 1,
-                createdAt: now,
-                updatedAt: now,
-              },
-            ];
-
-      const summary = summarizeDocBlocksContent(blocksToPersist);
-      const preview =
-        summary.preview || (summary.hasRichArtifact ? FALLBACK_RICH_ARTIFACT_PREVIEW : '');
       const linkRecord: MindMapDocLinkRecord = {
         id: `mmlink_${now}_${Math.random().toString(36).slice(2, 6)}`,
-        mindmapDocId: capturedDocId,
-        sheetId: capturedSheetId,
-        nodeId: capturedNodeId,
+        mindmapDocId: meta.mindmapDocId,
+        sheetId: meta.sheetId,
+        nodeId: meta.nodeId,
         docPageId: pageId,
         status: 'active',
         wordCount: summary.wordCount,
-        preview,
+        preview: summary.preview,
         createdAt: now,
         updatedAt: now,
       };
 
-      await enqueuePersistTask(async () => {
-        await saveDocPage(newPage);
-        await saveDocBlocks(pageId, blocksToPersist);
-        await saveMindMapDocLink(linkRecord);
-      });
-
-      if (activeDocIdRef.current !== capturedDocId) return;
-
+      // Synchronously update in-memory refs + React state so immediate Delete/switch sees the link
       const nextPages = [newPage, ...allDocPagesRef.current.filter((p) => p.id !== pageId)];
       allDocPagesRef.current = nextPages;
       setAllDocPages(nextPages);
-      setDocLinks((prev) => {
-        const filtered = prev.filter(
+
+      const nextLinks = [
+        ...docLinksRef.current.filter(
           (l) =>
             !(
               l.mindmapDocId === linkRecord.mindmapDocId &&
               l.sheetId === linkRecord.sheetId &&
               l.nodeId === linkRecord.nodeId
             )
-        );
-        return [...filtered, linkRecord];
+        ),
+        linkRecord,
+      ];
+      docLinksRef.current = nextLinks;
+      setDocLinks(nextLinks);
+
+      await enqueuePersistTask(async () => {
+        await saveDocPage(newPage);
+        await saveMindMapDocLink(linkRecord);
+      });
+      return true;
+    },
+    [enqueuePersistTask]
+  );
+
+  const beforePersistBlocks = useCallback(
+    async (pageId: string, blocks: DocBlock[]): Promise<boolean> => {
+      const existingPage = allDocPagesRef.current.find((p) => p.id === pageId && !p.isDeleted);
+      const existingActiveLink = docLinksRef.current.find(
+        (l) => l.docPageId === pageId && l.status === 'active'
+      );
+      if (existingPage && existingActiveLink) return true;
+
+      const summary = summarizeDocBlocksContent(blocks);
+      if (!summary.hasMeaningfulContent) {
+        // Pure browse / blank edit on an unbound node -> suppress persisting empty junk pages!
+        return false;
+      }
+
+      const preview =
+        summary.preview || (summary.hasRichArtifact ? FALLBACK_RICH_ARTIFACT_PREVIEW : '');
+      return await materializeDraftPage(pageId, {
+        wordCount: summary.wordCount,
+        preview,
       });
     },
-    [activeDocument, activeSheet, selectedNode, flushActiveDoc, enqueuePersistTask]
+    [materializeDraftPage]
   );
 
   const bindExistingDoc = useCallback(
@@ -417,17 +487,19 @@ export function useMindMapDocSynergy({
 
       if (activeDocIdRef.current !== capturedDocId) return;
 
-      setDocLinks((prev) => {
-        const filtered = prev.filter(
+      const nextLinks = [
+        ...docLinksRef.current.filter(
           (l) =>
             !(
               l.mindmapDocId === linkRecord.mindmapDocId &&
               l.sheetId === linkRecord.sheetId &&
               l.nodeId === linkRecord.nodeId
             )
-        );
-        return [...filtered, linkRecord];
-      });
+        ),
+        linkRecord,
+      ];
+      docLinksRef.current = nextLinks;
+      setDocLinks(nextLinks);
     },
     [activeDocument, activeSheet, selectedNode, flushActiveDoc, enqueuePersistTask]
   );
@@ -439,7 +511,9 @@ export function useMindMapDocSynergy({
     await enqueuePersistTask(async () => {
       await deleteMindMapDocLink(linkId);
     });
-    setDocLinks((prev) => prev.filter((l) => l.id !== linkId));
+    const nextLinks = docLinksRef.current.filter((l) => l.id !== linkId);
+    docLinksRef.current = nextLinks;
+    setDocLinks(nextLinks);
   }, [selectedNodeLink, flushActiveDoc, enqueuePersistTask]);
 
   const handleBlocksChange = useCallback(
@@ -462,9 +536,11 @@ export function useMindMapDocSynergy({
       const updatedById = new Map(updatedRecords.map((r) => [r.id, r]));
 
       // Synchronously update in-memory state so badges and delete guard are always exact
-      setDocLinks((prev) => prev.map((l) => updatedById.get(l.id) ?? l));
+      const nextLinks = docLinksRef.current.map((l) => updatedById.get(l.id) ?? l);
+      docLinksRef.current = nextLinks;
+      setDocLinks(nextLinks);
 
-      // Queue latest records so flushPendingLinkSummaries() on exit/switch/unmount NEVER drops them
+      // Queue latest records so flushPendingLinkSummaries() on exit/switch/unmount never drops them
       pendingSummaryWritesRef.current.set(pageId, updatedRecords);
 
       const existingTimer = summaryPersistTimersRef.current.get(pageId);
@@ -511,7 +587,6 @@ export function useMindMapDocSynergy({
     (nodeId: string, newTitle: string) => {
       titleSyncOriginRef.current = 'doc';
       try {
-        // 1. Update DocPage title immediately (updating ref synchronously before calling MindMap!)
         if (activeSheetId) {
           const link = docLinksRef.current.find(
             (l) => l.sheetId === activeSheetId && l.nodeId === nodeId && l.status === 'active'
@@ -531,7 +606,6 @@ export function useMindMapDocSynergy({
             }
           }
         }
-        // 2. Sync MindMap node title (strict 1:1 lockstep with loop guard)
         if (activeSnapshot) {
           const hit = findNodeInSnapshot(activeSnapshot, nodeId);
           if (hit && hit.node.title !== newTitle) {
@@ -547,7 +621,11 @@ export function useMindMapDocSynergy({
 
   const updateBoundPageMeta = useCallback(
     (patch: Partial<Pick<DocPage, 'icon' | 'cover'>>) => {
-      if (!selectedBoundPage) return;
+      if (!activeEditorPage) return;
+      if (!selectedBoundPage) {
+        void materializeDraftPage(activeEditorPage.id, { wordCount: 0, preview: '' }, patch);
+        return;
+      }
       const updated: DocPage = {
         ...selectedBoundPage,
         ...patch,
@@ -560,30 +638,46 @@ export function useMindMapDocSynergy({
         await saveDocPage(updated);
       });
     },
-    [selectedBoundPage, enqueuePersistTask]
+    [activeEditorPage, selectedBoundPage, materializeDraftPage, enqueuePersistTask]
   );
 
   const requestGuardedNodeDeletion = useCallback(
     (nodeIds: string[]) => {
       if (!activeSnapshot || nodeIds.length === 0) return;
-      void flushActiveDoc();
+      const snapshotAtRequest = activeSnapshot;
+      const sheetIdAtRequest = activeSheetId;
 
-      const rawAffected = findBoundDocsAffectedByNodeDeletion(
-        nodeIds,
-        activeSnapshot,
-        activeSheetLinksByNodeId
-      );
-      if (rawAffected.length === 0) {
-        onExecuteNodeDeletion(nodeIds);
-        return;
-      }
-      const normalizedAffected = rawAffected.map((item) => ({
-        ...item,
-        nodeTitle: item.nodeTitle || FALLBACK_UNTITLED_NODE,
-      }));
-      setPendingDelete({ nodeIds, affected: normalizedAffected });
+      void (async () => {
+        // Flush pending editor edits first so freshly typed virtual drafts materialize before deletion check
+        await flushActiveDoc();
+
+        const liveLinksMap = new Map<string, MindMapDocLinkRecord>();
+        for (const link of docLinksRef.current) {
+          if (link.sheetId !== sheetIdAtRequest || link.status !== 'active') continue;
+          const page = allDocPagesRef.current.find((p) => p.id === link.docPageId);
+          if (page && page.isDeleted) continue;
+          liveLinksMap.set(link.nodeId, link);
+        }
+
+        const rawAffected = findBoundDocsAffectedByNodeDeletion(
+          nodeIds,
+          snapshotAtRequest,
+          liveLinksMap
+        );
+        if (rawAffected.length === 0) {
+          onExecuteNodeDeletion(nodeIds);
+          return;
+        }
+        const normalizedAffected = rawAffected.map((item) => ({
+          ...item,
+          nodeTitle: item.nodeTitle || FALLBACK_UNTITLED_NODE,
+        }));
+        setPendingDelete({ nodeIds, affected: normalizedAffected });
+      })().catch((err) => {
+        console.warn('[useMindMapDocSynergy] guarded deletion check failed:', err);
+      });
     },
-    [activeSnapshot, activeSheetLinksByNodeId, flushActiveDoc, onExecuteNodeDeletion]
+    [activeSnapshot, activeSheetId, flushActiveDoc, onExecuteNodeDeletion]
   );
 
   const cancelPendingDelete = useCallback(() => {
@@ -604,12 +698,12 @@ export function useMindMapDocSynergy({
     onExecuteNodeDeletion(nodeIds);
 
     const now = Date.now();
-    setDocLinks((prev) =>
-      prev.map((l) =>
-        affectedLinkIds.has(l.id) ? { ...l, status: 'orphaned', updatedAt: now } : l
-      )
+    const nextLinks: MindMapDocLinkRecord[] = docLinksRef.current.map((l) =>
+      affectedLinkIds.has(l.id) ? { ...l, status: 'orphaned', updatedAt: now } : l
     );
-    // Serialize status updates sequentially to prevent concurrent read-modify-write clobbering
+    docLinksRef.current = nextLinks;
+    setDocLinks(nextLinks);
+
     void enqueuePersistTask(async () => {
       for (const link of targetLinks) {
         await updateMindMapDocLinkStatus(link.id, 'orphaned');
@@ -632,7 +726,10 @@ export function useMindMapDocSynergy({
     onExecuteNodeDeletion(nodeIds);
 
     const now = Date.now();
-    setDocLinks((prev) => prev.filter((l) => !affectedLinkIds.has(l.id)));
+    const nextLinks = docLinksRef.current.filter((l) => !affectedLinkIds.has(l.id));
+    docLinksRef.current = nextLinks;
+    setDocLinks(nextLinks);
+
     const nextPages = allDocPagesRef.current.map((p) =>
       affectedPageIds.has(p.id)
         ? { ...p, isDeleted: true, deletedAt: now, updatedAt: now }
@@ -641,7 +738,6 @@ export function useMindMapDocSynergy({
     allDocPagesRef.current = nextPages;
     setAllDocPages(nextPages);
 
-    // Serialize soft-deletes & link deletions sequentially to avoid localStorage RMW races
     void enqueuePersistTask(async () => {
       for (const item of affected) {
         await softDeleteDocPage(item.docPageId);
@@ -658,13 +754,14 @@ export function useMindMapDocSynergy({
     nodeDocBadges,
     selectedNodeLink,
     selectedBoundPage,
-    selectedNodeBreadcrumb,
+    activeEditorPage,
+    isActivePageVirtualDraft,
     flushRef,
     flushActiveDoc,
     splitMapRatio,
     setSplitMapRatio,
     resetSplitMapRatio,
-    createBoundDoc,
+    beforePersistBlocks,
     bindExistingDoc,
     unbindDoc,
     handleBlocksChange,

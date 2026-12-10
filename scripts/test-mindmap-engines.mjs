@@ -99,6 +99,7 @@ import {
   MINDMAP_TEMPLATES,
 } from '../src/components/mindmap/catalogs.ts';
 import {
+  buildDeterministicNodeDocPageId,
   buildMindMapNodeLinkKey,
   buildDocBlocksFromChildOutline,
   buildParentChildOutlinePreview,
@@ -2981,8 +2982,17 @@ await test('outlinerOps: full ancestor-chain foldability, independent vs synced 
 });
 
 await test('mindmapDocSynergyEngine: content summary, subtree delete confirmation guard, parent outline preview, split layout & undo reconciliation', async () => {
-  // 1. Canonical composite key
+  // 1. Canonical composite key & deterministic virtual-draft page ID
   assert.equal(buildMindMapNodeLinkKey('doc-1', 'sheet-1', 'node-9'), 'doc-1::sheet-1::node-9');
+  const detIdA = buildDeterministicNodeDocPageId('doc-1', 'sheet-1', 'node-9');
+  const detIdB = buildDeterministicNodeDocPageId('doc-1', 'sheet-1', 'node-9');
+  const detIdGen1 = buildDeterministicNodeDocPageId('doc-1', 'sheet-1', 'node-9', 1);
+  const detIdOther = buildDeterministicNodeDocPageId('doc-1', 'sheet-1', 'node-10');
+  assert.equal(detIdA, detIdB, 'Deterministic page ID must be stable for identical node tuple');
+  assert.notEqual(detIdA, detIdGen1, 'Incrementing generation after unbind/trash must rotate to a distinct deterministic page ID');
+  assert.notEqual(detIdA, detIdOther, 'Distinct nodes must generate distinct deterministic page IDs');
+  assert.ok(/^page_mm_[0-9a-f]{16}$/.test(detIdA), `Unexpected deterministic page ID format: ${detIdA}`);
+  assert.ok(/^page_mm_[0-9a-f]{16}$/.test(detIdGen1), `Unexpected rotated page ID format: ${detIdGen1}`);
 
   // 2. summarizeDocBlocksContent: empty/whitespace/divider vs rich text/image/table/math/code
   const emptySum = summarizeDocBlocksContent([

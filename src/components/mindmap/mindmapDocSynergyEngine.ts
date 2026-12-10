@@ -76,6 +76,34 @@ export function buildMindMapNodeLinkKey(
   return `${mindmapDocId}::${sheetId}::${nodeId}`;
 }
 
+/**
+ * Deterministic, collision-resistant page ID derived purely from the canonical
+ * `(mindmapDocId, sheetId, nodeId)` tuple so an unbound virtual draft DocPage
+ * seamlessly transitions into a persisted DocPage without changing React `key`
+ * or unmounting the editor.
+ */
+export function buildDeterministicNodeDocPageId(
+  mindmapDocId: string,
+  sheetId: string,
+  nodeId: string,
+  generation = 0
+): string {
+  const baseKey = buildMindMapNodeLinkKey(mindmapDocId, sheetId, nodeId);
+  const input = generation > 0 ? `${baseKey}::gen:${generation}` : baseKey;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `page_mm_${hex1}${hex2}`;
+}
+
 export function clampSplitMapRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_MAP_RATIO;
   return Math.max(SPLIT_RATIO_MIN, Math.min(SPLIT_RATIO_MAX, ratio));
