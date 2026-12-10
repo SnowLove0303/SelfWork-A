@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { DocBlock, BlockType, DocPage } from '../../../types/docs.ts';
+import { DocTemplateDefinition } from '../../../services/docTemplates.ts';
 import { SlashMenu, SLASH_MENU_ITEMS } from './SlashMenu.tsx';
 import { PageMentionMenu } from './PageMentionMenu.tsx';
 import { BlockContextMenu } from './BlockContextMenu.tsx';
@@ -95,6 +96,8 @@ interface BlockItemProps {
   onScrollToHeading?: (headingId: string) => void;
   /** 划词添加批注回调 */
   onAddComment?: (text: string, blockId: string) => void;
+  /** 右键菜单载入文档模板回调 */
+  onSelectTemplate?: (template: DocTemplateDefinition) => void;
   /** 跨块连续划选高亮状态 */
   isCrossSelected?: boolean;
 }
@@ -172,6 +175,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
   allBlocks,
   onScrollToHeading,
   onAddComment,
+  onSelectTemplate,
   isCrossSelected,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -897,8 +901,9 @@ export const BlockItem: React.FC<BlockItemProps> = ({
     }
   };
 
-  // 6. 右键上下文菜单捕获与选区冻结
+  // 6. 右键上下文菜单捕获与选区冻结（Shift+右键透传系统原生菜单）
   const handleContextMenu = (e: React.MouseEvent) => {
+    if (e.shiftKey) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -1340,6 +1345,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
             onApplyLink={handleApplyLink}
             onApplyHighlight={handleApplyHighlight}
             onTurnInto={handleTurnInto}
+            onSelectTemplate={onSelectTemplate}
             onCopy={handleCopy}
             onCut={handleCut}
             onClose={() => updateContextMenuOpen(false)}
@@ -2196,6 +2202,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
           onApplyLink={handleApplyLink}
           onApplyHighlight={handleApplyHighlight}
           onTurnInto={handleTurnInto}
+          onSelectTemplate={onSelectTemplate}
           onCopy={handleCopy}
           onCut={handleCut}
           onClose={() => updateContextMenuOpen(false)}

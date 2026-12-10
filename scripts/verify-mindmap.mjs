@@ -2527,7 +2527,7 @@ async function runProbes() {
       `Split synergy mode must mount native BlockEditor directly with zero intermediate starter box: ${JSON.stringify(splitInitCheck)}`
     );
 
-    // Select Branch 1 (unbound) -> verify native BlockEditor renders immediately AND browsing creates 0 junk pages
+    // Select Branch 1 (unbound) -> verify native BlockEditor renders cleanly with ZERO inline template cards AND 0 junk pages
     await clickSelector(cdp, `[data-node-id="${skipTargets.b1}"]`, 'Select unbound 分支主题 1 in split mode');
     await cdp.waitLayoutSettle(180);
     const lazyBrowseCheck = await cdp.evalJson(`(() => {
@@ -2535,20 +2535,96 @@ async function runProbes() {
       const pagesCount = pagesRaw ? JSON.parse(pagesRaw).length : 0;
       const pane = document.querySelector('[data-testid="mindmap-doc-synergy-pane"]');
       const editor = document.querySelector('[data-testid="doc-block-editor"]');
+      const editorText = editor?.textContent || '';
       return {
         pagesCountAfterBrowse: pagesCount,
         isVirtualDraft: pane?.getAttribute('data-synergy-virtual-draft') === 'true',
         hasNativeEditor: Boolean(editor),
-        showsNodeTitle: (editor?.textContent || '').includes('分支主题 1'),
+        showsNodeTitle: editorText.includes('分支主题 1'),
+        hasInlineTemplateCards: editorText.includes('载入此模板'),
       };
     })()`);
     assert(
       lazyBrowseCheck.pagesCountAfterBrowse === splitInitCheck.pagesCountBefore &&
         lazyBrowseCheck.isVirtualDraft &&
         lazyBrowseCheck.hasNativeEditor &&
-        lazyBrowseCheck.showsNodeTitle,
-      `Browsing empty node must show native BlockEditor directly and persist 0 junk doc pages: ${JSON.stringify(lazyBrowseCheck)}`
+        lazyBrowseCheck.showsNodeTitle &&
+        !lazyBrowseCheck.hasInlineTemplateCards,
+      `Browsing empty node must show clean native BlockEditor with zero inline template cards and 0 junk pages: ${JSON.stringify(lazyBrowseCheck)}`
     );
+
+    // Right-click inside an editable block -> verify BlockContextMenu opens with "载入文档模板" submenu (4 templates)
+    const blockRightClickOpened = await cdp.evalJson(`(() => {
+      const ce = document.querySelector('[data-testid="doc-block-editor"] [contenteditable="true"]');
+      if (!ce) return false;
+      const r = ce.getBoundingClientRect();
+      ce.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: Math.round(r.left + 40),
+        clientY: Math.round(r.top + 12),
+      }));
+      return true;
+    })()`);
+    assert(blockRightClickOpened, 'Must be able to dispatch right-click on editable block');
+    await cdp.waitLayoutSettle(140);
+    await clickSelector(cdp, '[data-testid="block-ctx-templates-trigger"]', 'Open templates submenu in BlockContextMenu');
+    await cdp.waitLayoutSettle(140);
+    const blockCtxCheck = await cdp.evalJson(`(() => {
+      const menu = document.querySelector('[data-testid="block-context-menu"]');
+      const sub = document.querySelector('[data-testid="block-ctx-templates-submenu"]');
+      const tmplCount = sub ? sub.querySelectorAll('[data-doc-template-option]').length : 0;
+      const mr = menu ? menu.getBoundingClientRect() : null;
+      const sr = sub ? sub.getBoundingClientRect() : null;
+      const inside = (r) => Boolean(r && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight);
+      return {
+        open: Boolean(menu) && Boolean(sub),
+        tmplCount,
+        insideViewport: inside(mr) && inside(sr),
+      };
+    })()`);
+    assert(
+      blockCtxCheck.open && blockCtxCheck.tmplCount === 4 && blockCtxCheck.insideViewport,
+      `Right-clicking editable block must open BlockContextMenu with viewport-clamped 4-template submenu: ${JSON.stringify(blockCtxCheck)}`
+    );
+    await saveShot(cdp, '35b-block-context-menu-templates');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(100);
+
+    // Right-click on blank editor canvas whitespace -> verify DocEditorContextMenu opens directly with 4 templates
+    const canvasRightClickOpened = await cdp.evalJson(`(() => {
+      const editor = document.querySelector('[data-testid="doc-block-editor-canvas"]');
+      if (!editor) return false;
+      const r = editor.getBoundingClientRect();
+      editor.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: Math.round(r.left + 48),
+        clientY: Math.round(r.bottom - 60),
+      }));
+      return true;
+    })()`);
+    assert(canvasRightClickOpened, 'Must be able to dispatch right-click on blank BlockEditor canvas');
+    await cdp.waitLayoutSettle(140);
+    const ctxMenuCheck = await cdp.evalJson(`(() => {
+      const menu = document.querySelector('[data-testid="doc-editor-context-menu"]');
+      const tmplCount = menu ? menu.querySelectorAll('[data-doc-template-option]').length : 0;
+      const r = menu ? menu.getBoundingClientRect() : null;
+      return {
+        open: Boolean(menu),
+        tmplCount,
+        insideViewport: Boolean(r && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight),
+      };
+    })()`);
+    assert(
+      ctxMenuCheck.open && ctxMenuCheck.tmplCount === 4 && ctxMenuCheck.insideViewport,
+      `Right-clicking blank BlockEditor canvas must open viewport-clamped DocEditorContextMenu with 4 templates: ${JSON.stringify(ctxMenuCheck)}`
+    );
+    await saveShot(cdp, '35c-doc-editor-context-menu');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(100);
 
     // Type real text directly into the native BlockEditor's contenteditable block -> verify transparent materialization + node card doc badge
     const editorBlockPt = await cdp.evalJson(`(() => {

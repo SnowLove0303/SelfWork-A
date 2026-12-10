@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BlockType } from '../../../types/docs.ts';
+import { DOC_TEMPLATES, DocTemplateDefinition } from '../../../services/docTemplates.ts';
 import {
   Bold,
   Italic,
@@ -22,6 +23,7 @@ import {
   MessageSquare,
   ChevronRight,
   Link,
+  Sparkles,
 } from 'lucide-react';
 
 export interface BlockContextMenuProps {
@@ -34,6 +36,7 @@ export interface BlockContextMenuProps {
   onApplyHighlight?: (highlight: string) => void;
   onApplyLink?: (url: string) => void;
   onTurnInto: (type: BlockType) => void;
+  onSelectTemplate?: (template: DocTemplateDefinition) => void;
   onCopy: () => void;
   onCut: () => void;
   onClose: () => void;
@@ -46,23 +49,30 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
   onApplyLink,
   onApplyHighlight,
   onTurnInto,
+  onSelectTemplate,
   onCopy,
   onCut,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const submenuRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [stylePos, setStylePos] = useState({ top: position.y, left: position.x });
 
-  // 二级子弹窗状态 (用于 H1/H2/H3 标题收拢)
-  const [headingSubmenuOpen, setHeadingSubmenuOpen] = useState(false);
+  // 二级子弹窗状态（互斥：标题层级 / 文档模板）
+  const [activeSubmenu, setActiveSubmenu] = useState<'heading' | 'template' | null>(null);
+  const [submenuTick, setSubmenuTick] = useState(0);
   const [submenuPos, setSubmenuPos] = useState({ top: 0, left: 0 });
-  const closeSubmenuTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const submenuAnchorRectRef = useRef<DOMRect | null>(null);
+  const closeSubmenuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 高亮色板内联展开状态
   const [highlightPaletteOpen, setHighlightPaletteOpen] = useState(false);
   // 链接输入框内联展开状态
   const [linkInputOpen, setLinkInputOpen] = useState(false);
+  const linkInputOpenRef = useRef(linkInputOpen);
+  linkInputOpenRef.current = linkInputOpen;
   const [linkUrl, setLinkUrl] = useState('');
   const linkInputRef = useRef<HTMLInputElement>(null);
 
@@ -75,86 +85,111 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
     { color: '#FF9A3C40', label: '橙' },
   ];
 
-  // 1. 视窗碰撞检测自适应防溢出算法 (主菜单)
-  useEffect(() => {
+  // 1. 视窗碰撞检测自适应防溢出算法 (主菜单实测尺寸)
+  const posX = position.x;
+  const posY = position.y;
+  const hasTemplateEntry = Boolean(onSelectTemplate);
+  useLayoutEffect(() => {
     const padding = 12;
-    const menuWidth = 260; // 紧凑优雅宽度
-    const menuHeight = 280;
+    const menuWidth = menuRef.current?.offsetWidth || 260;
+    const menuHeight = menuRef.current?.offsetHeight || 360;
 
-    let left = position.x;
-    let top = position.y;
+    let left = posX;
+    let top = posY;
 
     if (left + menuWidth > window.innerWidth - padding) {
       left = Math.max(padding, window.innerWidth - menuWidth - padding);
     }
     if (top + menuHeight > window.innerHeight - padding) {
-      top = Math.max(padding, top - menuHeight);
+      top = Math.max(padding, window.innerHeight - menuHeight - padding);
     }
-    setStylePos({ top, left });
-  }, [position]);
+    setStylePos({ top: Math.max(padding, top), left: Math.max(padding, left) });
+  }, [posX, posY, hasSelection, hasTemplateEntry, highlightPaletteOpen, linkInputOpen]);
 
-  // 2. 点击外部与 Esc 键自动关闭 (增加 50ms 延迟挂载与右键忽略)
+  // 2. 点击外部、外部右键、窗口缩放/滚动与 Esc 键自动关闭（捕获阶段拦截 Esc，防止透传至外层导图画布）
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (e.button === 2) return;
-      const target = e.target as Node;
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(target) &&
-        (!submenuRef.current || !submenuRef.current.contains(target))
-      ) {
-        onClose();
+    const isInsideMenus = (target: EventTarget | null) => {
+      const node = target as Node | null;
+      if (!node) return false;
+      return Boolean(
+        (menuRef.current && menuRef.current.contains(node)) ||
+        (submenuRef.current && submenuRef.current.contains(node))
+      );
+    };
+    const handleOutsideEvent = (e: MouseEvent) => {
+      if (!isInsideMenus(e.target)) {
+        onCloseRef.current();
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        e.preventDefault();
+        e.stopPropagation();
+        if (linkInputOpenRef.current) {
+          setLinkInputOpen(false);
+          setLinkUrl('');
+          return;
+        }
+        onCloseRef.current();
       }
     };
+    const handleResize = () => onCloseRef.current();
+    const handleScroll = (e: Event) => {
+      if (isInsideMenus(e.target)) return;
+      onCloseRef.current();
+    };
 
-    timer = setTimeout(() => {
-      window.addEventListener('mousedown', handleOutsideClick);
-      window.addEventListener('keydown', handleKeyDown);
-    }, 50);
+    document.addEventListener('mousedown', handleOutsideEvent, true);
+    document.addEventListener('contextmenu', handleOutsideEvent, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('scroll', handleScroll, true);
 
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener('mousedown', handleOutsideClick);
-      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleOutsideEvent, true);
+      document.removeEventListener('contextmenu', handleOutsideEvent, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', handleScroll, true);
       if (closeSubmenuTimerRef.current) clearTimeout(closeSubmenuTimerRef.current);
     };
-  }, [onClose]);
+  }, []);
 
-  // 打开标题二级子菜单并计算自适应防溢出坐标
-  const handleOpenHeadingSubmenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+  // 打开二级子菜单并缓存触发锚点，实际宽高由 useLayoutEffect 测量防溢出
+  const handleOpenSubmenu = (kind: 'heading' | 'template', e: React.MouseEvent<HTMLButtonElement>) => {
     if (closeSubmenuTimerRef.current) {
       clearTimeout(closeSubmenuTimerRef.current);
       closeSubmenuTimerRef.current = null;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const submenuWidth = 195;
-    const submenuHeight = 135;
+    submenuAnchorRectRef.current = e.currentTarget.getBoundingClientRect();
+    setActiveSubmenu(kind);
+    setSubmenuTick((t) => t + 1);
+  };
+
+  useLayoutEffect(() => {
+    if (!activeSubmenu) return;
+    const rect = submenuAnchorRectRef.current;
+    const el = submenuRef.current;
+    if (!rect || !el) return;
     const padding = 12;
+    const submenuWidth = el.offsetWidth;
+    const submenuHeight = el.offsetHeight;
 
     let left = rect.right + 4;
     let top = rect.top - 4;
-
-    // 若右侧超出视窗，自动向左翻转
     if (left + submenuWidth > window.innerWidth - padding) {
       left = Math.max(padding, rect.left - submenuWidth - 4);
     }
-    // 若底部超出视窗，向上靠齐
     if (top + submenuHeight > window.innerHeight - padding) {
       top = Math.max(padding, window.innerHeight - submenuHeight - padding);
     }
-    setSubmenuPos({ top, left });
-    setHeadingSubmenuOpen(true);
-  };
+    setSubmenuPos({ top: Math.max(padding, top), left: Math.max(padding, left) });
+  }, [activeSubmenu, submenuTick]);
 
   const handleScheduleCloseSubmenu = () => {
+    if (closeSubmenuTimerRef.current) clearTimeout(closeSubmenuTimerRef.current);
     closeSubmenuTimerRef.current = setTimeout(() => {
-      setHeadingSubmenuOpen(false);
+      setActiveSubmenu(null);
     }, 150);
   };
 
@@ -167,7 +202,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
 
   const handleSelectHeading = (type: 'h1' | 'h2' | 'h3') => {
     onTurnInto(type);
-    setHeadingSubmenuOpen(false);
+    setActiveSubmenu(null);
     onClose();
   };
 
@@ -194,6 +229,8 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
     <>
       <div
         ref={menuRef}
+        data-testid="block-context-menu"
+        data-synergy-scope="doc-context-menu"
         style={{
           position: 'fixed',
           top: `${stylePos.top}px`,
@@ -201,7 +238,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           zIndex: 999999,
         }}
         onContextMenu={(e) => e.preventDefault()}
-        className="w-64 bg-[#0c101a]/[0.98] backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl p-2 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100 space-y-2 pointer-events-auto"
+        className="w-64 bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl p-2 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100 space-y-2 pointer-events-auto"
       >
         {/* 1. 行内排版工具行 */}
         <div>
@@ -302,10 +339,6 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     handleLinkConfirm();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setLinkInputOpen(false);
-                    setLinkUrl('');
                   }
                 }}
                 placeholder="https://..."
@@ -363,7 +396,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('p')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <Type size={13} className="text-slate-400" />
@@ -372,11 +405,11 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
 
             {/* 标题聚合项 (二级子弹窗入口) */}
             <button
-              onMouseEnter={handleOpenHeadingSubmenu}
+              onMouseEnter={(e) => handleOpenSubmenu('heading', e)}
               onMouseLeave={handleScheduleCloseSubmenu}
-              onClick={handleOpenHeadingSubmenu}
+              onClick={(e) => handleOpenSubmenu('heading', e)}
               className={`w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
-                headingSubmenuOpen
+                activeSubmenu === 'heading'
                   ? 'bg-sky-500/20 text-sky-200'
                   : 'hover:bg-white/10 text-slate-300 hover:text-white'
               }`}
@@ -392,7 +425,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('todo')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <CheckSquare size={13} className="text-purple-400" />
@@ -403,7 +436,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('bullet')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <List size={13} className="text-cyan-400" />
@@ -414,7 +447,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('numbered')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <ListOrdered size={13} className="text-blue-400" />
@@ -425,7 +458,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('callout')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <MessageSquare size={13} className="text-violet-400" />
@@ -436,7 +469,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('quote')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <Quote size={13} className="text-yellow-400" />
@@ -447,7 +480,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onTurnInto('code')}
-              onMouseEnter={() => setHeadingSubmenuOpen(false)}
+              onMouseEnter={() => setActiveSubmenu(null)}
               className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
             >
               <CodeIcon size={13} className="text-rose-400" />
@@ -455,6 +488,31 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 2.5 载入文档模板 (二级子弹窗入口) */}
+        {onSelectTemplate && (
+          <div className="pt-1 border-t border-white/5">
+            <button
+              type="button"
+              data-testid="block-ctx-templates-trigger"
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={(e) => handleOpenSubmenu('template', e)}
+              onMouseLeave={handleScheduleCloseSubmenu}
+              onClick={(e) => handleOpenSubmenu('template', e)}
+              className={`w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                activeSubmenu === 'template'
+                  ? 'bg-sky-500/20 text-sky-200'
+                  : 'hover:bg-white/10 text-slate-300 hover:text-white'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <Sparkles size={13} className="text-sky-400" />
+                <span>载入文档模板</span>
+              </div>
+              <ChevronRight size={13} className="text-slate-500" />
+            </button>
+          </div>
+        )}
 
         {/* 3. 剪贴板动作 */}
         {hasSelection && (
@@ -482,9 +540,11 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
       </div>
 
       {/* 4. 标题二级子弹窗 (Headings Submenu) */}
-      {headingSubmenuOpen && (
+      {activeSubmenu === 'heading' && (
         <div
           ref={submenuRef}
+          data-testid="block-ctx-headings-submenu"
+          data-synergy-scope="doc-context-menu"
           style={{
             position: 'fixed',
             top: `${submenuPos.top}px`,
@@ -494,7 +554,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           onMouseEnter={handleCancelCloseSubmenu}
           onMouseLeave={handleScheduleCloseSubmenu}
           onContextMenu={(e) => e.preventDefault()}
-          className="w-48 bg-[#0c101a]/[0.98] backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
+          className="w-48 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
         >
           <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
             选择标题层级
@@ -532,6 +592,55 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             </div>
             <span className="text-[10px] text-slate-500 font-mono">H3</span>
           </button>
+        </div>
+      )}
+
+      {/* 5. 文档模板二级子弹窗 (Templates Submenu) */}
+      {activeSubmenu === 'template' && onSelectTemplate && (
+        <div
+          ref={submenuRef}
+          data-testid="block-ctx-templates-submenu"
+          data-synergy-scope="doc-context-menu"
+          role="menu"
+          aria-label="载入文档模板"
+          style={{
+            position: 'fixed',
+            top: `${submenuPos.top}px`,
+            left: `${submenuPos.left}px`,
+            zIndex: 1000000,
+          }}
+          onMouseEnter={handleCancelCloseSubmenu}
+          onMouseLeave={handleScheduleCloseSubmenu}
+          onContextMenu={(e) => e.preventDefault()}
+          className="w-64 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
+        >
+          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
+            选择文档模板
+          </div>
+          {DOC_TEMPLATES.map((tmpl) => (
+            <button
+              key={tmpl.id}
+              type="button"
+              role="menuitem"
+              data-doc-template-option={tmpl.id}
+              title={tmpl.description}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onSelectTemplate(tmpl);
+                setActiveSubmenu(null);
+                onClose();
+              }}
+              className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-white/10 text-slate-300 hover:text-white transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-sm leading-none shrink-0">{tmpl.icon}</span>
+                <span className="truncate">{tmpl.name}</span>
+              </div>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 font-mono shrink-0">
+                {tmpl.category}
+              </span>
+            </button>
+          ))}
         </div>
       )}
     </>,

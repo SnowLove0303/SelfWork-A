@@ -4,7 +4,7 @@ import { BlockItem } from './BlockItem.tsx';
 import { loadDocBlocks, saveDocBlocks } from '../../../services/docsDb.ts';
 import { exportBlocksToMarkdown } from '../../../services/markdownExport.ts';
 import { exportBlocksToHtml } from '../../../services/htmlExport.ts';
-import { DocTemplatePicker } from './DocTemplatePicker.tsx';
+import { DocEditorContextMenu } from './DocEditorContextMenu.tsx';
 import { DocTemplateDefinition } from '../../../services/docTemplates.ts';
 import { DocHistoryDrawer } from './DocHistoryDrawer.tsx';
 import { saveDocSnapshot } from '../../../services/docHistory.ts';
@@ -161,12 +161,16 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     setCrossSelectedBlockIds((prev) => (prev.size > 0 ? new Set() : prev));
   }, []);
 
-  // 模板库与版本历史状态
-  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+  // 右键菜单与版本历史状态（模板选择收纳至编辑区右键菜单与顶栏浮层，绝不侵占空白文档正文）
+  const templateTriggerBtnRef = useRef<HTMLButtonElement>(null);
+  const [editorContextMenu, setEditorContextMenu] = useState<{
+    x: number;
+    y: number;
+    selectionText: string;
+  } | null>(null);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
   const [previewSnapshot, setPreviewSnapshot] = useState<DocSnapshot | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
-  const isEmptyDoc = blocks.length <= 1 && (blocks[0]?.content.trim() === '' || blocks.length === 0);
 
   // 行内批注与评论流状态
   const [showCommentDrawer, setShowCommentDrawer] = useState(false);
@@ -339,7 +343,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         .catch((err) => {
           console.warn('[BlockEditor] handleSelectTemplate persist failed:', err);
         });
-      setShowTemplatePicker(false);
+      setEditorContextMenu(null);
     },
     [page.id, pushUndo, persistDocBlocks]
   );
@@ -433,6 +437,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     });
 
     if (isVirtualDraftRef.current) {
+      setEditorContextMenu(null);
       hasPendingChangesRef.current = false;
       const defaultBlock = initDefaultBlankBlock();
       setBlocks([defaultBlock]);
@@ -455,6 +460,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     }
 
     const fetchBlocks = async () => {
+      setEditorContextMenu(null);
       loadingRef.current = true;
       hasPendingChangesRef.current = false;
       setLoading(true);
@@ -1189,13 +1195,32 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             >
               <Redo2 size={13} />
             </button>
-            {/* 技术模板库按钮 */}
+            {/* 技术模板库浮层按钮（与编辑区右键菜单共享同一模板入口，不侵占正文） */}
             <button
-              onClick={() => setShowTemplatePicker(!showTemplatePicker)}
-              className={`p-1 hover:bg-white/10 rounded transition-colors ${
-                showTemplatePicker ? 'text-sky-400 bg-sky-500/10' : 'text-slate-400 hover:text-sky-300'
+              ref={templateTriggerBtnRef}
+              type="button"
+              disabled={Boolean(previewSnapshot)}
+              onClick={(e) => {
+                if (previewSnapshot) return;
+                if (editorContextMenu) {
+                  setEditorContextMenu(null);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                setEditorContextMenu({
+                  x: Math.round(rect.left),
+                  y: Math.round(rect.bottom + 6),
+                  selectionText: '',
+                });
+              }}
+              className={`p-1 rounded transition-colors ${
+                previewSnapshot
+                  ? 'text-slate-600 cursor-not-allowed opacity-50'
+                  : editorContextMenu
+                    ? 'hover:bg-white/10 text-sky-400 bg-sky-500/10'
+                    : 'hover:bg-white/10 text-slate-400 hover:text-sky-300'
               }`}
-              title="技术模板库"
+              title={previewSnapshot ? '只读预览快照时不可载入模板' : '载入文档模板（亦可在正文区右键唤起）'}
             >
               <Sparkles size={13} />
             </button>
@@ -1350,10 +1375,31 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           onReplaceCurrent={handleReplaceCurrent}
           onReplaceAll={handleReplaceAll}
         />
-        {/* 页面内容正文区域 (包含顶部沉浸式大封面条带及正文流) */}
+        {/* 页面内容正文区域 (包含顶部沉浸式大封面条带及正文流；右键唤起模板与文档快捷菜单，Shift+右键透传原生菜单) */}
         <div
           ref={scrollContainerRef}
-          onScroll={handleScrollContent}
+          data-testid="doc-block-editor-canvas"
+          onScroll={() => {
+            if (editorContextMenu) setEditorContextMenu(null);
+            handleScrollContent();
+          }}
+          onContextMenu={(e) => {
+            if (e.shiftKey) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('button, a, input, textarea')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const customSel =
+              activeSelectionRangeRef.current && !activeSelectionRangeRef.current.collapsed
+                ? activeSelectionRangeRef.current.toString()
+                : '';
+            const selText = (customSel || window.getSelection()?.toString() || '').trim();
+            setEditorContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              selectionText: selText,
+            });
+          }}
           className="flex-1 overflow-y-auto min-w-0 doc-typography custom-scrollbar"
         >
           {/* 若 page.cover 存在：在页面正文滚动区最顶端渲染 h-40 的大封面条带 */}
@@ -1496,14 +1542,6 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 </div>
               )}
 
-              {/* 空白文档技术模板快捷选择卡片 */}
-              {(isEmptyDoc || showTemplatePicker) && !previewSnapshot && (
-                <DocTemplatePicker
-                  onSelectTemplate={handleSelectTemplate}
-                  onDismiss={showTemplatePicker ? () => setShowTemplatePicker(false) : undefined}
-                />
-              )}
-
             {/* 块流渲染 (解冻垂直排版外边距，彻底移除破坏性的 space-y-*) */}
             <div
               className="min-h-[400px]"
@@ -1594,6 +1632,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                     allBlocks={blocks}
                     onScrollToHeading={handleScrollToHeading}
                     onAddComment={handleAddComment}
+                    onSelectTemplate={previewSnapshot ? undefined : handleSelectTemplate}
                     isCrossSelected={crossSelectedBlockIds.has(block.id)}
                   />
                 );
@@ -1859,6 +1898,25 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           </div>
         </div>
       )}
+      {/* 编辑区右键上下文菜单（模板载入 + 快捷文档操作） */}
+      <DocEditorContextMenu
+        position={editorContextMenu ? { x: editorContextMenu.x, y: editorContextMenu.y } : null}
+        triggerRef={templateTriggerBtnRef}
+        hasSelection={Boolean(editorContextMenu?.selectionText)}
+        canApplyTemplate={!previewSnapshot}
+        onSelectTemplate={handleSelectTemplate}
+        onCopySelection={() => {
+          const text = editorContextMenu?.selectionText || '';
+          if (text && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(text).catch((err) => {
+              console.warn('[BlockEditor] context menu copy failed:', err);
+            });
+          }
+        }}
+        onOpenFind={() => setIsFindOpen(true)}
+        onExportMarkdown={handleExportMarkdown}
+        onClose={() => setEditorContextMenu(null)}
+      />
     </div>
   );
 };
