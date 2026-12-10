@@ -133,7 +133,7 @@ export interface MindMapNumberingConfig {
   gap?: number;
 }
 
-export type MindMapViewMode = 'map' | 'outliner' | 'gantt' | 'pitch';
+export type MindMapViewMode = 'map' | 'split' | 'doc' | 'outliner' | 'gantt' | 'pitch';
 
 export interface MindMapFilterCriteria {
   markers?: string[];

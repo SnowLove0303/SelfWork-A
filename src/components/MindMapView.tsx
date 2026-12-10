@@ -22,6 +22,8 @@ import {
   Unlink2,
   EyeOff,
   Network,
+  Columns2,
+  FileText,
   AlignLeft,
   GanttChart,
   Presentation,
@@ -91,6 +93,10 @@ import { MindMapThemeEditorModal } from './mindmap/MindMapThemeEditorModal.tsx';
 import { MindMapSnapshotModal } from './mindmap/MindMapSnapshotModal.tsx';
 import { MindMapMarkerLegend } from './mindmap/MindMapMarkerLegend.tsx';
 import { MindMapCanvasScrollbars } from './mindmap/MindMapCanvasScrollbars.tsx';
+import { MindMapDocSynergyPane } from './mindmap/MindMapDocSynergyPane.tsx';
+import { MindMapDeleteDocConfirmModal } from './mindmap/MindMapDeleteDocConfirmModal.tsx';
+import { useMindMapDocSynergy } from './mindmap/useMindMapDocSynergy.ts';
+import { computeSplitPaneLayout } from './mindmap/mindmapDocSynergyEngine.ts';
 import { OPEN_SETTINGS_EVENT } from './settings/settingsCatalog.ts';
 import { MindMapQuickEntryModal } from './mindmap/MindMapQuickEntryModal.tsx';
 import { useMindMapExternalSync } from './mindmap/useMindMapExternalSync.ts';
@@ -348,7 +354,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [viewMode, setViewMode] = useState<MindMapViewMode>('map');
 
   useEffect(() => {
-    if (viewMode !== 'map') {
+    if (viewMode !== 'map' && viewMode !== 'split') {
       setIsHandMode(false);
       setIsSpacePanHeld(false);
       spaceHoldRef.current = { down: false, didPan: false, downAt: 0 };
@@ -383,6 +389,29 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const hiddenImageInputRef = useRef<HTMLInputElement>(null);
   const imageTargetNodeIdRef = useRef<string | null>(null);
   const canvasStageRowRef = useRef<HTMLDivElement>(null);
+  const stageContainerRef = useRef<HTMLDivElement>(null);
+  const [stageWidth, setStageWidth] = useState<number>(1100);
+  const [isSplitDragging, setIsSplitDragging] = useState(false);
+  const synergyFlushRef = useRef<(() => Promise<void>) | null>(null);
+  const synergyTitleSyncRef = useRef<((nodeId: string, title: string) => void) | null>(null);
+  const synergyDeleteGuardRef = useRef<((nodeIds: string[]) => void) | null>(null);
+
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setStageWidth(Math.round(w));
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, [currentView]);
   const outlinePanelResize = useResizablePanel({
     id: 'mindmap-outline',
     defaultWidth: 228,
@@ -650,6 +679,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   const selectOnlyNodes = useCallback(
     (ids: string[]) => {
+      void synergyFlushRef.current?.();
       clearSecondarySelections();
       setSelectedIds(ids);
     },
@@ -1115,6 +1145,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   }, []);
 
   const handleBackToPartitions = useCallback(() => {
+    void synergyFlushRef.current?.();
     if (activeDocId) {
       setStorage((prev) => {
         const updated = {
@@ -1170,6 +1201,38 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     setEditingId(newSiblingId);
   }, [activeDocument, activeSnapshot, selectedId, handleAddChild, mutateNode, selectOnlyNodes]);
 
+  const executeNodeDeletion = useCallback(
+    (nodeIds: string[]) => {
+      if (!activeDocument || nodeIds.length === 0) return;
+      const baseSnap = createSnapshotFromDoc(activeDocument);
+      const res = applyDeleteNodes(baseSnap, nodeIds);
+      if (!res.ok) return;
+      pushUndoSnapshot(activeDocument);
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => {
+          if (d.id !== activeDocument.id) return d;
+          const norm = normalizeDocumentSheets(d);
+          const curSheet = getActiveSheet(norm);
+          const nextSheet: MindMapSheet = {
+            ...curSheet,
+            root: res.value.snapshot.root,
+            relationships: res.value.snapshot.relationships,
+            floatingTopics: res.value.snapshot.floatingTopics,
+            zones: res.value.snapshot.zones,
+          };
+          return {
+            ...syncActiveSheetToDocFields(norm, nextSheet),
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+      selectOnlyNodes([res.value.nextSelectedId]);
+      setEditingId(null);
+    },
+    [activeDocument, pushUndoSnapshot, selectOnlyNodes]
+  );
+
   const handleDeleteSelection = useCallback(() => {
     if (!activeDocument) return;
 
@@ -1212,6 +1275,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     }
 
     if (selectedSummaryRef) {
+      const hostHit = activeSnapshot
+        ? findNodeInSnapshot(activeSnapshot, selectedSummaryRef.hostNodeId)
+        : null;
+      const summaryTopicId = hostHit?.node.summaries?.find(
+        (s) => s.id === selectedSummaryRef.summaryId
+      )?.topic.id;
+      if (summaryTopicId && synergyDeleteGuardRef.current) {
+        synergyDeleteGuardRef.current([summaryTopicId]);
+        return;
+      }
       mutateNode(selectedSummaryRef.hostNodeId, (node) => {
         node.summaries = (node.summaries ?? []).filter(
           (s) => s.id !== selectedSummaryRef.summaryId
@@ -1222,31 +1295,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     }
 
     if (selectedIds.length === 0) return;
-    const baseSnap = createSnapshotFromDoc(activeDocument);
-    const res = applyDeleteNodes(baseSnap, selectedIds);
-    if (!res.ok) return;
-    pushUndoSnapshot(activeDocument);
-    setStorage((prev) => ({
-      ...prev,
-      documents: prev.documents.map((d) => {
-        if (d.id !== activeDocument.id) return d;
-        const norm = normalizeDocumentSheets(d);
-        const curSheet = getActiveSheet(norm);
-        const nextSheet: MindMapSheet = {
-          ...curSheet,
-          root: res.value.snapshot.root,
-          relationships: res.value.snapshot.relationships,
-          floatingTopics: res.value.snapshot.floatingTopics,
-          zones: res.value.snapshot.zones,
-        };
-        return {
-          ...syncActiveSheetToDocFields(norm, nextSheet),
-          updatedAt: Date.now(),
-        };
-      }),
-    }));
-    selectOnlyNodes([res.value.nextSelectedId]);
-    setEditingId(null);
+    if (synergyDeleteGuardRef.current) {
+      synergyDeleteGuardRef.current(selectedIds);
+    } else {
+      executeNodeDeletion(selectedIds);
+    }
   }, [
     activeDocument,
     selectedRelationshipId,
@@ -1257,8 +1310,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     selectedIds,
     commitSnapshot,
     mutateNode,
-    pushUndoSnapshot,
-    selectOnlyNodes,
+    executeNodeDeletion,
+    activeSnapshot,
   ]);
 
   const handleUpdateTitle = useCallback(
@@ -1302,10 +1355,120 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           }),
         };
       });
+      synergyTitleSyncRef.current?.(id, newTitle);
       setEditingId(null);
       setEditingSeed(null);
     },
     [activeDocument]
+  );
+
+  // 导图-文档双向协同 Hook（L4 状态编排：链接加载、懒建文档、双向标题同步、删前确认防误删、分屏比例持久化）
+  const docSynergy = useMindMapDocSynergy({
+    activeDocument,
+    activeSheet,
+    activeSnapshot,
+    selectedNode,
+    onUpdateMindMapNodeTitle: handleUpdateTitle,
+    onExecuteNodeDeletion: executeNodeDeletion,
+  });
+  synergyFlushRef.current = docSynergy.flushActiveDoc;
+  synergyTitleSyncRef.current = docSynergy.syncTitleFromMindMap;
+  synergyDeleteGuardRef.current = docSynergy.requestGuardedNodeDeletion;
+
+  const splitLayout = useMemo(
+    () =>
+      computeSplitPaneLayout({
+        containerWidth: stageWidth,
+        preferredMapRatio: docSynergy.splitMapRatio,
+        minMapPx: 360,
+        minDocPx: 380,
+        dividerPx: 8,
+      }),
+    [stageWidth, docSynergy.splitMapRatio]
+  );
+
+  const switchViewMode = useCallback(
+    (nextMode: MindMapViewMode) => {
+      if (nextMode === viewMode) return;
+      void docSynergy.flushActiveDoc();
+      if (nextMode === 'split') {
+        setIsOutlineOpen(false);
+        setRightPanelMode('closed');
+        if (!selectedId && activeSnapshot) {
+          selectOnlyNodes([activeSnapshot.root.id]);
+        }
+      } else if (nextMode === 'doc') {
+        setRightPanelMode('closed');
+        if (!selectedId && activeSnapshot) {
+          selectOnlyNodes([activeSnapshot.root.id]);
+        }
+      }
+      setViewMode(nextMode);
+    },
+    [viewMode, docSynergy, selectedId, activeSnapshot, selectOnlyNodes]
+  );
+
+  const openNodeInDocSplit = useCallback(
+    (nodeId: string) => {
+      void docSynergy.flushActiveDoc();
+      selectOnlyNodes([nodeId]);
+      setEditingId(null);
+      setContextMenuTarget(null);
+      if (viewMode === 'map' || viewMode === 'outliner' || viewMode === 'gantt') {
+        setIsOutlineOpen(false);
+        setRightPanelMode('closed');
+        setViewMode('split');
+      }
+    },
+    [docSynergy, selectOnlyNodes, viewMode]
+  );
+
+  const startSplitDividerDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const containerEl = stageContainerRef.current;
+      if (!containerEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = containerEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+
+      setIsSplitDragging(true);
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = 'col-resize';
+
+      const onMove = (ev: PointerEvent) => {
+        const relX = ev.clientX - rect.left;
+        docSynergy.setSplitMapRatio(relX / rect.width);
+      };
+      const onUp = () => {
+        setIsSplitDragging(false);
+        document.body.style.cursor = prevCursor;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [docSynergy]
+  );
+
+  const nudgeSplitDividerKey = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        docSynergy.setSplitMapRatio(docSynergy.splitMapRatio - 0.04);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        docSynergy.setSplitMapRatio(docSynergy.splitMapRatio + 0.04);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        docSynergy.resetSplitMapRatio();
+      }
+    },
+    [docSynergy]
   );
 
   const handleCancelEdit = useCallback(() => {
@@ -2243,6 +2406,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const handleSelectSheet = useCallback(
     (sheetId: string) => {
       if (!activeDocId) return;
+      void synergyFlushRef.current?.();
       setStorage((prev) => ({
         ...prev,
         documents: prev.documents.map((raw) => {
@@ -2257,7 +2421,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       if (targetSheet) selectOnlyNodes([targetSheet.root.id]);
       setEditingId(null);
       setBranchFocusId(null);
-      setViewMode('map');
+      setViewMode((prev) => (prev === 'split' || prev === 'doc' ? prev : 'map'));
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
@@ -2356,6 +2520,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const handleDeleteSheet = useCallback(
     (sheetId: string) => {
       if (!activeDocId) return;
+      void synergyFlushRef.current?.();
       setStorage((prev) => ({
         ...prev,
         documents: prev.documents.map((raw) => {
@@ -2661,13 +2826,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const handleOutlinerDeleteNode = useCallback(
     (nodeId: string) => {
       if (!activeSnapshot) return;
-      const res = applyDeleteNodes(activeSnapshot, [nodeId]);
-      if (res.ok) {
-        commitSnapshot(() => res.value.snapshot);
-        selectOnlyNodes([res.value.nextSelectedId]);
+      if (synergyDeleteGuardRef.current) {
+        synergyDeleteGuardRef.current([nodeId]);
+      } else {
+        executeNodeDeletion([nodeId]);
       }
     },
-    [activeSnapshot, commitSnapshot, selectOnlyNodes]
+    [activeSnapshot, executeNodeDeletion]
   );
 
   const handleGanttAddTaskNode = useCallback(() => {
@@ -3505,10 +3670,21 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   // ==================== 全局快捷键调度器（完整无顶栏操作集） ====================
 
   useEffect(() => {
-    if (currentView !== 'canvas' || viewMode !== 'map') return;
+    const isCanvasActive =
+      viewMode === 'map' || (viewMode === 'split' && splitLayout.splitAllowed);
+    if (currentView !== 'canvas' || !isCanvasActive) return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (isGlobalSettingsOpen) return;
+      if (docSynergy.pendingDelete) return;
+      const activeElEarly = document.activeElement as HTMLElement | null;
+      const targetElEarly = e.target as HTMLElement | null;
+      if (
+        activeElEarly?.closest('[data-synergy-scope]') ||
+        targetElEarly?.closest('[data-synergy-scope]')
+      ) {
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       const keyLower = e.key.toLowerCase();
       if (mod && e.shiftKey && keyLower === 'm') {
@@ -3871,6 +4047,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     isGlobalSettingsOpen,
     lightboxNodeId,
     handleCancelEdit,
+    docSynergy.pendingDelete,
+    splitLayout.splitAllowed,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -3916,6 +4094,28 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       </div>
     );
   }
+
+  const renderDocSynergyPane = (paneMode: 'split' | 'doc') => (
+    <MindMapDocSynergyPane
+      mode={paneMode}
+      mindmapDocTitle={activeDocument.title}
+      sheetTitle={activeSheet?.title || '画布 1'}
+      selectedNode={selectedNode}
+      nodeBreadcrumb={docSynergy.selectedNodeBreadcrumb}
+      activeLink={docSynergy.selectedNodeLink}
+      boundPage={docSynergy.selectedBoundPage}
+      allPages={docSynergy.allDocPages}
+      flushRef={docSynergy.flushRef}
+      onSwitchMode={switchViewMode}
+      onSelectNode={(nid) => selectOnlyNodes([nid])}
+      onSyncNodeAndPageTitle={docSynergy.syncTitleFromDocPane}
+      onCreateBoundDoc={docSynergy.createBoundDoc}
+      onBindExistingDoc={docSynergy.bindExistingDoc}
+      onUnbindDoc={docSynergy.unbindDoc}
+      onBlocksChange={docSynergy.handleBlocksChange}
+      onUpdateBoundPageMeta={docSynergy.updateBoundPageMeta}
+    />
+  );
 
   return (
     <div
@@ -4259,10 +4459,19 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           </>
         )}
 
-        <div className="flex-1 relative overflow-hidden min-w-0 h-full">
-          {/* 顶部单行非重叠悬浮 HUD（弹性防碰撞：左导航胶囊 | 居中插入胶囊 | 右侧面板开关） */}
+        <div
+          ref={stageContainerRef}
+          className="flex-1 relative overflow-hidden min-w-0 h-full flex flex-col"
+        >
+          {/* 顶部单行非重叠 HUD（导图/大纲/甘特为悬浮胶囊；并排/文档模式为无遮挡顶条，避免遮挡文档工具栏） */}
           {!isZenMode && (
-            <div className="pointer-events-none absolute top-3.5 inset-x-3.5 z-40 flex items-center justify-between gap-2.5">
+            <div
+              className={
+                viewMode === 'split' || viewMode === 'doc'
+                  ? 'h-[52px] shrink-0 px-3.5 border-b border-border-subtle bg-canvas-base/85 backdrop-blur-md z-40 flex items-center justify-between gap-2.5'
+                  : 'pointer-events-none absolute top-3.5 inset-x-3.5 z-40 flex items-center justify-between gap-2.5'
+              }
+            >
               {/* 左上角 Xmind 风格悬浮导航与大纲切换胶囊 */}
               <div className="pointer-events-auto h-9 flex items-center gap-1.5 px-2 rounded-[10px] vk-surface-popover text-xs min-w-0 shrink overflow-hidden">
                 <button
@@ -4308,7 +4517,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   <Download className="w-3.5 h-3.5" />
                 </button>
                 <div className="w-px h-4 bg-border-default shrink-0" />
-                {/* 4-Mode View Switcher: 导图 | 大纲 | 甘特 | 演说 */}
+                {/* 6-Mode View Switcher: 导图 | 并排 | 文档 | 大纲 | 甘特 | 演说 */}
                 <div
                   data-testid="mindmap-view-switcher"
                   className="flex items-center gap-0.5 shrink-0"
@@ -4316,6 +4525,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   {(
                     [
                       { id: 'map', label: '导图', icon: <Network className="w-3.5 h-3.5" /> },
+                      { id: 'split', label: '并排', icon: <Columns2 className="w-3.5 h-3.5" /> },
+                      { id: 'doc', label: '文档', icon: <FileText className="w-3.5 h-3.5" /> },
                       { id: 'outliner', label: '大纲', icon: <AlignLeft className="w-3.5 h-3.5" /> },
                       { id: 'gantt', label: '甘特', icon: <GanttChart className="w-3.5 h-3.5" /> },
                       { id: 'pitch', label: '演说', icon: <Presentation className="w-3.5 h-3.5" /> },
@@ -4326,7 +4537,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                       type="button"
                       data-view-mode={m.id}
                       aria-pressed={viewMode === m.id}
-                      onClick={() => setViewMode(m.id)}
+                      onClick={() => switchViewMode(m.id)}
                       title={m.label}
                       className={`h-7 px-1.5 rounded-[6px] flex items-center gap-1 text-[11.5px] transition-colors shrink-0 whitespace-nowrap ${
                         viewMode === m.id
@@ -4564,216 +4775,300 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                 requestAnimationFrame(() => focusNodeInViewport(nodeId));
               }}
             />
+          ) : viewMode === 'doc' ? (
+            <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col">
+              {renderDocSynergyPane('doc')}
+            </div>
+          ) : viewMode === 'split' && !splitLayout.splitAllowed ? (
+            <div
+              data-testid="mindmap-doc-split-degraded"
+              className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col"
+            >
+              <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0">
+                <span>当前窗口较窄，已自动切换为单栏文档协同视图</span>
+                <button
+                  type="button"
+                  onClick={() => switchViewMode('map')}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-fg-primary transition-colors shrink-0"
+                >
+                  切回导图
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                {renderDocSynergyPane('split')}
+              </div>
+            </div>
           ) : (
-            <MindMapCanvas
-            root={branchFocus?.displayRoot ?? activeSnapshot.root}
-            floatingTopics={branchFocus?.isFocused ? [] : activeSnapshot.floatingTopics}
-            relationships={branchFocus?.isFocused ? [] : activeSnapshot.relationships}
-            zones={branchFocus?.isFocused ? [] : activeSnapshot.zones}
-            rootOffset={activeDocument.rootOffset}
-            onMoveMainTree={handleMoveMainTree}
-            selectedId={selectedId}
-            selectedIds={selectedIds}
-            editingId={editingId}
-            selectedRelationshipId={selectedRelationshipId}
-            selectedBoundaryId={selectedBoundaryRef?.boundaryId ?? null}
-            selectedSummaryId={selectedSummaryRef?.summaryId ?? null}
-            selectedZoneId={selectedZoneId}
-            selectedCalloutId={selectedCalloutRef?.calloutId ?? null}
-            onSelectSummary={(hostNodeId, summaryId) => {
-              setSelectedIds([]);
-              clearSecondarySelections();
-              setSelectedSummaryRef({ hostNodeId, summaryId });
-            }}
-            relationshipCreation={relationshipCreation}
-            onCompleteRelationshipCreation={handleCompleteRelationshipCreation}
-            onSelectNode={(id) => {
-              outlineSelectionAnchorRef.current = id;
-              selectOnlyNodes([id]);
-              setEditingId(null);
-              setContextMenuTarget(null);
-            }}
-            onSelectNodes={(ids) => {
-              outlineSelectionAnchorRef.current = ids[ids.length - 1] ?? null;
-              selectOnlyNodes(ids);
-              setEditingId(null);
-              setContextMenuTarget(null);
-            }}
-            onClearSelection={() => {
-              outlineSelectionAnchorRef.current = null;
-              setSelectedIds([]);
-              clearSecondarySelections();
-              setEditingId(null);
-              setContextMenuTarget(null);
-            }}
-            onSelectRelationship={(id) => {
-              setSelectedIds([]);
-              clearSecondarySelections();
-              setSelectedRelationshipId(id);
-            }}
-            onUpdateRelationship={handleUpdateRelationship}
-            onSelectBoundary={(hostNodeId, boundaryId) => {
-              setSelectedIds([]);
-              clearSecondarySelections();
-              setSelectedBoundaryRef({ hostNodeId, boundaryId });
-            }}
-            onUpdateBoundaryTitle={(hostNodeId, boundaryId, title) =>
-              handleUpdateBoundary(hostNodeId, boundaryId, { title })
-            }
-            onUpdateBoundary={handleUpdateBoundary}
-            onDeleteBoundary={(hostNodeId, boundaryId) => {
-              mutateNode(hostNodeId, (node) => {
-                node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);
-              });
-              setSelectedBoundaryRef(null);
-            }}
-            autoEditBoundaryKey={autoEditBoundaryKey}
-            onBoundaryContextMenu={(hostNodeId, boundaryId, cx, cy, anchorRect) =>
-              setContextMenuTarget({
-                kind: 'boundary',
-                x: cx,
-                y: cy,
-                anchorRect,
-                hostNodeId,
-                boundaryId,
-              })
-            }
-            onSelectZone={(id) => {
-              setSelectedIds([]);
-              clearSecondarySelections();
-              setSelectedZoneId(id);
-            }}
-            onUpdateZone={handleUpdateZone}
-            onMoveZoneWithEnclosed={handleMoveZoneWithEnclosed}
-            onDeleteZone={(id) => {
-              commitSnapshot((snap) => ({
-                ...snap,
-                zones: snap.zones.filter((z) => z.id !== id),
-              }));
-              setSelectedZoneId(null);
-            }}
-            onZoneContextMenu={(zoneId, cx, cy, anchorRect) => {
-              const zone = activeSnapshot.zones.find((z) => z.id === zoneId);
-              if (zone) setContextMenuTarget({ kind: 'zone', x: cx, y: cy, anchorRect, zone });
-            }}
-            onRelationshipContextMenu={(relId, cx, cy) => {
-              const rel = activeSnapshot.relationships.find((r) => r.id === relId);
-              if (rel) {
-                setContextMenuTarget({
-                  kind: 'relationship',
-                  x: cx,
-                  y: cy,
-                  relationship: rel,
-                });
-              }
-            }}
-            onSelectCallout={(hostNodeId, calloutId) => {
-              setSelectedIds([]);
-              clearSecondarySelections();
-              setSelectedCalloutRef({ hostNodeId, calloutId });
-            }}
-            onUpdateCallout={handleUpdateCallout}
-            onCalloutContextMenu={(hostNodeId, calloutId, cx, cy, anchorRect) =>
-              setContextMenuTarget({
-                kind: 'callout',
-                x: cx,
-                y: cy,
-                anchorRect,
-                hostNodeId,
-                calloutId,
-              })
-            }
-            autoEditCalloutKey={autoEditCalloutKey}
-            onDoubleClickCanvas={(cx, cy) => handleCreateFloatingTopic(cx, cy)}
-            onMoveFloatingTopic={handleMoveFloatingTopic}
-            onStartEdit={(id) => {
-              selectOnlyNodes([id]);
-              setEditingSeed(null);
-              setEditingId(id);
-              setContextMenuTarget(null);
-            }}
-            editingSeed={editingSeed}
-            onUpdateTitle={handleUpdateTitle}
-            onCancelEdit={handleCancelEdit}
-            pan={pan}
-            onPanChange={setPan}
-            zoom={zoom}
-            onZoomChange={handleZoomChange}
-            layoutDirection={layoutDirection}
-            branchStyle={branchStyle}
-            canvasBg={canvasBg}
-            canvasBgColor={canvasBgColor}
-            compactLayout={compactLayout}
-            taperedBranch={taperedBranch}
-            globalBranchLineWidth={globalBranchLineWidth}
-            globalFontFamily={globalFontFamily}
-            cjkFontFamily={cjkFontFamily}
-            rainbowBranch={rainbowBranch}
-            rainbowPaletteId={rainbowPaletteId}
-            branchColor={branchColor}
-            skeletonId={skeletonId}
-            themeId={themeId}
-            customThemes={storage.customThemes}
-            justifyAlignment={justifyAlignment}
-            autoColorFloating={autoColorFloating}
-            autoColorRelationships={autoColorRelationships}
-            onToggleCollapse={handleToggleCollapse}
-            onLayoutResultChange={handleLayoutResultChange}
-            onNodeContextMenu={(nodeId, cx, cy, anchorRect) => {
-              const hit = findNodeInSnapshot(activeSnapshot, nodeId);
-              if (!hit) return;
-              const siblings = hit.parent?.children ?? [];
-              const idx = siblings.findIndex((c) => c.id === hit.node.id);
-              if (!selectedIds.includes(nodeId)) {
-                selectOnlyNodes([nodeId]);
-              }
-              setEditingId(null);
-              setContextMenuTarget({
-                kind: 'node',
-                x: cx,
-                y: cy,
-                anchorRect,
-                node: hit.node,
-                isTreeRoot: hit.isTreeRoot,
-                isSummaryTopic: hit.isSummaryTopic,
-                selectedCount: selectedIds.includes(nodeId) ? selectedIds.length : 1,
-                canMoveUp: idx > 0,
-                canMoveDown: idx >= 0 && idx < siblings.length - 1,
-              });
-            }}
-            onCanvasContextMenu={(clientX, clientY, canvasX, canvasY) => {
-              setContextMenuTarget({ kind: 'canvas', x: clientX, y: clientY, canvasX, canvasY });
-            }}
-            onOpenLink={handleOpenLink}
-            onToggleTodo={handleToggleTodo}
-            onUpdateLabels={handleUpdateLabels}
-            onUpdateImage={handleUpdateImage}
-            onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
-            onJumpTopicLink={(targetId) => focusNodeInViewport(targetId)}
-            onJumpCrossSheetLink={handleJumpCrossSheetLink}
-            onFilterLabel={(label) => {
-              setSearchQuery(label);
-              setIsSearchOpen(true);
-            }}
-            searchMatchIds={searchMatchIds}
-            activeSearchId={activeSearchId}
-            numberingMap={numberingMap}
-            numberingEntryMap={numberingEntryMap}
-            spotlightActive={filterSpotlight.active}
-            spotlightMatchedIds={filterSpotlight.matchedIds}
-            spotlightVisiblePathIds={filterSpotlight.visiblePathIds}
-            showTopicCount={showTopicCount}
-            expandAllNotes={expandAllNotes}
-            dataMasking={dataMasking}
-            isMapShotMode={isMapShotMode}
-            isHandMode={isHandMode || isSpacePanHeld}
-            onCanvasPanActivity={handleCanvasPanActivity}
-            onCompleteMapShot={(r) => void handleCompleteMapShot(r)}
-            onCancelMapShot={() => setIsMapShotMode(false)}
-            onPreviewImage={(nid) => setLightboxNodeId(nid)}
-              onViewportSizeChange={setViewportSize}
-              onDropNode={handleDropNode}
-            />
+            <div
+              data-testid={viewMode === 'split' ? 'mindmap-doc-split-stage' : undefined}
+              className="flex-1 min-h-0 min-w-0 flex relative overflow-hidden"
+            >
+              <div
+                data-testid={viewMode === 'split' ? 'mindmap-split-canvas-pane' : undefined}
+                style={
+                  viewMode === 'split'
+                    ? { width: `${splitLayout.mapWidthPx}px` }
+                    : undefined
+                }
+                className={
+                  viewMode === 'split'
+                    ? 'relative h-full shrink-0 overflow-hidden min-w-0'
+                    : 'relative flex-1 h-full overflow-hidden min-w-0'
+                }
+              >
+                <MindMapCanvas
+                  root={branchFocus?.displayRoot ?? activeSnapshot.root}
+                  floatingTopics={branchFocus?.isFocused ? [] : activeSnapshot.floatingTopics}
+                  relationships={branchFocus?.isFocused ? [] : activeSnapshot.relationships}
+                  zones={branchFocus?.isFocused ? [] : activeSnapshot.zones}
+                  rootOffset={activeDocument.rootOffset}
+                  onMoveMainTree={handleMoveMainTree}
+                  selectedId={selectedId}
+                  selectedIds={selectedIds}
+                  editingId={editingId}
+                  selectedRelationshipId={selectedRelationshipId}
+                  selectedBoundaryId={selectedBoundaryRef?.boundaryId ?? null}
+                  selectedSummaryId={selectedSummaryRef?.summaryId ?? null}
+                  selectedZoneId={selectedZoneId}
+                  selectedCalloutId={selectedCalloutRef?.calloutId ?? null}
+                  onSelectSummary={(hostNodeId, summaryId) => {
+                    setSelectedIds([]);
+                    clearSecondarySelections();
+                    setSelectedSummaryRef({ hostNodeId, summaryId });
+                  }}
+                  relationshipCreation={relationshipCreation}
+                  onCompleteRelationshipCreation={handleCompleteRelationshipCreation}
+                  onSelectNode={(id) => {
+                    outlineSelectionAnchorRef.current = id;
+                    selectOnlyNodes([id]);
+                    setEditingId(null);
+                    setContextMenuTarget(null);
+                  }}
+                  onSelectNodes={(ids) => {
+                    outlineSelectionAnchorRef.current = ids[ids.length - 1] ?? null;
+                    selectOnlyNodes(ids);
+                    setEditingId(null);
+                    setContextMenuTarget(null);
+                  }}
+                  onClearSelection={() => {
+                    outlineSelectionAnchorRef.current = null;
+                    setSelectedIds([]);
+                    clearSecondarySelections();
+                    setEditingId(null);
+                    setContextMenuTarget(null);
+                  }}
+                  onSelectRelationship={(id) => {
+                    setSelectedIds([]);
+                    clearSecondarySelections();
+                    setSelectedRelationshipId(id);
+                  }}
+                  onUpdateRelationship={handleUpdateRelationship}
+                  onSelectBoundary={(hostNodeId, boundaryId) => {
+                    setSelectedIds([]);
+                    clearSecondarySelections();
+                    setSelectedBoundaryRef({ hostNodeId, boundaryId });
+                  }}
+                  onUpdateBoundaryTitle={(hostNodeId, boundaryId, title) =>
+                    handleUpdateBoundary(hostNodeId, boundaryId, { title })
+                  }
+                  onUpdateBoundary={handleUpdateBoundary}
+                  onDeleteBoundary={(hostNodeId, boundaryId) => {
+                    mutateNode(hostNodeId, (node) => {
+                      node.boundaries = (node.boundaries ?? []).filter((b) => b.id !== boundaryId);
+                    });
+                    setSelectedBoundaryRef(null);
+                  }}
+                  autoEditBoundaryKey={autoEditBoundaryKey}
+                  onBoundaryContextMenu={(hostNodeId, boundaryId, cx, cy, anchorRect) =>
+                    setContextMenuTarget({
+                      kind: 'boundary',
+                      x: cx,
+                      y: cy,
+                      anchorRect,
+                      hostNodeId,
+                      boundaryId,
+                    })
+                  }
+                  onSelectZone={(id) => {
+                    setSelectedIds([]);
+                    clearSecondarySelections();
+                    setSelectedZoneId(id);
+                  }}
+                  onUpdateZone={handleUpdateZone}
+                  onMoveZoneWithEnclosed={handleMoveZoneWithEnclosed}
+                  onDeleteZone={(id) => {
+                    commitSnapshot((snap) => ({
+                      ...snap,
+                      zones: snap.zones.filter((z) => z.id !== id),
+                    }));
+                    setSelectedZoneId(null);
+                  }}
+                  onZoneContextMenu={(zoneId, cx, cy, anchorRect) => {
+                    const zone = activeSnapshot.zones.find((z) => z.id === zoneId);
+                    if (zone) setContextMenuTarget({ kind: 'zone', x: cx, y: cy, anchorRect, zone });
+                  }}
+                  onRelationshipContextMenu={(relId, cx, cy) => {
+                    const rel = activeSnapshot.relationships.find((r) => r.id === relId);
+                    if (rel) {
+                      setContextMenuTarget({
+                        kind: 'relationship',
+                        x: cx,
+                        y: cy,
+                        relationship: rel,
+                      });
+                    }
+                  }}
+                  onSelectCallout={(hostNodeId, calloutId) => {
+                    setSelectedIds([]);
+                    clearSecondarySelections();
+                    setSelectedCalloutRef({ hostNodeId, calloutId });
+                  }}
+                  onUpdateCallout={handleUpdateCallout}
+                  onCalloutContextMenu={(hostNodeId, calloutId, cx, cy, anchorRect) =>
+                    setContextMenuTarget({
+                      kind: 'callout',
+                      x: cx,
+                      y: cy,
+                      anchorRect,
+                      hostNodeId,
+                      calloutId,
+                    })
+                  }
+                  autoEditCalloutKey={autoEditCalloutKey}
+                  onDoubleClickCanvas={(cx, cy) => handleCreateFloatingTopic(cx, cy)}
+                  onMoveFloatingTopic={handleMoveFloatingTopic}
+                  onStartEdit={(id) => {
+                    selectOnlyNodes([id]);
+                    setEditingSeed(null);
+                    setEditingId(id);
+                    setContextMenuTarget(null);
+                  }}
+                  editingSeed={editingSeed}
+                  onUpdateTitle={handleUpdateTitle}
+                  onCancelEdit={handleCancelEdit}
+                  pan={pan}
+                  onPanChange={setPan}
+                  zoom={zoom}
+                  onZoomChange={handleZoomChange}
+                  layoutDirection={layoutDirection}
+                  branchStyle={branchStyle}
+                  canvasBg={canvasBg}
+                  canvasBgColor={canvasBgColor}
+                  compactLayout={compactLayout}
+                  taperedBranch={taperedBranch}
+                  globalBranchLineWidth={globalBranchLineWidth}
+                  globalFontFamily={globalFontFamily}
+                  cjkFontFamily={cjkFontFamily}
+                  rainbowBranch={rainbowBranch}
+                  rainbowPaletteId={rainbowPaletteId}
+                  branchColor={branchColor}
+                  skeletonId={skeletonId}
+                  themeId={themeId}
+                  customThemes={storage.customThemes}
+                  justifyAlignment={justifyAlignment}
+                  autoColorFloating={autoColorFloating}
+                  autoColorRelationships={autoColorRelationships}
+                  onToggleCollapse={handleToggleCollapse}
+                  onLayoutResultChange={handleLayoutResultChange}
+                  onNodeContextMenu={(nodeId, cx, cy, anchorRect) => {
+                    const hit = findNodeInSnapshot(activeSnapshot, nodeId);
+                    if (!hit) return;
+                    const siblings = hit.parent?.children ?? [];
+                    const idx = siblings.findIndex((c) => c.id === hit.node.id);
+                    if (!selectedIds.includes(nodeId)) {
+                      selectOnlyNodes([nodeId]);
+                    }
+                    setEditingId(null);
+                    setContextMenuTarget({
+                      kind: 'node',
+                      x: cx,
+                      y: cy,
+                      anchorRect,
+                      node: hit.node,
+                      isTreeRoot: hit.isTreeRoot,
+                      isSummaryTopic: hit.isSummaryTopic,
+                      selectedCount: selectedIds.includes(nodeId) ? selectedIds.length : 1,
+                      canMoveUp: idx > 0,
+                      canMoveDown: idx >= 0 && idx < siblings.length - 1,
+                    });
+                  }}
+                  onCanvasContextMenu={(clientX, clientY, canvasX, canvasY) => {
+                    setContextMenuTarget({ kind: 'canvas', x: clientX, y: clientY, canvasX, canvasY });
+                  }}
+                  onOpenLink={handleOpenLink}
+                  onToggleTodo={handleToggleTodo}
+                  onUpdateLabels={handleUpdateLabels}
+                  onUpdateImage={handleUpdateImage}
+                  onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
+                  onJumpTopicLink={(targetId) => focusNodeInViewport(targetId)}
+                  onJumpCrossSheetLink={handleJumpCrossSheetLink}
+                  onFilterLabel={(label) => {
+                    setSearchQuery(label);
+                    setIsSearchOpen(true);
+                  }}
+                  searchMatchIds={searchMatchIds}
+                  activeSearchId={activeSearchId}
+                  numberingMap={numberingMap}
+                  numberingEntryMap={numberingEntryMap}
+                  spotlightActive={filterSpotlight.active}
+                  spotlightMatchedIds={filterSpotlight.matchedIds}
+                  spotlightVisiblePathIds={filterSpotlight.visiblePathIds}
+                  showTopicCount={showTopicCount}
+                  expandAllNotes={expandAllNotes}
+                  dataMasking={dataMasking}
+                  isMapShotMode={isMapShotMode}
+                  isHandMode={isHandMode || isSpacePanHeld}
+                  onCanvasPanActivity={handleCanvasPanActivity}
+                  onCompleteMapShot={(r) => void handleCompleteMapShot(r)}
+                  onCancelMapShot={() => setIsMapShotMode(false)}
+                  onPreviewImage={(nid) => setLightboxNodeId(nid)}
+                  nodeDocBadges={docSynergy.nodeDocBadges}
+                  onOpenNodeDoc={openNodeInDocSplit}
+                  onViewportSizeChange={setViewportSize}
+                  onDropNode={handleDropNode}
+                />
+
+                {/* 左下角多画布标签栏 (Multi-Sheet Tabs) */}
+                {!isZenMode && activeDocument.sheets && activeDocument.activeSheetId && (
+                  <MindMapSheetTabs
+                    sheets={activeDocument.sheets}
+                    activeSheetId={activeDocument.activeSheetId}
+                    onSelectSheet={handleSelectSheet}
+                    onAddSheet={handleAddSheet}
+                    onRenameSheet={handleRenameSheet}
+                    onDuplicateSheet={handleDuplicateSheet}
+                    onDeleteSheet={handleDeleteSheet}
+                  />
+                )}
+
+                {/* 画布底部纤细水平滑动条 + 右侧纤细垂直滑动条 */}
+                {(viewMode === 'map' || viewMode === 'split') && (
+                  <MindMapCanvasScrollbars
+                    bounds={layoutBounds}
+                    viewportSize={viewportSize}
+                    pan={pan}
+                    zoom={zoom}
+                    isLightSurface={activeThemeProfile.surfaceMode === 'light'}
+                    onPanChange={setPan}
+                  />
+                )}
+              </div>
+
+              {viewMode === 'split' && (
+                <>
+                  <PanelResizeHandle
+                    isDragging={isSplitDragging}
+                    onPointerDown={startSplitDividerDrag}
+                    onDoubleClick={docSynergy.resetSplitMapRatio}
+                    onKeyDown={nudgeSplitDividerKey}
+                    ariaLabel="拖拽调整导图与文档分屏比例（双击恢复 60:40）"
+                  />
+                  <div className="flex-1 h-full min-w-0 overflow-hidden">
+                    {renderDocSynergyPane('split')}
+                  </div>
+                </>
+              )}
+            </div>
           )}
 
           {/* 交互式矩阵 / 树形表格快捷增行/增列浮条 */}
@@ -4844,32 +5139,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             }}
           />
 
-          {/* 左下角多画布标签栏 (Multi-Sheet Tabs) */}
-          {!isZenMode && activeDocument.sheets && activeDocument.activeSheetId && (
-            <MindMapSheetTabs
-              sheets={activeDocument.sheets}
-              activeSheetId={activeDocument.activeSheetId}
-              onSelectSheet={handleSelectSheet}
-              onAddSheet={handleAddSheet}
-              onRenameSheet={handleRenameSheet}
-              onDuplicateSheet={handleDuplicateSheet}
-              onDeleteSheet={handleDeleteSheet}
-            />
-          )}
-
-          {/* 画布底部纤细水平滑动条 + 右侧纤细垂直滑动条（稳态防消失 + 深浅画布适配） */}
-          {viewMode === 'map' && (
-            <MindMapCanvasScrollbars
-              bounds={layoutBounds}
-              viewportSize={viewportSize}
-              pan={pan}
-              zoom={zoom}
-              isLightSurface={activeThemeProfile.surfaceMode === 'light'}
-              onPanChange={setPan}
-            />
-          )}
-
-          {/* 右下角 Xmind 风格计数、检索、打码、快捷键、缩放步进、适应画布与专注模式 HUD */}
+          {/* 右下角 Xmind 风格计数、检索、打码、快捷键、缩放步进、适应画布与专注模式 HUD（仅非文档协同模式显示在舞台右下，避免遮挡文档编辑区） */}
+          {viewMode !== 'split' && viewMode !== 'doc' && (
           <div className="absolute bottom-5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
             <span className="px-1 text-fg-muted">主题 {allNodeOptions.length}</span>
             <div className="w-px h-3.5 bg-border-default mx-0.5" />
@@ -5032,6 +5303,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               <Focus className="w-3.5 h-3.5" />
             </button>
           </div>
+          )}
         </div>
 
         {/* 右侧正交检查器（格式 Format / 标记 Marker 互斥共享 268px 抽屉，专注模式下自动收起） */}
@@ -5412,6 +5684,15 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           if (img) handleUpdateImage(lightboxNodeId, { ...img, rotation: nextRot });
         }}
         onClose={() => setLightboxNodeId(null)}
+      />
+
+      {/* 删除含非空关联文档节点确认守卫弹窗 */}
+      <MindMapDeleteDocConfirmModal
+        open={Boolean(docSynergy.pendingDelete)}
+        items={docSynergy.pendingDelete?.affected ?? []}
+        onCancel={docSynergy.cancelPendingDelete}
+        onConfirmKeepDocs={docSynergy.confirmDeleteKeepDocs}
+        onConfirmTrashDocs={docSynergy.confirmDeleteTrashDocs}
       />
 
       {/* 笔记 / 标签 / 内链 / 网页链接 / 公式 / 任务 / 附件 就地浮层编辑器 */}

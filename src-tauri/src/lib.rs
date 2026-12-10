@@ -1854,6 +1854,10 @@ pub fn run() {
             db::db_get_mindmap_snapshot,
             db::db_delete_mindmap_snapshot,
             db::db_list_agent_audit_logs,
+            db::db_get_mindmap_doc_links,
+            db::db_save_mindmap_doc_link,
+            db::db_delete_mindmap_doc_link,
+            db::db_update_mindmap_doc_link_status,
             local_api::local_api_get_status,
             local_api::local_api_set_read_only
         ])

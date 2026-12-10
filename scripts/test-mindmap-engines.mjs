@@ -99,6 +99,16 @@ import {
   MINDMAP_TEMPLATES,
 } from '../src/components/mindmap/catalogs.ts';
 import {
+  buildMindMapNodeLinkKey,
+  buildDocBlocksFromChildOutline,
+  buildParentChildOutlinePreview,
+  collectSubtreeNodeIds,
+  computeSplitPaneLayout,
+  findBoundDocsAffectedByNodeDeletion,
+  reconcileLinksWithSnapshot,
+  summarizeDocBlocksContent,
+} from '../src/components/mindmap/mindmapDocSynergyEngine.ts';
+import {
   applyNumberingToSiblings,
   buildQuickStylePatch,
   clampTopicFixedWidth,
@@ -2968,6 +2978,212 @@ await test('outlinerOps: full ancestor-chain foldability, independent vs synced 
   independentSet.delete('b1');
   const rowsAfterReexpand = flattenTreeForOutliner(deepRoot, '', (n) => independentSet.has(n.id));
   assert.deepEqual(rowsAfterReexpand.map((r) => r.node.id), ['r0', 'b1', 'b1-1', 'leaf-2']);
+});
+
+await test('mindmapDocSynergyEngine: content summary, subtree delete confirmation guard, parent outline preview, split layout & undo reconciliation', async () => {
+  // 1. Canonical composite key
+  assert.equal(buildMindMapNodeLinkKey('doc-1', 'sheet-1', 'node-9'), 'doc-1::sheet-1::node-9');
+
+  // 2. summarizeDocBlocksContent: empty/whitespace/divider vs rich text/image/table/math/code
+  const emptySum = summarizeDocBlocksContent([
+    { id: 'b1', pageId: 'p1', blockType: 'p', content: '   \n\t  ', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+    { id: 'b2', pageId: 'p1', blockType: 'divider', content: '', sortOrder: 2, createdAt: 1, updatedAt: 1 },
+  ]);
+  assert.equal(emptySum.hasMeaningfulContent, false);
+  assert.equal(emptySum.wordCount, 0);
+  assert.equal(emptySum.preview, '');
+
+  const richSum = summarizeDocBlocksContent([
+    { id: 'b3', pageId: 'p1', blockType: 'h2', content: '架构设计 Core Design', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+    { id: 'b4', pageId: 'p1', blockType: 'p', content: '支持 <b>HTML</b> 与中英文统计 123', sortOrder: 2, createdAt: 1, updatedAt: 1 },
+  ]);
+  assert.equal(richSum.hasMeaningfulContent, true);
+  assert.ok(richSum.wordCount >= 14, `Expected >=14 words, got ${richSum.wordCount}`);
+  assert.ok(richSum.preview.includes('架构设计') && !richSum.preview.includes('<b>'));
+
+  const mediaOnlySum = summarizeDocBlocksContent([
+    { id: 'b5', pageId: 'p1', blockType: 'image', content: '', properties: { url: 'data:image/png;base64,abc' }, sortOrder: 1, createdAt: 1, updatedAt: 1 },
+  ]);
+  assert.equal(mediaOnlySum.hasMeaningfulContent, true);
+  assert.equal(mediaOnlySum.hasRichArtifact, true);
+  assert.equal(mediaOnlySum.wordCount, 1);
+
+  // Adversarial FP: zero-width spaces from contentEditable MUST NOT count as content
+  const zwspSum = summarizeDocBlocksContent([
+    { id: 'b-zw', pageId: 'p1', blockType: 'p', content: '\u200B\uFEFF  \u200D', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+  ]);
+  assert.equal(zwspSum.hasMeaningfulContent, false);
+  assert.equal(zwspSum.wordCount, 0);
+
+  // Adversarial FN #1: toggle block with blank summary & body in properties.children MUST count as content
+  const toggleSum = summarizeDocBlocksContent([
+    { id: 'b-tg', pageId: 'p1', blockType: 'toggle', content: '', properties: { children: '折叠块内部详细架构方案说明' }, sortOrder: 1, createdAt: 1, updatedAt: 1 },
+  ]);
+  assert.equal(toggleSum.hasMeaningfulContent, true);
+  assert.ok(toggleSum.wordCount >= 10 && toggleSum.preview.includes('折叠块内部'));
+
+  // Adversarial FN #2: code block containing JSX/HTML angle brackets MUST NOT be stripped to empty
+  const codeJsxSum = summarizeDocBlocksContent([
+    { id: 'b-code', pageId: 'p1', blockType: 'code', content: '<Component prop={1} />', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+  ]);
+  assert.equal(codeJsxSum.hasMeaningfulContent, true);
+  assert.ok(codeJsxSum.wordCount >= 2 && codeJsxSum.preview.includes('<Component'));
+
+  // 3. Subtree deletion impact guard (positive: direct + nested child; negative: empty doc & orphaned link & root)
+  const snap = {
+    root: {
+      id: 'r',
+      title: '总纲',
+      isRoot: true,
+      children: [
+        {
+          id: 'p1',
+          title: '一阶段',
+          children: [
+            { id: 'c1', title: '子模块 A' },
+            { id: 'c2', title: '空文档节点' },
+          ],
+        },
+        { id: 'p2', title: '二阶段' },
+      ],
+    },
+    floatingTopics: [],
+    relationships: [],
+    zones: [],
+  };
+  assert.deepEqual(collectSubtreeNodeIds(snap, ['p1']), ['p1', 'c1', 'c2']);
+  assert.deepEqual(collectSubtreeNodeIds(snap, ['r']), [], 'Root node must never be deletable');
+
+  const linksByNode = new Map([
+    [
+      'c1',
+      {
+        id: 'lk1',
+        mindmapDocId: 'd1',
+        sheetId: 's1',
+        nodeId: 'c1',
+        docPageId: 'page-c1',
+        status: 'active',
+        wordCount: 42,
+        preview: '子模块 A 的核心说明',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    [
+      'c2',
+      {
+        id: 'lk2',
+        mindmapDocId: 'd1',
+        sheetId: 's1',
+        nodeId: 'c2',
+        docPageId: 'page-c2',
+        status: 'active',
+        wordCount: 0,
+        preview: '',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    [
+      'p2',
+      {
+        id: 'lk3',
+        mindmapDocId: 'd1',
+        sheetId: 's1',
+        nodeId: 'p2',
+        docPageId: 'page-p2',
+        status: 'orphaned',
+        wordCount: 88,
+        preview: '已孤立不拦截',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+  ]);
+
+  const affectedParentDel = findBoundDocsAffectedByNodeDeletion(['p1'], snap, linksByNode);
+  assert.equal(affectedParentDel.length, 1, 'Deleting p1 must catch non-empty child c1 and ignore empty c2');
+  assert.equal(affectedParentDel[0].nodeId, 'c1');
+  assert.equal(affectedParentDel[0].isDirectTarget, false);
+  assert.equal(affectedParentDel[0].wordCount, 42);
+
+  const affectedEmptyDel = findBoundDocsAffectedByNodeDeletion(['c2', 'p2'], snap, linksByNode);
+  assert.equal(affectedEmptyDel.length, 0, 'Empty active doc & orphaned doc must NOT trigger delete modal');
+
+  // 4. Parent child outline preview & opt-in draft blocks
+  const outline = buildParentChildOutlinePreview(snap.root, 2);
+  assert.equal(outline.length, 4);
+  assert.equal(outline[0].title, '一阶段');
+  assert.equal(outline[0].depth, 1);
+  assert.equal(outline[1].depth, 2);
+
+  const draftBlocks = buildDocBlocksFromChildOutline('page-r', snap.root);
+  assert.ok(draftBlocks.length >= 4);
+  assert.equal(draftBlocks[0].blockType, 'h2');
+  assert.equal(draftBlocks[0].pageId, 'page-r');
+
+  // 5. Split pane responsive layout & narrow-screen auto-degrade
+  const wide = computeSplitPaneLayout({
+    containerWidth: 1200,
+    preferredMapRatio: 0.6,
+    minMapPx: 360,
+    minDocPx: 380,
+    dividerPx: 8,
+  });
+  assert.equal(wide.splitAllowed, true);
+  assert.equal(wide.mapWidthPx + wide.docWidthPx + 8, 1200);
+  assert.ok(wide.mapWidthPx >= 360 && wide.docWidthPx >= 380);
+
+  const narrow = computeSplitPaneLayout({
+    containerWidth: 680,
+    preferredMapRatio: 0.6,
+    minMapPx: 360,
+    minDocPx: 380,
+    dividerPx: 8,
+  });
+  assert.equal(narrow.splitAllowed, false);
+  assert.equal(narrow.docWidthPx, 680);
+
+  // 6. Undo snapshot link reconciliation
+  const rec = reconcileLinksWithSnapshot(
+    [
+      {
+        id: 'lk-alive',
+        mindmapDocId: 'd1',
+        sheetId: 's1',
+        nodeId: 'c1',
+        docPageId: 'page-c1',
+        status: 'orphaned',
+        wordCount: 42,
+        preview: '恢复节点',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'lk-gone',
+        mindmapDocId: 'd1',
+        sheetId: 's1',
+        nodeId: 'deleted-node-99',
+        docPageId: 'page-99',
+        status: 'active',
+        wordCount: 15,
+        preview: '已删除节点',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    's1',
+    snap
+  );
+  assert.deepEqual(
+    rec.changed.filter((l) => l.status === 'active').map((l) => l.id),
+    ['lk-alive']
+  );
+  assert.deepEqual(
+    rec.changed.filter((l) => l.status === 'orphaned').map((l) => l.id),
+    ['lk-gone']
+  );
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

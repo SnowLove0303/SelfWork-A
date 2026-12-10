@@ -30,6 +30,7 @@ import { copyDocumentResourcePath } from '../services/docPathService.ts';
 import { DocBatchManager } from './docs/DocBatchManager.tsx';
 import { DocBatchImporter } from './docs/DocBatchImporter.tsx';
 import { softDeleteDocPage } from '../services/docTrash.ts';
+import { MINDMAP_DOC_PARTITION_ID } from './mindmap/useMindMapDocSynergy.ts';
 import {
   Plus,
   Trash2,
@@ -126,14 +127,26 @@ export const DocsView: React.FC = () => {
           setPartitions(loadedParts);
           setPages(loadedPages);
           setCollections(loadedCols);
-          if (loadedPages.length > 0) {
+          const firstStandalonePage = loadedPages.find(
+            (p) =>
+              !p.isDeleted &&
+              p.partitionId !== MINDMAP_DOC_PARTITION_ID &&
+              !p.properties?.mindmapSource
+          );
+          if (firstStandalonePage) {
             setActiveType('page');
-            setActiveId(loadedPages[0].id);
+            setActiveId(firstStandalonePage.id);
           } else if (loadedCols.length > 0) {
             setActiveType('collection');
             setActiveId(loadedCols[0].id);
           } else {
-            setActiveId('');
+            const fallbackPage = loadedPages.find((p) => !p.isDeleted);
+            if (fallbackPage) {
+              setActiveType('page');
+              setActiveId(fallbackPage.id);
+            } else {
+              setActiveId('');
+            }
           }
         }
       } catch (err) {
@@ -372,6 +385,36 @@ export const DocsView: React.FC = () => {
       ? Boolean(selectedPage?.isFavorite)
       : Boolean(selectedCollection?.isFavorite);
 
+  // 折叠态「导图关联文档」抽屉（默认收起，避免污染独立文档目录）
+  const [mindmapDocsExpanded, setMindmapDocsExpanded] = useState(false);
+
+  const isMindMapLinkedDoc = (p: DocPage): boolean =>
+    p.partitionId === MINDMAP_DOC_PARTITION_ID || Boolean(p.properties?.mindmapSource);
+
+  const mindmapLinkedPages = useMemo(() => {
+    const list = pages
+      .filter((p) => !p.isDeleted && isMindMapLinkedDoc(p))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!searchFilter.trim()) return list;
+    const needle = searchFilter.trim().toLowerCase();
+    return list.filter(
+      (p) =>
+        (p.title || '').toLowerCase().includes(needle) ||
+        (p.properties?.mindmapSource?.mindmapTitle || '').toLowerCase().includes(needle)
+    );
+  }, [pages, searchFilter]);
+
+  const mindmapLinkedGroups = useMemo(() => {
+    const groups = new Map<string, DocPage[]>();
+    for (const p of mindmapLinkedPages) {
+      const groupTitle = p.properties?.mindmapSource?.mindmapTitle || '导图节点文档';
+      const arr = groups.get(groupTitle);
+      if (arr) arr.push(p);
+      else groups.set(groupTitle, [p]);
+    }
+    return Array.from(groups.entries());
+  }, [mindmapLinkedPages]);
+
   // 子分区
   const subPartitions = useMemo(() => {
     return partitions.filter((p) => p.parentId === 'part_private' || (p.parentId && p.parentId !== null));
@@ -379,8 +422,9 @@ export const DocsView: React.FC = () => {
 
   // 最近
   const recentItems = useMemo(() => {
+    const hasQuery = Boolean(searchFilter.trim());
     const pItems = pages
-      .filter((p) => !p.isDeleted)
+      .filter((p) => !p.isDeleted && (hasQuery || !isMindMapLinkedDoc(p)))
       .map((p) => ({
         id: p.id,
         title: p.title || '未命名笔记',
@@ -433,7 +477,12 @@ export const DocsView: React.FC = () => {
 
   // 递归计算任意文档或数据库的完整层级路径
   const getItemHierarchyPath = (
-    item: { title?: string; name?: string; partitionId?: string | null },
+    item: {
+      title?: string;
+      name?: string;
+      partitionId?: string | null;
+      properties?: DocPage['properties'];
+    },
     type: 'page' | 'collection' = 'page'
   ): string => {
     const title =
@@ -441,6 +490,11 @@ export const DocsView: React.FC = () => {
         ? item.name || '笔记数据库'
         : item.title || '未命名笔记';
     const partId = item.partitionId;
+
+    if (type === 'page' && (partId === MINDMAP_DOC_PARTITION_ID || item.properties?.mindmapSource)) {
+      const mapTitle = item.properties?.mindmapSource?.mindmapTitle || '导图节点文档';
+      return `导图关联文档 / ${mapTitle} / ${title}`;
+    }
 
     if (!partId || partId === 'part_private') {
       return `私人 / ${title}`;
@@ -934,6 +988,7 @@ export const DocsView: React.FC = () => {
                     .filter(
                       (p) =>
                         !p.isDeleted &&
+                        !isMindMapLinkedDoc(p) &&
                         (!p.partitionId || p.partitionId === 'part_private')
                     )
                     .map((p) => {
@@ -1109,6 +1164,63 @@ export const DocsView: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* 4. 导图关联文档（默认折叠，防止节点文档刷屏独立文档目录） */}
+            {mindmapLinkedPages.length > 0 && (
+              <div data-testid="docs-mindmap-linked-accordion">
+                <div
+                  className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5"
+                  onClick={() => setMindmapDocsExpanded((v) => !v)}
+                >
+                  <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                    <ChevronDown
+                      size={12}
+                      className={`text-slate-500 transition-transform shrink-0 ${
+                        mindmapDocsExpanded || Boolean(searchFilter.trim()) ? '' : '-rotate-90'
+                      }`}
+                    />
+                    <span className="truncate">导图关联文档</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-500 tabular-nums">
+                    {mindmapLinkedPages.length}
+                  </span>
+                </div>
+
+                {(mindmapDocsExpanded || Boolean(searchFilter.trim())) && (
+                  <div className="space-y-1.5 mt-1 pl-2">
+                    {mindmapLinkedGroups.map(([mapTitle, groupPages]) => (
+                      <div key={mapTitle} className="space-y-0.5">
+                        <div className="px-1.5 py-0.5 text-[10px] text-fg-subtle truncate">
+                          {mapTitle}
+                        </div>
+                        {groupPages.map((p) => {
+                          const isActive = activeType === 'page' && activeId === p.id;
+                          return (
+                            <div
+                              key={p.id}
+                              onClick={() => {
+                                setActiveType('page');
+                                setActiveId(p.id);
+                              }}
+                              className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                                isActive
+                                  ? 'bg-mist-active text-fg-primary font-medium'
+                                  : 'hover:bg-mist-hover text-fg-secondary'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 truncate min-w-0">
+                                <span className="text-xs shrink-0">{p.icon || '📄'}</span>
+                                <span className="truncate">{p.title || '未命名笔记'}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

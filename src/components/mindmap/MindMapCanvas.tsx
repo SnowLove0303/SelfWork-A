@@ -4,6 +4,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import {
   ExternalLink,
+  FileText,
   StickyNote,
   Link2,
   Paperclip,
@@ -379,6 +380,8 @@ interface MindMapCanvasProps {
   onCompleteMapShot?: (cropRect: { x: number; y: number; width: number; height: number }) => void;
   onCancelMapShot?: () => void;
   onPreviewImage?: (nodeId: string) => void;
+  nodeDocBadges?: ReadonlyMap<string, { wordCount: number; preview: string }>;
+  onOpenNodeDoc?: (nodeId: string) => void;
 }
 
 const MIN_ZOOM = 0.35;
@@ -481,6 +484,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onCompleteMapShot,
   onCancelMapShot,
   onPreviewImage,
+  nodeDocBadges,
+  onOpenNodeDoc,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportTransformRef = useRef<HTMLDivElement>(null);
@@ -2390,6 +2395,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             onPreviewImage={
               onPreviewImage ? () => onPreviewImage(layout.node.id) : undefined
             }
+            docBadge={nodeDocBadges?.get(layout.node.id)}
+            onOpenDoc={
+              onOpenNodeDoc ? () => onOpenNodeDoc(layout.node.id) : undefined
+            }
             isLeftBranch={
               layout.side === 'left' ||
               (layout.depth > 0 &&
@@ -3725,6 +3734,8 @@ interface NodeCardItemProps {
   expandAllNotes?: boolean;
   dataMasking?: boolean;
   onPreviewImage?: () => void;
+  docBadge?: { wordCount: number; preview: string };
+  onOpenDoc?: () => void;
 }
 
 const PRIORITY_COLORS = [
@@ -3780,6 +3791,8 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   expandAllNotes = false,
   dataMasking = false,
   onPreviewImage,
+  docBadge,
+  onOpenDoc,
 }) => {
   const { node, x, y, width, height, depth, isSummaryTopic, isFloatingRoot } = layout;
   const [editText, setEditText] = useState(node.title);
@@ -4365,6 +4378,30 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
           >
             {totalDescendantCount}
           </span>
+        )}
+
+        {docBadge && (
+          <button
+            type="button"
+            data-node-doc-badge={node.id}
+            data-doc-words={docBadge.wordCount}
+            title={
+              docBadge.wordCount > 0
+                ? `关联文档（${docBadge.wordCount} 字）${docBadge.preview ? `：${docBadge.preview}` : ''}`
+                : '关联文档（点击打开编辑）'
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenDoc?.();
+            }}
+            className={`p-0.5 rounded shrink-0 ${
+              isLightSurface
+                ? 'text-sky-700 hover:text-sky-900 hover:bg-sky-500/15'
+                : 'text-sky-300/90 hover:text-sky-200 hover:bg-sky-500/20'
+            } ${isEditing ? 'pointer-events-none opacity-80' : ''}`}
+          >
+            <FileText className="w-3 h-3" />
+          </button>
         )}
 
         {hasNote && (

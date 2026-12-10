@@ -136,6 +136,13 @@ export interface DocPartition {
   updatedAt: number;
 }
 
+export interface DocPageMindMapSource {
+  mindmapDocId: string;
+  mindmapTitle: string;
+  sheetId: string;
+  nodeId: string;
+}
+
 export interface DocPage {
   id: string;
   title: string;
@@ -144,7 +151,7 @@ export interface DocPage {
   parentId?: string | null;
   partitionId?: string | null;
   collectionId?: string | null; // 若此页面是多维表格的一行
-  properties?: Record<string, any>; // 页面绑定的多维属性字典 (Row-as-Page 核心)
+  properties?: Record<string, any> & { mindmapSource?: DocPageMindMapSource }; // 页面绑定的多维属性字典 (Row-as-Page & MindMap Source)
   isFavorite: boolean;
   isArchived: boolean;
   isDeleted?: boolean;

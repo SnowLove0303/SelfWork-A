@@ -127,6 +127,21 @@ pub struct AgentAuditLogItem {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MindMapDocLinkItem {
+    pub id: String,
+    pub mindmap_doc_id: String,
+    pub sheet_id: String,
+    pub node_id: String,
+    pub doc_page_id: String,
+    pub status: String, // "active" | "orphaned"
+    pub word_count: i64,
+    pub preview: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 /// 解析物理数据库落盘路径：%APPDATA%\SelfWork\selfwork.db
 pub fn get_db_path() -> PathBuf {
     let base_dir = std::env::var("APPDATA")
@@ -331,7 +346,25 @@ pub fn init_db_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
              created_at INTEGER NOT NULL
          );
          CREATE INDEX IF NOT EXISTS idx_agent_audit_created
-             ON agent_audit_logs (created_at DESC);",
+             ON agent_audit_logs (created_at DESC);
+         CREATE TABLE IF NOT EXISTS mindmap_doc_links (
+             id TEXT PRIMARY KEY,
+             mindmap_doc_id TEXT NOT NULL,
+             sheet_id TEXT NOT NULL,
+             node_id TEXT NOT NULL,
+             doc_page_id TEXT NOT NULL,
+             status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'orphaned')),
+             word_count INTEGER NOT NULL DEFAULT 0,
+             preview TEXT NOT NULL DEFAULT '',
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS uk_mindmap_doc_links_node
+             ON mindmap_doc_links (mindmap_doc_id, sheet_id, node_id);
+         CREATE INDEX IF NOT EXISTS idx_mindmap_doc_links_doc
+             ON mindmap_doc_links (mindmap_doc_id, status);
+         CREATE INDEX IF NOT EXISTS idx_mindmap_doc_links_page
+             ON mindmap_doc_links (doc_page_id);",
     )?;
     // 增量字段迁移兼容
     let _ = conn.execute("ALTER TABLE doc_pages ADD COLUMN partition_id TEXT DEFAULT 'private';", []);
@@ -1351,6 +1384,149 @@ pub async fn db_list_agent_audit_logs(
     .map_err(|e| format!("执行异步任务失败: {}", e))?
 }
 
+// ==================== 导图节点与文档关联 (MindMapDocLinks) CRUD ====================
+
+pub fn query_mindmap_doc_links(
+    conn: &Connection,
+    mindmap_doc_id: Option<&str>,
+) -> Result<Vec<MindMapDocLinkItem>, rusqlite::Error> {
+    let map_row = |row: &rusqlite::Row<'_>| -> Result<MindMapDocLinkItem, rusqlite::Error> {
+        Ok(MindMapDocLinkItem {
+            id: row.get(0)?,
+            mindmap_doc_id: row.get(1)?,
+            sheet_id: row.get(2)?,
+            node_id: row.get(3)?,
+            doc_page_id: row.get(4)?,
+            status: row.get(5)?,
+            word_count: row.get(6)?,
+            preview: row.get(7)?,
+            created_at: row.get(8)?,
+            updated_at: row.get(9)?,
+        })
+    };
+
+    if let Some(doc_id) = mindmap_doc_id {
+        let mut stmt = conn.prepare(
+            "SELECT id, mindmap_doc_id, sheet_id, node_id, doc_page_id, status, word_count, preview, created_at, updated_at
+             FROM mindmap_doc_links
+             WHERE mindmap_doc_id = ?1
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map(params![doc_id], map_row)?;
+        rows.collect()
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, mindmap_doc_id, sheet_id, node_id, doc_page_id, status, word_count, preview, created_at, updated_at
+             FROM mindmap_doc_links
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], map_row)?;
+        rows.collect()
+    }
+}
+
+pub fn upsert_mindmap_doc_link(
+    conn: &Connection,
+    link: &MindMapDocLinkItem,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO mindmap_doc_links
+            (id, mindmap_doc_id, sheet_id, node_id, doc_page_id, status, word_count, preview, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(mindmap_doc_id, sheet_id, node_id) DO UPDATE SET
+            id = excluded.id,
+            doc_page_id = excluded.doc_page_id,
+            status = excluded.status,
+            word_count = excluded.word_count,
+            preview = excluded.preview,
+            updated_at = excluded.updated_at",
+        params![
+            link.id,
+            link.mindmap_doc_id,
+            link.sheet_id,
+            link.node_id,
+            link.doc_page_id,
+            link.status,
+            link.word_count,
+            link.preview,
+            link.created_at,
+            link.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_mindmap_doc_link_by_id(
+    conn: &Connection,
+    id: &str,
+) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM mindmap_doc_links WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn update_mindmap_doc_link_status_by_id(
+    conn: &Connection,
+    id: &str,
+    status: &str,
+    updated_at: i64,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE mindmap_doc_links SET status = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, status, updated_at],
+    )?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn db_get_mindmap_doc_links(
+    mindmap_doc_id: Option<String>,
+) -> Result<Vec<MindMapDocLinkItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        query_mindmap_doc_links(&conn, mindmap_doc_id.as_deref())
+            .map_err(|e| format!("查询导图文档关联失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_save_mindmap_doc_link(link: MindMapDocLinkItem) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        upsert_mindmap_doc_link(&conn, &link)
+            .map_err(|e| format!("保存导图文档关联失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_delete_mindmap_doc_link(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        delete_mindmap_doc_link_by_id(&conn, &id)
+            .map_err(|e| format!("删除导图文档关联失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
+#[tauri::command]
+pub async fn db_update_mindmap_doc_link_status(
+    id: String,
+    status: String,
+    updated_at: i64,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = get_db_connection()?;
+        update_mindmap_doc_link_status_by_id(&conn, &id, &status, updated_at)
+            .map_err(|e| format!("更新导图文档关联状态失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("执行异步任务失败: {}", e))?
+}
+
 // ==================== 单元测试验证 ====================
 
 #[cfg(test)]
@@ -1694,5 +1870,49 @@ mod tests {
         let logs = list_agent_audit_logs(&conn, None, 10).expect("list audit");
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].revision, 1);
+    }
+
+    #[test]
+    fn test_mindmap_doc_links_crud() {
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        init_db_schema(&conn).expect("init schema");
+
+        let link = MindMapDocLinkItem {
+            id: "mdl-1".to_string(),
+            mindmap_doc_id: "mm-doc-1".to_string(),
+            sheet_id: "sheet-1".to_string(),
+            node_id: "node-a".to_string(),
+            doc_page_id: "page-a".to_string(),
+            status: "active".to_string(),
+            word_count: 120,
+            preview: "持久化架构详细说明".to_string(),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        upsert_mindmap_doc_link(&conn, &link).expect("insert link");
+        let list = query_mindmap_doc_links(&conn, Some("mm-doc-1")).expect("query");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].doc_page_id, "page-a");
+        assert_eq!(list[0].word_count, 120);
+
+        // Upsert on unique (mindmap_doc_id, sheet_id, node_id) updates cleanly
+        let updated = MindMapDocLinkItem {
+            word_count: 256,
+            preview: "更新后的架构设计".to_string(),
+            updated_at: 2000,
+            ..link.clone()
+        };
+        upsert_mindmap_doc_link(&conn, &updated).expect("upsert link");
+        let list2 = query_mindmap_doc_links(&conn, Some("mm-doc-1")).expect("query2");
+        assert_eq!(list2.len(), 1);
+        assert_eq!(list2[0].word_count, 256);
+
+        update_mindmap_doc_link_status_by_id(&conn, "mdl-1", "orphaned", 3000)
+            .expect("orphan link");
+        let list3 = query_mindmap_doc_links(&conn, None).expect("query3");
+        assert_eq!(list3[0].status, "orphaned");
+
+        delete_mindmap_doc_link_by_id(&conn, "mdl-1").expect("delete link");
+        assert_eq!(query_mindmap_doc_links(&conn, Some("mm-doc-1")).expect("query4").len(), 0);
     }
 }

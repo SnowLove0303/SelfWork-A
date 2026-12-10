@@ -2497,14 +2497,165 @@ async function runProbes() {
       'Probe 22: Label-aware obstacle routing (0 curve & 0 label DOM overlaps), Slim Anti-Vanish Scrollbars, Compact Sheet Collector, and Full-Chain Outline Folding verified'
     );
 
-    // PROBE 23: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 23: MindMap-Document Synergy Phase 1 (Split/Doc Tabs, Lazy Creation, Native BlockEditor, Bidirectional Title Sync, Delete Guard + Undo)
+    await clickSelector(cdp, '[data-testid="mindmap-view-switcher"] button[data-view-mode="split"]', 'Switch to MindMap-Doc Split mode');
+    await cdp.waitLayoutSettle(200);
+    const splitInitCheck = await cdp.evalJson(`(() => {
+      const splitStage = document.querySelector('[data-testid="mindmap-doc-split-stage"]');
+      const pane = document.querySelector('[data-testid="mindmap-doc-synergy-pane"]');
+      const starter = document.querySelector('[data-testid="synergy-lazy-starter"]');
+      const pagesRaw = localStorage.getItem('selfwork_doc_pages');
+      const pagesCount = pagesRaw ? JSON.parse(pagesRaw).length : 0;
+      return {
+        hasSplitStage: Boolean(splitStage),
+        hasPane: Boolean(pane),
+        paneMode: pane?.getAttribute('data-synergy-mode') || null,
+        hasStarter: Boolean(starter),
+        pagesCountBefore: pagesCount,
+      };
+    })()`);
+    assert(
+      splitInitCheck.hasSplitStage &&
+        splitInitCheck.hasPane &&
+        splitInitCheck.paneMode === 'split' &&
+        splitInitCheck.hasStarter,
+      `Split synergy mode must mount side-by-side canvas + lazy starter: ${JSON.stringify(splitInitCheck)}`
+    );
+
+    // Select Branch 1 (parent node with children) -> verify lazy starter creates 0 junk pages AND displays child outline preview
+    await clickSelector(cdp, `[data-node-id="${skipTargets.b1}"]`, 'Select 分支主题 1 in split mode');
+    await cdp.waitLayoutSettle(160);
+    const lazyBrowseCheck = await cdp.evalJson(`(() => {
+      const pagesRaw = localStorage.getItem('selfwork_doc_pages');
+      const pagesCount = pagesRaw ? JSON.parse(pagesRaw).length : 0;
+      const hasOutlinePreview = Boolean(document.querySelector('[data-testid="synergy-parent-outline-preview"]'));
+      return { pagesCountAfterBrowse: pagesCount, hasOutlinePreview };
+    })()`);
+    assert(
+      lazyBrowseCheck.pagesCountAfterBrowse === splitInitCheck.pagesCountBefore &&
+        lazyBrowseCheck.hasOutlinePreview,
+      `Browsing empty parent node must create 0 doc pages and show read-only child outline preview: ${JSON.stringify(lazyBrowseCheck)}`
+    );
+
+    // Type real content in lazy starter -> click create -> verify native BlockEditor mounts + node card doc badge appears
+    await setInputValue(
+      cdp,
+      '[data-testid="synergy-starter-textarea"]',
+      '这是思维导图分支 1 的协同正文说明，支持原生块编辑与删前确认防误删。'
+    );
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, '[data-testid="synergy-create-blank-doc-btn"]', 'Materialize bound doc from starter text');
+    await cdp.waitLayoutSettle(280);
+    const afterCreateDoc = await cdp.evalJson(`(() => {
+      const editor = document.querySelector('[data-testid="doc-block-editor"]');
+      const badge = document.querySelector('[data-node-doc-badge="${skipTargets.b1}"]');
+      const words = Number(badge?.getAttribute('data-doc-words') || '0');
+      const editorText = (editor?.textContent || '');
+      return {
+        hasEditor: Boolean(editor),
+        hasBadge: Boolean(badge),
+        words,
+        hasContentText: editorText.includes('协同正文说明'),
+      };
+    })()`);
+    assert(
+      afterCreateDoc.hasEditor &&
+        afterCreateDoc.hasBadge &&
+        afterCreateDoc.words >= 20 &&
+        afterCreateDoc.hasContentText,
+      `Creating bound doc must mount native BlockEditor, persist starter text, and show node badge with word count: ${JSON.stringify(afterCreateDoc)}`
+    );
+    await saveShot(cdp, '35-mindmap-doc-split-synergy');
+
+    // Switch to Branch 3 (empty) and back to Branch 1 -> verify persistence with zero content loss
+    await clickSelector(cdp, `[data-node-id="${skipTargets.b3}"]`, 'Switch to empty 分支主题 3');
+    await cdp.waitLayoutSettle(160);
+    const onEmptyBranch = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="synergy-lazy-starter"]'))`);
+    assert(onEmptyBranch, 'Switching to unbound branch must show lazy starter');
+    await clickSelector(cdp, `[data-node-id="${skipTargets.b1}"]`, 'Switch back to bound 分支主题 1');
+    await cdp.waitLayoutSettle(260);
+    const persistedTextCheck = await cdp.evalJson(`(document.querySelector('[data-testid="doc-block-editor"]')?.textContent || '').includes('协同正文说明')`);
+    assert(persistedTextCheck, 'Bound doc content must persist cleanly across node switches');
+
+    // Switch to integrated Document Tab (文档) -> verify full-width BlockEditor -> return to Split
+    await clickSelector(cdp, '[data-testid="mindmap-view-switcher"] button[data-view-mode="doc"]', 'Switch to integrated Doc tab');
+    await cdp.waitLayoutSettle(200);
+    const docTabCheck = await cdp.evalJson(`({
+      paneMode: document.querySelector('[data-testid="mindmap-doc-synergy-pane"]')?.getAttribute('data-synergy-mode') || null,
+      hasEditor: Boolean(document.querySelector('[data-testid="doc-block-editor"]')),
+    })`);
+    assert(
+      docTabCheck.paneMode === 'doc' && docTabCheck.hasEditor,
+      `Integrated Doc tab must render full-width native BlockEditor: ${JSON.stringify(docTabCheck)}`
+    );
+    await clickSelector(cdp, '[data-testid="synergy-back-split-btn"]', 'Return to Split mode from Doc tab');
+    await cdp.waitLayoutSettle(180);
+
+    // Delete Confirmation Guard: click node on canvas -> press Delete -> verify confirmation modal opens!
+    await clickSelector(cdp, `[data-node-id="${skipTargets.b1}"]`, 'Focus bound node 分支主题 1 on canvas');
+    await cdp.waitLayoutSettle(100);
+    await cdp.pressKey('Delete', { code: 'Delete', keyCode: 46 });
+    await cdp.waitLayoutSettle(180);
+    const modalCheck = await cdp.evalJson(`(() => {
+      const modal = document.querySelector('[data-testid="mindmap-delete-doc-confirm-modal"]');
+      const affectedRow = document.querySelector('[data-affected-doc-node="${skipTargets.b1}"]');
+      return {
+        open: Boolean(modal),
+        hasAffectedRow: Boolean(affectedRow),
+        text: (modal?.textContent || '').slice(0, 160),
+      };
+    })()`);
+    assert(
+      modalCheck.open && modalCheck.hasAffectedRow,
+      `Deleting node with non-empty bound doc must open MindMapDeleteDocConfirmModal: ${JSON.stringify(modalCheck)}`
+    );
+    await saveShot(cdp, '36-delete-doc-confirm-modal');
+
+    // Cancel first -> node must remain intact
+    await clickSelector(cdp, '[data-testid="delete-doc-confirm-cancel-btn"]', 'Cancel node deletion');
+    await cdp.waitLayoutSettle(120);
+    const stillExistsAfterCancel = await cdp.evalJson(`Boolean(document.querySelector('[data-node-id="${skipTargets.b1}"]'))`);
+    assert(stillExistsAfterCancel, 'Canceling delete confirmation modal must preserve node');
+
+    // Trigger Delete again -> Keep Docs -> verify node removed -> press Ctrl+Z -> verify node AND doc badge restored!
+    await cdp.pressKey('Delete', { code: 'Delete', keyCode: 46 });
+    await cdp.waitLayoutSettle(160);
+    await clickSelector(cdp, '[data-testid="delete-doc-confirm-keep-btn"]', 'Confirm delete node while keeping bound doc');
+    await cdp.waitLayoutSettle(180);
+    const removedAfterKeep = await cdp.evalJson(`!document.querySelector('[data-node-id="${skipTargets.b1}"]')`);
+    assert(removedAfterKeep, 'Confirming keep-docs delete must remove the node from canvas');
+
+    // Click root on canvas to ensure canvas focus, then press Ctrl+Z to restore node + active link badge
+    await clickSelector(cdp, '[data-node-id]', 'Focus MindMap canvas before Ctrl+Z');
+    await cdp.waitLayoutSettle(80);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 });
+    await cdp.waitLayoutSettle(220);
+    const restoredAfterUndo = await cdp.evalJson(`({
+      nodeRestored: Boolean(document.querySelector('[data-node-id="${skipTargets.b1}"]')),
+      badgeRestored: Boolean(document.querySelector('[data-node-doc-badge="${skipTargets.b1}"]')),
+    })`);
+    assert(
+      restoredAfterUndo.nodeRestored && restoredAfterUndo.badgeRestored,
+      `Ctrl+Z after keep-docs deletion must restore both MindMap node and active doc badge: ${JSON.stringify(restoredAfterUndo)}`
+    );
+
+    // Return to Map mode cleanly
+    await clickSelector(cdp, '[data-testid="mindmap-view-switcher"] button[data-view-mode="map"]', 'Return to Map view mode');
+    await cdp.waitLayoutSettle(140);
+
+    passed.push(
+      'Probe 23: MindMap-Document Synergy Phase 1 (Split/Doc tabs, lazy materialization, native BlockEditor persistence, node badge, Delete Confirmation Guard + Keep Docs + Ctrl+Z link restore) verified'
+    );
+
+    // PROBE 24: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 23: Zero uncaught browser/runtime exceptions across all 22 user journeys');
+    passed.push('Probe 24: Zero uncaught browser/runtime exceptions across all 23 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/23)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/24)`);
 }
 
 runProbes().catch((err) => {
