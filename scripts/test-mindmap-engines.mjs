@@ -106,6 +106,7 @@ import {
   collectSubtreeNodeIds,
   computeSplitPaneLayout,
   findBoundDocsAffectedByNodeDeletion,
+  groupMindMapLinkedPages,
   reconcileLinksWithSnapshot,
   summarizeDocBlocksContent,
 } from '../src/components/mindmap/mindmapDocSynergyEngine.ts';
@@ -3194,6 +3195,61 @@ await test('mindmapDocSynergyEngine: content summary, subtree delete confirmatio
     rec.changed.filter((l) => l.status === 'orphaned').map((l) => l.id),
     ['lk-gone']
   );
+
+  // 7. groupMindMapLinkedPages: stable mindmapDocId grouping, duplicate title isolation, deleted skip & unassigned fallback
+  const grouped = groupMindMapLinkedPages([
+    {
+      id: 'pg-a1',
+      title: 'A-旧',
+      isFavorite: false,
+      isArchived: false,
+      createdAt: 1,
+      updatedAt: 100,
+      properties: { mindmapSource: { mindmapDocId: 'mm-1', mindmapTitle: '同名导图', sheetId: 's1', nodeId: 'n1' } },
+    },
+    {
+      id: 'pg-a2',
+      title: 'A-新',
+      isFavorite: false,
+      isArchived: false,
+      createdAt: 1,
+      updatedAt: 300,
+      properties: { mindmapSource: { mindmapDocId: 'mm-1', mindmapTitle: '同名导图', sheetId: 's1', nodeId: 'n2' } },
+    },
+    {
+      id: 'pg-b1',
+      title: 'B-另一张同名导图',
+      isFavorite: false,
+      isArchived: false,
+      createdAt: 1,
+      updatedAt: 200,
+      properties: { mindmapSource: { mindmapDocId: 'mm-2', mindmapTitle: '同名导图', sheetId: 's1', nodeId: 'n1' } },
+    },
+    {
+      id: 'pg-del',
+      title: '已删除不入组',
+      isFavorite: false,
+      isArchived: false,
+      isDeleted: true,
+      createdAt: 1,
+      updatedAt: 999,
+      properties: { mindmapSource: { mindmapDocId: 'mm-3', mindmapTitle: '已删导图', sheetId: 's1', nodeId: 'n1' } },
+    },
+    {
+      id: 'pg-legacy',
+      title: '无来源兜底',
+      isFavorite: false,
+      isArchived: false,
+      createdAt: 1,
+      updatedAt: 50,
+    },
+  ]);
+  assert.equal(grouped.length, 3, 'Must isolate distinct mindmapDocId even with identical titles, skip deleted, and group unassigned');
+  assert.equal(grouped[0].groupKey, 'doc:mm-1');
+  assert.deepEqual(grouped[0].pages.map((p) => p.id), ['pg-a2', 'pg-a1']);
+  assert.equal(grouped[1].groupKey, 'doc:mm-2');
+  assert.equal(grouped[2].groupKey, '__unassigned__');
+  assert.equal(grouped[2].mindmapTitle, '');
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

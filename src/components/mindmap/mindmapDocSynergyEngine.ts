@@ -6,7 +6,7 @@
  * responsive split-pane geometry, and undo/redo link reconciliation.
  */
 
-import type { BlockType, DocBlock } from '../../types/docs.ts';
+import type { BlockType, DocBlock, DocPage } from '../../types/docs.ts';
 import type { MindMapHistorySnapshot, MindMapNode } from '../../types/mindmap.ts';
 import { collectAllNodeIds } from './treeOps.ts';
 
@@ -527,4 +527,63 @@ export function reconcileLinksWithSnapshot(
   }
 
   return { reconciled, changed };
+}
+
+export interface MindMapLinkedPageGroup {
+  groupKey: string;
+  mindmapDocId: string | null;
+  mindmapTitle: string;
+  pages: DocPage[];
+  latestUpdatedAt: number;
+}
+
+/**
+ * Pure grouping primitive: groups MindMap-linked DocPages by immutable `mindmapDocId`
+ * (falling back cleanly when legacy metadata is missing), ordered by latest activity.
+ * Contains zero UI copy literals; callers format empty `mindmapTitle` at the presentation layer.
+ */
+export function groupMindMapLinkedPages(
+  pages: readonly DocPage[]
+): MindMapLinkedPageGroup[] {
+  const byKey = new Map<string, MindMapLinkedPageGroup>();
+
+  for (const page of pages) {
+    if (page.isDeleted) continue;
+    const src = page.properties?.mindmapSource;
+    const docId = typeof src?.mindmapDocId === 'string' && src.mindmapDocId.trim()
+      ? src.mindmapDocId.trim()
+      : null;
+    const rawTitle = typeof src?.mindmapTitle === 'string' ? src.mindmapTitle.trim() : '';
+    const groupKey = docId
+      ? `doc:${docId}`
+      : rawTitle
+      ? `title:${rawTitle}`
+      : '__unassigned__';
+
+    const existing = byKey.get(groupKey);
+    if (existing) {
+      existing.pages.push(page);
+      if (page.updatedAt > existing.latestUpdatedAt) {
+        existing.latestUpdatedAt = page.updatedAt;
+        if (rawTitle) existing.mindmapTitle = rawTitle;
+      } else if (!existing.mindmapTitle && rawTitle) {
+        existing.mindmapTitle = rawTitle;
+      }
+    } else {
+      byKey.set(groupKey, {
+        groupKey,
+        mindmapDocId: docId,
+        mindmapTitle: rawTitle,
+        pages: [page],
+        latestUpdatedAt: page.updatedAt,
+      });
+    }
+  }
+
+  const groups = Array.from(byKey.values());
+  for (const g of groups) {
+    g.pages.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  groups.sort((a, b) => b.latestUpdatedAt - a.latestUpdatedAt);
+  return groups;
 }

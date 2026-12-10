@@ -31,6 +31,7 @@ import { DocBatchManager } from './docs/DocBatchManager.tsx';
 import { DocBatchImporter } from './docs/DocBatchImporter.tsx';
 import { softDeleteDocPage } from '../services/docTrash.ts';
 import { MINDMAP_DOC_PARTITION_ID } from './mindmap/useMindMapDocSynergy.ts';
+import { groupMindMapLinkedPages } from './mindmap/mindmapDocSynergyEngine.ts';
 import {
   Plus,
   Trash2,
@@ -49,7 +50,10 @@ import {
   CheckSquare,
   Upload,
   Copy,
+  Network,
 } from 'lucide-react';
+
+const DOCS_EXPANDED_MINDMAP_GROUPS_KEY = 'sw_docs_expanded_mindmap_groups_v1';
 
 export const DocsView: React.FC = () => {
   const [partitions, setPartitions] = useState<DocPartition[]>([]);
@@ -385,8 +389,36 @@ export const DocsView: React.FC = () => {
       ? Boolean(selectedPage?.isFavorite)
       : Boolean(selectedCollection?.isFavorite);
 
-  // 折叠态「导图关联文档」抽屉（默认收起，避免污染独立文档目录）
+  // 折叠态「导图关联文档」抽屉（默认收起，且内部以单张导图为单位独立折叠收纳）
   const [mindmapDocsExpanded, setMindmapDocsExpanded] = useState(false);
+  const [expandedMindMapGroups, setExpandedMindMapGroups] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(DOCS_EXPANDED_MINDMAP_GROUPS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+        }
+      }
+    } catch (err) {
+      console.warn('[DocsView] failed to read expanded mindmap groups:', err);
+    }
+    return new Set();
+  });
+
+  const toggleMindMapGroup = (groupKey: string) => {
+    setExpandedMindMapGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      try {
+        localStorage.setItem(DOCS_EXPANDED_MINDMAP_GROUPS_KEY, JSON.stringify(Array.from(next)));
+      } catch (err) {
+        console.warn('[DocsView] failed to persist expanded mindmap groups:', err);
+      }
+      return next;
+    });
+  };
 
   const isMindMapLinkedDoc = (p: DocPage): boolean =>
     p.partitionId === MINDMAP_DOC_PARTITION_ID || Boolean(p.properties?.mindmapSource);
@@ -404,16 +436,36 @@ export const DocsView: React.FC = () => {
     );
   }, [pages, searchFilter]);
 
-  const mindmapLinkedGroups = useMemo(() => {
-    const groups = new Map<string, DocPage[]>();
-    for (const p of mindmapLinkedPages) {
-      const groupTitle = p.properties?.mindmapSource?.mindmapTitle || '导图节点文档';
-      const arr = groups.get(groupTitle);
-      if (arr) arr.push(p);
-      else groups.set(groupTitle, [p]);
+  const mindmapLinkedGroups = useMemo(
+    () => groupMindMapLinkedPages(mindmapLinkedPages),
+    [mindmapLinkedPages]
+  );
+
+  const lastAutoExpandedPageIdRef = useRef<string | null>(null);
+
+  // 通过全局搜索或最近列表首次切到某篇导图关联文档时，自动展开其所属导图分组（仅触发一次，绝不与用户手动折叠对抗）
+  useEffect(() => {
+    if (activeType !== 'page' || !activeId) {
+      lastAutoExpandedPageIdRef.current = null;
+      return;
     }
-    return Array.from(groups.entries());
-  }, [mindmapLinkedPages]);
+    if (lastAutoExpandedPageIdRef.current === activeId) return;
+    const ownerGroup = mindmapLinkedGroups.find((g) => g.pages.some((p) => p.id === activeId));
+    if (!ownerGroup) return;
+    lastAutoExpandedPageIdRef.current = activeId;
+    setMindmapDocsExpanded(true);
+    setExpandedMindMapGroups((prev) => {
+      if (prev.has(ownerGroup.groupKey)) return prev;
+      const next = new Set(prev);
+      next.add(ownerGroup.groupKey);
+      try {
+        localStorage.setItem(DOCS_EXPANDED_MINDMAP_GROUPS_KEY, JSON.stringify(Array.from(next)));
+      } catch (err) {
+        console.warn('[DocsView] failed to persist auto-expanded mindmap group:', err);
+      }
+      return next;
+    });
+  }, [activeType, activeId, mindmapLinkedGroups]);
 
   // 子分区
   const subPartitions = useMemo(() => {
@@ -1169,8 +1221,21 @@ export const DocsView: React.FC = () => {
             {mindmapLinkedPages.length > 0 && (
               <div data-testid="docs-mindmap-linked-accordion">
                 <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={mindmapDocsExpanded || Boolean(searchFilter.trim())}
                   className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5"
-                  onClick={() => setMindmapDocsExpanded((v) => !v)}
+                  onClick={() => {
+                    if (searchFilter.trim()) return;
+                    setMindmapDocsExpanded((v) => !v);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (searchFilter.trim()) return;
+                      setMindmapDocsExpanded((v) => !v);
+                    }
+                  }}
                 >
                   <div className="flex items-center gap-1.5 flex-1 min-w-0">
                     <ChevronDown
@@ -1187,36 +1252,115 @@ export const DocsView: React.FC = () => {
                 </div>
 
                 {(mindmapDocsExpanded || Boolean(searchFilter.trim())) && (
-                  <div className="space-y-1.5 mt-1 pl-2">
-                    {mindmapLinkedGroups.map(([mapTitle, groupPages]) => (
-                      <div key={mapTitle} className="space-y-0.5">
-                        <div className="px-1.5 py-0.5 text-[10px] text-fg-subtle truncate">
-                          {mapTitle}
-                        </div>
-                        {groupPages.map((p) => {
-                          const isActive = activeType === 'page' && activeId === p.id;
-                          return (
-                            <div
-                              key={p.id}
-                              onClick={() => {
-                                setActiveType('page');
-                                setActiveId(p.id);
-                              }}
-                              className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
-                                isActive
-                                  ? 'bg-mist-active text-fg-primary font-medium'
-                                  : 'hover:bg-mist-hover text-fg-secondary'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1.5 truncate min-w-0">
-                                <span className="text-xs shrink-0">{p.icon || '📄'}</span>
-                                <span className="truncate">{p.title || '未命名笔记'}</span>
-                              </div>
+                  <div className="space-y-0.5 mt-0.5 pl-1">
+                    {mindmapLinkedGroups.map((group) => {
+                      const isGroupExpanded =
+                        Boolean(searchFilter.trim()) ||
+                        expandedMindMapGroups.has(group.groupKey);
+                      const displayTitle = group.mindmapTitle || '未归类导图文档';
+                      return (
+                        <div
+                          key={group.groupKey}
+                          data-mindmap-doc-group={group.groupKey}
+                          data-mindmap-doc-group-expanded={isGroupExpanded ? 'true' : 'false'}
+                          className="rounded overflow-hidden my-0.5"
+                        >
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={isGroupExpanded}
+                            onClick={() => {
+                              if (searchFilter.trim()) return;
+                              toggleMindMapGroup(group.groupKey);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                if (searchFilter.trim()) return;
+                                toggleMindMapGroup(group.groupKey);
+                              }
+                            }}
+                            title={`${displayTitle}（${group.pages.length} 篇）`}
+                            className="flex items-center justify-between px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 hover:bg-white/5 cursor-pointer group rounded transition-colors"
+                          >
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <ChevronDown
+                                size={11}
+                                className={`text-slate-500 transition-transform shrink-0 ${
+                                  isGroupExpanded ? '' : '-rotate-90'
+                                }`}
+                              />
+                              <Network size={12} className="text-sky-400/80 shrink-0" />
+                              <span className="truncate">{displayTitle}</span>
                             </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                            <span className="text-[10px] font-mono text-slate-500 tabular-nums shrink-0 ml-1">
+                              {group.pages.length}
+                            </span>
+                          </div>
+
+                          {isGroupExpanded && (
+                            <div className="pl-4 space-y-0.5 mt-0.5">
+                              {group.pages.map((p) => {
+                                const isActive = activeType === 'page' && activeId === p.id;
+                                return (
+                                  <div
+                                    key={p.id}
+                                    onClick={() => {
+                                      setActiveType('page');
+                                      setActiveId(p.id);
+                                    }}
+                                    className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                                      isActive
+                                        ? 'bg-mist-active text-fg-primary font-medium'
+                                        : 'hover:bg-mist-hover text-fg-secondary'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1.5 truncate min-w-0">
+                                      <span className="text-xs shrink-0">{p.icon || '📄'}</span>
+                                      <span className="truncate">{p.title || '未命名笔记'}</span>
+                                    </div>
+                                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleCopyDocumentResource(p);
+                                        }}
+                                        className={`p-0.5 rounded transition-colors ${
+                                          copiedItemId === p.id
+                                            ? 'text-emerald-400'
+                                            : 'text-slate-500 hover:text-sky-400'
+                                        }`}
+                                        title="复制文档路径"
+                                      >
+                                        {copiedItemId === p.id ? <Check size={10} /> : <Copy size={10} />}
+                                      </button>
+                                      <button
+                                        onClick={(e) => handleToggleItemFavorite(e, 'page', p.id)}
+                                        className={`p-0.5 ${
+                                          p.isFavorite
+                                            ? 'text-amber-400'
+                                            : 'text-slate-500 hover:text-amber-400'
+                                        }`}
+                                        title={p.isFavorite ? '取消收藏' : '收藏'}
+                                      >
+                                        <Star size={10} className={p.isFavorite ? 'fill-amber-400' : ''} />
+                                      </button>
+                                      <button
+                                        onClick={(e) => handleDeletePage(e, p.id)}
+                                        className="p-0.5 text-slate-500 hover:text-rose-400 rounded"
+                                        title="移入废纸篓"
+                                      >
+                                        <Trash2 size={10} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
