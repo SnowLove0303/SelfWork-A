@@ -441,7 +441,9 @@ fn run_libreoffice_convert(src: &Path, target_ext: &str, out_file: &Path) -> Opt
     let _guard = LIBREOFFICE_CONVERT_LOCK.lock().ok()?;
     let out_dir = out_file.parent()?;
     let lo_profile = out_dir.join("lo-profile");
-    let _ = fs::create_dir_all(out_dir);
+    let job_dir = out_dir.join(format!("_lo_job_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&job_dir);
+    let _ = fs::create_dir_all(&job_dir);
     let _ = fs::create_dir_all(&lo_profile);
 
     let profile_uri = format!(
@@ -458,39 +460,73 @@ fn run_libreoffice_convert(src: &Path, target_ext: &str, out_file: &Path) -> Opt
         "--convert-to",
         target_ext,
         "--outdir",
-        &path_to_display(out_dir),
+        &path_to_display(&job_dir),
         &path_to_display(src),
     ]);
 
+    let mut result = None;
     if let Ok(out) = cmd.output() {
         if out.status.success() {
             let expected_stem = src.file_stem()?.to_string_lossy().to_string();
-            let generated = out_dir.join(format!("{}.{}", expected_stem, target_ext));
+            let mut generated = job_dir.join(format!("{}.{}", expected_stem, target_ext));
+            if !generated.exists() {
+                if let Ok(entries) = fs::read_dir(&job_dir) {
+                    for ent in entries.flatten() {
+                        let p = ent.path();
+                        if normalized_ext(&p) == target_ext {
+                            generated = p;
+                            break;
+                        }
+                    }
+                }
+            }
             if generated.exists() {
-                if generated != out_file {
-                    let _ = fs::rename(&generated, out_file);
+                if fs::rename(&generated, out_file).is_err() {
+                    let _ = fs::copy(&generated, out_file);
                 }
                 if out_file.exists() {
-                    return Some("LibreOffice".to_string());
+                    result = Some("LibreOffice".to_string());
                 }
             }
         }
     }
-    None
+    let _ = fs::remove_dir_all(&job_dir);
+    result
 }
 
 #[cfg(windows)]
 fn try_windows_com_word_convert(src: &Path, com_format_id: u32, out_file: &Path) -> Option<String> {
+    try_windows_com_batch_convert(&[(src.to_path_buf(), out_file.to_path_buf())], com_format_id)
+}
+
+#[cfg(windows)]
+fn try_windows_com_batch_convert(pairs: &[(PathBuf, PathBuf)], com_format_id: u32) -> Option<String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    let _ = out_file.parent().map(fs::create_dir_all);
-    let src_escaped = path_to_display(src).replace('\'', "''");
-    let out_escaped = path_to_display(out_file).replace('\'', "''");
+    if pairs.is_empty() {
+        return None;
+    }
+    for (_, dst) in pairs {
+        if let Some(parent) = dst.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+
+    let pairs_ps: Vec<String> = pairs
+        .iter()
+        .map(|(src, dst)| {
+            format!(
+                "@('{}','{}')",
+                path_to_display(src).replace('\'', "''"),
+                path_to_display(dst).replace('\'', "''")
+            )
+        })
+        .collect();
+
     let script = format!(
-        "$src='{src}'; $dst='{dst}'; $progs=@('Word.Application','KWPS.Application','WPS.Application'); foreach($p in $progs){{ $app=$null; try{{ $app=New-Object -ComObject $p; $app.Visible=$false; if($p -eq 'Word.Application'){{ $app.DisplayAlerts=0 }}; $doc=$app.Documents.Open($src,$false,$true); $doc.SaveAs([ref]$dst,[ref]{fmt}); $doc.Close($false); Write-Output $p; break }} catch {{ }} finally {{ if($app -ne $null){{ try{{ $app.Quit() }}catch{{}} }} }} }}",
-        src = src_escaped,
-        dst = out_escaped,
+        "$items=@({items}); $progs=@('KWPS.Application','WPS.Application','Word.Application'); foreach($p in $progs){{ $app=$null; $initCnt=0; try{{ $app=New-Object -ComObject $p; try{{ $initCnt=$app.Documents.Count }}catch{{}}; $app.Visible=$false; try{{ $app.DisplayAlerts=0 }}catch{{}}; foreach($pair in $items){{ $s=$pair[0]; $d=$pair[1]; if(-not (Test-Path $d)){{ $doc=$app.Documents.Open($s,$false,$true); $doc.SaveAs([ref]$d,[ref]{fmt}); $doc.Close($false) }} }}; Write-Output $p; break }} catch {{ }} finally {{ if($app -ne $null){{ try{{ $cur=0; try{{ $cur=$app.Documents.Count }}catch{{}}; if($initCnt -eq 0 -and $cur -eq 0){{ $app.Quit() }} }}catch{{}} }} }} }}",
+        items = pairs_ps.join(","),
         fmt = com_format_id
     );
 
@@ -499,7 +535,7 @@ fn try_windows_com_word_convert(src: &Path, com_format_id: u32, out_file: &Path)
     cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script]);
     if let Ok(output) = cmd.output() {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if out_file.exists() && !stdout.is_empty() {
+        if !stdout.is_empty() && pairs.iter().any(|(_, dst)| dst.exists()) {
             return Some(stdout);
         }
     }
@@ -589,8 +625,8 @@ pub fn convert_office_to_pdf_sync(doc_path: &str) -> Result<ComparePdfConvertDto
 
     #[cfg(windows)]
     {
-        if let Some(conv) = run_libreoffice_convert(&canonical, "pdf", &cached_pdf)
-            .or_else(|| try_windows_com_word_convert(&canonical, 17, &cached_pdf))
+        if let Some(conv) = try_windows_com_word_convert(&canonical, 17, &cached_pdf)
+            .or_else(|| run_libreoffice_convert(&canonical, "pdf", &cached_pdf))
         {
             if cached_pdf.exists() {
                 return Ok(ComparePdfConvertDto {
@@ -667,11 +703,97 @@ pub async fn compare_convert_doc_to_docx(doc_path: String) -> Result<CompareDocC
         .map_err(|e| format!("转换 .doc 任务异常: {}", e))?
 }
 
+pub fn probe_cached_office_pdf_sync(doc_path: &str) -> Result<ComparePdfConvertDto, String> {
+    let (canonical, meta) = validate_readable_local_file(doc_path)?;
+    let ext = normalized_ext(&canonical);
+    if !matches!(ext.as_str(), "doc" | "docx" | "rtf" | "odt" | "wps") {
+        return Err(format!("不支持探测 .{} 的 PDF 缓存", ext));
+    }
+
+    let mod_ms = metadata_modified_ms(&meta);
+    let cached_pdf = cache_artifact_path_for(&canonical, mod_ms, meta.len(), "pdf");
+    if cached_pdf.exists() {
+        return Ok(ComparePdfConvertDto {
+            status: "converted".to_string(),
+            converter_name: Some("Cache".to_string()),
+            reason: None,
+            pdf_path: Some(path_to_display(&cached_pdf)),
+            fallback_text: None,
+        });
+    }
+
+    let fallback = if ext == "doc" {
+        fs::read(&canonical)
+            .ok()
+            .map(|b| extract_doc_fallback_text(&b))
+            .filter(|t| !t.trim().is_empty())
+    } else {
+        None
+    };
+
+    Ok(ComparePdfConvertDto {
+        status: if fallback.is_some() {
+            "fallback_text".to_string()
+        } else {
+            "unavailable".to_string()
+        },
+        converter_name: None,
+        reason: Some("PDF 缓存尚未就绪，正在后台转换高保真视图...".to_string()),
+        pdf_path: None,
+        fallback_text: fallback,
+    })
+}
+
+pub fn prewarm_office_pdfs_sync(paths: &[String]) -> usize {
+    let mut pending: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for raw in paths.iter().take(12) {
+        let Ok((canonical, meta)) = validate_readable_local_file(raw) else {
+            continue;
+        };
+        let ext = normalized_ext(&canonical);
+        if ext != "doc" {
+            continue;
+        }
+        let cached_pdf = cache_artifact_path_for(&canonical, metadata_modified_ms(&meta), meta.len(), "pdf");
+        if !cached_pdf.exists() {
+            pending.push((canonical, cached_pdf));
+        }
+    }
+    if pending.is_empty() {
+        return 0;
+    }
+    #[cfg(windows)]
+    {
+        if try_windows_com_batch_convert(&pending, 17).is_none() {
+            for (src, dst) in &pending {
+                if !dst.exists() {
+                    let _ = run_libreoffice_convert(src, "pdf", dst);
+                }
+            }
+        }
+    }
+    pending.iter().filter(|(_, dst)| dst.exists()).count()
+}
+
 #[tauri::command]
 pub async fn compare_convert_office_to_pdf(file_path: String) -> Result<ComparePdfConvertDto, String> {
     tauri::async_runtime::spawn_blocking(move || convert_office_to_pdf_sync(&file_path))
         .await
         .map_err(|e| format!("转换办公文档为 PDF 任务异常: {}", e))?
+}
+
+#[tauri::command]
+pub async fn compare_probe_cached_office_pdf(file_path: String) -> Result<ComparePdfConvertDto, String> {
+    tauri::async_runtime::spawn_blocking(move || probe_cached_office_pdf_sync(&file_path))
+        .await
+        .map_err(|e| format!("探测办公文档 PDF 缓存异常: {}", e))?
+}
+
+#[tauri::command]
+pub async fn compare_prewarm_office_pdfs(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || prewarm_office_pdfs_sync(&paths))
+        .await
+        .map_err(|e| format!("后台预热办公文档缓存异常: {}", e))
 }
 
 #[tauri::command]

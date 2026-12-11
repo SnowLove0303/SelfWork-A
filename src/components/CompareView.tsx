@@ -34,6 +34,7 @@ import {
   listCompareDirectory,
   pickCompareDirectory,
   pickCompareFile,
+  prewarmOfficePdfsInDirectory,
   registerBrowserFiles,
   registerSyntheticVirtualDirectory,
   revealOrLaunchExternalFile,
@@ -43,6 +44,7 @@ import {
   convertDocxDocToPrintPdf,
   ensureCompareDocumentIndexed,
   openCompareDocumentFast,
+  upgradeLegacyDocToPdfAsync,
 } from '../services/compareDecoders.ts';
 import {
   loadPersistedCompareStorage,
@@ -181,6 +183,29 @@ export const CompareView: React.FC<CompareViewProps> = ({
             : p
         )
       );
+
+      // Progressive `.doc` upgrade: user reads instant text immediately while background WPS/LibreOffice emits PDF
+      if (
+        opened.fileRef.ext === 'doc' &&
+        opened.decoderKind === 'doc' &&
+        opened.fileRef.sourceKind === 'local_file' &&
+        isDesktopTauriRuntime()
+      ) {
+        void upgradeLegacyDocToPdfAsync(opened).then((upgraded) => {
+          if (!upgraded) return;
+          setDocsByPaneId((prev) => {
+            const cur = prev[paneId];
+            if (
+              !cur ||
+              cur.fileRef.id !== opened.fileRef.id ||
+              cur.loadedAtMs !== opened.loadedAtMs
+            ) {
+              return prev;
+            }
+            return { ...prev, [paneId]: upgraded };
+          });
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setPanes((prev) =>
@@ -201,6 +226,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       setExplorerDir(res.dirPath);
       setExplorerParentDir(res.parentPath);
       setExplorerEntries(res.entries);
+      prewarmOfficePdfsInDirectory(res.dirPath, res.entries);
       setPersisted((prev) => ({
         ...prev,
         lastDirectory: res.dirPath,
@@ -217,6 +243,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     async (dirPath: string, paneIdx: number, preferredFilePath?: string | null) => {
       try {
         const res = await listCompareDirectory(dirPath, false);
+        prewarmOfficePdfsInDirectory(res.dirPath, res.entries);
         const queue = buildBoundFolderQueue({
           dirPath: res.dirPath,
           entries: res.entries,

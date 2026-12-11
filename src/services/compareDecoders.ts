@@ -19,6 +19,7 @@ import {
   convertOfficeToPdf,
   fetchCompareFileBytesFast,
   getLocalRawStreamUrl,
+  probeCachedOfficePdf,
   readCompareFileBytes,
 } from './compareBridge.ts';
 import { loadDocBlocks, loadDocPages } from './docsDb.ts';
@@ -28,7 +29,38 @@ if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
 }
 
 const MAX_TABULAR_ROWS_PER_SHEET = 5000;
+const MAX_FAST_DECODED_CACHE = 16;
 const indexingPromiseCache = new Map<string, Promise<DecodedCompareDocument>>();
+const decodedFastCache = new Map<string, DecodedCompareDocument>();
+
+function buildCacheKey(fileRef: CompareFileRef): string {
+  return `${fileRef.sourceKind}:${fileRef.path}::${fileRef.modifiedMs}::${fileRef.sizeBytes}`;
+}
+
+function getCachedDecodedDoc(fileRef: CompareFileRef): DecodedCompareDocument | null {
+  const key = buildCacheKey(fileRef);
+  const hit = decodedFastCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU recency
+  decodedFastCache.delete(key);
+  decodedFastCache.set(key, hit);
+  return hit;
+}
+
+function setCachedDecodedDoc(doc: DecodedCompareDocument): void {
+  if (doc.decoderKind === 'doc' && doc.fileRef.sourceKind === 'local_file') {
+    // Do not pin temporary pre-conversion fallback; wait for converted PDF
+    return;
+  }
+  const key = buildCacheKey(doc.fileRef);
+  if (decodedFastCache.has(key)) {
+    decodedFastCache.delete(key);
+  } else if (decodedFastCache.size >= MAX_FAST_DECODED_CACHE) {
+    const oldest = decodedFastCache.keys().next().value;
+    if (oldest) decodedFastCache.delete(oldest);
+  }
+  decodedFastCache.set(key, doc);
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -347,9 +379,9 @@ async function openDocxFast(fileRef: CompareFileRef): Promise<DecodedCompareDocu
  */
 async function openLegacyDocFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
   const formatSpec = resolveFormatSpec('doc');
-  const converted = await convertOfficeToPdf(fileRef);
+  const probed = await probeCachedOfficePdf(fileRef);
 
-  if (converted.info.status === 'converted' && (converted.streamUrl || converted.pdfPath)) {
+  if (probed.info.status === 'converted' && (probed.streamUrl || probed.pdfPath)) {
     return {
       fileRef,
       formatSpec,
@@ -359,19 +391,15 @@ async function openLegacyDocFast(fileRef: CompareFileRef): Promise<DecodedCompar
       plainText: '',
       textBlocks: [],
       outline: [],
-      streamUrl: converted.streamUrl,
-      convertedPdfPath: converted.pdfPath,
-      docConversion: converted.info,
-      warnings: [
-        converted.info.converterName === 'Cache'
-          ? '已命中本地印刷级 PDF 缓存（秒开）'
-          : `已通过本机 ${converted.info.converterName || 'Office'} 直转为印刷级 PDF 视图`,
-      ],
+      streamUrl: probed.streamUrl,
+      convertedPdfPath: probed.pdfPath,
+      docConversion: probed.info,
+      warnings: ['已命中本地印刷级 PDF 缓存（秒开）'],
       loadedAtMs: Date.now(),
     };
   }
 
-  const text = converted.fallbackText || '';
+  const text = probed.fallbackText || '';
   const lines = text ? text.split(/\n+/) : [];
   const { textBlocks, outline } = buildTextBlocksAndOutline(lines, false);
 
@@ -384,10 +412,37 @@ async function openLegacyDocFast(fileRef: CompareFileRef): Promise<DecodedCompar
     plainText: text,
     textBlocks,
     outline,
-    docConversion: converted.info,
-    warnings: converted.info.reason ? [converted.info.reason] : [],
+    docConversion: probed.info,
+    warnings: probed.info.reason ? [probed.info.reason] : [],
     loadedAtMs: Date.now(),
   };
+}
+
+/**
+ * Background-upgrades an uncached `.doc` fallback document into a print-exact PDF view once ready.
+ */
+export async function upgradeLegacyDocToPdfAsync(
+  doc: DecodedCompareDocument
+): Promise<DecodedCompareDocument | null> {
+  const converted = await convertOfficeToPdf(doc.fileRef);
+  if (converted.info.status === 'converted' && (converted.streamUrl || converted.pdfPath)) {
+    const upgraded: DecodedCompareDocument = {
+      ...doc,
+      decoderKind: 'pdf',
+      indexed: false,
+      streamUrl: converted.streamUrl,
+      convertedPdfPath: converted.pdfPath,
+      docConversion: converted.info,
+      warnings: [
+        converted.info.converterName === 'Cache'
+          ? '已命中本地印刷级 PDF 缓存'
+          : `已通过 ${converted.info.converterName || 'Office'} 直转为印刷级 PDF 视图`,
+      ],
+    };
+    setCachedDecodedDoc(upgraded);
+    return upgraded;
+  }
+  return null;
 }
 
 /**
@@ -641,10 +696,13 @@ export async function ensureCompareDocumentIndexed(
 
   const job = (async () => {
     try {
-      if (doc.decoderKind === 'pdf') return await indexPdfDocumentLazy(doc);
-      if (doc.decoderKind === 'docx') return await indexDocxDocumentLazy(doc);
-      if (doc.decoderKind === 'tabular') return await indexTabularDocumentLazy(doc);
-      return { ...doc, indexed: true };
+      let indexedDoc: DecodedCompareDocument;
+      if (doc.decoderKind === 'pdf') indexedDoc = await indexPdfDocumentLazy(doc);
+      else if (doc.decoderKind === 'docx') indexedDoc = await indexDocxDocumentLazy(doc);
+      else if (doc.decoderKind === 'tabular') indexedDoc = await indexTabularDocumentLazy(doc);
+      else indexedDoc = { ...doc, indexed: true };
+      setCachedDecodedDoc(indexedDoc);
+      return indexedDoc;
     } finally {
       indexingPromiseCache.delete(cacheKey);
     }
@@ -705,12 +763,17 @@ const DECODER_DISPATCH_TABLE: Record<
 };
 
 export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+  const cached = getCachedDecodedDoc(fileRef);
+  if (cached) return cached;
+
   const spec =
     fileRef.sourceKind === 'internal_doc'
       ? resolveFormatSpec('swdoc')
       : resolveFormatSpec(fileRef.ext || fileRef.name);
   const decoder = DECODER_DISPATCH_TABLE[spec.decoderKind] ?? DECODER_DISPATCH_TABLE.unsupported;
-  return await decoder(fileRef);
+  const doc = await decoder(fileRef);
+  setCachedDecodedDoc(doc);
+  return doc;
 }
 
 export const decodeCompareDocument = openCompareDocumentFast;

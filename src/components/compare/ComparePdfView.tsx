@@ -157,17 +157,16 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
 
     const openDocument = async () => {
       try {
-        let sourceData: Uint8Array | undefined;
         if (binaryData && binaryData.byteLength > 0) {
-          sourceData = new Uint8Array(binaryData);
+          loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(binaryData) });
         } else if (streamUrl) {
-          const res = await fetch(streamUrl);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          sourceData = new Uint8Array(await res.arrayBuffer());
+          loadingTask = pdfjsLib.getDocument({
+            url: streamUrl,
+            rangeChunkSize: 65536,
+          });
+        } else {
+          return;
         }
-        if (!sourceData || !active) return;
-
-        loadingTask = pdfjsLib.getDocument({ data: sourceData });
         const pdfDoc = await loadingTask.promise;
         if (!active) {
           await loadingTask.destroy();

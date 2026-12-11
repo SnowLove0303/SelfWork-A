@@ -363,7 +363,7 @@ fn serve_compare_raw_file(
     let content_len = if total_len == 0 { 0 } else { end - start + 1 };
 
     let mut header = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nContent-Disposition: inline; filename=\"{}\"\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nContent-Disposition: inline; filename=\"{}\"\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Expose-Headers: Accept-Ranges, Content-Length, Content-Range\r\nCache-Control: no-store\r\nConnection: close\r\n",
         status, reason, mime, content_len, safe_name
     );
     if status == 206 {
@@ -482,6 +482,13 @@ fn handle_http_connection(mut stream: TcpStream, handle: &LocalApiHandle, app: &
                 range_header = vt.to_string();
             }
         }
+    }
+
+    if method == "OPTIONS" {
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Allow-Methods: GET, HEAD, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Authorization, Content-Type\r\nAccess-Control-Max-Age: 86400\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        return;
     }
 
     let expected_auth = format!("Bearer {}", handle.token);

@@ -395,6 +395,52 @@ export async function convertOfficeToPdf(fileRef: CompareFileRef): Promise<{
   };
 }
 
+const prewarmedDirectoriesSet = new Set<string>();
+
+export async function probeCachedOfficePdf(fileRef: CompareFileRef): Promise<{
+  info: DocConversionInfo;
+  pdfPath?: string;
+  streamUrl?: string;
+  fallbackText?: string;
+}> {
+  if (fileRef.sourceKind !== 'local_file' || !isDesktopTauriRuntime()) {
+    return convertOfficeToPdf(fileRef);
+  }
+  const dto = await tauriInvoke<TauriPdfConvertDto>('compare_probe_cached_office_pdf', {
+    filePath: fileRef.path,
+  });
+  if (dto.status === 'converted' && dto.pdfPath) {
+    const streamUrl = (await getLocalRawStreamUrl(dto.pdfPath)) ?? undefined;
+    return {
+      info: {
+        status: 'converted',
+        converterName: dto.converterName ?? 'Cache',
+      },
+      pdfPath: dto.pdfPath,
+      streamUrl,
+    };
+  }
+  return {
+    info: {
+      status: dto.status,
+      reason: dto.reason ?? undefined,
+    },
+    fallbackText: dto.fallbackText ?? undefined,
+  };
+}
+
+export function prewarmOfficePdfsInDirectory(dirPath: string, entries: DirectoryEntryItem[]): void {
+  if (!isDesktopTauriRuntime() || prewarmedDirectoriesSet.has(dirPath)) return;
+  const docPaths = entries
+    .filter((e) => !e.isDir && e.ext === 'doc' && e.sourceKind === 'local_file')
+    .map((e) => e.path);
+  if (docPaths.length === 0) return;
+  prewarmedDirectoriesSet.add(dirPath);
+  void tauriInvoke<number>('compare_prewarm_office_pdfs', { paths: docPaths }).catch(() => {
+    prewarmedDirectoriesSet.delete(dirPath);
+  });
+}
+
 function extractPrintableRunsFallback(bytes: Uint8Array): string {
   const chunks: string[] = [];
   let run = '';
