@@ -1,3 +1,4 @@
+import packageJson from '../../../package.json';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -297,7 +298,7 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
           <div className="min-w-0">
             <div className="text-sm font-semibold text-fg-primary">玄枢 (SelfWork) 工作台</div>
             <div className="text-[11.5px] text-fg-muted font-mono">
-              Version {kernelStatus.version || '0.1.0'} · {kernelStatus.osFamily} ({kernelStatus.arch})
+              Version {kernelStatus.version || packageJson.version} · {kernelStatus.osFamily} ({kernelStatus.arch})
             </div>
           </div>
         </div>

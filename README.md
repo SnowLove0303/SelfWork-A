@@ -1,157 +1,146 @@
-# SelfWork (SW工作台)
+# 玄枢 (SelfWork)
 
 <p align="center">
-  <strong>Local-First 个人效率桌面工作台 —— 快速启动调度 · 待办与便签 · 思维导图 · Notion 级块文档与多维表格</strong>
+  <strong>Local-First 个人精工桌面工作台 —— 启动调度 · 待办便签 · Xmind 级思维导图 · 导图-文档双向协同 · Agent MCP</strong>
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Release-v1.0.0-10B981?style=flat-square" alt="Version v1.0.0" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Rust-2021-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust" />
-  <img src="https://img.shields.io/badge/SQLite-Local--First-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
-  <img src="https://img.shields.io/badge/Version-v0.1.90-10B981?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.7" />
+  <img src="https://img.shields.io/badge/Rust-2021-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust 2021" />
+  <img src="https://img.shields.io/badge/SQLite-WAL%20%E5%8D%95%E5%BA%93%E8%87%AA%E5%8C%85%E5%90%AB-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL" />
 </p>
 
 ---
 
-## 🎯 为什么做 SelfWork？（直击四大日常痛点）
+**玄枢 (SelfWork)** 是一款面向 Windows 桌面端的 **Local-First（本地优先）** 综合效率工作台。基于 **Tauri v2 + Rust + React 19 + SQLite (WAL)** 构建，将桌面应用编排、多清单待办与所见即所得便签、Xmind 兼容全栈思维导图、Notion 级块文档与多维表格、**导图-文档深度协同**以及 **Agent MCP 热同步服务** 收拢至统一的低延迟暗色晶体桌面端中。
 
-1. **解决“开工慢、收尾乱”的桌面调度痛点**
-   - **开工繁琐**：每次进入特定工作场景（如日常研发、文档整理、多账号协作）都要在桌面、开始菜单、任务栏里挨个点开软件、网页、脚本和十几个深层文件夹，再手动拖拉分屏；SelfWork 通过**组合套件 + 多显示器自动分屏编排**实现“一键进入工作态”。
-   - **收尾一地鸡毛**：任务结束后打开的软件和资源管理器窗口散落各处，不知道哪些还在跑、关闭还要切窗口逐个点；SelfWork 提供**白名单运行态感知 + 按启动项分类组织的运行清单**，只盯纳入管理的软件与目录（哪怕在目录里点进了子文件夹也能识别），支持按单项、按组合定向关闭或一键全部收尾，且绝不误杀系统桌面进程。
-2. **解决效率工具碎片化与高频上下文切换损耗**
-   - 把高频使用的**应用/脚本调度、待办清单与灵感便签、思维导图、块级文档与多维表格**收拢到同一个低延迟桌面入口中，告别在五六个独立客户端之间反复切换窗口导致的注意力断裂。
-3. **解决云端工具卡顿、断网受限与数据锁定痛点**
-   - 坚持 **Local-First（本地优先）**：核心数据落盘本地 `SQLite` 并同步生成干净的 `Markdown` 物理镜像，断网可用、毫秒级响应、完全掌控自己的数据资产（支持 Git 原生追踪），同时兼顾 Notion 级块编辑（公式/Mermaid/双链/同步块）与 Word 级表格排版体验。
-4. **拒绝臃肿教程与视觉噪音过载**
-   - 采用暗黑无边框晶体界面与**极简少字原则**，剔除一切无意义的副标题解释、冗余数字与弹窗说教，将高频操作收敛到直觉化的状态点、悬浮微交互与右键菜单中，让工具真正退回幕后、专注内容本身。
+所有业务数据均默认以**可移植单文件 SQLite 数据库（`selfwork.db`）**保存于本机，不依赖任何云端账号，开箱白纸净空，并支持在任意设备之间一键导出、自由换库与冲突感知合并导入。
 
 ---
 
-## 📖 项目简介
+## 快速安装与跨设备数据迁移
 
-**SelfWork (SW工作台)** 是一款面向 Windows 桌面端的高颜值、低延迟、**Local-First（本地优先）** 个人综合效率工作台，基于 **Tauri v2 + Rust + React 19 + TypeScript + Tailwind CSS + SQLite** 构建，全部核心业务数据均默认持久化在本地。
+### 1. 安装方式（Windows x64）
+前往仓库 [Releases](../../releases/latest) 下载 `v1.0.0` 发行包：
+- **标准安装版（推荐）**：下载 `玄枢_1.0.0_x64-setup.exe`（或 `SelfWork-Setup.exe`），双击即可完成桌面安装。
+- **绿色单文件版**：下载 `玄枢.exe`（免安装，可直接放置任意目录运行；需系统内置 WebView2 Runtime，Windows 10/11 通常已预装）。
 
----
+### 2. 多设备使用与数据库迁移
+所有版本均**不内置任何作者私人数据**，新设备首次打开即进入纯净工作台。在客户端内按 **`Ctrl + ,`** 打开 **全局设置 → 常规与数据 → 数据库与跨设备迁移**，即可管理您的所有数据资产：
 
-## ✨ 核心功能模块
-
-### 1. 🚀 快速启动与系统调度 (`LauncherDashboard`)
-- **全类型启动载体**：支持本地应用（`.exe` / `.lnk`）、文件夹目录、网页 URL、批处理/脚本（`.bat` / `.cmd` / `.ps1` / PowerShell 指令）以及一键多项目**组合套件（Bundle Suite）**。
-- **原生态图标提取与批处理支持**：Rust 后端自动提取原生 `.exe`/`.lnk` 高清图标缓存，并针对含空格/中文路径、外层双引号粘贴路径及相对工作目录（`%~dp0`）提供无黑框（`CREATE_NO_WINDOW`）可靠执行。
-- **多显示器分屏窗口编排（Window Snap Tiling）**：
-  - 支持 `田字四分屏`、`左右双分屏`、`上下双分屏`、`主辅三分屏` 等预设布局；
-  - 组合启动或自由多选启动时，自动探测多显示器工作区坐标并将拉起的应用窗口及 Explorer 文件夹窗口精准停靠至指定象限。
-- **白名单运行状态感知与快捷关闭**：
-  - 仅针对纳入快速启动配置的白名单应用与文件夹目录进行低功耗前台节流检测；
-  - 卡片右上角呈现绿色呼吸状态点（悬停平滑切换为红色 `✕` 一键关闭），不干扰重复多开启动；
-  - **文件夹安全关闭**：精确匹配资源管理器窗口（支持进入子目录后的最长前缀归属匹配），通过 `WM_CLOSE` 安全关闭目标文件夹窗口，绝不误杀系统 `explorer.exe`。
-- **动态分类运行清单 (`ProcessManifestModal`)**：
-  - 根据快速启动已有分类文件夹动态生成筛选 Tab，直观汇总运行中的应用、文件夹与组合套件，支持一键全部关闭（带二次确认防误触）及按单项/组合定向关闭。
-- **执行报文终端 (`TelemetryPanel`)**：实时记录指令下发、脚本输出与耗时日志。
-
-### 2. ✅ 待办清单与灵感便签 (`TasksView` / `TasksPanel` / `MemoBoard`)
-- **待办事项看板**：支持回车秒建、优先级标记、今日聚焦（Today）、截止日期与状态流转。
-- **灵感便签墙**：轻量卡片式记录与快速检索，与待办清单共享统一基准线布局与本地 SQLite 持久化。
-
-### 3. 🧠 思维导图 (`MindMapView`)
-- **分区管理与回收站 (`MindMapPartitionView`)**：支持按分区整理导图，删除的导图暂存回收站支持原位还原或彻底粉碎。
-- **交互式画布与样式引擎 (`MindMapCanvas` / `MindMapStylePanel`)**：支持节点增删、折叠、自由缩放平移、主题配色定制，以及导出/导入结构化数据（`MindMapIOModal`）。
-
-### 4. 📝 块级文档与多维表格 (`DocsView` / `BlockEditor`)
-- **Notion 级块编辑器 (`BlockItem` / `SlashMenu`)**：
-  - 支持 `/` 斜杠命令唤起多维块：段落、多级标题、待办块、代码块、数学公式（KaTeX）、Mermaid 流程图/架构图、音视频嵌入、思维导图内嵌、同步块（`SyncedBlock`）、分栏布局（`MultiColumnBlock`）与目录（`TableOfContentsBlock`）；
-  - 支持划选浮动格式工具栏（`FloatingFormatToolbar`）、全局查找替换（`FindReplaceBar`）、页面双链引用（`PageMentionMenu`）与局部关系图谱（`DocLocalGraph`）。
-- **Word / Notion 级表格引擎 (`TableBlock`)**：
-  - 支持二维框选跨格操作、Notion 式列头/行侧抓手与悬停行列插入器；
-  - 右键沉浸式上下文菜单与 Mini Toolbar：支持 Word 标志性 **3×3 九宫格对齐**、莫兰迪低饱和度单元格底纹、隔行斑马纹、首行表头开关与 Markdown 同步。
-- **多维数据库视图 (`TableDatabaseView`)**：支持自定义列类型与结构化记录管理。
-- **全库能力与本地镜像**：内置全库搜索（`DocGlobalSearchModal`）、版本历史快照（`DocHistoryDrawer`）、行内批注（`DocCommentDrawer`）、废纸篓（`DocTrashDrawer`）、批量导入导出及本地 Markdown 物理镜像同步。
+| 操作 | 说明与保证 |
+| :--- | :--- |
+| **导出备份 (`.db`)** | 调用 SQLite `VACUUM INTO` 自动合入 WAL 日志，生成完整、紧致的**单文件便携 `.db`**（含全部导图、块文档、导图-文档关联、多维表、待办、便签与快照）。 |
+| **切换库 (`.db`)** | 指向 U 盘、网盘同步目录或任意磁盘路径中的已有 `.db` 文件，写入 `%APPDATA%\SelfWork\db-config.json` 并立即热重载工作台与 MCP 服务，老旧版本（`v0`）会自动生成 `.pre-v0-*.bak` 备份并无缝迁移至最新 Schema（`v2`）。 |
+| **新建空白库** | 在指定位置初始化全新 `Schema v2` 空白工作区并自动切换过去，实现多项目/个人与工作库完全隔离。 |
+| **导入数据库 (`.db`)** | 先进行只读魔数与版本兼容预检（高版本 `DB_SCHEMA_TOO_NEW` 拒绝覆盖防损毁），随后可任选：<br>• **合并导入**：按 `id` 与时间戳事务级并集融合两个库（自动备份当前库），完整保留双方的导图、`doc_pages`、`doc_blocks` 与 `mindmap_doc_links` 协同关联；<br>• **覆盖替换**：先自动备份原库，再安全校验并替换为目标库，同步清空前端缓存消除双写脑裂。 |
 
 ---
 
-## 🏗️ 技术架构与目录结构
+## 核心功能矩阵
 
-### 技术栈
-- **前端界面**：React 19, TypeScript 5.7, Vite 6, Tailwind CSS 3.4, Lucide Icons, KaTeX, Mermaid
-- **桌面内核**：Tauri v2 (`tauri 2.1.1`), Rust (2021 Edition)
-- **Windows 原生互操作**：`windows-sys` 0.59 (`ShellExecuteW`, `Toolhelp32Snapshot`, `OpenProcess`, `TerminateProcess`, `PostMessageW`, `Dwm`)
-- **本地持久化**：`rusqlite` (Bundled SQLite, WAL 模式) + 本地 Markdown/JSON 文件镜像
+### 1. 思维导图 × 块级文档协同 (`MindMapView` + `BlockEditor`)
+- **三视图无缝切换**：支持导图独享（**导图**）、**左右分屏并排（`并排`）** 与 **左侧导图大纲 + 右侧全宽原生块编辑器（`文档`）**，共用同一原生块级编辑器组件与底层持久化。
+- **零垃圾页面惰性实例化**：浏览未撰写正文的导图节点时进入纯净虚拟草稿，不产生空页面污染文档库；一旦开始输入真实文本或应用模板，即以确定性节点关联（`mindmap_doc_links`）自动落盘并在导图节点与大纲树点亮文档徽章与字数统计。
+- **按导图折叠归档**：文档表格工作区 `导图关联文档` 区自动按所属思维导图折叠收纳各节点文档，保持长列表清爽。
+- **删除防护与撤回守恒**：删除挂有非空文档的节点时弹出受影响文档确认窗，可选择保留文档（转为可追溯状态）或连同清理；按下 `Ctrl + Z` 可原子撤回节点并同步恢复关联状态。
 
-### 目录结构
+### 2. Xmind 兼容全栈思维导图与 Agent MCP (`MindMapView` + `mcp-server/`)
+- **15 种结构布局 & 多画布分页**：逻辑图、思维导图、括号图、组织架构图、鱼骨图、时间轴、矩阵等 + 紧凑式画布分页收纳与自由关系连线智能避障路由。
+- **全套样式、编号与矢量装饰**：内置 10 套正交骨架、20+ 明暗配色主题（含 Morandi / 纸感主题）与自定义主题 CRUD、63 色调色墙、层级/同级可调间距子主题编号、全选/多选批量面板、16 种矢量贴纸与快捷速记。
+- **完整格式编解码**：`.xmind` 无损往返、高保真 SVG / PNG、OOXML `.docx` / `.pptx`、UTF-8 BOM Excel `.csv`、Mermaid 与 FreeMind。
+- **双通道 Agent MCP 服务**：内置本地仅限 `127.0.0.1` 的 CSPRNG Bearer Token HTTP API（`api-runtime.json`）与离线 SQLite WAL 兜底，支持 12 域 38 项原子操作、乐观修订号锁（`409 REVISION_CONFLICT`）、版本快照与只读安全锁。
+
+### 3. Notion 级块文档与多维表格 (`DocsView`)
+- **块级全能编辑器**：支持 `/` 斜杠指令、标题/代办/代码块/KaTeX 公式/Mermaid 图表/导图内嵌/多栏分栏/目录卡片/`[[` 双向页面链接与局部关系图谱。
+- **文档模板右键菜单**：保持空白正文纯净，在正文块右键菜单二级子菜单、空白画布右键或工具栏 ✨ 按钮中随时按需载入模板（支持 `Shift + 右键` 透传系统原生菜单）。
+- **多维表格引擎**：支持自定义列字段类型、行详情侧滑与 3×3 对齐/底纹增强型块表格。
+
+### 4. 快速启动调度中心 & 待办灵感便签 (`LauncherDashboard` + `TasksView`)
+- **应用 / 文件夹 / URL / 脚本 / 组合套件**：无黑框静默执行 `.bat`/`.cmd`/`.ps1`、多显示器分屏窗口编排（`田字四分屏`、`左右/上下分屏`、`主辅三分屏`）、白名单进程感知与 Explorer 文件夹安全关闭。
+- **多清单待办与富文本便签**：支持 `!1..3` / `@今天` / `#标签` 快捷解析、多清单聚合统计与双栏所见即所得富文本/勾选清单便签，支持便签一键转待办。
+
+### 5. 全局设置中心 (`Ctrl + ,`)
+- 独立左侧导航弹窗收拢 **外观背景**（氛围预设 / 自定义壁纸 / 透光调节）、**MCP 接入**（端口 / 状态 / 只读锁 / 一键生成玄枢能力图谱导图）与 **常规与数据**（内核信息 / 版本 / SQLite 可移植库管理）。
+
+---
+
+## 技术栈与工程目录
+
+- **前端**：React 19 · TypeScript 5.7 · Vite 6 · Tailwind CSS 3.4 · Lucide Icons · KaTeX · Mermaid
+- **桌面内核 & 数据**：Tauri v2 · Rust 2021 · `rusqlite` (Bundled SQLite WAL) · `windows-sys` 0.59
+
 ```text
 SelfWork/
-├── src/                          # 前端 React + TypeScript 源码
+├── src/
 │   ├── components/
-│   │   ├── LauncherDashboard.tsx # 快速启动主视图与调度中心
-│   │   ├── launcher/             # 运行清单 (ProcessManifestModal)、执行报文 (TelemetryPanel)、Switchboard
-│   │   ├── TasksView.tsx         # 待办与便签主视图
-│   │   ├── tasks/                # TasksPanel, MemoBoard
-│   │   ├── MindMapView.tsx       # 思维导图主视图
-│   │   ├── mindmap/              # 画布、分区管理、工具栏、样式与导入导出
-│   │   ├── DocsView.tsx          # 文档工作区主视图
-│   │   └── docs/                 # 块级编辑器 (BlockEditor/TableBlock)、多维表格、搜索/历史/批注/废纸篓
-│   ├── services/                 # SQLite 桥接与本地持久化服务 (db.ts)
-│   ├── types/                    # 各模块 TypeScript 类型契约
-│   └── App.tsx / Sidebar.tsx / Titlebar.tsx
-├── src-tauri/                    # Tauri v2 + Rust 后端源码
+│   │   ├── LauncherDashboard.tsx       # 快速启动调度中心
+│   │   ├── TasksView.tsx               # 多清单待办与富文本便签
+│   │   ├── MindMapView.tsx             # 思维导图工作区与协同宿主
+│   │   ├── DocsView.tsx                # 块级文档与多维表格工作区
+│   │   ├── docs/editor/                # BlockEditor / BlockContextMenu / DocEditorContextMenu 等
+│   │   ├── mindmap/                    # 布局、样式、编解码、协同状态机与 Canvas
+│   │   └── settings/                   # 独立设置弹窗（外观 / MCP / 数据库与迁移）
+│   ├── services/                       # SQLite IPC 与离线同步桥接 (db.ts, docsDb.ts, mindmapDocLinks.ts)
+│   ├── utils/                          # 纯 L2 引擎（portableDbEngine, tasksEngine, appearanceEngine 等）
+│   └── types/                          # 全局 TypeScript 契约定义
+├── src-tauri/
 │   ├── src/
-│   │   ├── lib.rs                # 核心 IPC 命令（应用/脚本拉起、进程与目录窗口探测/关闭、分屏编排、图标提取）
-│   │   ├── db.rs                 # SQLite 初始化、表结构迁移与 CRUD / 文档物理镜像同步
-│   │   └── main.rs               # 桌面入口
-│   ├── Cargo.toml
+│   │   ├── lib.rs                      # 桌面原生进程/窗口/路径/文件对话框 IPC 命令
+│   │   ├── db.rs                       # 核心表 CRUD 与文档 Markdown 物理镜像同步
+│   │   ├── db_migrations.rs            # Schema 版本化迁移引擎 (PRAGMA user_version)
+│   │   ├── db_portable.rs              # 动态库路径配置、VACUUM INTO 导出、换库与 Replace/Merge 导入
+│   │   └── local_api.rs                # 127.0.0.1 Bearer Token 热同步 HTTP 网关
 │   └── tauri.conf.json
-├── openspec/                     # OpenSpec 增量规格与变更档案
-├── AGENTS.md                     # 项目工程治理宪法
-├── ARCHITECTURE.md               # 微内核架构与模块边界契约
-├── CHANGELOG.md                  # 版本演进记录 (v0.1.0 ~ v0.1.90)
-└── package.json
+├── mcp-server/                         # 外部 AI Agent MCP 桥接服务端
+├── scripts/                            # L2 单测、MCP E2E、多视口几何与 CDP 全链路自动化验证套件
+├── openspec/                           # Ps-openspec 增量规格与变更档案
+└── AGENTS.md                           # L0–L4 分层架构与零硬编码工程宪法
 ```
 
 ---
 
-## 🛠️ 本地开发与构建指南
+## 本地开发与构建
 
-### 环境前置要求
-- **Node.js**：v20+（推荐 v22+）与 **pnpm**
-- **Rust**：1.75+（含 `cargo` 与 MSVC 工具链）
-- **Windows 环境**：WebView2 Runtime（Windows 10/11 通常已内置）
+### 环境要求
+- **Node.js** >= 20（推荐 22+）与 **pnpm**
+- **Rust** >= 1.75（Windows MSVC 工具链）与 WebView2 Runtime
 
-### 常用命令
+### 常用研发与验证命令
 
 ```bash
-# 1. 安装前端依赖
+# 安装依赖
 pnpm install
 
-# 2. 启动桌面端开发模式（Vite 热更新 + Tauri 窗口）
+# 启动桌面开发热更新
 pnpm tauri dev
 
-# 3. 静态类型检查（零警告零错误门禁）
+# 类型检查 + 全量前端单元测试 + 能力图谱 / 响应式顶栏 / Tailwind v3 透明度静态守卫
 pnpm check
 
-# 4. 后端 Rust 编译检查与单元测试
-cargo check --manifest-path src-tauri/Cargo.toml
+# 运行 Rust 内核与可移植数据库单元测试
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# 5. 构建前端生产产物
-pnpm build
+# 运行 MCP E2E 测试
+pnpm run test:mcp
 
-# 6. 编译 Windows 桌面单文件可执行程序（产物位于 src-tauri/target/release/selfwork-desktop.exe）
-pnpm tauri build --no-bundle
+# 生产构建与真实浏览器无头 CDP 回归验证（导图全链路 / 便签 / 多视口几何）
+pnpm build
+pnpm run verify:mindmap
+pnpm run verify:memo
+pnpm run verify:geometry
+
+# 打包 Windows NSIS 安装向导 + Release 可执行文件
+pnpm tauri build --bundles nsis
 ```
 
 ---
 
-## 💾 数据存储位置
+## 数据安全与工程规范
 
-SelfWork 坚持 **Local-First（本地优先）** 原则，所有业务数据均存储于本地用户目录，不依赖任何外部云端服务器：
-- **SQLite 主数据库**：`%APPDATA%\SelfWork\selfwork.db`
-- **文档 Markdown 本地物理镜像**：`%APPDATA%\SelfWork\documents\`
-
----
-
-## 📜 工程规范与版本记录
-
-- 项目遵循 **OrbitStack (Ps-openspec)** 增量规格驱动开发流程，所有功能变更均在 [`openspec/`](./openspec) 留存规格与任务追踪，代码改动遵循 [`AGENTS.md`](./AGENTS.md) 工程宪法与 `ui-ux-design-engineering` 界面少字原则。
-- 完整迭代历史请查阅 [`CHANGELOG.md`](./CHANGELOG.md)。
+- **本地数据存储位置**：默认库为 `%APPDATA%\SelfWork\selfwork.db`（开启内置动态配置后由 `db-config.json` 指向当前活跃库路径），同行 `documents\` 目录存放文档 Markdown 物理镜像。
+- **仓库隐私隔离**：`.gitignore` 强制排除 `*.db`、`*.db-wal`、`*.db-shm`、`*.sqlite*`、`*.bak`、`db-config.json`、`api-runtime.json` 及 `documents/`，确保用户个人数据绝不会被纳入源码控制。
+- **开发治理**：本项目严格遵循 [AGENTS.md](./AGENTS.md) 确立的 L0–L4 分层与 [openspec/](./openspec) 规格闭环。完整历史迭代见 [CHANGELOG.md](./CHANGELOG.md)。

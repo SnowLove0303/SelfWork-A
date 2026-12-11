@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import packageJson from '../package.json';
 import { Titlebar } from './components/Titlebar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { SlotContainer } from './components/SlotContainer.tsx';
@@ -57,7 +58,7 @@ async function pingTauriKernel(): Promise<WorkbenchKernelStatus> {
     const latency = Math.round(performance.now() - t0);
     return {
       status: 'fallback_web',
-      version: '0.1.0-web',
+      version: `${packageJson.version}-web`,
       osFamily: 'Browser',
       arch: 'wasm/web',
       latencyMs: latency,

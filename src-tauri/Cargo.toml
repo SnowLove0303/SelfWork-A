@@ -1,6 +1,6 @@
 [package]
 name = "selfwork-desktop"
-version = "0.1.0"
+version = "1.0.0"
 description = "SelfWork Personal Workbench Desktop Core"
 authors = ["SnowLove0303"]
 edition = "2021"

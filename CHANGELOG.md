@@ -2,6 +2,23 @@
 
 All notable changes and architectural invariants for SelfWork will be documented in this file.
 
+## [1.0.0] - 2026-12-11
+
+### Release Milestone (玄枢 v1.0.0 正式版发布)
+
+- **版本统一与唯一真源 (`1.0.0`)**：同步更新工作台清单、Cargo 内核配置、Tauri 打包配置及前端版本展示为 `1.0.0`，重编 Windows NSIS 安装向导 (`玄枢_1.0.0_x64-setup.exe`) 与免安装单文件可执行版。
+- **通用化与可移植 SQLite 数据库引擎 (`Schema v2`)**：
+  - 引入基于 `PRAGMA user_version` 的版本化顺序迁移（`db_migrations.rs`），支持老库升级自动备份 `.pre-v*.bak` 及高版本库只读拒绝保护（`DB_SCHEMA_TOO_NEW`）；
+  - 新增 `db-config.json` 动态活跃库指针（与 `local_api`、`mcp-server` 联动），支持应用内 **导出单文件便携快照（`VACUUM INTO`）**、**切换库 / 新建空白库** 及 **预检式合并导入 / 覆盖替换**（含完整前端缓存清理与工作台原子重载）；
+  - 彻底清除源码与初装状态中的个人默认数据集及遗留磁盘路径，加固 `.gitignore` 防误推规则并重做 [`README.md`](./README.md)。
+- **思维导图 × 块级文档深度协同 & 交互精修**：
+  - 实现三视图协同（导图 / 左右并排 / 大纲树+全宽原生块编辑器）、虚拟草稿零空页惰性落盘、`mindmap_doc_links` 双向关联与删节点确认保护；
+  - 文档表格模块支持按思维导图分组折叠收纳 `导图关联文档`；
+  - 将文档模板收纳至块右键二级菜单（`BlockContextMenu`）与编辑区空白右键菜单（`DocEditorContextMenu`），保持空白文档画布极简干净。
+- **Xmind 级导图引擎、双通道 MCP 与全局设置中心**：
+  - 支持 15 种结构、多画布分页收纳、全选多选批量面板、可调间距子主题编号、智能避障自由连线、16 枚矢量贴纸与 `.xmind`/`.docx`/`.pptx`/SVG/PNG/CSV/Mermaid 编解码；
+  - 新增本地 `127.0.0.1` CSPRNG Bearer Token HTTP API 与 Agent MCP 服务，并在独立全局设置弹窗（`Ctrl + ,`）内统一收拢外观背景、MCP 接入与通用/数据库迁移面板。
+
 ## [0.1.90] - 2026-11-24
 
 ### Feat (快速启动：运行清单顶部筛选 Tab 按已有快速启动分类文件夹动态分类)
