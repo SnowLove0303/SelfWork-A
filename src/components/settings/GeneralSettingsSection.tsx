@@ -1,7 +1,48 @@
-import React, { useEffect, useState } from 'react';
-import { Cpu, Database, FolderOpen, HardDrive, Info } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Cpu,
+  Database,
+  Download,
+  FilePlus2,
+  FolderOpen,
+  HardDrive,
+  Info,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
 import type { WorkbenchKernelStatus } from '../../types/workbench.ts';
-import { getLocalApiStatus, type LocalApiStatusInfo } from '../../services/db.ts';
+import {
+  createEmptyDatabase,
+  exportPortableDatabase,
+  getDatabaseStorageOverview,
+  getLocalApiStatus,
+  importDatabaseFile,
+  pickDatabaseFilePath,
+  resetLocalDatabase,
+  switchActiveDatabase,
+  type LocalApiStatusInfo,
+} from '../../services/db.ts';
+import {
+  classifyDatabaseCompatibility,
+  formatStorageBytes,
+  type CompatibilityClassification,
+  type PortableDatabaseInspectReport,
+  type PortableDatabaseOverview,
+} from '../../utils/portableDbEngine.ts';
+
+function formatCompatBadge(compat: CompatibilityClassification): string {
+  switch (compat.statusKind) {
+    case 'invalid':
+      return '非有效 SQLite 文件';
+    case 'too_new':
+      return `版本过高 (v${compat.schemaVersion} > v${compat.supportedSchemaVersion})`;
+    case 'upgrade':
+      return `v${compat.schemaVersion} (可自动升级至 v${compat.supportedSchemaVersion})`;
+    case 'ready':
+      return `v${compat.schemaVersion} 兼容`;
+  }
+}
 
 interface GeneralSettingsSectionProps {
   kernelStatus: WorkbenchKernelStatus;
@@ -11,43 +52,240 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
   kernelStatus,
 }) => {
   const [apiInfo, setApiInfo] = useState<LocalApiStatusInfo | null>(null);
-  const [revealNotice, setRevealNotice] = useState<string | null>(null);
+  const [dbOverview, setDbOverview] = useState<PortableDatabaseOverview | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+    revealPath?: string;
+  } | null>(null);
+  const [pendingImport, setPendingImport] = useState<PortableDatabaseInspectReport | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    getLocalApiStatus()
-      .then((info) => {
-        if (active) setApiInfo(info);
-      })
-      .catch(() => {
-        if (active) setApiInfo(null);
-      });
-    return () => {
-      active = false;
-    };
+  const isDesktop =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+
+  const refreshAllStatus = useCallback(async () => {
+    const [apiRes, overviewRes] = await Promise.allSettled([
+      getLocalApiStatus(),
+      getDatabaseStorageOverview(),
+    ]);
+    if (apiRes.status === 'fulfilled') {
+      setApiInfo(apiRes.value);
+    }
+    if (overviewRes.status === 'fulfilled') {
+      if (overviewRes.value) setDbOverview(overviewRes.value);
+    } else {
+      const msg =
+        overviewRes.reason instanceof Error
+          ? overviewRes.reason.message
+          : String(overviewRes.reason);
+      if (msg.includes('DB_')) {
+        setStatusBanner({
+          tone: 'error',
+          message: `数据库状态异常：${msg}`,
+        });
+      }
+    }
   }, []);
 
-  const handleRevealDataDir = async () => {
-    setRevealNotice(null);
-    const isDesktop =
-      typeof window !== 'undefined' &&
-      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+  useEffect(() => {
+    void refreshAllStatus();
+  }, [refreshAllStatus]);
+
+  const handleRevealPath = async (target?: string) => {
     if (!isDesktop) {
-      setRevealNotice('当前为浏览器预览模式，请在玄枢桌面客户端中使用系统文件定位。');
+      setStatusBanner({
+        tone: 'info',
+        message: '当前为浏览器预览模式，请在玄枢桌面客户端中使用系统文件定位。',
+      });
       return;
     }
-    const targetPath = apiInfo?.dbPath?.trim();
+    const targetPath = (target || dbOverview?.activeDbPath || apiInfo?.dbPath || '').trim();
     if (!targetPath || targetPath.includes('%APPDATA%')) {
-      setRevealNotice('正在读取本地数据目录路径，请稍候重试。');
+      setStatusBanner({ tone: 'info', message: '正在读取本地数据路径，请稍候重试。' });
       return;
     }
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('reveal_in_explorer', { path: targetPath });
     } catch (err) {
-      setRevealNotice(err instanceof Error ? err.message : '打开数据目录失败');
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : '打开数据目录失败',
+      });
     }
   };
+
+  const handleExportPortable = async () => {
+    if (!isDesktop) {
+      setStatusBanner({ tone: 'info', message: '数据库文件导出需在桌面端运行。' });
+      return;
+    }
+    setStatusBanner(null);
+    try {
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const dest = await pickDatabaseFilePath(
+        true,
+        `selfwork-backup-${stamp}.db`,
+        '导出单文件便携数据库 (.db)',
+      );
+      if (!dest) return;
+      setBusyAction('export');
+      const report = await exportPortableDatabase(dest);
+      setStatusBanner({
+        tone: 'success',
+        message: `已导出便携数据库 (${formatStorageBytes(report.fileSizeBytes)} · ${report.counts.mindmapDocs} 张导图 · ${report.counts.docPages} 篇文档 · ${report.counts.mindmapDocLinks} 条关联)`,
+        revealPath: report.path,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSwitchDatabase = async () => {
+    if (!isDesktop) {
+      setStatusBanner({ tone: 'info', message: '数据库切换需在桌面端运行。' });
+      return;
+    }
+    setStatusBanner(null);
+    try {
+      const picked = await pickDatabaseFilePath(false, undefined, '选择要切换的 SQLite 数据库 (.db)');
+      if (!picked) return;
+      setBusyAction('switch');
+      const next = await switchActiveDatabase(picked);
+      setDbOverview(next);
+      setPendingImport(null);
+      await refreshAllStatus();
+      setStatusBanner({
+        tone: 'success',
+        message: `已切换活跃库（Schema v${next.schemaVersion} · ${next.counts.mindmapDocs} 张导图 · ${next.counts.docPages} 篇文档）`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateNewDatabase = async () => {
+    if (!isDesktop) {
+      setStatusBanner({ tone: 'info', message: '新建数据库需在桌面端运行。' });
+      return;
+    }
+    setStatusBanner(null);
+    try {
+      const dest = await pickDatabaseFilePath(
+        true,
+        'selfwork-workspace.db',
+        '新建空白数据库并切换 (.db)',
+      );
+      if (!dest) return;
+      setBusyAction('create');
+      const next = await createEmptyDatabase(dest);
+      setDbOverview(next);
+      setPendingImport(null);
+      await refreshAllStatus();
+      setStatusBanner({
+        tone: 'success',
+        message: `已新建并切换至空白库（Schema v${next.schemaVersion}）`,
+        revealPath: next.activeDbPath,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePickImportDatabase = async () => {
+    if (!isDesktop) {
+      setStatusBanner({ tone: 'info', message: '导入数据库需在桌面端运行。' });
+      return;
+    }
+    setStatusBanner(null);
+    try {
+      const picked = await pickDatabaseFilePath(false, undefined, '选择要导入的数据文件 (.db)');
+      if (!picked) return;
+      setBusyAction('inspect');
+      const { inspectDatabaseFile } = await import('../../services/db.ts');
+      const report = await inspectDatabaseFile(picked);
+      setPendingImport(report);
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmImport = async (mode: 'merge' | 'replace') => {
+    if (!pendingImport) return;
+    setBusyAction('import');
+    setStatusBanner(null);
+    try {
+      const res = await importDatabaseFile(pendingImport.path, mode);
+      setDbOverview(res.overview);
+      setPendingImport(null);
+      await refreshAllStatus();
+      setStatusBanner({
+        tone: 'success',
+        message:
+          mode === 'merge'
+            ? `合并导入完成（新增/更新 ${res.importedMindmapDocs} 张导图 · ${res.importedPages} 篇文档 · ${res.importedLinks} 条关联），已自动备份原库`
+            : `覆盖替换完成（当前共 ${res.overview.counts.mindmapDocs} 张导图 · ${res.overview.counts.docPages} 篇文档），原库已自动备份`,
+        revealPath: res.backupPath ?? undefined,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (!isDesktop) return;
+    setBusyAction('reset');
+    setStatusBanner(null);
+    try {
+      const { backupPath, overview } = await resetLocalDatabase(true);
+      setDbOverview(overview);
+      setConfirmResetOpen(false);
+      await refreshAllStatus();
+      setStatusBanner({
+        tone: 'success',
+        message: '已清空当前数据库全部用户数据（清库前已自动创建 .bak 安全备份）',
+        revealPath: backupPath ?? undefined,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const activePath = dbOverview?.activeDbPath ?? apiInfo?.dbPath ?? '%APPDATA%\\SelfWork\\selfwork.db';
+  const compat = pendingImport ? classifyDatabaseCompatibility(pendingImport) : null;
 
   return (
     <div data-testid="settings-section-general" className="space-y-4">
@@ -76,16 +314,25 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
         </span>
       </div>
 
-      <div className="p-4 rounded-[10px] bg-canvas-inset/70 border border-border-subtle space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-xs font-medium text-fg-primary flex items-center gap-1.5">
+      {/* 数据库与迁移卡片 */}
+      <div
+        data-testid="settings-portable-db-card"
+        className="p-4 rounded-[10px] bg-canvas-inset/70 border border-border-subtle space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="text-xs font-medium text-fg-primary flex items-center gap-2">
             <Database className="w-3.5 h-3.5 text-sky-400" />
-            <span>本地存储与运行时目录</span>
+            <span>数据库与跨设备迁移</span>
+            {dbOverview && (
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px] border border-sky-500/25">
+                Schema v{dbOverview.schemaVersion} · {formatStorageBytes(dbOverview.fileSizeBytes)}
+              </span>
+            )}
           </div>
           <button
             type="button"
             data-testid="settings-open-data-dir-btn"
-            onClick={() => void handleRevealDataDir()}
+            onClick={() => void handleRevealPath()}
             className="h-7 px-2.5 rounded-[6px] text-xs vk-btn flex items-center gap-1.5 cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
@@ -93,30 +340,211 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
           </button>
         </div>
 
-        <div className="space-y-2 text-[11px] font-mono">
-          <div className="p-2.5 rounded-[7px] bg-black/35 border border-white/5 space-y-0.5">
-            <div className="text-fg-muted flex items-center gap-1.5">
+        {/* 当前库路径与实体计数 */}
+        <div className="p-2.5 rounded-[7px] bg-black/35 border border-white/5 space-y-1.5 text-[11px] font-mono">
+          <div className="flex items-center justify-between gap-2 text-fg-muted">
+            <span className="flex items-center gap-1.5">
               <HardDrive className="w-3 h-3" />
-              <span>SQLite 主库 (WAL)</span>
-            </div>
-            <div className="text-fg-secondary break-all select-text">
-              {apiInfo?.dbPath ?? '%APPDATA%\\SelfWork\\selfwork.db'}
-            </div>
+              <span>当前活跃库 ({dbOverview?.isCustomPath ? '自定义路径' : '默认位置'})</span>
+            </span>
+            {dbOverview && (
+              <span className="text-[10px] text-fg-subtle">ID: {dbOverview.dbId}</span>
+            )}
           </div>
-          <div className="p-2.5 rounded-[7px] bg-black/35 border border-white/5 space-y-0.5">
-            <div className="text-fg-muted flex items-center gap-1.5">
-              <Cpu className="w-3 h-3" />
-              <span>Local HTTP API 运行时元数据</span>
+          <div className="text-fg-secondary break-all select-text">{activePath}</div>
+          {dbOverview && (
+            <div className="pt-1 border-t border-white/5 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-fg-muted">
+              <span>导图 {dbOverview.counts.mindmapDocs}</span>
+              <span>文档 {dbOverview.counts.docPages}</span>
+              <span>导图关联 {dbOverview.counts.mindmapDocLinks}</span>
+              <span>多维表 {dbOverview.counts.collections}</span>
+              <span>待办 {dbOverview.counts.tasks}</span>
+              <span>便签 {dbOverview.counts.memos}</span>
             </div>
-            <div className="text-fg-secondary break-all select-text">
-              {apiInfo?.runtimeFile ?? '%APPDATA%\\SelfWork\\api-runtime.json'}
-            </div>
-          </div>
+          )}
         </div>
 
-        {revealNotice && (
-          <div className="text-[11px] text-amber-300 px-1">{revealNotice}</div>
+        {/* 迁移与换库操作组 */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="db-export-btn"
+            disabled={!isDesktop || busyAction !== null}
+            onClick={() => void handleExportPortable()}
+            className="h-7 px-2.5 rounded-[6px] text-xs vk-btn flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-300" />
+            <span>{busyAction === 'export' ? '正在打包...' : '导出备份 (.db)'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="db-switch-btn"
+            disabled={!isDesktop || busyAction !== null}
+            onClick={() => void handleSwitchDatabase()}
+            className="h-7 px-2.5 rounded-[6px] text-xs vk-btn flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5 text-sky-300" />
+            <span>{busyAction === 'switch' ? '切换中...' : '切换库 (.db)'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="db-create-empty-btn"
+            disabled={!isDesktop || busyAction !== null}
+            onClick={() => void handleCreateNewDatabase()}
+            className="h-7 px-2.5 rounded-[6px] text-xs vk-btn flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <FilePlus2 className="w-3.5 h-3.5 text-indigo-300" />
+            <span>新建空白库</span>
+          </button>
+          <button
+            type="button"
+            data-testid="db-import-btn"
+            disabled={!isDesktop || busyAction !== null}
+            onClick={() => void handlePickImportDatabase()}
+            className="h-7 px-2.5 rounded-[6px] text-xs vk-btn flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Upload className="w-3.5 h-3.5 text-amber-300" />
+            <span>{busyAction === 'inspect' ? '校验中...' : '导入数据库 (.db)'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="db-reset-trigger-btn"
+            disabled={!isDesktop || busyAction !== null}
+            onClick={() => setConfirmResetOpen((prev) => !prev)}
+            className="h-7 px-2.5 rounded-[6px] text-xs border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 flex items-center gap-1.5 cursor-pointer ml-auto disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>清空当前库</span>
+          </button>
+        </div>
+
+        {/* 导入文件预检确认区 */}
+        {pendingImport && compat && (
+          <div
+            data-testid="db-import-preview"
+            className="p-3 rounded-[8px] bg-black/40 border border-sky-500/30 space-y-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-fg-primary">导入库预检</span>
+              <span
+                className={`px-1.5 py-0.5 rounded font-mono text-[10.5px] ${
+                  compat.canImport
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {formatCompatBadge(compat)}
+              </span>
+            </div>
+            <div className="text-[11px] font-mono text-fg-secondary break-all">{pendingImport.path}</div>
+            {pendingImport.isValidSqlite ? (
+              <div className="flex flex-wrap gap-3 text-[11px] text-fg-muted font-mono">
+                <span>大小 {formatStorageBytes(pendingImport.fileSizeBytes)}</span>
+                <span>导图 {pendingImport.counts.mindmapDocs}</span>
+                <span>文档 {pendingImport.counts.docPages}</span>
+                <span>关联 {pendingImport.counts.mindmapDocLinks}</span>
+                <span>待办 {pendingImport.counts.tasks}</span>
+                <span>便签 {pendingImport.counts.memos}</span>
+              </div>
+            ) : null}
+            {pendingImport.incompatibleReason && (
+              <div className="text-[11px] text-rose-300">{pendingImport.incompatibleReason}</div>
+            )}
+            {pendingImport.isActive && (
+              <div className="text-[11px] text-amber-300">所选文件即为当前正在使用的数据库，无需导入自身。</div>
+            )}
+            <div className="flex items-center gap-2 pt-1">
+              {compat.canImport && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="db-import-merge-btn"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleConfirmImport('merge')}
+                    className="h-7 px-3 rounded-[6px] text-xs bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 border border-sky-400/40 cursor-pointer"
+                  >
+                    合并导入（保留双方最新）
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="db-import-replace-btn"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleConfirmImport('replace')}
+                    className="h-7 px-3 rounded-[6px] text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/35 cursor-pointer"
+                  >
+                    覆盖替换（自动备份旧库）
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setPendingImport(null)}
+                className="h-7 px-2.5 rounded-[6px] text-xs text-fg-muted hover:text-fg-primary hover:bg-white/5 cursor-pointer ml-auto"
+              >
+                取消
+              </button>
+            </div>
+          </div>
         )}
+
+        {/* 清空数据二次确认区 */}
+        {confirmResetOpen && (
+          <div className="p-3 rounded-[8px] bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-3 text-xs">
+            <span className="text-rose-200">确认清空当前库全部数据？（系统会自动保留一份 .bak 备份）</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="db-reset-confirm-btn"
+                disabled={busyAction !== null}
+                onClick={() => void handleConfirmReset()}
+                className="h-7 px-2.5 rounded-[6px] bg-rose-500/30 hover:bg-rose-500/40 text-rose-100 border border-rose-400/40 cursor-pointer"
+              >
+                确认清空
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetOpen(false)}
+                className="h-7 px-2 rounded-[6px] text-fg-muted hover:text-fg-primary cursor-pointer"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        {statusBanner && (
+          <div
+            className={`p-2.5 rounded-[7px] text-[11px] flex items-center justify-between gap-2 border ${
+              statusBanner.tone === 'error'
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                : statusBanner.tone === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-amber-200'
+            }`}
+          >
+            <span className="min-w-0 break-all">{statusBanner.message}</span>
+            {statusBanner.revealPath && (
+              <button
+                type="button"
+                onClick={() => void handleRevealPath(statusBanner.revealPath)}
+                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-fg-primary shrink-0 cursor-pointer"
+              >
+                定位文件
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 本地 HTTP API 运行时卡片 */}
+      <div className="p-3.5 rounded-[10px] bg-canvas-inset/50 border border-border-subtle space-y-2 text-[11px] font-mono">
+        <div className="text-fg-muted flex items-center gap-1.5">
+          <Cpu className="w-3 h-3" />
+          <span>Local HTTP API 运行时元数据</span>
+        </div>
+        <div className="text-fg-secondary break-all select-text">
+          {apiInfo?.runtimeFile ?? '%APPDATA%\\SelfWork\\api-runtime.json'}
+        </div>
       </div>
 
       <div className="p-3.5 rounded-[10px] bg-canvas-inset/50 border border-border-subtle text-[11.5px] text-fg-muted flex items-center justify-between">

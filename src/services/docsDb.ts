@@ -146,29 +146,38 @@ function normalizePartitions(raw: any[]): DocPartition[] {
 export async function loadDocPartitions(): Promise<DocPartition[]> {
   try {
     const raw = await tauriInvoke<any[]>('db_get_all_partitions');
-    if (raw && raw.length > 0) {
-      const normalized = normalizePartitions(raw);
-      localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(normalized));
-      return normalized;
+    if (Array.isArray(raw)) {
+      if (raw.length > 0) {
+        const normalized = normalizePartitions(raw);
+        localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(normalized));
+        return normalized;
+      }
+      // 仅在桌面端 SQLite 真为空（新库/清空后）时自动播种三大系统分区，绝不读回旧库 localStorage
+      for (const p of INITIAL_PARTITIONS) {
+        await tauriInvoke('db_save_partition', {
+          partition: {
+            id: p.id,
+            name: p.name,
+            partitionType: p.type,
+            parentId: p.parentId || null,
+            sortOrder: p.sortOrder,
+            isCollapsed: p.isCollapsed,
+            createdAt: p.createdAt,
+            updatedAt: p.updatedAt,
+          },
+        });
+      }
+      localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
+      return INITIAL_PARTITIONS;
     }
-
-    const saved = localStorage.getItem(DOC_PARTITIONS_STORAGE_KEY);
-    if (saved) {
-      const parsed = normalizePartitions(JSON.parse(saved));
-      return parsed;
-    }
-
-    // 首次播种三大默认根分区
-    for (const p of INITIAL_PARTITIONS) {
-      await saveDocPartition(p);
-    }
-    localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
-    return INITIAL_PARTITIONS;
   } catch (err) {
-    const saved = localStorage.getItem(DOC_PARTITIONS_STORAGE_KEY);
-    if (saved) return normalizePartitions(JSON.parse(saved));
-    return INITIAL_PARTITIONS;
+    // 非 Tauri 桌面浏览器预览模式下才降级读取 localStorage
+    console.debug('[DocPartition] Fallback to localStorage outside Tauri runtime', err);
   }
+  const saved = localStorage.getItem(DOC_PARTITIONS_STORAGE_KEY);
+  if (saved) return normalizePartitions(JSON.parse(saved));
+  localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
+  return INITIAL_PARTITIONS;
 }
 
 export async function saveDocPartition(partition: DocPartition): Promise<void> {
@@ -229,7 +238,7 @@ export async function loadDocPages(): Promise<DocPage[]> {
   await purgeLegacyPlaceholders();
   try {
     const rawPages = await tauriInvoke<any[]>('db_get_all_pages');
-    if (rawPages && rawPages.length > 0) {
+    if (Array.isArray(rawPages)) {
       const formatted: DocPage[] = rawPages
         .filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id))
         .map((p) => ({
@@ -249,21 +258,15 @@ export async function loadDocPages(): Promise<DocPage[]> {
       localStorage.setItem(DOC_PAGES_STORAGE_KEY, JSON.stringify(formatted));
       return formatted;
     }
-
-    const saved = localStorage.getItem(DOC_PAGES_STORAGE_KEY);
-    if (saved) {
-      const parsed: DocPage[] = JSON.parse(saved);
-      return parsed.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
-    }
-    return [];
   } catch (err) {
-    const saved = localStorage.getItem(DOC_PAGES_STORAGE_KEY);
-    if (saved) {
-      const parsed: DocPage[] = JSON.parse(saved);
-      return parsed.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
-    }
-    return [];
+    console.debug('[DocPages] Fallback to localStorage outside Tauri runtime', err);
   }
+  const saved = localStorage.getItem(DOC_PAGES_STORAGE_KEY);
+  if (saved) {
+    const parsed: DocPage[] = JSON.parse(saved);
+    return parsed.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
+  }
+  return [];
 }
 
 export async function saveDocPage(page: DocPage): Promise<void> {
@@ -314,7 +317,7 @@ export async function deleteDocPage(id: string): Promise<void> {
 export async function loadDocBlocks(pageId: string): Promise<DocBlock[]> {
   try {
     const rawBlocks = await tauriInvoke<any[]>('db_get_blocks_for_page', { pageId });
-    if (rawBlocks && rawBlocks.length > 0) {
+    if (Array.isArray(rawBlocks)) {
       const formatted: DocBlock[] = rawBlocks.map((b) => ({
         id: b.id,
         pageId: b.pageId,
@@ -339,16 +342,12 @@ export async function loadDocBlocks(pageId: string): Promise<DocBlock[]> {
       localStorage.setItem(`${DOC_BLOCKS_PREFIX}${pageId}`, JSON.stringify(healedBlocks));
       return healedBlocks;
     }
-
-    const saved = localStorage.getItem(`${DOC_BLOCKS_PREFIX}${pageId}`);
-    if (saved) return JSON.parse(saved);
-
-    return [];
   } catch (err) {
-    const saved = localStorage.getItem(`${DOC_BLOCKS_PREFIX}${pageId}`);
-    if (saved) return JSON.parse(saved);
-    return [];
+    console.debug('[DocBlocks] Fallback to localStorage outside Tauri runtime', err);
   }
+  const saved = localStorage.getItem(`${DOC_BLOCKS_PREFIX}${pageId}`);
+  if (saved) return JSON.parse(saved);
+  return [];
 }
 
 export async function saveDocBlocks(pageId: string, blocks: DocBlock[]): Promise<void> {
@@ -382,7 +381,7 @@ export async function loadDbCollections(): Promise<DbCollection[]> {
   await purgeLegacyPlaceholders();
   try {
     const rawCols = await tauriInvoke<any[]>('db_get_all_collections');
-    if (rawCols && rawCols.length > 0) {
+    if (Array.isArray(rawCols)) {
       const formatted: DbCollection[] = rawCols
         .filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id))
         .map((c) => ({
@@ -400,21 +399,15 @@ export async function loadDbCollections(): Promise<DbCollection[]> {
       localStorage.setItem(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(formatted));
       return formatted;
     }
-
-    const saved = localStorage.getItem(DB_COLLECTIONS_STORAGE_KEY);
-    if (saved) {
-      const parsed: DbCollection[] = JSON.parse(saved);
-      return parsed.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
-    }
-    return [];
   } catch (err) {
-    const saved = localStorage.getItem(DB_COLLECTIONS_STORAGE_KEY);
-    if (saved) {
-      const parsed: DbCollection[] = JSON.parse(saved);
-      return parsed.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
-    }
-    return [];
+    console.debug('[DbCollections] Fallback to localStorage outside Tauri runtime', err);
   }
+  const saved = localStorage.getItem(DB_COLLECTIONS_STORAGE_KEY);
+  if (saved) {
+    const parsed: DbCollection[] = JSON.parse(saved);
+    return parsed.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
+  }
+  return [];
 }
 
 export async function saveDbCollection(col: DbCollection): Promise<void> {
@@ -463,7 +456,7 @@ export async function deleteDbCollection(id: string): Promise<void> {
 export async function loadDbCollectionRows(collectionId: string): Promise<DbCollectionRow[]> {
   try {
     const rawRows = await tauriInvoke<any[]>('db_get_collection_rows', { collectionId });
-    if (rawRows && rawRows.length > 0) {
+    if (Array.isArray(rawRows)) {
       const formatted: DbCollectionRow[] = rawRows.map((r) => ({
         id: r.id,
         collectionId: r.collectionId,
@@ -475,16 +468,12 @@ export async function loadDbCollectionRows(collectionId: string): Promise<DbColl
       localStorage.setItem(`${DB_ROWS_PREFIX}${collectionId}`, JSON.stringify(formatted));
       return formatted;
     }
-
-    const saved = localStorage.getItem(`${DB_ROWS_PREFIX}${collectionId}`);
-    if (saved) return JSON.parse(saved);
-
-    return [];
   } catch (err) {
-    const saved = localStorage.getItem(`${DB_ROWS_PREFIX}${collectionId}`);
-    if (saved) return JSON.parse(saved);
-    return [];
+    console.debug('[DbCollectionRows] Fallback to localStorage outside Tauri runtime', err);
   }
+  const saved = localStorage.getItem(`${DB_ROWS_PREFIX}${collectionId}`);
+  if (saved) return JSON.parse(saved);
+  return [];
 }
 
 export async function saveDbCollectionRow(row: DbCollectionRow): Promise<void> {

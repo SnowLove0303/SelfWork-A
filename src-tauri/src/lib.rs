@@ -1,4 +1,6 @@
 pub mod db;
+pub mod db_migrations;
+pub mod db_portable;
 pub mod local_api;
 
 use serde::{Deserialize, Serialize};
@@ -408,65 +410,10 @@ async fn execute_custom_script(
     .map_err(|e| format!("异步执行任务失败: {}", e))?
 }
 
-/// 执行 Workflow-Launcher.ps1 脚本指令 (向前兼容保留)
-/// 在 Windows 下配置 CREATE_NO_WINDOW 标志彻底杜绝命令行黑框闪烁
+/// 兼容保留的旧版脚本入口占位：不绑定任何个人磁盘路径
 #[tauri::command]
-async fn run_launcher_command(action: String, target: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let script_path = r"D:\应用研究\统一启动器\System\Workflow-Launcher.ps1";
-        if !Path::new(script_path).exists() {
-            return Err(format!("未找到启动器脚本文件: {}", script_path));
-        }
-
-        let mut cmd = std::process::Command::new("powershell.exe");
-        let mut args = vec![
-            "-NoProfile".to_string(),
-            "-ExecutionPolicy".to_string(),
-            "Bypass".to_string(),
-            "-File".to_string(),
-            script_path.to_string(),
-        ];
-
-        let trimmed_action = action.trim();
-        if !trimmed_action.is_empty() {
-            args.push(trimmed_action.to_string());
-        }
-
-        let trimmed_target = target.trim();
-        if !trimmed_target.is_empty() {
-            args.push(trimmed_target.to_string());
-        }
-
-        cmd.args(&args);
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-
-        let output = cmd.output().map_err(|e| format!("执行命令失败: {}", e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-
-        if !output.status.success() && !stderr.is_empty() {
-            if stdout.is_empty() {
-                return Err(stderr);
-            } else {
-                return Err(format!("{}\n{}", stdout, stderr));
-            }
-        }
-
-        if !stdout.is_empty() {
-            Ok(stdout)
-        } else if !stderr.is_empty() {
-            Ok(stderr)
-        } else {
-            Ok("执行成功 (无回显报文)".to_string())
-        }
-    })
-    .await
-    .map_err(|e| format!("异步执行任务失败: {}", e))?
+async fn run_launcher_command(_action: String, _target: String) -> Result<String, String> {
+    Err("请通过启动器面板配置自定义脚本与工作目录路径".to_string())
 }
 
 /// 快速检测本地端口连通性 (短超时 150ms，多端口并行检测)
@@ -1329,6 +1276,49 @@ fn run_win32_file_dialog(
         .map_err(|_| "文件对话框线程异常中止".to_string())?
 }
 
+/// 桌面端原生路径选择命令：弹出打开/保存对话框并仅返回物理文件路径（供数据库换库/导入/导出复用）
+#[tauri::command]
+async fn pick_file_path_dialog(
+    window: tauri::Window,
+    save_mode: bool,
+    default_name: Option<String>,
+    filters: Vec<FileDialogFilter>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let _ = window;
+
+    let dialog_title = title.unwrap_or_else(|| {
+        if save_mode {
+            "选择保存路径".to_string()
+        } else {
+            "选择文件".to_string()
+        }
+    });
+
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            run_win32_file_dialog(
+                save_mode,
+                owner_hwnd,
+                &dialog_title,
+                default_name.as_deref(),
+                &filters,
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (save_mode, default_name, filters, dialog_title);
+            Err("当前平台暂未实现原生路径对话框".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("唤起路径选择对话框异常: {}", e))?
+}
+
 /// 桌面端原生「另存为」导出命令：弹出置顶保存对话框并写入磁盘，返回物理保存路径或 None（用户取消）
 #[tauri::command]
 async fn save_binary_file_dialog(
@@ -1818,6 +1808,7 @@ pub fn run() {
             window_is_maximized,
             window_close,
             pick_launcher_file,
+            pick_file_path_dialog,
             save_binary_file_dialog,
             open_binary_file_dialog,
             reveal_in_explorer,
@@ -1858,6 +1849,13 @@ pub fn run() {
             db::db_save_mindmap_doc_link,
             db::db_delete_mindmap_doc_link,
             db::db_update_mindmap_doc_link_status,
+            db_portable::db_get_storage_overview,
+            db_portable::db_inspect_database_file,
+            db_portable::db_export_portable_snapshot,
+            db_portable::db_switch_active_database,
+            db_portable::db_create_empty_database,
+            db_portable::db_import_database_file,
+            db_portable::db_reset_local_data,
             local_api::local_api_get_status,
             local_api::local_api_set_read_only
         ])
@@ -1942,16 +1940,16 @@ mod tests {
     fn test_arrange_combo_windows_contract() {
         let specs = vec![
             WindowPlacementSpec {
-                target: "F:\\App Location\\SelfWork".to_string(),
-                item_name: Some("SelfWork".to_string()),
+                target: "C:\\Workspaces\\ProjectAlpha".to_string(),
+                item_name: Some("ProjectAlpha".to_string()),
                 x_ratio: 0.0,
                 y_ratio: 0.0,
                 w_ratio: 0.5,
                 h_ratio: 0.5,
             },
             WindowPlacementSpec {
-                target: "F:\\App Location\\Guanzhi Tong\\Skill\\MSDS-Engine".to_string(),
-                item_name: Some("MSDS-Engine".to_string()),
+                target: "C:\\Workspaces\\ProjectBeta".to_string(),
+                item_name: Some("ProjectBeta".to_string()),
                 x_ratio: 0.5,
                 y_ratio: 0.0,
                 w_ratio: 0.5,
@@ -1972,10 +1970,11 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_hex_to_utf8_chinese_path() {
-        let hex = "463A5C417070204C6F636174696F6E5C4775616E7A686920546F6E675C536B696C6C5C4D5344532D456E67696E655CE7AE97E6B395E8AEADE7BB83E69D90E696995C544453204D53445320E9878DE58699E78988";
-        let path = decode_hex_to_utf8(hex).expect("Failed to decode hex");
-        assert_eq!(path, "F:\\App Location\\Guanzhi Tong\\Skill\\MSDS-Engine\\算法训练材料\\TDS MSDS 重写版");
+    fn test_decode_hex_to_utf8_unicode_path() {
+        let sample = "C:\\Workspaces\\示例项目\\技术文档";
+        let hex: String = sample.as_bytes().iter().map(|b| format!("{:02X}", b)).collect();
+        let path = decode_hex_to_utf8(&hex).expect("Failed to decode hex");
+        assert_eq!(path, sample);
     }
 
     #[test]

@@ -14,6 +14,7 @@ use crate::db::{
     save_mindmap_storage_checked, save_setting, AgentAuditLogItem, MindMapSnapshotItem,
     MINDMAP_STORAGE_SETTING_KEY,
 };
+use crate::db_portable::get_app_data_dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -126,10 +127,14 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub fn get_runtime_file_path() -> PathBuf {
-    let db = get_db_path();
-    db.parent()
-        .map(|p| p.join("api-runtime.json"))
-        .unwrap_or_else(|| PathBuf::from("api-runtime.json"))
+    get_app_data_dir().join("api-runtime.json")
+}
+
+/// Rewrite `%APPDATA%\SelfWork\api-runtime.json` so external MCP servers immediately track DB switches.
+pub fn refresh_runtime_descriptor() {
+    if let Some(handle) = GLOBAL_LOCAL_API.get() {
+        write_runtime_descriptor(handle);
+    }
 }
 
 fn build_runtime_info(handle: &LocalApiHandle) -> LocalApiRuntimeInfo {

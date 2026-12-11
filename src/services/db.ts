@@ -26,6 +26,12 @@ import {
   LauncherStorageData,
   INITIAL_LAUNCHER_STORAGE,
 } from '../types/launcher.ts';
+import {
+  selectCacheKeysForReset,
+  type PortableDatabaseImportResult,
+  type PortableDatabaseInspectReport,
+  type PortableDatabaseOverview,
+} from '../utils/portableDbEngine.ts';
 
 export const TASKS_STORAGE_KEY = 'selfwork_tasks_data';
 export const TASKS_STORAGE_KEY_V2 = 'selfwork_tasks_storage_v2';
@@ -42,6 +48,81 @@ export const MINDMAP_SNAPSHOTS_LOCAL_KEY = 'selfwork_mindmap_snapshots_v1';
 export const MINDMAP_AUDIT_LOCAL_KEY = 'selfwork_mindmap_audit_v1';
 export const LAUNCHER_STORAGE_KEY_V2 = 'selfwork_launcher_storage_v2';
 export const LAUNCHER_STORAGE_SETTING_KEY_V2 = 'sw_launcher_storage_v2';
+export const WORKBENCH_DB_RELOADED_EVENT = 'selfwork:db-reloaded';
+
+const WORKBENCH_EXACT_CACHE_KEYS = [
+  TASKS_STORAGE_KEY,
+  TASKS_STORAGE_KEY_V2,
+  MEMOS_STORAGE_KEY,
+  SETTINGS_STORAGE_KEY,
+  TASKS_INIT_KEY,
+  MEMOS_INIT_KEY,
+  MINDMAP_STORAGE_KEY,
+  MINDMAP_INIT_KEY,
+  MINDMAP_STORAGE_KEY_V2,
+  MINDMAP_SNAPSHOTS_LOCAL_KEY,
+  MINDMAP_AUDIT_LOCAL_KEY,
+  LAUNCHER_STORAGE_KEY_V2,
+  'selfwork_doc_partitions',
+  'selfwork_doc_pages',
+  'selfwork_db_collections',
+  'selfwork_docs_v2_initialized',
+  'selfwork_docs_placeholder_purged_v1',
+  'selfwork_mindmap_doc_links_v1',
+  'sw_docs_expanded_mindmap_groups_v1',
+  'selfwork_synced_blocks_index',
+  'sw_launcher_collapse_state_v1',
+  'sw_active_db_id_v1',
+] as const;
+
+const WORKBENCH_CACHE_PREFIXES = [
+  'selfwork_doc_blocks_',
+  'selfwork_db_rows_',
+  'selfwork_doc_comments_',
+  'selfwork_doc_snapshots_',
+  'selfwork_synced_block_',
+  'sw_mindmap_doc_split_ratio_v1_',
+] as const;
+
+function syncActiveDbIdentityMarker(dbId: string | undefined): void {
+  if (typeof window === 'undefined' || !window.localStorage || !dbId) return;
+  try {
+    window.localStorage.setItem('sw_active_db_id_v1', dbId);
+  } catch (err) {
+    console.warn('[db] Failed to persist active DB identity marker', err);
+  }
+}
+
+/**
+ * Purge all WebView localStorage domain caches on DB switch/import/reset
+ * so stale cached state from a previous database never bleeds into the newly mounted DB.
+ */
+export function clearWorkbenchLocalStorageCache(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const existingKeys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k) existingKeys.push(k);
+    }
+    const keysToRemove = selectCacheKeysForReset(
+      existingKeys,
+      WORKBENCH_EXACT_CACHE_KEYS,
+      WORKBENCH_CACHE_PREFIXES,
+    );
+    for (const k of keysToRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch (err) {
+    console.warn('[db] Failed to clear workbench localStorage cache', err);
+  }
+}
+
+export function emitWorkbenchDbReloaded(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(WORKBENCH_DB_RELOADED_EVENT));
+  }
+}
 
 /**
  * 封装与 Tauri 原生 IPC 通信的底层调用器
@@ -826,6 +907,93 @@ export async function saveLauncherStorage(data: LauncherStorageData): Promise<vo
   } catch (_err) {
     // ignore
   }
+}
+
+export async function pickDatabaseFilePath(
+  saveMode: boolean,
+  defaultName?: string,
+  title?: string,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return await tauriInvoke<string | null>('pick_file_path_dialog', {
+    saveMode,
+    defaultName: defaultName ?? null,
+    title: title ?? null,
+    filters: [
+      { name: '玄枢 SQLite 数据库 (*.db)', extensions: ['db', 'sqlite', 'sqlite3'] },
+      { name: '所有文件 (*.*)', extensions: ['*'] },
+    ],
+  });
+}
+
+export async function getDatabaseStorageOverview(): Promise<PortableDatabaseOverview | null> {
+  if (!isTauriRuntime()) return null;
+  return await tauriInvoke<PortableDatabaseOverview>('db_get_storage_overview');
+}
+
+export async function inspectDatabaseFile(
+  path: string,
+): Promise<PortableDatabaseInspectReport> {
+  return await tauriInvoke<PortableDatabaseInspectReport>('db_inspect_database_file', { path });
+}
+
+export async function exportPortableDatabase(
+  destPath: string,
+): Promise<PortableDatabaseInspectReport> {
+  return await tauriInvoke<PortableDatabaseInspectReport>('db_export_portable_snapshot', {
+    destPath,
+  });
+}
+
+export async function switchActiveDatabase(
+  targetPath: string,
+): Promise<PortableDatabaseOverview> {
+  const overview = await tauriInvoke<PortableDatabaseOverview>('db_switch_active_database', {
+    targetPath,
+  });
+  clearWorkbenchLocalStorageCache();
+  syncActiveDbIdentityMarker(overview.dbId);
+  emitWorkbenchDbReloaded();
+  return overview;
+}
+
+export async function createEmptyDatabase(
+  targetPath: string,
+): Promise<PortableDatabaseOverview> {
+  const overview = await tauriInvoke<PortableDatabaseOverview>('db_create_empty_database', {
+    targetPath,
+  });
+  clearWorkbenchLocalStorageCache();
+  syncActiveDbIdentityMarker(overview.dbId);
+  emitWorkbenchDbReloaded();
+  return overview;
+}
+
+export async function importDatabaseFile(
+  sourcePath: string,
+  mode: 'replace' | 'merge',
+): Promise<PortableDatabaseImportResult> {
+  const result = await tauriInvoke<PortableDatabaseImportResult>('db_import_database_file', {
+    sourcePath,
+    mode,
+  });
+  clearWorkbenchLocalStorageCache();
+  syncActiveDbIdentityMarker(result.overview.dbId);
+  emitWorkbenchDbReloaded();
+  return result;
+}
+
+export async function resetLocalDatabase(
+  archiveBackup = true,
+): Promise<{ backupPath: string | null; overview: PortableDatabaseOverview }> {
+  const [backupPath, overview] = await tauriInvoke<[string | null, PortableDatabaseOverview]>(
+    'db_reset_local_data',
+    { archiveBackup },
+  );
+  clearWorkbenchLocalStorageCache();
+  syncActiveDbIdentityMarker(overview.dbId);
+  emitWorkbenchDbReloaded();
+  return { backupPath, overview };
 }
 
 // 统一语义别名导出

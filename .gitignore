@@ -36,8 +36,17 @@ pnpm-debug.log*
 temp_sessions/
 .temp/
 
-# Local SQLite databases (data directory can be tracked or ignored as needed)
+# Local SQLite databases & runtime descriptors (never track user data)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 *.sqlite-wal
 *.sqlite-shm
+*.bak
+db-config.json
+api-runtime.json
+documents/
 
 *.lnk

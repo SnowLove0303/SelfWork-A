@@ -2184,8 +2184,19 @@ async function runProbes() {
     await cdp.waitLayoutSettle(100);
     await clickSelector(cdp, '[data-testid="settings-nav-general"]', 'Switch Settings nav to General');
     await cdp.waitLayoutSettle(100);
-    const generalOk = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="settings-section-general"]'))`);
-    assert(generalOk, 'Settings General section must render cleanly');
+    const generalOk = await cdp.evalJson(`(() => {
+      const sec = document.querySelector('[data-testid="settings-section-general"]');
+      const card = document.querySelector('[data-testid="settings-portable-db-card"]');
+      const hasBtns = Boolean(
+        document.querySelector('[data-testid="db-export-btn"]') &&
+        document.querySelector('[data-testid="db-switch-btn"]') &&
+        document.querySelector('[data-testid="db-create-empty-btn"]') &&
+        document.querySelector('[data-testid="db-import-btn"]')
+      );
+      return Boolean(sec && card && hasBtns && card.scrollWidth <= card.clientWidth + 1);
+    })()`);
+    assert(generalOk, 'Settings General & Portable DB migration card must render cleanly with zero overflow');
+    await saveShot(cdp, '31b-settings-general-portable-db');
     await clickSelector(cdp, '[data-testid="settings-nav-mcp"]', 'Switch Settings nav to MCP');
     await cdp.waitLayoutSettle(150);
     await saveShot(cdp, '31-global-settings-modal');

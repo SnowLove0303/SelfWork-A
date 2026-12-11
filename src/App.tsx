@@ -18,10 +18,13 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
 } from './types/settings.ts';
 import {
+  clearWorkbenchLocalStorageCache,
+  getDatabaseStorageOverview,
   getLocalApiStatus,
   loadAppearanceSettings,
   saveAppearanceSettings,
   SETTINGS_STORAGE_KEY,
+  WORKBENCH_DB_RELOADED_EVENT,
 } from './services/db.ts';
 import {
   normalizeAppearanceSettings,
@@ -112,6 +115,7 @@ export default function App(): React.JSX.Element {
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('appearance');
   const [localApiRunning, setLocalApiRunning] = useState(false);
   const [pendingGraphGenSeq, setPendingGraphGenSeq] = useState(0);
+  const [dbEpoch, setDbEpoch] = useState(0);
   const nextGraphGenSeqRef = useRef(0);
 
   const handleOpenSettings = useCallback((section?: SettingsSectionId) => {
@@ -181,16 +185,46 @@ export default function App(): React.JSX.Element {
 
   const surfaceVars = resolveBackdropSurfaceVars(appearanceSettings);
 
-  // 挂载时通过 SQLite 数据库权威水合外观配置
+  // 挂载时及每次切换/导入/重置数据库后通过 SQLite 权威水合外观与 API 状态并触发全工作台重载
   useEffect(() => {
     let isMounted = true;
-    loadAppearanceSettings().then((loaded) => {
-      if (isMounted) {
-        setAppearanceSettings(loaded);
-      }
-    });
+    const hydrateFromActiveDb = () => {
+      getDatabaseStorageOverview()
+        .then((overview) => {
+          if (!isMounted || !overview?.dbId) return;
+          const cacheKey = 'sw_active_db_id_v1';
+          const prevId = window.localStorage.getItem(cacheKey);
+          if (prevId && prevId !== overview.dbId) {
+            clearWorkbenchLocalStorageCache();
+            window.localStorage.setItem(cacheKey, overview.dbId);
+            setDbEpoch((prev) => prev + 1);
+          } else if (!prevId) {
+            window.localStorage.setItem(cacheKey, overview.dbId);
+          }
+        })
+        .catch(() => {
+          // Non-desktop browser mode does not expose native SQLite overview
+        });
+      loadAppearanceSettings().then((loaded) => {
+        if (isMounted) setAppearanceSettings(loaded);
+      });
+      getLocalApiStatus()
+        .then((info) => {
+          if (isMounted) setLocalApiRunning(Boolean(info.running));
+        })
+        .catch(() => {
+          if (isMounted) setLocalApiRunning(false);
+        });
+    };
+    const onDbReloaded = () => {
+      setDbEpoch((prev) => prev + 1);
+      hydrateFromActiveDb();
+    };
+    hydrateFromActiveDb();
+    window.addEventListener(WORKBENCH_DB_RELOADED_EVENT, onDbReloaded);
     return () => {
       isMounted = false;
+      window.removeEventListener(WORKBENCH_DB_RELOADED_EVENT, onDbReloaded);
     };
   }, []);
 
@@ -260,9 +294,10 @@ export default function App(): React.JSX.Element {
           />
         )}
 
-        {/* 模块插槽画布 */}
+        {/* 模块插槽画布（随 dbEpoch 原子重挂，换库/导入/清库后零缓存残留） */}
         <div className="relative z-10 flex flex-1 flex-col overflow-hidden min-w-0">
           <SlotContainer
+            key={dbEpoch}
             activeModule={activeModule}
             settings={appearanceSettings}
             isGlobalSettingsOpen={isSettingsOpen}

@@ -94,7 +94,24 @@ export function resolveSqliteDbPath(): string {
   if (process.env.SELFWORK_DB_PATH && process.env.SELFWORK_DB_PATH.trim()) {
     return path.resolve(process.env.SELFWORK_DB_PATH.trim());
   }
-  return path.join(resolveSelfWorkDataDir(), 'selfwork.db');
+  const dataDir = resolveSelfWorkDataDir();
+  // Honor user-switched active DB path persisted by desktop core (`db-config.json`), verifying target exists
+  const dbConfigPath = path.join(dataDir, 'db-config.json');
+  if (fs.existsSync(dbConfigPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(dbConfigPath, 'utf-8')) as { activeDbPath?: string };
+      if (raw && typeof raw.activeDbPath === 'string' && raw.activeDbPath.trim()) {
+        const candidate = path.resolve(raw.activeDbPath.trim());
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          return candidate;
+        }
+        console.warn(`[SelfWork MCP] Configured activeDbPath missing or not a file: ${candidate}; falling back to default DB.`);
+      }
+    } catch (err) {
+      console.warn('[SelfWork MCP] Failed to parse db-config.json; falling back to default DB.', err);
+    }
+  }
+  return path.join(dataDir, 'selfwork.db');
 }
 
 export function createDefaultStorage(): MindMapStorageData {
@@ -210,6 +227,12 @@ function openSqliteDb(dbPath: string): DatabaseSync {
     fs.mkdirSync(dir, { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
+  const uvRow = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
+  const schemaVer = Number(uvRow?.user_version ?? 0);
+  if (schemaVer > 2) {
+    db.close();
+    throw new Error(`DB_SCHEMA_TOO_NEW:${schemaVer}:2 — Database schema v${schemaVer} exceeds MCP server supported v2.`);
+  }
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;

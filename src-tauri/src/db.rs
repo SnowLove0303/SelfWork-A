@@ -142,18 +142,9 @@ pub struct MindMapDocLinkItem {
     pub updated_at: i64,
 }
 
-/// 解析物理数据库落盘路径：%APPDATA%\SelfWork\selfwork.db
+/// 解析当前活跃物理数据库落盘路径（支持环境变量 / db-config.json 动态切换 / 默认 %APPDATA%\SelfWork\selfwork.db）
 pub fn get_db_path() -> PathBuf {
-    let base_dir = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-        });
-    let dir = base_dir.join("SelfWork");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("[SelfWork DB] 创建数据目录失败 ({}): {}", dir.display(), e);
-    }
-    dir.join("selfwork.db")
+    crate::db_portable::resolve_active_db_path()
 }
 
 /// 获取文档物理镜像工作目录（%APPDATA%\SelfWork\documents）
@@ -237,149 +228,35 @@ pub fn get_doc_local_path(page_id: &str, title: &str) -> Result<String, String> 
     }
 }
 
-/// 初始化 SQLite 表结构与 WAL 日志模式
+/// 初始化 SQLite 表结构、版本化迁移（PRAGMA user_version）与 WAL 日志模式
 pub fn init_db_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         PRAGMA synchronous=NORMAL;
-         PRAGMA busy_timeout=5000;
-         CREATE TABLE IF NOT EXISTS tasks (
-             id TEXT PRIMARY KEY,
-             title TEXT NOT NULL,
-             status TEXT NOT NULL,
-             priority TEXT NOT NULL,
-             is_today INTEGER NOT NULL DEFAULT 0,
-             due_date TEXT,
-             created_at INTEGER NOT NULL,
-             completed_at INTEGER
-         );
-         CREATE TABLE IF NOT EXISTS memos (
-             id TEXT PRIMARY KEY,
-             title TEXT,
-             content TEXT NOT NULL,
-             is_pinned INTEGER NOT NULL DEFAULT 0,
-             theme TEXT NOT NULL DEFAULT 'neutral',
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS app_settings (
-             key TEXT PRIMARY KEY,
-             value TEXT NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS doc_partitions (
-             id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
-             partition_type TEXT NOT NULL,
-             parent_id TEXT,
-             sort_order REAL NOT NULL,
-             is_collapsed INTEGER NOT NULL DEFAULT 0,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS doc_pages (
-             id TEXT PRIMARY KEY,
-             title TEXT NOT NULL,
-             icon TEXT,
-             cover TEXT,
-             parent_id TEXT,
-             partition_id TEXT DEFAULT 'private',
-             collection_id TEXT,
-             properties_json TEXT,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             is_favorite INTEGER NOT NULL DEFAULT 0,
-             is_archived INTEGER NOT NULL DEFAULT 0
-         );
-         CREATE TABLE IF NOT EXISTS doc_blocks (
-             id TEXT PRIMARY KEY,
-             page_id TEXT NOT NULL,
-             parent_id TEXT,
-             block_type TEXT NOT NULL,
-             content TEXT NOT NULL,
-             properties_json TEXT,
-             format_json TEXT,
-             sort_order REAL NOT NULL,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS db_collections (
-             id TEXT PRIMARY KEY,
-             page_id TEXT,
-             partition_id TEXT DEFAULT 'private',
-             name TEXT NOT NULL,
-             description TEXT,
-             schema_json TEXT NOT NULL,
-             format_json TEXT,
-             is_favorite INTEGER NOT NULL DEFAULT 0,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS db_collection_rows (
-             id TEXT PRIMARY KEY,
-             collection_id TEXT NOT NULL,
-             cells_json TEXT NOT NULL,
-             sort_order REAL NOT NULL,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS mindmap_snapshots (
-             id TEXT PRIMARY KEY,
-             doc_id TEXT NOT NULL,
-             label TEXT NOT NULL,
-             actor TEXT NOT NULL,
-             summary TEXT NOT NULL,
-             revision INTEGER NOT NULL,
-             doc_json TEXT NOT NULL,
-             created_at INTEGER NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS idx_mindmap_snapshots_doc_created
-             ON mindmap_snapshots (doc_id, created_at DESC);
-         CREATE TABLE IF NOT EXISTS agent_audit_logs (
-             id TEXT PRIMARY KEY,
-             actor TEXT NOT NULL,
-             tool TEXT NOT NULL,
-             doc_id TEXT,
-             op_count INTEGER NOT NULL DEFAULT 0,
-             summary TEXT NOT NULL,
-             revision INTEGER NOT NULL DEFAULT 0,
-             created_at INTEGER NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS idx_agent_audit_created
-             ON agent_audit_logs (created_at DESC);
-         CREATE TABLE IF NOT EXISTS mindmap_doc_links (
-             id TEXT PRIMARY KEY,
-             mindmap_doc_id TEXT NOT NULL,
-             sheet_id TEXT NOT NULL,
-             node_id TEXT NOT NULL,
-             doc_page_id TEXT NOT NULL,
-             status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'orphaned')),
-             word_count INTEGER NOT NULL DEFAULT 0,
-             preview TEXT NOT NULL DEFAULT '',
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL
-         );
-         CREATE UNIQUE INDEX IF NOT EXISTS uk_mindmap_doc_links_node
-             ON mindmap_doc_links (mindmap_doc_id, sheet_id, node_id);
-         CREATE INDEX IF NOT EXISTS idx_mindmap_doc_links_doc
-             ON mindmap_doc_links (mindmap_doc_id, status);
-         CREATE INDEX IF NOT EXISTS idx_mindmap_doc_links_page
-             ON mindmap_doc_links (doc_page_id);",
-    )?;
-    // 增量字段迁移兼容
-    let _ = conn.execute("ALTER TABLE doc_pages ADD COLUMN partition_id TEXT DEFAULT 'private';", []);
-    let _ = conn.execute("ALTER TABLE doc_pages ADD COLUMN collection_id TEXT;", []);
-    let _ = conn.execute("ALTER TABLE doc_pages ADD COLUMN properties_json TEXT;", []);
-    let _ = conn.execute("ALTER TABLE db_collections ADD COLUMN partition_id TEXT DEFAULT 'private';", []);
-    let _ = conn.execute("ALTER TABLE doc_partitions ADD COLUMN parent_id TEXT;", []);
-    let _ = conn.execute("ALTER TABLE db_collections ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;", []);
+    crate::db_migrations::apply_pending_migrations(conn, None).map_err(|msg| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, msg)),
+        )
+    })?;
     Ok(())
 }
 
-/// 打开指定物理路径的 SQLite 数据库并确保 Schema 最新
+/// 打开指定物理路径的 SQLite 数据库，校验魔数并在需要时自动备份且执行版本迁移
 pub fn open_and_init_db(path: &Path) -> Result<Connection, rusqlite::Error> {
+    if let Err(msg) = crate::db_migrations::validate_sqlite_header(path) {
+        return Err(rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Blob,
+            Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, msg)),
+        ));
+    }
     let conn = Connection::open(path)?;
-    init_db_schema(&conn)?;
+    crate::db_migrations::apply_pending_migrations(&conn, Some(path)).map_err(|msg| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, msg)),
+        )
+    })?;
     Ok(conn)
 }
 
@@ -1789,13 +1666,13 @@ mod tests {
 
     #[test]
     fn test_doc_markdown_file_sync_contract() {
-        let test_title = "02.3-02.5 集合类型、映射类型/与其他内置类型*?<>";
+        let test_title = "Chapter 01 - Collections & Maps/Types*?<>";
         let cleaned = sanitize_filename(test_title);
         assert!(!cleaned.contains('/'), "非法斜杠必须被清洗");
         assert!(!cleaned.contains('*'), "非法星号必须被清洗");
         assert!(!cleaned.contains('?'), "非法问号必须被清洗");
 
-        let test_content = "# Python 集合与字典实战\n\n- 测试内容第一行\n- 测试内容第二行";
+        let test_content = "# Sample Collections & Maps\n\n- Sample item 1\n- Sample item 2";
         let local_path = sync_doc_markdown_file("test_page_123", test_title, test_content)
             .expect("sync markdown file failed");
 
@@ -1808,6 +1685,8 @@ mod tests {
         let calc_path = get_doc_local_path("test_page_123", test_title)
             .expect("calc path failed");
         assert_eq!(calc_path, local_path, "查询路径与落盘路径必须严格一致");
+
+        let _ = std::fs::remove_file(&local_path);
     }
 
     #[test]
