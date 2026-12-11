@@ -25,8 +25,8 @@
 
 ### 1. 安装方式（Windows x64）
 前往仓库 [Releases](../../releases/latest) 下载 `v1.0.0` 发行包：
-- **标准安装版（推荐）**：下载 `玄枢_1.0.0_x64-setup.exe`（或 `SelfWork-Setup.exe`），双击即可完成桌面安装。
-- **绿色单文件版**：下载 `玄枢.exe`（免安装，可直接放置任意目录运行；需系统内置 WebView2 Runtime，Windows 10/11 通常已预装）。
+- **标准安装版（推荐）**：下载 `SelfWork-Xuanshu-v1.0.0-x64-setup.exe`（本地产物 `玄枢_1.0.0_x64-setup.exe` / `SelfWork-Setup.exe`），双击即可完成桌面安装。
+- **绿色单文件版**：下载 `SelfWork-Xuanshu-v1.0.0-x64-portable.exe`（免安装，对应本地 `玄枢.exe`，可直接放置任意目录运行；需系统内置 WebView2 Runtime，Windows 10/11 通常已预装）。
 
 ### 2. 多设备使用与数据库迁移
 所有版本均**不内置任何作者私人数据**，新设备首次打开即进入纯净工作台。在客户端内按 **`Ctrl + ,`** 打开 **全局设置 → 常规与数据 → 数据库与跨设备迁移**，即可管理您的所有数据资产：
