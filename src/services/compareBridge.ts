@@ -33,12 +33,42 @@ interface TauriFilePayloadDto {
   base64Content: string;
 }
 
-interface TauriDocConvertDto {
+interface TauriPdfConvertDto {
   status: 'converted' | 'fallback_text' | 'unavailable';
   converterName?: string | null;
   reason?: string | null;
-  base64Docx?: string | null;
+  pdfPath?: string | null;
   fallbackText?: string | null;
+}
+
+interface LocalApiDescriptor {
+  host: string;
+  port: number;
+  token: string;
+}
+
+let cachedLocalApiPromise: Promise<LocalApiDescriptor | null> | null = null;
+
+async function getLocalApiDescriptor(): Promise<LocalApiDescriptor | null> {
+  if (!isDesktopTauriRuntime()) return null;
+  if (!cachedLocalApiPromise) {
+    cachedLocalApiPromise = tauriInvoke<LocalApiDescriptor>('local_api_get_status')
+      .then((info) => (info && info.port && info.token ? info : null))
+      .catch(() => {
+        cachedLocalApiPromise = null;
+        return null;
+      });
+  }
+  return cachedLocalApiPromise;
+}
+
+export async function getLocalRawStreamUrl(absFilePath: string): Promise<string | null> {
+  if (!isDesktopTauriRuntime() || !absFilePath) return null;
+  const info = await getLocalApiDescriptor();
+  if (!info) return null;
+  return `http://127.0.0.1:${info.port}/api/compare/raw?path=${encodeURIComponent(
+    absFilePath
+  )}&token=${encodeURIComponent(info.token)}`;
 }
 
 export interface CompareDirectoryResult {
@@ -292,9 +322,30 @@ export async function readCompareFileBytes(
   };
 }
 
-export async function convertLegacyDocToDocx(fileRef: CompareFileRef): Promise<{
+export async function fetchCompareFileBytesFast(
+  fileRef: CompareFileRef
+): Promise<{ bytes: Uint8Array; updatedRef: CompareFileRef; streamUrl?: string }> {
+  if (fileRef.sourceKind === 'local_file' && isDesktopTauriRuntime()) {
+    const streamUrl = await getLocalRawStreamUrl(fileRef.path);
+    if (streamUrl) {
+      try {
+        const res = await fetch(streamUrl);
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          return { bytes: new Uint8Array(buf), updatedRef: fileRef, streamUrl };
+        }
+      } catch {
+        // Fallback to Tauri IPC command when local HTTP is unreachable
+      }
+    }
+  }
+  return readCompareFileBytes(fileRef);
+}
+
+export async function convertOfficeToPdf(fileRef: CompareFileRef): Promise<{
   info: DocConversionInfo;
-  docxBytes?: Uint8Array;
+  pdfPath?: string;
+  streamUrl?: string;
   fallbackText?: string;
 }> {
   if (fileRef.sourceKind === 'browser_file') {
@@ -304,7 +355,7 @@ export async function convertLegacyDocToDocx(fileRef: CompareFileRef): Promise<{
     return {
       info: {
         status: extracted ? 'fallback_text' : 'unavailable',
-        reason: 'Web 预览模式不支持调用本机 Word/LibreOffice 转换 .doc，桌面端打开可自动完整转换。',
+        reason: 'Web 预览模式不支持调用本机 Word/LibreOffice 转换 .doc，桌面端打开可直转 PDF 原貌预览。',
       },
       fallbackText: extracted || undefined,
     };
@@ -314,22 +365,24 @@ export async function convertLegacyDocToDocx(fileRef: CompareFileRef): Promise<{
     return {
       info: {
         status: 'unavailable',
-        reason: '当前环境未挂载桌面内核，无法调用本机 .doc 无头转换器。',
+        reason: '当前环境未挂载桌面内核，无法调用本机 Office/LibreOffice 排版引擎。',
       },
     };
   }
 
-  const dto = await tauriInvoke<TauriDocConvertDto>('compare_convert_doc_to_docx', {
-    docPath: fileRef.path,
+  const dto = await tauriInvoke<TauriPdfConvertDto>('compare_convert_office_to_pdf', {
+    filePath: fileRef.path,
   });
 
-  if (dto.status === 'converted' && dto.base64Docx) {
+  if (dto.status === 'converted' && dto.pdfPath) {
+    const streamUrl = (await getLocalRawStreamUrl(dto.pdfPath)) ?? undefined;
     return {
       info: {
         status: 'converted',
         converterName: dto.converterName ?? 'Office',
       },
-      docxBytes: base64ToUint8Array(dto.base64Docx),
+      pdfPath: dto.pdfPath,
+      streamUrl,
     };
   }
 

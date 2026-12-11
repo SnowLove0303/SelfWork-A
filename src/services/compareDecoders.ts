@@ -1,3 +1,6 @@
+import MarkdownIt from 'markdown-it';
+import hljs from 'highlight.js';
+import DOMPurify from 'dompurify';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -12,7 +15,12 @@ import type {
   DecodedCompareDocument,
 } from '../types/compare.ts';
 import { resolveFormatSpec } from '../components/compare/formatRegistry.ts';
-import { convertLegacyDocToDocx, readCompareFileBytes } from './compareBridge.ts';
+import {
+  convertOfficeToPdf,
+  fetchCompareFileBytesFast,
+  getLocalRawStreamUrl,
+  readCompareFileBytes,
+} from './compareBridge.ts';
 import { loadDocBlocks, loadDocPages } from './docsDb.ts';
 
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
@@ -20,6 +28,61 @@ if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
 }
 
 const MAX_TABULAR_ROWS_PER_SHEET = 5000;
+const indexingPromiseCache = new Map<string, Promise<DecodedCompareDocument>>();
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const mdParser = new MarkdownIt({
+  html: false,
+  linkify: true,
+  typographer: true,
+  breaks: true,
+  highlight(str: string, lang: string): string {
+    if (lang && hljs.getLanguage(lang)) {
+      try {
+        return `<pre class="hljs"><code class="language-${escapeHtml(lang)}">${hljs.highlight(str, {
+          language: lang,
+          ignoreIllegals: true,
+        }).value}</code></pre>`;
+      } catch {
+        // Fallback to plain escaped pre block
+      }
+    }
+    return `<pre class="hljs"><code>${escapeHtml(str)}</code></pre>`;
+  },
+});
+
+function sanitizeRenderedHtml(rawHtml: string): string {
+  if (typeof window === 'undefined' || typeof DOMPurify?.sanitize !== 'function') {
+    return rawHtml;
+  }
+  return DOMPurify.sanitize(rawHtml, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'form'],
+  });
+}
+
+function attachBlockIndices(html: string): string {
+  if (typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let cursor = 0;
+  doc.body.querySelectorAll('h1, h2, h3, h4, h5, h6, p, li, pre, table, blockquote').forEach((el) => {
+    el.setAttribute('data-block-index', String(cursor++));
+  });
+  return doc.body.innerHTML;
+}
+
+export function renderMarkdownToSafeHtml(md: string): string {
+  const rendered = mdParser.render(String(md || ''));
+  const sanitized = sanitizeRenderedHtml(rendered);
+  return attachBlockIndices(sanitized);
+}
 
 function decodeTextSmart(bytes: Uint8Array): string {
   if (bytes.byteLength === 0) return '';
@@ -76,169 +139,6 @@ function buildTextBlocksAndOutline(lines: string[], isMarkdown: boolean): {
   }
 
   return { textBlocks, outline };
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function sanitizeDecodedHtml(rawHtml: string): string {
-  if (typeof DOMParser === 'undefined') return rawHtml;
-  const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-  doc.querySelectorAll('script, iframe, object, embed, link[rel="import"], style').forEach((el) => el.remove());
-  doc.querySelectorAll('*').forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      const val = attr.value.trim().toLowerCase();
-      if (name.startsWith('on') || ((name === 'href' || name === 'src') && val.startsWith('javascript:'))) {
-        el.removeAttribute(attr.name);
-      }
-    }
-  });
-  return doc.body.innerHTML;
-}
-
-function renderInlineMarkdownToHtml(line: string): string {
-  let out = escapeHtml(line);
-  out = out.replace(/`([^`]+)`/g, '<code class="vk-inline-code">$1</code>');
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  return out;
-}
-
-export function renderMarkdownToSafeHtml(md: string): string {
-  const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
-  const htmlParts: string[] = [];
-  let inCodeFence = false;
-  let codeLines: string[] = [];
-  let inList: 'ul' | 'ol' | null = null;
-  let blockCursor = 0;
-
-  const closeList = () => {
-    if (inList) {
-      htmlParts.push(`</${inList}>`);
-      inList = null;
-    }
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const trimmed = raw.trim();
-
-    if (trimmed.startsWith('```')) {
-      closeList();
-      if (!inCodeFence) {
-        inCodeFence = true;
-        codeLines = [];
-      } else {
-        inCodeFence = false;
-        htmlParts.push(
-          `<pre data-block-index="${blockCursor++}"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`
-        );
-      }
-      continue;
-    }
-    if (inCodeFence) {
-      codeLines.push(raw);
-      continue;
-    }
-
-    if (!trimmed) {
-      closeList();
-      continue;
-    }
-
-    // Simple pipe table block detection
-    if (trimmed.startsWith('|') && trimmed.endsWith('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|/.test(lines[i + 1].trim())) {
-      closeList();
-      const parseCells = (rowStr: string) =>
-        rowStr
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((c) => renderInlineMarkdownToHtml(c.trim()));
-
-      const headers = parseCells(raw);
-      i += 1; // skip separator
-      const rows: string[][] = [];
-      while (i + 1 < lines.length && lines[i + 1].trim().startsWith('|')) {
-        i += 1;
-        rows.push(parseCells(lines[i]));
-      }
-      htmlParts.push(
-        `<table data-block-index="${blockCursor++}"><thead><tr>${headers
-          .map((h) => `<th>${h}</th>`)
-          .join('')}</tr></thead><tbody>${rows
-          .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)
-          .join('')}</tbody></table>`
-      );
-      continue;
-    }
-
-    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
-    if (headingMatch) {
-      closeList();
-      const level = headingMatch[1].length;
-      htmlParts.push(
-        `<h${level} data-block-index="${blockCursor++}">${renderInlineMarkdownToHtml(
-          headingMatch[2]
-        )}</h${level}>`
-      );
-      continue;
-    }
-
-    if (/^[-*_]{3,}$/.test(trimmed)) {
-      closeList();
-      htmlParts.push('<hr />');
-      continue;
-    }
-
-    if (trimmed.startsWith('> ')) {
-      closeList();
-      htmlParts.push(
-        `<blockquote data-block-index="${blockCursor++}">${renderInlineMarkdownToHtml(
-          trimmed.slice(2)
-        )}</blockquote>`
-      );
-      continue;
-    }
-
-    const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
-    if (ulMatch) {
-      if (inList !== 'ul') {
-        closeList();
-        inList = 'ul';
-        htmlParts.push('<ul>');
-      }
-      htmlParts.push(`<li data-block-index="${blockCursor++}">${renderInlineMarkdownToHtml(ulMatch[1])}</li>`);
-      continue;
-    }
-
-    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
-    if (olMatch) {
-      if (inList !== 'ol') {
-        closeList();
-        inList = 'ol';
-        htmlParts.push('<ol>');
-      }
-      htmlParts.push(`<li data-block-index="${blockCursor++}">${renderInlineMarkdownToHtml(olMatch[1])}</li>`);
-      continue;
-    }
-
-    closeList();
-    htmlParts.push(`<p data-block-index="${blockCursor++}">${renderInlineMarkdownToHtml(trimmed)}</p>`);
-  }
-
-  closeList();
-  if (inCodeFence && codeLines.length > 0) {
-    htmlParts.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
-  }
-  return htmlParts.join('\n');
 }
 
 function extractHtmlOutlineAndBlocks(html: string): {
@@ -298,36 +198,11 @@ function extractHtmlOutlineAndBlocks(html: string): {
   };
 }
 
-async function decodeDocxBytes(
-  fileRef: CompareFileRef,
-  bytes: Uint8Array,
-  extraWarnings: string[] = []
-): Promise<DecodedCompareDocument> {
-  const formatSpec = resolveFormatSpec(fileRef.ext || fileRef.name);
-  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const result = await mammoth.convertToHtml({ arrayBuffer });
-  const safeHtml = sanitizeDecodedHtml(result.value || '');
-  const { outline, textBlocks, plainText } = extractHtmlOutlineAndBlocks(safeHtml);
-  return {
-    fileRef,
-    formatSpec,
-    title: fileRef.name,
-    decoderKind: 'docx',
-    plainText,
-    textBlocks,
-    outline,
-    htmlContent: safeHtml,
-    binaryData: bytes,
-    warnings: extraWarnings,
-    loadedAtMs: Date.now(),
-  };
-}
-
 async function decodeMarkdownOrText(
   fileRef: CompareFileRef,
   isMarkdown: boolean
 ): Promise<DecodedCompareDocument> {
-  const { bytes, updatedRef } = await readCompareFileBytes(fileRef);
+  const { bytes, updatedRef } = await fetchCompareFileBytesFast(fileRef);
   const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
   const text = decodeTextSmart(bytes);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -339,6 +214,7 @@ async function decodeMarkdownOrText(
     formatSpec,
     title: updatedRef.name,
     decoderKind: isMarkdown ? 'markdown' : 'text',
+    indexed: true,
     plainText: text,
     textBlocks,
     outline,
@@ -389,6 +265,7 @@ async function decodeInternalSwDoc(fileRef: CompareFileRef): Promise<DecodedComp
     formatSpec,
     title: page?.title || fileRef.name,
     decoderKind: 'swdoc',
+    indexed: true,
     plainText: markdown,
     textBlocks,
     outline,
@@ -399,9 +276,183 @@ async function decodeInternalSwDoc(fileRef: CompareFileRef): Promise<DecodedComp
   };
 }
 
-async function decodePdfDocument(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
-  const { bytes, updatedRef } = await readCompareFileBytes(fileRef);
+/**
+ * Fast zero-pre-decode open for PDF: streams straight to Chrome PDFium / PDF.js
+ * without reading or extracting text from all pages upfront.
+ */
+async function openPdfFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
   const formatSpec = resolveFormatSpec('pdf');
+  if (fileRef.sourceKind === 'local_file') {
+    const streamUrl = await getLocalRawStreamUrl(fileRef.path);
+    if (streamUrl) {
+      return {
+        fileRef,
+        formatSpec,
+        title: fileRef.name,
+        decoderKind: 'pdf',
+        indexed: false,
+        plainText: '',
+        textBlocks: [],
+        outline: [],
+        streamUrl,
+        warnings: [],
+        loadedAtMs: Date.now(),
+      };
+    }
+  }
+
+  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef);
+  return {
+    fileRef: updatedRef,
+    formatSpec,
+    title: updatedRef.name,
+    decoderKind: 'pdf',
+    indexed: false,
+    plainText: '',
+    textBlocks: [],
+    outline: [],
+    streamUrl,
+    binaryData: bytes,
+    warnings: [],
+    loadedAtMs: Date.now(),
+  };
+}
+
+/**
+ * Fast zero-pre-decode open for `.docx`: passes bytes straight to `docx-preview`
+ * without blocking on synchronous `mammoth` HTML parsing.
+ */
+async function openDocxFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef);
+  const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
+  return {
+    fileRef: updatedRef,
+    formatSpec,
+    title: updatedRef.name,
+    decoderKind: 'docx',
+    indexed: false,
+    plainText: '',
+    textBlocks: [],
+    outline: [],
+    streamUrl,
+    binaryData: bytes,
+    warnings: [],
+    loadedAtMs: Date.now(),
+  };
+}
+
+/**
+ * Direct Office `.doc` open: converts `.doc -> .pdf` (cached) and streams directly to native PDFium
+ * to guarantee print-exact layout with zero `.doc -> .docx -> docx-preview` margin drift.
+ */
+async function openLegacyDocFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+  const formatSpec = resolveFormatSpec('doc');
+  const converted = await convertOfficeToPdf(fileRef);
+
+  if (converted.info.status === 'converted' && (converted.streamUrl || converted.pdfPath)) {
+    return {
+      fileRef,
+      formatSpec,
+      title: fileRef.name,
+      decoderKind: 'pdf',
+      indexed: false,
+      plainText: '',
+      textBlocks: [],
+      outline: [],
+      streamUrl: converted.streamUrl,
+      convertedPdfPath: converted.pdfPath,
+      docConversion: converted.info,
+      warnings: [
+        converted.info.converterName === 'Cache'
+          ? '已命中本地印刷级 PDF 缓存（秒开）'
+          : `已通过本机 ${converted.info.converterName || 'Office'} 直转为印刷级 PDF 视图`,
+      ],
+      loadedAtMs: Date.now(),
+    };
+  }
+
+  const text = converted.fallbackText || '';
+  const lines = text ? text.split(/\n+/) : [];
+  const { textBlocks, outline } = buildTextBlocksAndOutline(lines, false);
+
+  return {
+    fileRef,
+    formatSpec,
+    title: fileRef.name,
+    decoderKind: 'doc',
+    indexed: true,
+    plainText: text,
+    textBlocks,
+    outline,
+    docConversion: converted.info,
+    warnings: converted.info.reason ? [converted.info.reason] : [],
+    loadedAtMs: Date.now(),
+  };
+}
+
+/**
+ * Fast open for `.xlsx` / `.xls` / `.csv`: passes bytes immediately to `@js-preview/excel`
+ * and defers 5,000-row SheetJS matrix/search indexing until Search, Diff, or Lookup Grid is used.
+ */
+async function openTabularFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef);
+  const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
+
+  let normalizedXlsxBytes: Uint8Array | undefined;
+  if (updatedRef.ext === 'xls' || updatedRef.ext === 'csv') {
+    try {
+      const workbook =
+        updatedRef.ext === 'csv'
+          ? XLSX.read(decodeTextSmart(bytes), { type: 'string' })
+          : XLSX.read(bytes, { type: 'array' });
+      const convertedBuf = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+      normalizedXlsxBytes = new Uint8Array(convertedBuf);
+    } catch {
+      normalizedXlsxBytes = undefined;
+    }
+  }
+
+  return {
+    fileRef: updatedRef,
+    formatSpec,
+    title: updatedRef.name,
+    decoderKind: 'tabular',
+    indexed: false,
+    plainText: '',
+    textBlocks: [],
+    outline: [],
+    streamUrl,
+    binaryData: updatedRef.ext === 'xlsx' ? bytes : undefined,
+    normalizedXlsxBytes,
+    warnings: [],
+    loadedAtMs: Date.now(),
+  };
+}
+
+async function resolvePdfBytes(doc: DecodedCompareDocument): Promise<Uint8Array> {
+  if (doc.binaryData && doc.binaryData.byteLength > 0) {
+    return doc.binaryData;
+  }
+  if (doc.streamUrl) {
+    const res = await fetch(doc.streamUrl);
+    if (res.ok) {
+      return new Uint8Array(await res.arrayBuffer());
+    }
+  }
+  if (doc.convertedPdfPath) {
+    const { bytes } = await readCompareFileBytes({
+      ...doc.fileRef,
+      path: doc.convertedPdfPath,
+      ext: 'pdf',
+    });
+    return bytes;
+  }
+  const { bytes } = await readCompareFileBytes(doc.fileRef);
+  return bytes;
+}
+
+async function indexPdfDocumentLazy(doc: DecodedCompareDocument): Promise<DecodedCompareDocument> {
+  const bytes = await resolvePdfBytes(doc);
   const copy = new Uint8Array(bytes);
   const loadingTask = pdfjsLib.getDocument({ data: copy });
   const pdf = await loadingTask.promise;
@@ -440,9 +491,10 @@ async function decodePdfDocument(fileRef: CompareFileRef): Promise<DecodedCompar
   }
 
   const isScannedPdf = pdf.numPages > 0 && totalChars === 0;
-  const warnings = isScannedPdf
-    ? ['该 PDF 未检测到可提取文本层（可能是纯图像扫描件），原貌翻页查看正常，已暂停字符级 Diff。']
-    : [];
+  const warnings = [...doc.warnings];
+  if (isScannedPdf) {
+    warnings.push('该 PDF 未检测到可提取文本层（可能是纯图像扫描件），原貌翻页查看正常，已暂停字符级 Diff。');
+  }
 
   let outline: CompareOutlineItem[] = [];
   try {
@@ -462,27 +514,46 @@ async function decodePdfDocument(fileRef: CompareFileRef): Promise<DecodedCompar
   await loadingTask.destroy();
 
   return {
-    fileRef: updatedRef,
-    formatSpec,
-    title: updatedRef.name,
-    decoderKind: 'pdf',
-    plainText: textBlocks.map((b) => b.text).join('\n'),
-    textBlocks,
-    outline,
-    binaryData: bytes,
+    ...doc,
+    indexed: true,
+    binaryData: doc.binaryData ?? bytes,
     pdfPages,
     isScannedPdf,
+    outline,
+    textBlocks,
+    plainText: textBlocks.map((b) => b.text).join('\n'),
     warnings,
-    loadedAtMs: Date.now(),
   };
 }
 
-async function decodeTabularWorkbook(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
-  const { bytes, updatedRef } = await readCompareFileBytes(fileRef);
-  const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
+async function indexDocxDocumentLazy(doc: DecodedCompareDocument): Promise<DecodedCompareDocument> {
+  const bytes = doc.binaryData ?? (await fetchCompareFileBytesFast(doc.fileRef)).bytes;
+  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const result = await mammoth.convertToHtml({ arrayBuffer });
+  const safeHtml = sanitizeRenderedHtml(result.value || '');
+  const { outline, textBlocks, plainText } = extractHtmlOutlineAndBlocks(safeHtml);
+  return {
+    ...doc,
+    indexed: true,
+    binaryData: bytes,
+    htmlContent: safeHtml,
+    outline,
+    textBlocks,
+    plainText,
+  };
+}
+
+async function indexTabularDocumentLazy(doc: DecodedCompareDocument): Promise<DecodedCompareDocument> {
+  let bytes = doc.binaryData ?? doc.normalizedXlsxBytes;
+  let ext = doc.fileRef.ext;
+  if (!bytes) {
+    bytes = (await fetchCompareFileBytesFast(doc.fileRef)).bytes;
+  } else if (doc.normalizedXlsxBytes) {
+    ext = 'xlsx';
+  }
 
   const workbook =
-    updatedRef.ext === 'csv'
+    ext === 'csv'
       ? XLSX.read(decodeTextSmart(bytes), { type: 'string' })
       : XLSX.read(bytes, { type: 'array' });
 
@@ -536,21 +607,15 @@ async function decodeTabularWorkbook(fileRef: CompareFileRef): Promise<DecodedCo
     });
   }
 
-  let normalizedXlsxBytes: Uint8Array | undefined;
-  if (updatedRef.ext === 'xls' || updatedRef.ext === 'csv') {
-    try {
-      const convertedBuf = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
-      normalizedXlsxBytes = new Uint8Array(convertedBuf);
-    } catch {
-      normalizedXlsxBytes = undefined;
-    }
+  const warnings = [...doc.warnings];
+  if (sheets.some((s) => s.truncated)) {
+    warnings.push(`部分工作表行数超过 ${MAX_TABULAR_ROWS_PER_SHEET} 行，检索仅索引前段数据以保障交互流畅。`);
   }
 
   return {
-    fileRef: updatedRef,
-    formatSpec,
-    title: updatedRef.name,
-    decoderKind: 'tabular',
+    ...doc,
+    indexed: true,
+    sheets,
     plainText: textLines.join('\n'),
     textBlocks,
     outline: sheets.map((s, idx) => ({
@@ -559,46 +624,59 @@ async function decodeTabularWorkbook(fileRef: CompareFileRef): Promise<DecodedCo
       level: 1,
       anchorIndex: idx,
     })),
-    binaryData: updatedRef.ext === 'xlsx' ? bytes : undefined,
-    normalizedXlsxBytes,
-    sheets,
-    warnings: sheets.some((s) => s.truncated)
-      ? [`部分工作表行数超过 ${MAX_TABULAR_ROWS_PER_SHEET} 行，仅加载前段数据以保障交互流畅。`]
-      : [],
-    loadedAtMs: Date.now(),
+    warnings,
   };
 }
 
-async function decodeLegacyDoc(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
-  const formatSpec = resolveFormatSpec('doc');
-  const converted = await convertLegacyDocToDocx(fileRef);
+/**
+ * Lazily extracts text blocks, sheets, and outline on demand when Search, Diff, or Grid view requires it.
+ */
+export async function ensureCompareDocumentIndexed(
+  doc: DecodedCompareDocument
+): Promise<DecodedCompareDocument> {
+  if (doc.indexed) return doc;
+  const cacheKey = `${doc.fileRef.id}::${doc.loadedAtMs}`;
+  const inflight = indexingPromiseCache.get(cacheKey);
+  if (inflight) return inflight;
 
-  if (converted.info.status === 'converted' && converted.docxBytes) {
-    const docDecoded = await decodeDocxBytes(fileRef, converted.docxBytes, [
-      `已通过本机 ${converted.info.converterName || 'Office'} 无头转换为高质量视图`,
-    ]);
+  const job = (async () => {
+    try {
+      if (doc.decoderKind === 'pdf') return await indexPdfDocumentLazy(doc);
+      if (doc.decoderKind === 'docx') return await indexDocxDocumentLazy(doc);
+      if (doc.decoderKind === 'tabular') return await indexTabularDocumentLazy(doc);
+      return { ...doc, indexed: true };
+    } finally {
+      indexingPromiseCache.delete(cacheKey);
+    }
+  })();
+
+  indexingPromiseCache.set(cacheKey, job);
+  return job;
+}
+
+/**
+ * Converts a local `.docx` document to cached print-exact PDF when requested by the user on Desktop.
+ */
+export async function convertDocxDocToPrintPdf(
+  doc: DecodedCompareDocument
+): Promise<DecodedCompareDocument> {
+  const converted = await convertOfficeToPdf(doc.fileRef);
+  if (converted.info.status === 'converted' && (converted.streamUrl || converted.pdfPath)) {
     return {
-      ...docDecoded,
+      ...doc,
+      decoderKind: 'pdf',
+      indexed: false,
+      streamUrl: converted.streamUrl,
+      convertedPdfPath: converted.pdfPath,
       docConversion: converted.info,
+      warnings: [
+        converted.info.converterName === 'Cache'
+          ? '已切换为本地印刷级 PDF 缓存'
+          : `已通过 ${converted.info.converterName || 'Office'} 转为印刷级 PDF`,
+      ],
     };
   }
-
-  const text = converted.fallbackText || '';
-  const lines = text ? text.split(/\n+/) : [];
-  const { textBlocks, outline } = buildTextBlocksAndOutline(lines, false);
-
-  return {
-    fileRef,
-    formatSpec,
-    title: fileRef.name,
-    decoderKind: 'doc',
-    plainText: text,
-    textBlocks,
-    outline,
-    docConversion: converted.info,
-    warnings: converted.info.reason ? [converted.info.reason] : [],
-    loadedAtMs: Date.now(),
-  };
+  throw new Error(converted.info.reason || '本机未检测到 LibreOffice / Word / WPS 排版引擎');
 }
 
 const DECODER_DISPATCH_TABLE: Record<
@@ -608,18 +686,16 @@ const DECODER_DISPATCH_TABLE: Record<
   swdoc: (ref) => decodeInternalSwDoc(ref),
   markdown: (ref) => decodeMarkdownOrText(ref, true),
   text: (ref) => decodeMarkdownOrText(ref, false),
-  docx: async (ref) => {
-    const { bytes, updatedRef } = await readCompareFileBytes(ref);
-    return decodeDocxBytes(updatedRef, bytes);
-  },
-  doc: (ref) => decodeLegacyDoc(ref),
-  pdf: (ref) => decodePdfDocument(ref),
-  tabular: (ref) => decodeTabularWorkbook(ref),
+  docx: (ref) => openDocxFast(ref),
+  doc: (ref) => openLegacyDocFast(ref),
+  pdf: (ref) => openPdfFast(ref),
+  tabular: (ref) => openTabularFast(ref),
   unsupported: async (ref) => ({
     fileRef: ref,
     formatSpec: resolveFormatSpec(ref.ext || ref.name),
     title: ref.name,
     decoderKind: 'unsupported',
+    indexed: true,
     plainText: '',
     textBlocks: [],
     outline: [],
@@ -628,7 +704,7 @@ const DECODER_DISPATCH_TABLE: Record<
   }),
 };
 
-export async function decodeCompareDocument(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
   const spec =
     fileRef.sourceKind === 'internal_doc'
       ? resolveFormatSpec('swdoc')
@@ -636,3 +712,5 @@ export async function decodeCompareDocument(fileRef: CompareFileRef): Promise<De
   const decoder = DECODER_DISPATCH_TABLE[spec.decoderKind] ?? DECODER_DISPATCH_TABLE.unsupported;
   return await decoder(fileRef);
 }
+
+export const decodeCompareDocument = openCompareDocumentFast;

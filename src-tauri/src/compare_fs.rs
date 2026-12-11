@@ -3,11 +3,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 const MAX_READABLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DIRECTORY_SCAN_ENTRIES: usize = 4000;
 const MAX_DIRECTORY_SCAN_DEPTH: usize = 5;
+static LIBREOFFICE_CONVERT_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +61,57 @@ pub struct CompareDocConvertDto {
     pub reason: Option<String>,
     pub base64_docx: Option<String>,
     pub fallback_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparePdfConvertDto {
+    pub status: String, // "converted" | "fallback_text" | "unavailable"
+    pub converter_name: Option<String>,
+    pub reason: Option<String>,
+    pub pdf_path: Option<String>,
+    pub fallback_text: Option<String>,
+}
+
+pub(crate) fn compare_mime_for_path(path: &Path) -> &'static str {
+    match normalized_ext(path).as_str() {
+        "pdf" => "application/pdf",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "doc" => "application/msword",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls" => "application/vnd.ms-excel",
+        "csv" => "text/csv; charset=utf-8",
+        "md" | "markdown" => "text/markdown; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "txt" | "log" | "xml" | "yaml" | "yml" | "toml" => "text/plain; charset=utf-8",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+pub(crate) fn validate_readable_local_file(file_path: &str) -> Result<(PathBuf, fs::Metadata), String> {
+    let trimmed = crate::strip_outer_quotes(file_path);
+    if trimmed.is_empty() {
+        return Err("文件路径不能为空".to_string());
+    }
+    let path = Path::new(trimmed);
+    if !path.exists() {
+        return Err(format!("文件不存在: {}", trimmed));
+    }
+    if path.is_dir() {
+        return Err(format!("目标为文件夹而非文件: {}", trimmed));
+    }
+    let meta = fs::metadata(path).map_err(|e| format!("读取文件属性失败 ({}): {}", trimmed, e))?;
+    if meta.len() > MAX_READABLE_FILE_BYTES {
+        return Err(format!(
+            "文件体积超过安全预览上限 ({} MB > 64 MB)",
+            meta.len() / (1024 * 1024)
+        ));
+    }
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Ok((canonical, meta))
 }
 
 fn metadata_modified_ms(meta: &fs::Metadata) -> u64 {
@@ -349,40 +402,61 @@ pub fn extract_doc_fallback_text(bytes: &[u8]) -> String {
     chunks.join("\n").chars().take(16000).collect()
 }
 
-fn cache_docx_path_for(source: &Path, modified_ms: u64, size_bytes: u64) -> PathBuf {
+fn cache_artifact_path_for(
+    source: &Path,
+    modified_ms: u64,
+    size_bytes: u64,
+    target_ext: &str,
+) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     path_to_display(source).hash(&mut hasher);
     modified_ms.hash(&mut hasher);
     size_bytes.hash(&mut hasher);
+    target_ext.hash(&mut hasher);
     let key = hasher.finish();
     std::env::temp_dir()
         .join("selfwork-compare-cache")
-        .join(format!("doc_{:016x}.docx", key))
+        .join(format!("doc_{:016x}.{}", key, target_ext))
 }
 
 #[cfg(windows)]
-fn try_libreoffice_convert(src: &Path, out_docx: &Path) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-
+fn find_soffice_executable() -> Option<&'static str> {
     let candidates = [
         "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
         "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
         "soffice",
     ];
-    let soffice = candidates
+    candidates
         .iter()
-        .find(|p| *p == &"soffice" || Path::new(p).exists())?;
+        .copied()
+        .find(|p| *p == "soffice" || Path::new(p).exists())
+}
 
-    let out_dir = out_docx.parent()?;
+#[cfg(windows)]
+fn run_libreoffice_convert(src: &Path, target_ext: &str, out_file: &Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let soffice = find_soffice_executable()?;
+    let _guard = LIBREOFFICE_CONVERT_LOCK.lock().ok()?;
+    let out_dir = out_file.parent()?;
+    let lo_profile = out_dir.join("lo-profile");
     let _ = fs::create_dir_all(out_dir);
+    let _ = fs::create_dir_all(&lo_profile);
+
+    let profile_uri = format!(
+        "-env:UserInstallation=file:///{}",
+        path_to_display(&lo_profile).replace('\\', "/")
+    );
     let mut cmd = Command::new(soffice);
     cmd.creation_flags(0x08000000);
     cmd.args([
+        &profile_uri,
         "--headless",
         "--norestore",
+        "--invisible",
         "--convert-to",
-        "docx",
+        target_ext,
         "--outdir",
         &path_to_display(out_dir),
         &path_to_display(src),
@@ -391,12 +465,12 @@ fn try_libreoffice_convert(src: &Path, out_docx: &Path) -> Option<String> {
     if let Ok(out) = cmd.output() {
         if out.status.success() {
             let expected_stem = src.file_stem()?.to_string_lossy().to_string();
-            let generated = out_dir.join(format!("{}.docx", expected_stem));
+            let generated = out_dir.join(format!("{}.{}", expected_stem, target_ext));
             if generated.exists() {
-                if generated != out_docx {
-                    let _ = fs::rename(&generated, out_docx);
+                if generated != out_file {
+                    let _ = fs::rename(&generated, out_file);
                 }
-                if out_docx.exists() {
+                if out_file.exists() {
                     return Some("LibreOffice".to_string());
                 }
             }
@@ -406,17 +480,18 @@ fn try_libreoffice_convert(src: &Path, out_docx: &Path) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn try_windows_com_word_convert(src: &Path, out_docx: &Path) -> Option<String> {
+fn try_windows_com_word_convert(src: &Path, com_format_id: u32, out_file: &Path) -> Option<String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    let _ = out_docx.parent().map(fs::create_dir_all);
+    let _ = out_file.parent().map(fs::create_dir_all);
     let src_escaped = path_to_display(src).replace('\'', "''");
-    let out_escaped = path_to_display(out_docx).replace('\'', "''");
+    let out_escaped = path_to_display(out_file).replace('\'', "''");
     let script = format!(
-        "$src='{src}'; $dst='{dst}'; $progs=@('Word.Application','KWPS.Application','WPS.Application'); foreach($p in $progs){{ $app=$null; try{{ $app=New-Object -ComObject $p; $app.Visible=$false; if($p -eq 'Word.Application'){{ $app.DisplayAlerts=0 }}; $doc=$app.Documents.Open($src,$false,$true); $doc.SaveAs([ref]$dst,[ref]16); $doc.Close($false); Write-Output $p; break }} catch {{ }} finally {{ if($app -ne $null){{ try{{ $app.Quit() }}catch{{}} }} }} }}",
+        "$src='{src}'; $dst='{dst}'; $progs=@('Word.Application','KWPS.Application','WPS.Application'); foreach($p in $progs){{ $app=$null; try{{ $app=New-Object -ComObject $p; $app.Visible=$false; if($p -eq 'Word.Application'){{ $app.DisplayAlerts=0 }}; $doc=$app.Documents.Open($src,$false,$true); $doc.SaveAs([ref]$dst,[ref]{fmt}); $doc.Close($false); Write-Output $p; break }} catch {{ }} finally {{ if($app -ne $null){{ try{{ $app.Quit() }}catch{{}} }} }} }}",
         src = src_escaped,
-        dst = out_escaped
+        dst = out_escaped,
+        fmt = com_format_id
     );
 
     let mut cmd = Command::new("powershell.exe");
@@ -424,7 +499,7 @@ fn try_windows_com_word_convert(src: &Path, out_docx: &Path) -> Option<String> {
     cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script]);
     if let Ok(output) = cmd.output() {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if out_docx.exists() && !stdout.is_empty() {
+        if out_file.exists() && !stdout.is_empty() {
             return Some(stdout);
         }
     }
@@ -432,25 +507,13 @@ fn try_windows_com_word_convert(src: &Path, out_docx: &Path) -> Option<String> {
 }
 
 pub fn convert_doc_to_docx_sync(doc_path: &str) -> Result<CompareDocConvertDto, String> {
-    let trimmed = crate::strip_outer_quotes(doc_path);
-    if trimmed.is_empty() {
-        return Err("文件路径不能为空".to_string());
-    }
-    let src = Path::new(trimmed);
-    if !src.exists() || src.is_dir() {
-        return Err(format!("文件不存在或不是有效文档: {}", trimmed));
-    }
-    if normalized_ext(src) != "doc" {
+    let (canonical, meta) = validate_readable_local_file(doc_path)?;
+    if normalized_ext(&canonical) != "doc" {
         return Err("仅支持将 .doc 二进制文档桥接转换".to_string());
     }
 
-    let meta = fs::metadata(src).map_err(|e| format!("读取 .doc 元数据失败: {}", e))?;
-    if meta.len() > MAX_READABLE_FILE_BYTES {
-        return Err("文件超过 64 MB 安全限制".to_string());
-    }
-
     let mod_ms = metadata_modified_ms(&meta);
-    let cached_docx = cache_docx_path_for(src, mod_ms, meta.len());
+    let cached_docx = cache_artifact_path_for(&canonical, mod_ms, meta.len(), "docx");
     if cached_docx.exists() {
         if let Ok(bytes) = fs::read(&cached_docx) {
             return Ok(CompareDocConvertDto {
@@ -465,8 +528,8 @@ pub fn convert_doc_to_docx_sync(doc_path: &str) -> Result<CompareDocConvertDto, 
 
     #[cfg(windows)]
     {
-        if let Some(conv) = try_libreoffice_convert(src, &cached_docx)
-            .or_else(|| try_windows_com_word_convert(src, &cached_docx))
+        if let Some(conv) = run_libreoffice_convert(&canonical, "docx", &cached_docx)
+            .or_else(|| try_windows_com_word_convert(&canonical, 16, &cached_docx))
         {
             if let Ok(bytes) = fs::read(&cached_docx) {
                 return Ok(CompareDocConvertDto {
@@ -480,7 +543,7 @@ pub fn convert_doc_to_docx_sync(doc_path: &str) -> Result<CompareDocConvertDto, 
         }
     }
 
-    let raw_bytes = fs::read(src).map_err(|e| format!("读取 .doc 文件失败: {}", e))?;
+    let raw_bytes = fs::read(&canonical).map_err(|e| format!("读取 .doc 文件失败: {}", e))?;
     let fallback = extract_doc_fallback_text(&raw_bytes);
     if fallback.trim().is_empty() {
         Ok(CompareDocConvertDto {
@@ -503,6 +566,69 @@ pub fn convert_doc_to_docx_sync(doc_path: &str) -> Result<CompareDocConvertDto, 
             fallback_text: Some(fallback),
         })
     }
+}
+
+pub fn convert_office_to_pdf_sync(doc_path: &str) -> Result<ComparePdfConvertDto, String> {
+    let (canonical, meta) = validate_readable_local_file(doc_path)?;
+    let ext = normalized_ext(&canonical);
+    if !matches!(ext.as_str(), "doc" | "docx" | "rtf" | "odt" | "wps") {
+        return Err(format!("不支持将 .{} 文件转换为 PDF 预览", ext));
+    }
+
+    let mod_ms = metadata_modified_ms(&meta);
+    let cached_pdf = cache_artifact_path_for(&canonical, mod_ms, meta.len(), "pdf");
+    if cached_pdf.exists() {
+        return Ok(ComparePdfConvertDto {
+            status: "converted".to_string(),
+            converter_name: Some("Cache".to_string()),
+            reason: None,
+            pdf_path: Some(path_to_display(&cached_pdf)),
+            fallback_text: None,
+        });
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(conv) = run_libreoffice_convert(&canonical, "pdf", &cached_pdf)
+            .or_else(|| try_windows_com_word_convert(&canonical, 17, &cached_pdf))
+        {
+            if cached_pdf.exists() {
+                return Ok(ComparePdfConvertDto {
+                    status: "converted".to_string(),
+                    converter_name: Some(conv),
+                    reason: None,
+                    pdf_path: Some(path_to_display(&cached_pdf)),
+                    fallback_text: None,
+                });
+            }
+        }
+    }
+
+    if ext == "doc" {
+        let raw_bytes = fs::read(&canonical).map_err(|e| format!("读取 .doc 文件失败: {}", e))?;
+        let fallback = extract_doc_fallback_text(&raw_bytes);
+        if !fallback.trim().is_empty() {
+            return Ok(ComparePdfConvertDto {
+                status: "fallback_text".to_string(),
+                converter_name: None,
+                reason: Some(
+                    "未检测到本机 LibreOffice / Word / WPS，已降级提取可读文本片段供浏览与对照。".to_string(),
+                ),
+                pdf_path: None,
+                fallback_text: Some(fallback),
+            });
+        }
+    }
+
+    Ok(ComparePdfConvertDto {
+        status: "unavailable".to_string(),
+        converter_name: None,
+        reason: Some(
+            "未检测到可用的本机 LibreOffice / Word / WPS 排版引擎，可继续使用标准视图或交由系统默认程序打开。".to_string(),
+        ),
+        pdf_path: None,
+        fallback_text: None,
+    })
 }
 
 #[tauri::command]
@@ -539,6 +665,13 @@ pub async fn compare_convert_doc_to_docx(doc_path: String) -> Result<CompareDocC
     tauri::async_runtime::spawn_blocking(move || convert_doc_to_docx_sync(&doc_path))
         .await
         .map_err(|e| format!("转换 .doc 任务异常: {}", e))?
+}
+
+#[tauri::command]
+pub async fn compare_convert_office_to_pdf(file_path: String) -> Result<ComparePdfConvertDto, String> {
+    tauri::async_runtime::spawn_blocking(move || convert_office_to_pdf_sync(&file_path))
+        .await
+        .map_err(|e| format!("转换办公文档为 PDF 任务异常: {}", e))?
 }
 
 #[tauri::command]
@@ -690,9 +823,16 @@ mod tests {
     #[test]
     fn test_doc_convert_rejects_invalid_input() {
         assert!(convert_doc_to_docx_sync("").is_err());
+        assert!(convert_office_to_pdf_sync("").is_err());
         let wrong = std::env::temp_dir().join(format!("sw_not_doc_{}.txt", std::process::id()));
         fs::write(&wrong, b"hello").unwrap();
         assert!(convert_doc_to_docx_sync(&wrong.display().to_string()).is_err());
+        assert!(convert_office_to_pdf_sync(&wrong.display().to_string()).is_err());
         let _ = fs::remove_file(&wrong);
+        assert_eq!(compare_mime_for_path(Path::new("sample.pdf")), "application/pdf");
+        assert_eq!(
+            compare_mime_for_path(Path::new("spec.xlsx")),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
     }
 }

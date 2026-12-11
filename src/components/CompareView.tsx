@@ -39,7 +39,11 @@ import {
   revealOrLaunchExternalFile,
   statCompareLocalFiles,
 } from '../services/compareBridge.ts';
-import { decodeCompareDocument } from '../services/compareDecoders.ts';
+import {
+  convertDocxDocToPrintPdf,
+  ensureCompareDocumentIndexed,
+  openCompareDocumentFast,
+} from '../services/compareDecoders.ts';
 import {
   loadPersistedCompareStorage,
   pushCompareExcerptToDoc,
@@ -86,6 +90,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const [panes, setPanes] = useState<ComparePaneState[]>(() => createInitialComparePanes(4));
   const [docsByPaneId, setDocsByPaneId] = useState<Record<string, DecodedCompareDocument>>({});
+  const [convertingPdfByPaneId, setConvertingPdfByPaneId] = useState<Record<string, boolean>>({});
   const [activePaneId, setActivePaneId] = useState<string>('pane-1');
   const [maximizedPaneId, setMaximizedPaneId] = useState<string | null>(null);
 
@@ -161,14 +166,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
       )
     );
     try {
-      const decoded = await decodeCompareDocument(fileRef);
-      setDocsByPaneId((prev) => ({ ...prev, [paneId]: decoded }));
+      const opened = await openCompareDocumentFast(fileRef);
+      setDocsByPaneId((prev) => ({ ...prev, [paneId]: opened }));
       setPanes((prev) =>
         prev.map((p) =>
           p.id === paneId
             ? {
                 ...p,
-                activeFile: decoded.fileRef,
+                activeFile: opened.fileRef,
                 externallyModified: false,
                 loadStatus: 'ready',
                 loadError: null,
@@ -357,7 +362,93 @@ export const CompareView: React.FC<CompareViewProps> = ({
     return () => clearInterval(timer);
   }, [panes]);
 
+  const handleRequestIndexPane = useCallback(
+    async (paneId: string) => {
+      const doc = docsByPaneId[paneId];
+      if (!doc || doc.indexed) return;
+      try {
+        const indexedDoc = await ensureCompareDocumentIndexed(doc);
+        setDocsByPaneId((prev) => {
+          const cur = prev[paneId];
+          if (!cur || cur.fileRef.id !== doc.fileRef.id || cur.loadedAtMs !== doc.loadedAtMs) {
+            return prev;
+          }
+          return { ...prev, [paneId]: indexedDoc };
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [docsByPaneId, showToast]
+  );
+
+  const handleConvertDocxToPdf = useCallback(
+    async (paneId: string) => {
+      const doc = docsByPaneId[paneId];
+      if (!doc || doc.decoderKind !== 'docx') return;
+      setConvertingPdfByPaneId((prev) => ({ ...prev, [paneId]: true }));
+      try {
+        const pdfDoc = await convertDocxDocToPrintPdf(doc);
+        setDocsByPaneId((prev) => {
+          const cur = prev[paneId];
+          if (!cur || cur.fileRef.id !== doc.fileRef.id || cur.loadedAtMs !== doc.loadedAtMs) {
+            return prev;
+          }
+          return { ...prev, [paneId]: pdfDoc };
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      } finally {
+        setConvertingPdfByPaneId((prev) => ({ ...prev, [paneId]: false }));
+      }
+    },
+    [docsByPaneId, showToast]
+  );
+
   const visiblePaneCount = getVisiblePaneCount(layoutMode);
+
+  // 按需懒索引：仅当用户输入联合查找词或切换至文本/表格找差时，后台异步提取未索引栏位正文
+  useEffect(() => {
+    const needsIndexing = searchQuery.trim().length > 0 || diffMode !== 'off';
+    if (!needsIndexing) return;
+    let active = true;
+
+    const targetPaneIds = new Set<string>(panes.slice(0, visiblePaneCount).map((p) => p.id));
+    if (diffMode !== 'off') {
+      targetPaneIds.add(diffLeftPaneId);
+      targetPaneIds.add(diffRightPaneId);
+    }
+
+    const candidates = Array.from(targetPaneIds)
+      .map((id) => ({ id, doc: docsByPaneId[id] }))
+      .filter((entry): entry is { id: string; doc: DecodedCompareDocument } =>
+        Boolean(entry.doc && !entry.doc.indexed)
+      );
+
+    if (candidates.length === 0) return;
+
+    void Promise.all(
+      candidates.map(async ({ id, doc }) => {
+        try {
+          const indexedDoc = await ensureCompareDocumentIndexed(doc);
+          if (!active) return;
+          setDocsByPaneId((prev) => {
+            const cur = prev[id];
+            if (!cur || cur.fileRef.id !== doc.fileRef.id || cur.loadedAtMs !== doc.loadedAtMs) {
+              return prev;
+            }
+            return { ...prev, [id]: indexedDoc };
+          });
+        } catch {
+          // Non-fatal background indexing guard
+        }
+      })
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [searchQuery, diffMode, panes, visiblePaneCount, diffLeftPaneId, diffRightPaneId, docsByPaneId]);
 
   // 处理来自「文档表格」等模块的“送入多栏对比”事件
   useEffect(() => {
@@ -912,6 +1003,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           prev.map((p) => (p.id === id ? { ...p, activePageNumber: pageNum } : p))
                         )
                       }
+                      convertingToPdf={Boolean(convertingPdfByPaneId[pane.id])}
+                      onRequestIndex={handleRequestIndexPane}
+                      onConvertDocxToPdf={handleConvertDocxToPdf}
                       onRevealExternal={(path, openDirect) =>
                         void revealOrLaunchExternalFile(path, openDirect)
                       }

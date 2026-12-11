@@ -55,6 +55,9 @@ interface ComparePaneProps {
   onRevealExternal: (path: string, openDirect: boolean) => void;
   onPushToTask: (paneId: string, selectedText: string) => void;
   onPushToDoc: (paneId: string, selectedText: string) => void;
+  convertingToPdf?: boolean;
+  onRequestIndex?: (paneId: string) => void;
+  onConvertDocxToPdf?: (paneId: string) => void;
   onScrollRatioChange?: (paneId: string, ratio: number) => void;
   registerScrollContainer?: (paneId: string, el: HTMLDivElement | null) => void;
 }
@@ -86,6 +89,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   onRevealExternal,
   onPushToTask,
   onPushToDoc,
+  convertingToPdf = false,
+  onRequestIndex,
+  onConvertDocxToPdf,
   onScrollRatioChange,
   registerScrollContainer,
 }) => {
@@ -476,7 +482,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
         {pane.loadStatus === 'loading' ? (
           <div className="h-full flex items-center justify-center text-xs text-fg-muted gap-2">
             <RefreshCw className="w-4 h-4 animate-spin text-brand-sky" />
-            <span>正在解析文档...</span>
+            <span>正在打开文档...</span>
           </div>
         ) : pane.loadStatus === 'error' && pane.loadError ? (
           <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
@@ -502,6 +508,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             onChangePageNumber={(pg) => onChangePageNumber(pane.id, pg)}
             searchQuery={searchQuery}
             searchMatches={searchResult?.matches || []}
+            convertingToPdf={convertingToPdf}
+            onRequestIndex={onRequestIndex ? () => onRequestIndex(pane.id) : undefined}
+            onConvertDocxToPdf={onConvertDocxToPdf ? () => onConvertDocxToPdf(pane.id) : undefined}
             onRevealExternal={onRevealExternal}
             onScrollRatioChange={onScrollRatioChange}
             registerScrollContainer={registerScrollContainer}

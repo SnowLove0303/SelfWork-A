@@ -17,7 +17,7 @@ use crate::db::{
 use crate::db_portable::get_app_data_dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -300,6 +300,110 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if total_len == 0 {
+        return None;
+    }
+    if start_s.is_empty() {
+        let suffix = end_s.trim().parse::<u64>().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Some((start, total_len - 1));
+    }
+    let start = start_s.trim().parse::<u64>().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_s.trim().is_empty() {
+        total_len - 1
+    } else {
+        end_s.trim().parse::<u64>().ok()?.min(total_len - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn serve_compare_raw_file(
+    stream: &mut TcpStream,
+    method: &str,
+    query: &str,
+    range_header: Option<&str>,
+) {
+    let Some(raw_path) = extract_query_param(query, "path") else {
+        write_json_response(stream, 400, "Bad Request", &json!({ "ok": false, "error": "PATH_REQUIRED" }));
+        return;
+    };
+    let (canonical, meta) = match crate::compare_fs::validate_readable_local_file(&raw_path) {
+        Ok(res) => res,
+        Err(err) => {
+            write_json_response(stream, 404, "Not Found", &json!({ "ok": false, "error": err }));
+            return;
+        }
+    };
+
+    let total_len = meta.len();
+    let mime = crate::compare_fs::compare_mime_for_path(&canonical);
+    let safe_name = canonical
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("preview")
+        .replace('"', "_");
+
+    let (status, reason, start, end) = match range_header.and_then(|h| parse_byte_range(h, total_len)) {
+        Some((s, e)) => (206u16, "Partial Content", s, e),
+        None => (200u16, "OK", 0u64, total_len.saturating_sub(1)),
+    };
+    let content_len = if total_len == 0 { 0 } else { end - start + 1 };
+
+    let mut header = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nContent-Disposition: inline; filename=\"{}\"\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        status, reason, mime, content_len, safe_name
+    );
+    if status == 206 {
+        header.push_str(&format!("Content-Range: bytes {}-{}/{}\r\n", start, end, total_len));
+    }
+    header.push_str("\r\n");
+
+    if stream.write_all(header.as_bytes()).is_err() {
+        return;
+    }
+    if method == "HEAD" || content_len == 0 {
+        let _ = stream.flush();
+        return;
+    }
+
+    let Ok(mut file) = std::fs::File::open(&canonical) else {
+        return;
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return;
+    }
+
+    let mut remaining = content_len;
+    let mut buf = [0u8; 65536];
+    while remaining > 0 {
+        let to_read = (remaining as usize).min(buf.len());
+        match file.read(&mut buf[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => {
+                if stream.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+                remaining -= n as u64;
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = stream.flush();
+}
+
 fn handle_http_connection(mut stream: TcpStream, handle: &LocalApiHandle, app: &AppHandle) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -336,6 +440,7 @@ fn handle_http_connection(mut stream: TcpStream, handle: &LocalApiHandle, app: &
 
     let mut content_length: usize = 0;
     let mut auth_header = String::new();
+    let mut range_header = String::new();
     let mut header_count: usize = 0;
     let mut line = String::new();
     loop {
@@ -373,13 +478,27 @@ fn handle_http_connection(mut stream: TcpStream, handle: &LocalApiHandle, app: &
                 return;
             } else if kl == "authorization" {
                 auth_header = vt.to_string();
+            } else if kl == "range" {
+                range_header = vt.to_string();
             }
         }
     }
 
     let expected_auth = format!("Bearer {}", handle.token);
-    if !constant_time_eq(auth_header.as_bytes(), expected_auth.as_bytes()) {
+    let header_authed = constant_time_eq(auth_header.as_bytes(), expected_auth.as_bytes());
+    let raw_route = (method == "GET" || method == "HEAD") && path == "/api/compare/raw";
+    let query_authed = raw_route
+        && extract_query_param(query, "token")
+            .map(|t| constant_time_eq(t.as_bytes(), handle.token.as_bytes()))
+            .unwrap_or(false);
+    if !header_authed && !query_authed {
         write_json_response(&mut stream, 401, "Unauthorized", &json!({ "ok": false, "error": "UNAUTHORIZED" }));
+        return;
+    }
+
+    if raw_route {
+        let range_opt = if range_header.is_empty() { None } else { Some(range_header.as_str()) };
+        serve_compare_raw_file(&mut stream, method, query, range_opt);
         return;
     }
 
@@ -660,5 +779,13 @@ mod tests {
         );
         assert_eq!(extract_query_param("docId=doc-1&limit=20", "limit").as_deref(), Some("20"));
         assert_eq!(extract_query_param("docId=doc-1", "missing"), None);
+    }
+
+    #[test]
+    fn test_parse_byte_range() {
+        assert_eq!(parse_byte_range("bytes=0-99", 500), Some((0, 99)));
+        assert_eq!(parse_byte_range("bytes=100-", 500), Some((100, 499)));
+        assert_eq!(parse_byte_range("bytes=-50", 500), Some((450, 499)));
+        assert_eq!(parse_byte_range("bytes=600-700", 500), None);
     }
 }

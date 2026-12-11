@@ -1863,6 +1863,7 @@ pub fn run() {
             compare_fs::compare_read_local_file,
             compare_fs::compare_stat_files,
             compare_fs::compare_convert_doc_to_docx,
+            compare_fs::compare_convert_office_to_pdf,
             compare_fs::compare_pick_directory,
             compare_fs::compare_pick_files
         ])

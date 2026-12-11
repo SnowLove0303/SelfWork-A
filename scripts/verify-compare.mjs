@@ -251,40 +251,42 @@ async function run() {
     assert.ok(step1State.pane2Text.includes('45 天'));
     console.log('PASS: Pane 1 (baseline_dir) & Pane 2 (review_folder) bound independently; docx-preview rendered native Word paper section');
 
-    // 3. Click Next > to 2/4 (.pdf) and verify PDF canvas + aligned TextLayer + Cross-Pane Search (64-17-5)
+    // 3. Click Next > to 2/4 (.pdf) and verify Official Mozilla PDF.js TextLayer default + Native PDFium option + Cross-Pane Lazy Search (64-17-5)
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
     await cdp.waitLayoutSettle(700);
-    const step2Pdf = await cdp.evalJson(`({
+    const step2Pdfjs = await cdp.evalJson(`({
       carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
-      hasPdfPage: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] [data-pdf-page="1"]')),
+      hasPdfjsPage: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .pdfViewer [data-page-number="1"]')),
       textLayerCount: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer span').length,
+      hasNativeToggle: Boolean(document.querySelector('[data-testid="compare-pdf-mode-native-pane-2"]')),
       pane1StillBase: (document.querySelector('[data-testid="compare-pane-pane-1"]')?.textContent || '').includes('00_baseline.docx')
     })`);
-    assert.ok(step2Pdf.carousel.includes('2/4'));
-    assert.equal(step2Pdf.hasPdfPage, true);
-    assert.ok(step2Pdf.textLayerCount > 0, `Expected PDF TextLayer spans > 0, got ${step2Pdf.textLayerCount}`);
-    assert.equal(step2Pdf.pane1StillBase, true);
-    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf) with Canvas + aligned TextLayer');
+    assert.ok(step2Pdfjs.carousel.includes('2/4'));
+    assert.equal(step2Pdfjs.hasPdfjsPage, true);
+    assert.ok(step2Pdfjs.textLayerCount > 0, `Expected official PDF.js TextLayer spans > 0, got ${step2Pdfjs.textLayerCount}`);
+    assert.equal(step2Pdfjs.hasNativeToggle, true);
+    assert.equal(step2Pdfjs.pane1StillBase, true);
+    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf) with Official PDF.js TextLayer & Native PDFium toggle');
 
-    // Cross-pane search across .docx + .pdf
+    // Cross-pane lazy search across unindexed .docx + .pdf
     await cdp.evalJson(`(() => {
       const inp = document.querySelector('[data-testid="compare-global-search-input"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(inp, '64-17-5');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await cdp.waitLayoutSettle(300);
+    await cdp.waitLayoutSettle(700);
     const searchHits = await cdp.evalJson(`({
       p1: document.querySelector('[data-testid="pane-hits-pane-1"]')?.textContent || '',
       p2: document.querySelector('[data-testid="pane-hits-pane-2"]')?.textContent || '',
       docxMarks: document.querySelectorAll('[data-testid="compare-pane-pane-1"] mark.vk-docx-search-mark').length,
-      pdfMarks: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer span.vk-pdf-text-hit').length
+      pdfHighlights: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer .highlight').length
     })`);
     assert.ok(searchHits.p1.includes('1'));
     assert.ok(searchHits.p2.includes('1'));
     assert.ok(searchHits.docxMarks >= 1);
-    assert.ok(searchHits.pdfMarks >= 1);
-    console.log('PASS: Cross-pane search highlighted inside both docx-preview paper & PDF TextLayer');
+    assert.ok(searchHits.pdfHighlights >= 1, `Expected official PDFFindController .highlight spans >= 1, got ${searchHits.pdfHighlights}`);
+    console.log('PASS: Lazy search indexed and highlighted inside both docx-preview & official PDF.js PDFFindController');
 
     // 4. Step to 3/4 (.xlsx) and verify @js-preview/excel mounted faithfully
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
@@ -307,7 +309,7 @@ async function run() {
       const opt = Array.from(document.querySelectorAll('[role="option"]')).find((o) => (o.textContent || '').includes('表格找差'));
       if (opt) opt.click();
     })()`);
-    await cdp.waitLayoutSettle(300);
+    await cdp.waitLayoutSettle(600);
     const tabDiffText = await cdp.evalJson(`document.querySelector('[data-testid="compare-tabular-diff-view"]')?.textContent || ''`);
     assert.ok(tabDiffText.includes('+1 新增'));
     assert.ok(tabDiffText.includes('~1 变更'));
@@ -321,9 +323,9 @@ async function run() {
       const opt = Array.from(document.querySelectorAll('[role="option"]')).find((o) => (o.textContent || '').includes('文本找差'));
       if (opt) opt.click();
     })()`);
-    await cdp.waitLayoutSettle(250);
+    await cdp.waitLayoutSettle(400);
     await cdp.evalJson(`document.querySelector('[data-testid="compare-diff-step-next-pane-2"]').click()`);
-    await cdp.waitLayoutSettle(350);
+    await cdp.waitLayoutSettle(500);
     const textDiffView = await cdp.evalJson(`document.querySelector('[data-testid="compare-text-diff-view"]')?.textContent || ''`);
     assert.ok(textDiffView.includes('04_notes.md'));
     console.log('PASS: P1 Auto-Re-Diff updated live when stepping folder document in Diff mode');

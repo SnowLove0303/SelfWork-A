@@ -24,6 +24,9 @@ interface CompareDocumentBodyProps {
   onChangePageNumber: (page: number) => void;
   searchQuery: string;
   searchMatches: SearchMatchItem[];
+  convertingToPdf?: boolean;
+  onRequestIndex?: () => void;
+  onConvertDocxToPdf?: () => void;
   onRevealExternal: (path: string, openDirect: boolean) => void;
   onScrollRatioChange?: (paneId: string, ratio: number) => void;
   registerScrollContainer?: (paneId: string, el: HTMLDivElement | null) => void;
@@ -72,6 +75,9 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   onChangePageNumber,
   searchQuery,
   searchMatches,
+  convertingToPdf = false,
+  onRequestIndex,
+  onConvertDocxToPdf,
   onRevealExternal,
   onScrollRatioChange,
   registerScrollContainer,
@@ -96,73 +102,126 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
     onScrollRatioChange(paneId, el.scrollTop / maxScroll);
   };
 
-  if (doc.decoderKind === 'pdf' && doc.binaryData) {
+  if (doc.decoderKind === 'pdf' && (doc.streamUrl || doc.binaryData)) {
     return (
-      <ComparePdfView
-        binaryData={doc.binaryData}
-        pdfPages={doc.pdfPages || []}
-        isScannedPdf={doc.isScannedPdf}
-        zoomPercent={zoomPercent}
-        activePageNumber={activePageNumber}
-        onChangePageNumber={onChangePageNumber}
-        searchMatches={searchMatches}
-        activeSearchQuery={searchQuery}
-      />
+      <div className="flex flex-col h-full min-h-0">
+        {doc.warnings.length > 0 && (
+          <div className="px-3 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
+            <span className="text-brand-sky truncate">{doc.warnings[0]}</span>
+            {doc.fileRef.sourceKind === 'local_file' && (
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onRevealExternal(doc.fileRef.path, true)}
+                  className="h-5 px-1.5 rounded-control vk-btn-ghost text-brand-sky flex items-center gap-1"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>外部打开</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="flex-1 min-h-0">
+          <ComparePdfView
+            paneId={paneId}
+            title={doc.title}
+            streamUrl={doc.streamUrl}
+            binaryData={doc.binaryData}
+            pdfPages={doc.pdfPages || []}
+            isScannedPdf={doc.isScannedPdf}
+            isIndexed={doc.indexed}
+            zoomPercent={zoomPercent}
+            activePageNumber={activePageNumber}
+            onChangePageNumber={onChangePageNumber}
+            searchMatches={searchMatches}
+            activeSearchQuery={searchQuery}
+            onRequestIndex={onRequestIndex}
+            onScrollRatioChange={onScrollRatioChange}
+            registerScrollContainer={registerScrollContainer}
+          />
+        </div>
+      </div>
     );
   }
 
-  if (doc.decoderKind === 'tabular' && doc.sheets) {
+  if (doc.decoderKind === 'tabular') {
     return (
       <CompareExcelView
         paneId={paneId}
         xlsxBytes={doc.binaryData ?? doc.normalizedXlsxBytes}
-        sheets={doc.sheets}
+        sheets={doc.sheets || []}
+        isIndexed={doc.indexed}
         activeSheetIndex={activeSheetIndex}
         onSelectSheet={onChangeSheetIndex}
         searchMatches={searchMatches}
         activeSearchQuery={searchQuery}
+        onRequestIndex={onRequestIndex}
       />
     );
   }
 
-  if ((doc.decoderKind === 'docx' || doc.decoderKind === 'doc') && doc.binaryData) {
+  if (doc.decoderKind === 'docx' && doc.binaryData) {
+    const canConvertOfficePdf = doc.fileRef.sourceKind === 'local_file' && Boolean(onConvertDocxToPdf);
     return (
       <div className="flex flex-col h-full min-h-0 relative">
-        {(doc.warnings.length > 0 || doc.outline.length > 0) && (
-          <div className="px-3 py-1.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
+        {(doc.warnings.length > 0 || doc.outline.length > 0 || canConvertOfficePdf) && (
+          <div className="px-3 py-1 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              {doc.outline.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowOutline((v) => !v)}
-                  className={`h-6 px-2 rounded-control flex items-center gap-1 shrink-0 ${
-                    showOutline ? 'vk-seg-active text-brand-sky' : 'vk-btn-ghost text-fg-secondary'
-                  }`}
-                >
-                  <ListTree className="w-3 h-3" />
-                  <span>大纲 ({doc.outline.length})</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showOutline;
+                  setShowOutline(next);
+                  if (next && !doc.indexed) onRequestIndex?.();
+                }}
+                className={`h-6 px-2 rounded-control flex items-center gap-1 shrink-0 ${
+                  showOutline ? 'vk-seg-active text-brand-sky' : 'vk-btn-ghost text-fg-secondary'
+                }`}
+              >
+                <ListTree className="w-3 h-3" />
+                <span>大纲{doc.outline.length > 0 ? ` (${doc.outline.length})` : ''}</span>
+              </button>
               {doc.warnings.length > 0 && (
                 <span className="text-brand-sky truncate">{doc.warnings[0]}</span>
               )}
             </div>
+
+            {canConvertOfficePdf && (
+              <button
+                type="button"
+                disabled={convertingToPdf}
+                data-testid={`compare-docx-to-pdf-${paneId}`}
+                onClick={onConvertDocxToPdf}
+                className="h-6 px-2 rounded-control vk-btn-ghost text-brand-sky flex items-center gap-1 shrink-0 disabled:opacity-50"
+                title="调用本机 LibreOffice/Office 转为印刷级 PDF（复杂中文表格不跑版且缓存秒开）"
+              >
+                <FileText className="w-3 h-3" />
+                <span>{convertingToPdf ? '正在生成 PDF...' : 'Office 印刷 PDF'}</span>
+              </button>
+            )}
           </div>
         )}
 
         <div className="flex flex-1 min-h-0 overflow-hidden">
-          {showOutline && doc.outline.length > 0 && (
+          {showOutline && (
             <div className="w-44 border-r border-border-subtle overflow-y-auto p-2 space-y-0.5 shrink-0">
-              {doc.outline.map((item) => (
-                <div
-                  key={item.id}
-                  className="px-2 py-1 text-ui-xs text-fg-secondary truncate"
-                  style={{ paddingLeft: `${Math.min(4, item.level) * 8}px` }}
-                  title={item.title}
-                >
-                  {item.title}
-                </div>
-              ))}
+              {!doc.indexed ? (
+                <div className="px-2 py-2 text-ui-2xs text-fg-muted">正在提取大纲...</div>
+              ) : doc.outline.length === 0 ? (
+                <div className="px-2 py-2 text-ui-2xs text-fg-muted">未检测到标题大纲</div>
+              ) : (
+                doc.outline.map((item) => (
+                  <div
+                    key={item.id}
+                    className="px-2 py-1 text-ui-xs text-fg-secondary truncate"
+                    style={{ paddingLeft: `${Math.min(4, item.level) * 8}px` }}
+                    title={item.title}
+                  >
+                    {item.title}
+                  </div>
+                ))
+              )}
             </div>
           )}
 

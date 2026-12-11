@@ -1267,6 +1267,27 @@ a:focus-visible {
   margin: 0.5em 0;
 }
 
+.vk-compare-prose pre.hljs {
+  margin: 0.6em 0;
+  padding: 0.75em;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-canvas-inset);
+  overflow-x: auto;
+  font-family: 'JetBrains Mono Variable', Consolas, ui-monospace, monospace;
+  font-size: 0.88em;
+}
+.vk-compare-prose .hljs-keyword,
+.vk-compare-prose .hljs-selector-tag { color: var(--color-brand-primary); font-weight: 600; }
+.vk-compare-prose .hljs-string,
+.vk-compare-prose .hljs-attr { color: var(--color-intent-success-fg); }
+.vk-compare-prose .hljs-comment,
+.vk-compare-prose .hljs-quote { color: var(--color-fg-muted); font-style: italic; }
+.vk-compare-prose .hljs-number,
+.vk-compare-prose .hljs-literal { color: var(--color-intent-warning-fg); }
+.vk-compare-prose .hljs-title,
+.vk-compare-prose .hljs-section { color: var(--color-brand-sky); font-weight: 600; }
+
 /* Faithful docx-preview stage & paper styling */
 .vk-docx-preview-scroll {
   background: var(--color-canvas-inset);
@@ -1274,17 +1295,19 @@ a:focus-visible {
 
 .vk-docx-preview-host .docx-wrapper {
   background: transparent !important;
-  padding: 18px 16px !important;
+  padding: 18px 24px !important;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 16px;
+  min-width: fit-content;
 }
 
 .vk-docx-preview-host .docx-wrapper > section.docx {
   box-shadow: var(--shadow-l2) !important;
   border: 1px solid var(--color-border-subtle);
   margin-bottom: 0 !important;
+  overflow: visible !important;
 }
 
 .vk-docx-search-mark {
@@ -1300,53 +1323,24 @@ a:focus-visible {
   background: #ffffff;
 }
 
-/* PDF.js TextLayer overlay for selectable text and in-page search highlights */
+/* Official Mozilla PDFViewer stage & PDFFindController highlight parity */
 .vk-pdf-stage-bg {
   background: var(--color-canvas-inset);
 }
 
-.textLayer {
-  color-scheme: only light;
-  position: absolute;
-  text-align: initial;
-  inset: 0;
-  overflow: clip;
-  opacity: 1;
-  line-height: 1;
-  letter-spacing: normal;
-  word-spacing: normal;
-  text-size-adjust: none;
-  forced-color-adjust: none;
-  transform-origin: 0 0;
-  z-index: 2;
-  --min-font-size: 1;
-  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
-  --min-font-size-inv: calc(1 / var(--min-font-size));
+.vk-pdf-stage-bg .pdfViewer .page {
+  border-color: var(--color-border-subtle);
+  box-shadow: var(--shadow-l2);
+  margin: 12px auto;
 }
 
-.textLayer span,
-.textLayer br {
-  color: transparent;
-  position: absolute;
-  white-space: pre;
-  cursor: text;
-  transform-origin: 0% 0%;
-  user-select: text;
-}
-
-.textLayer > :not(.markedContent),
-.textLayer .markedContent span:not(.markedContent) {
-  z-index: 1;
-  --font-height: 0;
-  font-size: calc(var(--text-scale-factor) * var(--font-height));
-  --scale-x: 1;
-  --rotate: 0deg;
-  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
-}
-
-.textLayer span.vk-pdf-text-hit {
-  background-color: rgba(250, 204, 21, 0.42);
+.vk-pdf-stage-bg .textLayer .highlight {
+  background-color: rgba(250, 204, 21, 0.45);
   border-radius: 2px;
+}
+
+.vk-pdf-stage-bg .textLayer .highlight.selected {
+  background-color: rgba(245, 158, 11, 0.65);
 }
 
 /* Dedicated @media print isolated vector sheet for reliable WebView2 & Browser Print/PDF */

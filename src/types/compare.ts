@@ -119,14 +119,20 @@ export interface DecodedCompareDocument {
   formatSpec: CompareFormatSpec;
   title: string;
   decoderKind: CompareDecoderKind;
+  /** Whether full-text / sheet search & diff index has already been extracted. */
+  indexed: boolean;
   plainText: string;
   textBlocks: CompareTextBlock[];
   outline: CompareOutlineItem[];
-  /** Sanitized HTML payload for `.docx` / rendered markdown fragments. */
+  /** Sanitized HTML payload for `.docx` fallback or rendered markdown fragments. */
   htmlContent?: string;
   /** Raw markdown string when applicable. */
   markdownContent?: string;
-  /** Raw binary buffer for `.pdf` / `.docx` / `.xlsx` faithful viewers. */
+  /** Direct HTTP loopback stream URL (Desktop) or Blob URL for zero-copy streaming. */
+  streamUrl?: string;
+  /** Local cached `.pdf` path on Desktop after Office-to-PDF conversion. */
+  convertedPdfPath?: string;
+  /** Raw binary buffer for `.pdf` / `.docx` / `.xlsx` viewers when streaming from memory. */
   binaryData?: Uint8Array;
   /** Normalized OOXML `.xlsx` bytes converted from `.xls` / `.csv` for `@js-preview/excel`. */
   normalizedXlsxBytes?: Uint8Array;

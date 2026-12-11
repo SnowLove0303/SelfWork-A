@@ -8,20 +8,24 @@ interface CompareExcelViewProps {
   paneId: string;
   xlsxBytes?: Uint8Array;
   sheets: CompareTabularSheet[];
+  isIndexed?: boolean;
   activeSheetIndex: number;
   onSelectSheet: (idx: number) => void;
   searchMatches: SearchMatchItem[];
   activeSearchQuery: string;
+  onRequestIndex?: () => void;
 }
 
 export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
   paneId,
   xlsxBytes,
   sheets,
+  isIndexed = true,
   activeSheetIndex,
   onSelectSheet,
   searchMatches,
   activeSearchQuery,
+  onRequestIndex,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<JsExcelPreview | null>(null);
@@ -87,7 +91,10 @@ export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('search_grid')}
+            onClick={() => {
+              setViewMode('search_grid');
+              if (!isIndexed) onRequestIndex?.();
+            }}
             className={`h-5 px-2 rounded text-ui-2xs ${
               effectiveFallback ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
             }`}
@@ -105,13 +112,19 @@ export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
 
       {effectiveFallback ? (
         <div className="flex-1 min-h-0 overflow-hidden">
-          <CompareTabularView
-            sheets={sheets}
-            activeSheetIndex={activeSheetIndex}
-            onSelectSheet={onSelectSheet}
-            searchMatches={searchMatches}
-            activeSearchQuery={activeSearchQuery}
-          />
+          {!isIndexed && sheets.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-xs text-fg-muted">
+              正在按需构建表格检索与 Diff 索引...
+            </div>
+          ) : (
+            <CompareTabularView
+              sheets={sheets}
+              activeSheetIndex={activeSheetIndex}
+              onSelectSheet={onSelectSheet}
+              searchMatches={searchMatches}
+              activeSearchQuery={activeSearchQuery}
+            />
+          )}
         </div>
       ) : (
         <div
