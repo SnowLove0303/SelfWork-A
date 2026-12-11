@@ -441,6 +441,20 @@ export function prewarmOfficePdfsInDirectory(dirPath: string, entries: Directory
   });
 }
 
+function isOle2NoiseRun(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('summaryinformation') ||
+    lower.includes('documentsummaryinformation') ||
+    lower.includes('wpscustomdata') ||
+    lower.includes('worddocument') ||
+    lower.includes('root entry') ||
+    lower.includes('0table') ||
+    lower.includes('1table') ||
+    lower.includes('msoproductbuildver')
+  );
+}
+
 function extractPrintableRunsFallback(bytes: Uint8Array): string {
   const chunks: string[] = [];
   let run = '';
@@ -454,12 +468,88 @@ function extractPrintableRunsFallback(bytes: Uint8Array): string {
     if (ok) {
       run += String.fromCharCode(code);
     } else {
-      if (run.trim().length >= 8) chunks.push(run.trim());
+      const cleaned = run.trim();
+      if (cleaned.length >= 8 && !isOle2NoiseRun(cleaned)) chunks.push(cleaned);
       run = '';
     }
   }
-  if (run.trim().length >= 8) chunks.push(run.trim());
+  const tail = run.trim();
+  if (tail.length >= 8 && !isOle2NoiseRun(tail)) chunks.push(tail);
   return chunks.join('\n').slice(0, 12000);
+}
+
+export interface NativePreviewRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface NativePreviewCapability {
+  supported: boolean;
+  handlerName?: string | null;
+  clsid?: string | null;
+}
+
+export interface NativePreviewAttachResult {
+  attached: boolean;
+  handlerName?: string | null;
+  clsid?: string | null;
+  reason?: string | null;
+}
+
+const nativeCapCache = new Map<string, Promise<NativePreviewCapability>>();
+
+export async function getNativePreviewCapability(extOrName: string): Promise<NativePreviewCapability> {
+  if (!isDesktopTauriRuntime()) {
+    return { supported: false };
+  }
+  const cleanExt = normalizeFileExtension(extOrName);
+  if (!cleanExt) return { supported: false };
+  const cached = nativeCapCache.get(cleanExt);
+  if (cached) return cached;
+
+  const req = tauriInvoke<NativePreviewCapability>('compare_native_preview_capability', {
+    ext: cleanExt,
+  }).catch(() => ({ supported: false }));
+  nativeCapCache.set(cleanExt, req);
+  return req;
+}
+
+export async function attachNativePreviewSlot(
+  paneId: string,
+  filePath: string,
+  rect: NativePreviewRect,
+  visible: boolean
+): Promise<NativePreviewAttachResult> {
+  if (!isDesktopTauriRuntime()) {
+    return { attached: false, reason: '非桌面运行环境' };
+  }
+  return await tauriInvoke<NativePreviewAttachResult>('compare_native_preview_attach', {
+    paneId,
+    filePath,
+    rect,
+    visible,
+  });
+}
+
+export async function resizeNativePreviewSlot(
+  paneId: string,
+  rect: NativePreviewRect,
+  visible: boolean
+): Promise<void> {
+  if (!isDesktopTauriRuntime()) return;
+  await tauriInvoke('compare_native_preview_resize', { paneId, rect, visible }).catch(() => undefined);
+}
+
+export async function setNativePreviewsSuspended(suspended: boolean): Promise<void> {
+  if (!isDesktopTauriRuntime()) return;
+  await tauriInvoke('compare_native_preview_set_suspended', { suspended }).catch(() => undefined);
+}
+
+export async function detachNativePreviewSlot(paneId: string): Promise<void> {
+  if (!isDesktopTauriRuntime()) return;
+  await tauriInvoke('compare_native_preview_detach', { paneId }).catch(() => undefined);
 }
 
 export async function statCompareLocalFiles(paths: string[]): Promise<FileStatFingerprint[]> {

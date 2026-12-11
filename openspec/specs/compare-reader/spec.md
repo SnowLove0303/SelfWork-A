@@ -32,30 +32,32 @@ The module SHALL embed a collapsible folder Explorer with direct path navigation
 - **THEN** it SHALL invoke the unified `onBindFolderToPane(pane.id)` handler (native directory dialog on Tauri desktop, or browser directory import fallback in Web Preview) consistently with the pane header folder icon.
 
 ### Requirement: Multi-Format Decoders & L3 Legacy `.doc` Bridge
-All supported file types (`.md`, `.txt`, `.docx`, `.pdf`, `.xlsx`, `.xls`, `.csv`, legacy `.doc`, and internal SelfWork documents) SHALL be dispatched via a declarative L1 format registry to non-blocking instant viewers paired with lazy background Search/Diff indexing, loopback HTTP `Range` streaming, in-memory LRU caching, and progressive `.doc` PDF conversion:
-- Loopback HTTP `/api/compare/raw` MUST handle `OPTIONS` preflight with `Access-Control-Allow-Private-Network: true` and `Access-Control-Allow-Origin: *` so `http://tauri.localhost` WebView2 streams PDFs via HTTP `Range` chunks directly into `pdfjsLib.getDocument({ url })` without full-file Base64 IPC fallback.
-- Legacy `.doc` conversion MUST prioritize fast isolated COM (`KWPS.Application` / `WPS.Application` / `Word.Application`, never quitting shared instances that already host open user documents) before LibreOffice fallback, using atomic per-job staging directories in `%TEMP%/selfwork-compare-cache`.
-- Opening an uncached `.doc` MUST immediately render cached `.pdf` if present, or present fast extracted readable text immediately while background `.doc -> .pdf` conversion runs and upgrades the pane seamlessly upon completion; binding or browsing a folder on Desktop MUST opportunistically pre-warm `.doc` files in the background without blocking UI.
-- Previously opened documents with matching `(path, modifiedMs, sizeBytes)` MUST hit an in-memory LRU cache (`compareDecoders.ts`) on carousel `< Prev / Next >` stepping.
-- `.docx` MUST mount `docx-preview` immediately without running `mammoth` or `DOMParser` before first paint (with optional cached Office PDF toggle on Desktop); `.xlsx`/`.xls`/`.csv` MUST mount `@js-preview/excel` without eagerly parsing 5,000-row SheetJS matrices; `.md` / internal workspace docs MUST render via `markdown-it` + `highlight.js` + `DOMPurify`.
+All supported file types (`.md`, `.txt`, `.docx`, `.pdf`, `.xlsx`, `.xls`, `.csv`, legacy `.doc`, and internal SelfWork documents) SHALL support Windows Shell native `IPreviewHandler` embedding on Desktop when registered for the file extension, alongside non-blocking OSS viewers and lazy Search/Diff indexing:
+- On Windows Desktop, for any local file whose extension has a registered `IPreviewHandler` CLSID in `HKCR` (`.doc`, `.docx`, `.xlsx`, `.xls`, `.pdf`, etc.), the Compare pane MUST default to embedding that native OS handler directly inside a clipped child host window (`原生 WPS/Office 预览`), switching files in place without format conversion overhead and hiding automatically when overlays, Diff mode, or other modules become active.
+- Users MAY toggle any natively previewed pane cleanly to `内置视图` (Mozilla `PDFViewer`, `docx-preview`, `@js-preview/excel`, `markdown-it`) at any time, and hosts without a Shell `IPreviewHandler` (or Web Preview / browser uploads) MUST seamlessly use the non-blocking OSS viewers.
+- Loopback HTTP `/api/compare/raw` MUST support `OPTIONS` PNA preflight and `Range` chunked streaming; `.docx`/`tabular`/`.pdf` fallback viewers MUST continue using lazy Search/Diff indexing without upfront full-document blocking; and `.doc` fallback text extraction MUST filter raw OLE2 internal stream metadata tokens.
 
 #### Scenario: Instant non-blocking PDF and `.docx` / `.xlsx` open
-- **WHEN** the user opens a `.pdf`, `.docx`, `.xlsx`, or `.md` file in any Compare pane
-- **THEN** the pane mounts its `PDFViewer` (via HTTP Range URL or Blob) / `docx-preview` / `@js-preview/excel` / `markdown-it` viewer directly without running upfront full-document text or SheetJS extraction, and hits the in-memory LRU cache on subsequent revisits
-- **AND** lazy indexing populates `textBlocks` / `sheets` seamlessly only when the user invokes Global Search, `检索定位表`, or Text/Tabular Diff
+- **WHEN** the user opens a `.pdf`, `.docx`, `.xlsx`, or `.md` file in `内置视图` (or when no OS Shell preview handler exists)
+- **THEN** the pane mounts Mozilla `PDFViewer` / `docx-preview` / `@js-preview/excel` / `markdown-it` directly without running upfront full-document text or SheetJS extraction, and hits the in-memory LRU cache on subsequent revisits
+- **AND** lazy indexing populates `textBlocks` / `sheets` seamlessly when Global Search, `检索定位表`, or Text/Tabular Diff is invoked
 
 #### Scenario: Legacy `.doc` renders via direct cached `.pdf` conversion
-- **WHEN** the user opens a `.doc` file on a Windows desktop
-- **THEN** if its cached `.pdf` exists in `%TEMP%/selfwork-compare-cache`, it streams immediately via `127.0.0.1` HTTP; otherwise readable fallback text opens without blocking while background COM/LibreOffice conversion generates the `.pdf` cache and seamlessly upgrades the pane
-- **AND** subsequent opens or pre-warmed folder steps hit the `.pdf` cache immediately
+- **WHEN** the user opens a `.doc` file in fallback PDF/web mode on a Windows desktop where WPS/Word/LibreOffice is available
+- **THEN** the Tauri backend converts `.doc` directly to a cached `.pdf` in `%TEMP%/selfwork-compare-cache` and streams it over `127.0.0.1` HTTP
+
+#### Scenario: Windows Desktop embeds native Shell `IPreviewHandler` directly
+- **WHEN** a Windows user opens a `.doc`, `.docx`, `.xlsx`, `.xls`, or `.pdf` local file in a Compare pane on a host with registered Shell preview handlers (such as WPS Office or Microsoft Office)
+- **THEN** the Tauri backend resolves the handler CLSID dynamically from `HKCR`, attaches it inside the pane's DPR-scaled child window rectangle, and renders exact native application output without converting the file
+- **AND** opening Radix Popovers/Dialogs, switching to Diff mode, or navigating away from `多栏阅览` hides or unloads the native child windows cleanly with zero occlusion
 
 #### Scenario: Scanned image-only PDF and unavailable `.doc` converter fallback
-- **WHEN** a PDF contains zero extractable text characters OR a legacy `.doc` is opened on a host without Word/WPS/LibreOffice
-- **THEN** the PDF viewer SHALL render pages visually while disabling character-level Diff with an explicit scan notice on lazy indexing, and the `.doc` viewer SHALL present a structured fallback view with extracted readable text snippets (if any) and an action to reveal/open via the OS shell rather than failing silently.
+- **WHEN** a PDF contains zero extractable text characters OR a legacy `.doc` is opened on a host without Word/WPS/LibreOffice or Shell PreviewHandler
+- **THEN** the PDF viewer SHALL render pages visually while disabling character-level Diff on lazy indexing, and the `.doc` viewer SHALL present a structured fallback view filtering raw OLE2 internal metadata tokens alongside an action to reveal/open via OS shell.
 
 #### Scenario: Faithful `.docx`, `.xlsx`, and `.pdf` TextLayer rendering
-- **WHEN** a user opens a `.docx`, `.xlsx`/`.xls`/`.csv`, or `.pdf` file in any pane under default View mode
-- **THEN** `.docx` SHALL render immediately via `docx-preview` (with optional cached Office PDF view on Desktop); `.xlsx`/`.xls`/`.csv` SHALL render immediately via `@js-preview/excel`; and `.pdf` SHALL render via official Mozilla `pdfjs-dist/web/pdf_viewer.mjs` (`PDFViewer`) supporting virtualized rendering, text selection, and search highlight marks.
+- **WHEN** a user views `.docx`, `.xlsx`/`.xls`/`.csv`, or `.pdf` in `内置视图`
+- **THEN** `.docx` SHALL render via `docx-preview`; `.xlsx`/`.xls`/`.csv` SHALL render via `@js-preview/excel`; and `.pdf` SHALL render via official Mozilla `pdfjs-dist/web/pdf_viewer.mjs` (`PDFViewer`) supporting virtualized rendering, text selection, and search highlight marks.
 
 ### Requirement: Cross-Pane Search, Sync Scroll, Text Diff, and Tabular Key-Column Diff
 The compare workbench SHALL support unified cross-pane keyword search with per-pane match counts and jumping, optional proportional sync scroll, cross-format plain-text Diff with automatic recalculation on folder stepping (**P1**), and spreadsheet key-column row/cell Diff.

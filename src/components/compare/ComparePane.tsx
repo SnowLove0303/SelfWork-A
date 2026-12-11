@@ -56,6 +56,8 @@ interface ComparePaneProps {
   onPushToTask: (paneId: string, selectedText: string) => void;
   onPushToDoc: (paneId: string, selectedText: string) => void;
   convertingToPdf?: boolean;
+  nativeSuspended?: boolean;
+  onEnsureFallbackView?: (paneId: string) => void;
   onRequestIndex?: (paneId: string) => void;
   onConvertDocxToPdf?: (paneId: string) => void;
   onScrollRatioChange?: (paneId: string, ratio: number) => void;
@@ -90,6 +92,8 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   onPushToTask,
   onPushToDoc,
   convertingToPdf = false,
+  nativeSuspended = false,
+  onEnsureFallbackView,
   onRequestIndex,
   onConvertDocxToPdf,
   onScrollRatioChange,
@@ -509,6 +513,8 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             searchQuery={searchQuery}
             searchMatches={searchResult?.matches || []}
             convertingToPdf={convertingToPdf}
+            nativeSuspended={nativeSuspended}
+            onEnsureFallbackView={onEnsureFallbackView ? () => onEnsureFallbackView(pane.id) : undefined}
             onRequestIndex={onRequestIndex ? () => onRequestIndex(pane.id) : undefined}
             onConvertDocxToPdf={onConvertDocxToPdf ? () => onConvertDocxToPdf(pane.id) : undefined}
             onRevealExternal={onRevealExternal}

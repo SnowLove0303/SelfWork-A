@@ -3,6 +3,7 @@ pub mod db;
 pub mod db_migrations;
 pub mod db_portable;
 pub mod local_api;
+pub mod native_preview;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1867,7 +1868,12 @@ pub fn run() {
             compare_fs::compare_probe_cached_office_pdf,
             compare_fs::compare_prewarm_office_pdfs,
             compare_fs::compare_pick_directory,
-            compare_fs::compare_pick_files
+            compare_fs::compare_pick_files,
+            native_preview::compare_native_preview_capability,
+            native_preview::compare_native_preview_attach,
+            native_preview::compare_native_preview_resize,
+            native_preview::compare_native_preview_set_suspended,
+            native_preview::compare_native_preview_detach
         ])
         .run(tauri::generate_context!())
         .expect("error while running SelfWork desktop core");

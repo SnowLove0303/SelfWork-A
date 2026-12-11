@@ -339,6 +339,31 @@ pub fn stat_files_sync(paths: &[String]) -> Vec<CompareFileStatDto> {
         .collect()
 }
 
+fn is_ole2_metadata_noise(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    const NOISE_TOKENS: &[&str] = &[
+        "summaryinformation",
+        "documentsummaryinformation",
+        "wpscustomdata",
+        "worddocument",
+        "root entry",
+        "0table",
+        "1table",
+        "msoproductbuildver",
+        "msosimpletext",
+        "compobj",
+        "ole10native",
+    ];
+    if NOISE_TOKENS.iter().any(|tok| lower.contains(tok)) {
+        return true;
+    }
+    let hex_like = text
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit() || *c == '_' || *c == '-')
+        .count();
+    text.len() >= 18 && hex_like * 10 >= text.len() * 8
+}
+
 /// Best-effort text extraction from legacy Word `.doc` binary when no external COM/LibreOffice converter is available.
 pub fn extract_doc_fallback_text(bytes: &[u8]) -> String {
     let mut chunks: Vec<String> = Vec::new();
@@ -355,7 +380,7 @@ pub fn extract_doc_fallback_text(bytes: &[u8]) -> String {
                 .count();
             if meaningful >= 4 {
                 let cleaned = s.trim();
-                if !cleaned.is_empty() && !cleaned.contains("WordDocument") && !cleaned.contains("Root Entry") {
+                if !cleaned.is_empty() && !is_ole2_metadata_noise(cleaned) {
                     out.push(cleaned.to_string());
                 }
             }

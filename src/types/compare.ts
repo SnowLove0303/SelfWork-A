@@ -136,6 +136,10 @@ export interface DecodedCompareDocument {
   binaryData?: Uint8Array;
   /** Normalized OOXML `.xlsx` bytes converted from `.xls` / `.csv` for `@js-preview/excel`. */
   normalizedXlsxBytes?: Uint8Array;
+  /** Whether the host OS has a native Shell `IPreviewHandler` for this local file. */
+  nativePreviewAvailable?: boolean;
+  /** Display name of the OS Shell preview handler (e.g. `WPS文字 预览器`). */
+  nativeHandlerName?: string;
   pdfPages?: ComparePdfPageText[];
   isScannedPdf?: boolean;
   sheets?: CompareTabularSheet[];

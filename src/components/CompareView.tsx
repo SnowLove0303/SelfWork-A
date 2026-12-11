@@ -38,10 +38,12 @@ import {
   registerBrowserFiles,
   registerSyntheticVirtualDirectory,
   revealOrLaunchExternalFile,
+  setNativePreviewsSuspended,
   statCompareLocalFiles,
 } from '../services/compareBridge.ts';
 import {
   convertDocxDocToPrintPdf,
+  decodeDocumentWithoutNative,
   ensureCompareDocumentIndexed,
   openCompareDocumentFast,
   upgradeLegacyDocToPdfAsync,
@@ -116,6 +118,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [toastNotice, setToastNotice] = useState<string | null>(null);
   const [internalModalPaneId, setInternalModalPaneId] = useState<string | null>(null);
+  const [hasDomOverlay, setHasDomOverlay] = useState(false);
   const [paneWidthRatios, setPaneWidthRatios] = useState<number[]>([0.5, 0.5, 0.333, 0.25]);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -184,10 +187,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
         )
       );
 
-      // Progressive `.doc` upgrade: user reads instant text immediately while background WPS/LibreOffice emits PDF
+      // Progressive `.doc` upgrade when native Shell handler is unavailable
       if (
         opened.fileRef.ext === 'doc' &&
         opened.decoderKind === 'doc' &&
+        !opened.nativePreviewAvailable &&
         opened.fileRef.sourceKind === 'local_file' &&
         isDesktopTauriRuntime()
       ) {
@@ -408,6 +412,69 @@ export const CompareView: React.FC<CompareViewProps> = ({
     },
     [docsByPaneId, showToast]
   );
+
+  const handleEnsureFallbackView = useCallback(
+    async (paneId: string) => {
+      const doc = docsByPaneId[paneId];
+      if (!doc) return;
+      if (doc.binaryData || doc.streamUrl || doc.normalizedXlsxBytes || doc.htmlContent || doc.plainText) {
+        return;
+      }
+      try {
+        const hydrated = await decodeDocumentWithoutNative(doc.fileRef);
+        setDocsByPaneId((prev) => {
+          const cur = prev[paneId];
+          if (!cur || cur.fileRef.id !== doc.fileRef.id || cur.loadedAtMs !== doc.loadedAtMs) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [paneId]: {
+              ...hydrated,
+              nativePreviewAvailable: doc.nativePreviewAvailable,
+              nativeHandlerName: doc.nativeHandlerName,
+              loadedAtMs: doc.loadedAtMs,
+            },
+          };
+        });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [docsByPaneId, showToast]
+  );
+
+  // Detect any Radix modal/popover/listbox portal in DOM and suspend Win32 native HWNDs cleanly
+  useEffect(() => {
+    if (!isDesktopTauriRuntime() || typeof MutationObserver === 'undefined') return;
+    const inspectOverlays = () => {
+      const hasOverlay = Boolean(
+        document.body.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="listbox"], [data-radix-popper-content-wrapper]'
+        )
+      );
+      setHasDomOverlay(hasOverlay);
+    };
+    inspectOverlays();
+    const observer = new MutationObserver(inspectOverlays);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-state'],
+    });
+    return () => {
+      observer.disconnect();
+      void setNativePreviewsSuspended(true);
+    };
+  }, []);
+
+  const nativeSuspended = hasDomOverlay || diffMode !== 'off' || Boolean(internalModalPaneId);
+
+  useEffect(() => {
+    if (!isDesktopTauriRuntime()) return;
+    void setNativePreviewsSuspended(nativeSuspended);
+  }, [nativeSuspended]);
 
   const handleConvertDocxToPdf = useCallback(
     async (paneId: string) => {
@@ -1031,6 +1098,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         )
                       }
                       convertingToPdf={Boolean(convertingPdfByPaneId[pane.id])}
+                      nativeSuspended={nativeSuspended}
+                      onEnsureFallbackView={handleEnsureFallbackView}
                       onRequestIndex={handleRequestIndexPane}
                       onConvertDocxToPdf={handleConvertDocxToPdf}
                       onRevealExternal={(path, openDirect) =>

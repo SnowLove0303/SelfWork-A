@@ -19,6 +19,8 @@ import {
   convertOfficeToPdf,
   fetchCompareFileBytesFast,
   getLocalRawStreamUrl,
+  getNativePreviewCapability,
+  isDesktopTauriRuntime,
   probeCachedOfficePdf,
   readCompareFileBytes,
 } from './compareBridge.ts';
@@ -696,11 +698,28 @@ export async function ensureCompareDocumentIndexed(
 
   const job = (async () => {
     try {
+      let sourceDoc = doc;
+      // If opened via Native Shell Previewer, hydrate stream/bytes lazily on first Search/Diff
+      if (
+        sourceDoc.nativePreviewAvailable &&
+        !sourceDoc.binaryData &&
+        !sourceDoc.streamUrl &&
+        !sourceDoc.normalizedXlsxBytes
+      ) {
+        const hydrated = await decodeDocumentWithoutNative(sourceDoc.fileRef);
+        sourceDoc = {
+          ...hydrated,
+          nativePreviewAvailable: sourceDoc.nativePreviewAvailable,
+          nativeHandlerName: sourceDoc.nativeHandlerName,
+          loadedAtMs: sourceDoc.loadedAtMs,
+        };
+      }
+
       let indexedDoc: DecodedCompareDocument;
-      if (doc.decoderKind === 'pdf') indexedDoc = await indexPdfDocumentLazy(doc);
-      else if (doc.decoderKind === 'docx') indexedDoc = await indexDocxDocumentLazy(doc);
-      else if (doc.decoderKind === 'tabular') indexedDoc = await indexTabularDocumentLazy(doc);
-      else indexedDoc = { ...doc, indexed: true };
+      if (sourceDoc.decoderKind === 'pdf') indexedDoc = await indexPdfDocumentLazy(sourceDoc);
+      else if (sourceDoc.decoderKind === 'docx') indexedDoc = await indexDocxDocumentLazy(sourceDoc);
+      else if (sourceDoc.decoderKind === 'tabular') indexedDoc = await indexTabularDocumentLazy(sourceDoc);
+      else indexedDoc = { ...sourceDoc, indexed: true };
       setCachedDecodedDoc(indexedDoc);
       return indexedDoc;
     } finally {
@@ -762,6 +781,17 @@ const DECODER_DISPATCH_TABLE: Record<
   }),
 };
 
+export async function decodeDocumentWithoutNative(
+  fileRef: CompareFileRef
+): Promise<DecodedCompareDocument> {
+  const spec =
+    fileRef.sourceKind === 'internal_doc'
+      ? resolveFormatSpec('swdoc')
+      : resolveFormatSpec(fileRef.ext || fileRef.name);
+  const decoder = DECODER_DISPATCH_TABLE[spec.decoderKind] ?? DECODER_DISPATCH_TABLE.unsupported;
+  return await decoder(fileRef);
+}
+
 export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
   const cached = getCachedDecodedDoc(fileRef);
   if (cached) return cached;
@@ -770,8 +800,37 @@ export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<
     fileRef.sourceKind === 'internal_doc'
       ? resolveFormatSpec('swdoc')
       : resolveFormatSpec(fileRef.ext || fileRef.name);
-  const decoder = DECODER_DISPATCH_TABLE[spec.decoderKind] ?? DECODER_DISPATCH_TABLE.unsupported;
-  const doc = await decoder(fileRef);
+
+  if (
+    isDesktopTauriRuntime() &&
+    fileRef.sourceKind === 'local_file' &&
+    (spec.decoderKind === 'doc' ||
+      spec.decoderKind === 'docx' ||
+      spec.decoderKind === 'tabular' ||
+      spec.decoderKind === 'pdf')
+  ) {
+    const cap = await getNativePreviewCapability(fileRef.ext || fileRef.name);
+    if (cap.supported) {
+      const nativeDoc: DecodedCompareDocument = {
+        fileRef,
+        formatSpec: spec,
+        title: fileRef.name,
+        decoderKind: spec.decoderKind,
+        indexed: false,
+        plainText: '',
+        textBlocks: [],
+        outline: [],
+        nativePreviewAvailable: true,
+        nativeHandlerName: cap.handlerName ?? '系统原生预览器',
+        warnings: [],
+        loadedAtMs: Date.now(),
+      };
+      setCachedDecodedDoc(nativeDoc);
+      return nativeDoc;
+    }
+  }
+
+  const doc = await decodeDocumentWithoutNative(fileRef);
   setCachedDecodedDoc(doc);
   return doc;
 }

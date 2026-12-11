@@ -6,9 +6,9 @@ All notable changes and architectural invariants for SelfWork will be documented
 
 ### Release Milestone (玄枢 v1.0.0 正式版发布)
 
-- **极速零阻塞多栏比对阅览与成熟开源渲染内核（`compare` / 第 5 一级工作区模块）**：
-  - **零前置解析秒开 + 零拷贝 HTTP 流 + 后台按需懒索引**：点击 `.pdf` / `.docx` / `.xlsx` 直接挂载视图渲染（零 Base64 IPC、`0ms` 前置全页抽文与 SheetJS 预扫描），仅在全局搜索、Diff 找差或展开定位表时按需后台异步建索引；Desktop 复用 `127.0.0.1` 鉴权 HTTP 流式接口（`/api/compare/raw`，支持 HTTP `Range` 分片）；
-  - **全成熟开源/原生预览引擎**：`.pdf` 接入 **Mozilla 官方 `pdfjs-dist/web/pdf_viewer.mjs`（`PDFViewer` + `PDFFindController` 虚拟化分页与原生搜索高亮）**，并支持一键切 **Chrome/WebView2 原生 PDFium**；`.doc` 直转本机缓存 PDF（绕过 `.doc -> .docx` 排版错位）；`.docx` 由 **`docx-preview`** 毫秒直出且支持一键转 **Office 印刷 PDF**；`.xlsx`/`.xls`/`.csv` 由 **`@js-preview/excel`** 还原样式列宽；Markdown 全面切换为 **`markdown-it` + `highlight.js` + `DOMPurify`**；
+- **Windows 原生壳层预览嵌入（`IPreviewHandler`）与极速多栏比对阅览（`compare` / 第 5 一级工作区模块）**：
+  - **真机 WPS / Office 原生内嵌预览**：桌面端经注册表 `HKCR` 动态解析本地已安装预览器（如 `WPS文字 预览器` / `WPS表格 预览器` / `KWPS PDF` 或 Microsoft Office），通过 Win32 `IPreviewHandler` 将原生预览窗体直接嵌入多栏子窗口视口，同栏切换复用句柄低至 ~15ms，弹窗/找差/切模块自动避让（支持一键切 `内置定位视图`）；
+  - **非阻塞内置渲染 + 零拷贝 HTTP 流 + 后台按需懒索引**：内置定位视图下 `.pdf` 采用 **Mozilla 官方 `pdfjs-dist/web/pdf_viewer.mjs`（`PDFViewer` + `PDFFindController`）** 配合 `127.0.0.1` HTTP `Range` 分片流；`.docx` 采用 **`docx-preview`**（支持一键转 Office 印刷 PDF）；`.xlsx`/`.xls`/`.csv` 采用 **`@js-preview/excel`**；Markdown 采用 **`markdown-it` + `highlight.js` + `DOMPurify`**；全格式搜索与 Diff 索引均按需后台懒提取；
   - 支持 **每栏独立绑定不同文件夹与栏内左右切换**：空栏 `"绑定文件夹切换"` 直达目录选择，栏头独立路径绑定弹窗、`"绑同级目录"` 与资源管理器 `绑至 [栏 1] [栏 2] ...` 实现不同目录跨栏对照与 `< 上一份 / 下一份 >`（`Alt + ← / →`）切换；
   - 支持 `2 / 3 / 4 / 2×2` 多栏并排、基准栏 Pin 锁定、全栏联合查找、按比例同步滚动、跨格式文本 Diff（切文档自动重算 **P1**）、Excel 主键列逐格对比（`新增 / 删除 / 变更 / 一致`）、SQLite 工作集记忆（**P2**）、外部磁盘改动提醒（**P3**）及玄枢内部文档一键 `多栏对比`。
 - **UI 设计系统化、无障碍原语与深/浅双主题引擎**：
