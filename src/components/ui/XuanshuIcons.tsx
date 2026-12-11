@@ -645,6 +645,60 @@ export const XuanshuFolderIcon: React.FC<XuanshuIconProps> = ({
   );
 };
 
+/** 多栏阅览：双屏精密对照框与光标对齐轴 */
+export const XuanshuCompareIcon: React.FC<XuanshuIconProps> = ({
+  className = 'w-[18px] h-[18px]',
+  tone = 'accent',
+}) => {
+  const uid = useId();
+  const strokeGrad = `${uid}-stroke`;
+  const fillGrad = `${uid}-fill`;
+  const isMuted = tone === 'muted';
+  const isSubtle = tone === 'subtle';
+
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      {!isMuted && (
+        <defs>
+          <linearGradient id={strokeGrad} x1="3" y1="4" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={isSubtle ? '#7dd3fc' : '#93c5fd'} />
+            <stop offset="55%" stopColor={isSubtle ? '#38bdf8' : '#3b82f6'} />
+            <stop offset="100%" stopColor={isSubtle ? '#0284c7' : '#2563eb'} />
+          </linearGradient>
+          <linearGradient id={fillGrad} x1="4" y1="5" x2="20" y2="19" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#60a5fa" stopOpacity={isSubtle ? 0.22 : 0.34} />
+            <stop offset="100%" stopColor="#2563eb" stopOpacity={isSubtle ? 0.08 : 0.14} />
+          </linearGradient>
+        </defs>
+      )}
+      <rect
+        x="3.4"
+        y="4.4"
+        width="17.2"
+        height="15.2"
+        rx="3.2"
+        fill={isMuted ? 'currentColor' : `url(#${fillGrad})`}
+        fillOpacity={isMuted ? 0.14 : 1}
+        stroke={isMuted ? 'currentColor' : `url(#${strokeGrad})`}
+        strokeWidth="1.5"
+      />
+      <path
+        d="M12 5.2V18.8"
+        stroke={isMuted ? 'currentColor' : `url(#${strokeGrad})`}
+        strokeWidth="1.4"
+        strokeOpacity={isMuted ? 0.55 : 0.85}
+      />
+      <path
+        d="M6.2 9.2H9.6M6.2 12.2H9.6M6.2 15.2H8.8M14.4 9.2H17.8M14.4 12.2H17.8M14.4 15.2H17.0"
+        stroke={isMuted ? 'currentColor' : `url(#${strokeGrad})`}
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeOpacity={isMuted ? 0.68 : 0.92}
+      />
+    </svg>
+  );
+};
+
 /** 统一主模块图标分发器（SSOT） */
 export const XuanshuModuleIcon: React.FC<XuanshuIconProps & { moduleId: ModuleId }> = ({
   moduleId,
@@ -660,6 +714,8 @@ export const XuanshuModuleIcon: React.FC<XuanshuIconProps & { moduleId: ModuleId
       return <XuanshuMindMapIcon tone={tone} className={className} />;
     case 'docs':
       return <XuanshuDocsIcon tone={tone} className={className} />;
+    case 'compare':
+      return <XuanshuCompareIcon tone={tone} className={className} />;
     default:
       return <XuanshuLauncherIcon tone={tone} className={className} />;
   }

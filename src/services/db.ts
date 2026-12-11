@@ -72,6 +72,7 @@ const WORKBENCH_EXACT_CACHE_KEYS = [
   'sw_docs_expanded_mindmap_groups_v1',
   'selfwork_synced_blocks_index',
   'sw_launcher_collapse_state_v1',
+  'sw_compare_workspace_v1',
   'sw_active_db_id_v1',
 ] as const;
 

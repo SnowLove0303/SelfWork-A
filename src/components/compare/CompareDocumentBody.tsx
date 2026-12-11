@@ -1,0 +1,243 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  ListTree,
+} from 'lucide-react';
+import type {
+  DecodedCompareDocument,
+  SearchMatchItem,
+} from '../../types/compare.ts';
+import { ComparePdfView } from './ComparePdfView.tsx';
+import { CompareTabularView } from './CompareTabularView.tsx';
+
+interface CompareDocumentBodyProps {
+  paneId: string;
+  doc: DecodedCompareDocument;
+  zoomPercent: number;
+  activeSheetIndex: number;
+  onChangeSheetIndex: (idx: number) => void;
+  activePageNumber: number;
+  onChangePageNumber: (page: number) => void;
+  searchQuery: string;
+  searchMatches: SearchMatchItem[];
+  onRevealExternal: (path: string, openDirect: boolean) => void;
+  onScrollRatioChange?: (paneId: string, ratio: number) => void;
+  registerScrollContainer?: (paneId: string, el: HTMLDivElement | null) => void;
+}
+
+function highlightHtmlString(html: string, query: string): string {
+  const q = query.trim();
+  if (!q || typeof DOMParser === 'undefined') return html;
+  const parsed = new DOMParser().parseFromString(html, 'text/html');
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(${escaped})`, 'gi');
+  const walker = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_TEXT);
+  const targets: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (node.nodeValue && re.test(node.nodeValue)) {
+      re.lastIndex = 0;
+      targets.push(node as Text);
+    }
+  }
+  for (const textNode of targets) {
+    const frag = parsed.createDocumentFragment();
+    const parts = (textNode.nodeValue || '').split(re);
+    parts.forEach((part, idx) => {
+      if (idx % 2 === 1) {
+        const mark = parsed.createElement('mark');
+        mark.className = 'vk-search-mark';
+        mark.textContent = part;
+        frag.appendChild(mark);
+      } else if (part) {
+        frag.appendChild(parsed.createTextNode(part));
+      }
+    });
+    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+  return parsed.body.innerHTML;
+}
+
+export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
+  paneId,
+  doc,
+  zoomPercent,
+  activeSheetIndex,
+  onChangeSheetIndex,
+  activePageNumber,
+  onChangePageNumber,
+  searchQuery,
+  searchMatches,
+  onRevealExternal,
+  onScrollRatioChange,
+  registerScrollContainer,
+}) => {
+  const [showOutline, setShowOutline] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    registerScrollContainer?.(paneId, scrollRef.current);
+    return () => registerScrollContainer?.(paneId, null);
+  }, [paneId, registerScrollContainer]);
+
+  const highlightedHtml = useMemo(() => {
+    if (!doc.htmlContent) return '';
+    return highlightHtmlString(doc.htmlContent, searchQuery);
+  }, [doc.htmlContent, searchQuery]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el || !onScrollRatioChange) return;
+    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+    onScrollRatioChange(paneId, el.scrollTop / maxScroll);
+  };
+
+  if (doc.decoderKind === 'pdf' && doc.binaryData) {
+    return (
+      <ComparePdfView
+        binaryData={doc.binaryData}
+        pdfPages={doc.pdfPages || []}
+        isScannedPdf={doc.isScannedPdf}
+        zoomPercent={zoomPercent}
+        activePageNumber={activePageNumber}
+        onChangePageNumber={onChangePageNumber}
+        searchMatches={searchMatches}
+        activeSearchQuery={searchQuery}
+      />
+    );
+  }
+
+  if (doc.decoderKind === 'tabular' && doc.sheets) {
+    return (
+      <CompareTabularView
+        sheets={doc.sheets}
+        activeSheetIndex={activeSheetIndex}
+        onSelectSheet={onChangeSheetIndex}
+        searchMatches={searchMatches}
+        activeSearchQuery={searchQuery}
+      />
+    );
+  }
+
+  const scrollToBlock = (anchorIdx: number) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const target = container.querySelector(`[data-block-index="${anchorIdx}"], h1, h2, h3, h4`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0 relative">
+      {/* 警告 / .doc 转换提示横幅 / 大纲开关 */}
+      {(doc.warnings.length > 0 || doc.outline.length > 0 || doc.docConversion) && (
+        <div className="px-3 py-1.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {doc.outline.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowOutline((v) => !v)}
+                className={`h-6 px-2 rounded-control flex items-center gap-1 shrink-0 ${
+                  showOutline ? 'vk-seg-active text-brand-sky' : 'vk-btn-ghost text-fg-secondary'
+                }`}
+              >
+                <ListTree className="w-3 h-3" />
+                <span>大纲 ({doc.outline.length})</span>
+              </button>
+            )}
+            {doc.warnings.length > 0 && (
+              <span className="text-intent-warning-fg truncate flex items-center gap-1" title={doc.warnings.join('；')}>
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                <span className="truncate">{doc.warnings[0]}</span>
+              </span>
+            )}
+          </div>
+
+          {doc.fileRef.sourceKind === 'local_file' && doc.docConversion && doc.docConversion.status !== 'converted' && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onRevealExternal(doc.fileRef.path, true)}
+                className="h-6 px-2 rounded-control vk-btn-ghost text-brand-sky flex items-center gap-1"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>系统默认打开</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onRevealExternal(doc.fileRef.path, false)}
+                className="h-6 px-2 rounded-control vk-btn-ghost flex items-center gap-1"
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>定位文件</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {showOutline && doc.outline.length > 0 && (
+          <div className="w-48 border-r border-border-subtle overflow-y-auto p-2 space-y-0.5 shrink-0">
+            {doc.outline.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToBlock(item.anchorIndex)}
+                className="w-full text-left px-2 py-1 rounded-item hover:bg-mist-hover text-ui-xs text-fg-secondary hover:text-fg-primary truncate"
+                style={{ paddingLeft: `${Math.min(4, item.level) * 8}px` }}
+                title={item.title}
+              >
+                {item.title}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto p-4 min-h-0 select-text"
+          style={{ fontSize: `${Math.round(14 * (zoomPercent / 100))}px` }}
+        >
+          {highlightedHtml ? (
+            <div
+              className="vk-compare-prose max-w-none"
+              dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+            />
+          ) : doc.plainText ? (
+            <div className="space-y-1 font-mono text-xs text-fg-primary">
+              {doc.plainText.split('\n').map((line, i) => {
+                const hit =
+                  searchQuery.trim() &&
+                  line.toLowerCase().includes(searchQuery.trim().toLowerCase());
+                return (
+                  <div
+                    key={i}
+                    className={`flex gap-3 px-1.5 py-0.5 rounded-sm ${
+                      hit ? 'bg-intent-warning/20' : ''
+                    }`}
+                  >
+                    <span className="w-9 text-right text-fg-muted select-none shrink-0 tabular-nums">
+                      {i + 1}
+                    </span>
+                    <span className="whitespace-pre-wrap break-words flex-1">{line || ' '}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-12 text-center space-y-2 text-xs text-fg-muted">
+              <FileText className="w-6 h-6 mx-auto opacity-50" />
+              <div>{doc.warnings[0] || '该文件暂无可预览文本内容'}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

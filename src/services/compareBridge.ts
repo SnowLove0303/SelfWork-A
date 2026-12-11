@@ -1,0 +1,378 @@
+import type {
+  CompareFileRef,
+  DirectoryEntryItem,
+  DocConversionInfo,
+} from '../types/compare.ts';
+import { normalizeFileExtension } from '../components/compare/formatRegistry.ts';
+import type { FileStatFingerprint } from '../utils/compareSessionEngine.ts';
+
+interface TauriDirEntryDto {
+  name: string;
+  path: string;
+  parentDir: string;
+  ext: string;
+  isDir: boolean;
+  sizeBytes: number;
+  modifiedMs: number;
+}
+
+interface TauriDirListingDto {
+  dirPath: string;
+  parentPath: string | null;
+  entries: TauriDirEntryDto[];
+  truncated: boolean;
+}
+
+interface TauriFilePayloadDto {
+  path: string;
+  name: string;
+  parentDir: string;
+  ext: string;
+  sizeBytes: number;
+  modifiedMs: number;
+  base64Content: string;
+}
+
+interface TauriDocConvertDto {
+  status: 'converted' | 'fallback_text' | 'unavailable';
+  converterName?: string | null;
+  reason?: string | null;
+  base64Docx?: string | null;
+  fallbackText?: string | null;
+}
+
+export interface CompareDirectoryResult {
+  dirPath: string;
+  parentPath: string | null;
+  entries: DirectoryEntryItem[];
+  truncated: boolean;
+}
+
+const browserFileStore = new Map<string, { ref: CompareFileRef; bytes: Uint8Array }>();
+const browserDirectoryStore = new Map<string, DirectoryEntryItem[]>();
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<T>(cmd, args);
+}
+
+export function isDesktopTauriRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
+export function base64ToUint8Array(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export async function registerBrowserFiles(
+  files: FileList | File[],
+  virtualDirOverride?: string
+): Promise<{ dirPath: string; fileRefs: CompareFileRef[] }> {
+  const arr = Array.from(files);
+  const grouped = new Map<string, DirectoryEntryItem[]>();
+  const fileRefs: CompareFileRef[] = [];
+  let firstDir = virtualDirOverride || 'browser://picked-files';
+
+  for (let i = 0; i < arr.length; i++) {
+    const file = arr[i];
+    const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const relDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const dirPath = virtualDirOverride || (relDir ? `browser://${relDir}` : 'browser://picked-files');
+    if (i === 0) firstDir = dirPath;
+
+    const fullPath = `${dirPath}/${file.name}`;
+    const ext = normalizeFileExtension(file.name);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const ref: CompareFileRef = {
+      id: `browser_file:${fullPath}`,
+      sourceKind: 'browser_file',
+      name: file.name,
+      ext,
+      path: fullPath,
+      parentDir: dirPath,
+      sizeBytes: file.size,
+      modifiedMs: file.lastModified || Date.now(),
+    };
+
+    browserFileStore.set(fullPath, { ref, bytes });
+    fileRefs.push(ref);
+
+    const list = grouped.get(dirPath) ?? [];
+    list.push({
+      name: file.name,
+      path: fullPath,
+      parentDir: dirPath,
+      ext,
+      isDir: false,
+      sizeBytes: file.size,
+      modifiedMs: file.lastModified || Date.now(),
+      sourceKind: 'browser_file',
+    });
+    grouped.set(dirPath, list);
+  }
+
+  for (const [dir, entries] of grouped.entries()) {
+    const existing = browserDirectoryStore.get(dir) ?? [];
+    const mergedMap = new Map(existing.map((e) => [e.path, e]));
+    for (const entry of entries) {
+      mergedMap.set(entry.path, entry);
+    }
+    browserDirectoryStore.set(dir, Array.from(mergedMap.values()));
+  }
+
+  return { dirPath: firstDir, fileRefs };
+}
+
+export function registerSyntheticVirtualDirectory(
+  dirPath: string,
+  items: Array<{ name: string; bytes: Uint8Array; modifiedMs?: number }>
+): CompareFileRef[] {
+  const entries: DirectoryEntryItem[] = [];
+  const refs: CompareFileRef[] = [];
+  for (const item of items) {
+    const cleanDir = dirPath.replace(/[\\/]+$/, '');
+    const fullPath = `${cleanDir}/${item.name}`;
+    const ext = normalizeFileExtension(item.name);
+    const modifiedMs = item.modifiedMs ?? Date.now();
+    const ref: CompareFileRef = {
+      id: `browser_file:${fullPath}`,
+      sourceKind: 'browser_file',
+      name: item.name,
+      ext,
+      path: fullPath,
+      parentDir: cleanDir,
+      sizeBytes: item.bytes.byteLength,
+      modifiedMs,
+    };
+    browserFileStore.set(fullPath, { ref, bytes: item.bytes });
+    refs.push(ref);
+    entries.push({
+      name: item.name,
+      path: fullPath,
+      parentDir: cleanDir,
+      ext,
+      isDir: false,
+      sizeBytes: item.bytes.byteLength,
+      modifiedMs,
+      sourceKind: 'browser_file',
+    });
+  }
+  browserDirectoryStore.set(dirPath.replace(/[\\/]+$/, ''), entries);
+  return refs;
+}
+
+export function listVirtualDirectories(): string[] {
+  return Array.from(browserDirectoryStore.keys());
+}
+
+export async function listCompareDirectory(
+  dirPath: string,
+  includeSubdirs = false
+): Promise<CompareDirectoryResult> {
+  const clean = String(dirPath || '').trim();
+  if (!clean) {
+    throw new Error('目录路径不能为空');
+  }
+
+  const normalizedVirtualKey = clean.replace(/[\\/]+$/, '');
+  if (clean.startsWith('browser://') || browserDirectoryStore.has(normalizedVirtualKey)) {
+    const entries = browserDirectoryStore.get(normalizedVirtualKey);
+    if (!entries) {
+      throw new Error(`虚拟目录不存在或尚未加载: ${clean}`);
+    }
+    return {
+      dirPath: normalizedVirtualKey,
+      parentPath: null,
+      entries: [...entries],
+      truncated: false,
+    };
+  }
+
+  if (!isDesktopTauriRuntime()) {
+    throw new Error('当前为 Web 预览模式，请使用“导入文件夹 / 选择文件”加载本地文档');
+  }
+
+  const dto = await tauriInvoke<TauriDirListingDto>('compare_list_directory', {
+    dirPath: clean,
+    includeSubdirs,
+  });
+
+  return {
+    dirPath: dto.dirPath,
+    parentPath: dto.parentPath,
+    entries: dto.entries.map((e) => ({
+      ...e,
+      sourceKind: 'local_file',
+    })),
+    truncated: dto.truncated,
+  };
+}
+
+export async function pickCompareDirectory(): Promise<string | null> {
+  if (!isDesktopTauriRuntime()) return null;
+  return await tauriInvoke<string | null>('compare_pick_directory', {
+    title: '选择多栏对比文件夹',
+  });
+}
+
+export async function pickCompareFile(): Promise<CompareFileRef | null> {
+  if (!isDesktopTauriRuntime()) return null;
+  const pickedPath = await tauriInvoke<string | null>('compare_pick_files', {
+    title: '选择要对比的文档',
+    filters: [
+      {
+        name: '多栏支持文档',
+        extensions: ['docx', 'doc', 'md', 'markdown', 'txt', 'pdf', 'xlsx', 'xls', 'csv', 'json', 'log'],
+      },
+      { name: 'Word 文档', extensions: ['docx', 'doc'] },
+      { name: 'PDF 文档', extensions: ['pdf'] },
+      { name: '表格文件', extensions: ['xlsx', 'xls', 'csv'] },
+      { name: 'Markdown / 文本', extensions: ['md', 'markdown', 'txt', 'log', 'json'] },
+    ],
+  });
+  if (!pickedPath) return null;
+  const payload = await tauriInvoke<TauriFilePayloadDto>('compare_read_local_file', {
+    filePath: pickedPath,
+  });
+  return {
+    id: `local_file:${payload.path}`,
+    sourceKind: 'local_file',
+    name: payload.name,
+    ext: payload.ext,
+    path: payload.path,
+    parentDir: payload.parentDir,
+    sizeBytes: payload.sizeBytes,
+    modifiedMs: payload.modifiedMs,
+  };
+}
+
+export async function readCompareFileBytes(
+  fileRef: CompareFileRef
+): Promise<{ bytes: Uint8Array; updatedRef: CompareFileRef }> {
+  if (fileRef.sourceKind === 'browser_file') {
+    const cached = browserFileStore.get(fileRef.path);
+    if (!cached) {
+      throw new Error(`浏览器内存文件已失效（${fileRef.name}），请重新拖入或选择文件夹`);
+    }
+    return { bytes: cached.bytes, updatedRef: cached.ref };
+  }
+
+  if (fileRef.sourceKind === 'internal_doc') {
+    return { bytes: new Uint8Array(0), updatedRef: fileRef };
+  }
+
+  if (!isDesktopTauriRuntime()) {
+    throw new Error(`无法在 Web 预览模式下直接读取磁盘路径 ${fileRef.path}`);
+  }
+
+  const dto = await tauriInvoke<TauriFilePayloadDto>('compare_read_local_file', {
+    filePath: fileRef.path,
+  });
+  const bytes = base64ToUint8Array(dto.base64Content);
+  return {
+    bytes,
+    updatedRef: {
+      ...fileRef,
+      name: dto.name,
+      ext: dto.ext,
+      path: dto.path,
+      parentDir: dto.parentDir,
+      sizeBytes: dto.sizeBytes,
+      modifiedMs: dto.modifiedMs,
+    },
+  };
+}
+
+export async function convertLegacyDocToDocx(fileRef: CompareFileRef): Promise<{
+  info: DocConversionInfo;
+  docxBytes?: Uint8Array;
+  fallbackText?: string;
+}> {
+  if (fileRef.sourceKind === 'browser_file') {
+    const cached = browserFileStore.get(fileRef.path);
+    const raw = cached?.bytes ?? new Uint8Array(0);
+    const extracted = extractPrintableRunsFallback(raw);
+    return {
+      info: {
+        status: extracted ? 'fallback_text' : 'unavailable',
+        reason: 'Web 预览模式不支持调用本机 Word/LibreOffice 转换 .doc，桌面端打开可自动完整转换。',
+      },
+      fallbackText: extracted || undefined,
+    };
+  }
+
+  if (!isDesktopTauriRuntime()) {
+    return {
+      info: {
+        status: 'unavailable',
+        reason: '当前环境未挂载桌面内核，无法调用本机 .doc 无头转换器。',
+      },
+    };
+  }
+
+  const dto = await tauriInvoke<TauriDocConvertDto>('compare_convert_doc_to_docx', {
+    docPath: fileRef.path,
+  });
+
+  if (dto.status === 'converted' && dto.base64Docx) {
+    return {
+      info: {
+        status: 'converted',
+        converterName: dto.converterName ?? 'Office',
+      },
+      docxBytes: base64ToUint8Array(dto.base64Docx),
+    };
+  }
+
+  return {
+    info: {
+      status: dto.status,
+      reason: dto.reason ?? undefined,
+    },
+    fallbackText: dto.fallbackText ?? undefined,
+  };
+}
+
+function extractPrintableRunsFallback(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  let run = '';
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const code = bytes[i] | (bytes[i + 1] << 8);
+    const ok =
+      (code >= 0x20 && code <= 0x7e) ||
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      code === 0x0a ||
+      code === 0x0d;
+    if (ok) {
+      run += String.fromCharCode(code);
+    } else {
+      if (run.trim().length >= 8) chunks.push(run.trim());
+      run = '';
+    }
+  }
+  if (run.trim().length >= 8) chunks.push(run.trim());
+  return chunks.join('\n').slice(0, 12000);
+}
+
+export async function statCompareLocalFiles(paths: string[]): Promise<FileStatFingerprint[]> {
+  if (!isDesktopTauriRuntime() || paths.length === 0) return [];
+  return await tauriInvoke<FileStatFingerprint[]>('compare_stat_files', { paths });
+}
+
+export async function revealOrLaunchExternalFile(filePath: string, openDirectly = false): Promise<void> {
+  if (!isDesktopTauriRuntime()) return;
+  if (openDirectly) {
+    await tauriInvoke('launch_custom_target', { target: filePath });
+  } else {
+    await tauriInvoke('reveal_in_explorer', { path: filePath });
+  }
+}

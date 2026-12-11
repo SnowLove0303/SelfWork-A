@@ -25,6 +25,7 @@ export const MODULES: ModuleItem[] = [
   { id: 'tasks', name: '待办清单', shortDesc: '任务管理', iconName: 'CheckSquare', category: 'workspace' },
   { id: 'mindmap', name: '思维导图', shortDesc: '灵感脑图构思', iconName: 'GitFork', category: 'workspace' },
   { id: 'docs', name: '文档表格', shortDesc: '知识库与多维表', iconName: 'FileText', category: 'workspace' },
+  { id: 'compare', name: '多栏阅览', shortDesc: '跨格式并排对照', iconName: 'Columns2', category: 'knowledge' },
 ];
 
 /**
@@ -60,6 +61,10 @@ export const MODULE_ACCENTS: Record<
   },
   docs: {
     dot: 'bg-intent-warning',
+    pillActive: 'vk-seg-active text-fg-primary font-medium',
+  },
+  compare: {
+    dot: 'bg-brand-sky',
     pillActive: 'vk-seg-active text-fg-primary font-medium',
   },
 };

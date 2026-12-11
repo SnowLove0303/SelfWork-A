@@ -32,6 +32,10 @@ import {
   resolveBackdropSurfaceVars,
   resolveEffectiveTheme,
 } from './utils/appearanceEngine.ts';
+import {
+  SEND_TO_COMPARE_EVENT,
+  type SendToCompareDetail,
+} from './services/compareSyncBridge.ts';
 
 // 动态兼容 Tauri 与 Web 预览环境
 async function pingTauriKernel(): Promise<WorkbenchKernelStatus> {
@@ -119,6 +123,11 @@ export default function App(): React.JSX.Element {
   const [pendingGraphGenSeq, setPendingGraphGenSeq] = useState(0);
   const [dbEpoch, setDbEpoch] = useState(0);
   const nextGraphGenSeqRef = useRef(0);
+  const [pendingComparePayload, setPendingComparePayload] = useState<{
+    seq: number;
+    detail: SendToCompareDetail;
+  } | null>(null);
+  const nextCompareSeqRef = useRef(0);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -146,6 +155,22 @@ export default function App(): React.JSX.Element {
     nextGraphGenSeqRef.current += 1;
     setActiveModule('mindmap');
     setPendingGraphGenSeq(nextGraphGenSeqRef.current);
+  }, []);
+
+  const handleConsumePendingCompare = useCallback(() => {
+    setPendingComparePayload(null);
+  }, []);
+
+  useEffect(() => {
+    const onSendToCompare = (ev: Event) => {
+      const detail = (ev as CustomEvent<SendToCompareDetail>).detail;
+      if (!detail?.fileRef) return;
+      nextCompareSeqRef.current += 1;
+      setPendingComparePayload({ seq: nextCompareSeqRef.current, detail });
+      setActiveModule('compare');
+    };
+    window.addEventListener(SEND_TO_COMPARE_EVENT, onSendToCompare);
+    return () => window.removeEventListener(SEND_TO_COMPARE_EVENT, onSendToCompare);
   }, []);
 
   const handleConsumePendingGraphGen = useCallback(() => {
@@ -330,6 +355,8 @@ export default function App(): React.JSX.Element {
             isGlobalSettingsOpen={isSettingsOpen}
             pendingGraphGenSeq={pendingGraphGenSeq}
             onConsumePendingGraphGen={handleConsumePendingGraphGen}
+            pendingComparePayload={pendingComparePayload}
+            onConsumePendingCompare={handleConsumePendingCompare}
           />
         </div>
 

@@ -6,6 +6,8 @@ import { LauncherDashboard } from './LauncherDashboard.tsx';
 import { TasksView } from './TasksView.tsx';
 import { MindMapView } from './MindMapView.tsx';
 import { DocsView } from './DocsView.tsx';
+import { CompareView } from './CompareView.tsx';
+import type { SendToCompareDetail } from '../services/compareSyncBridge.ts';
 
 interface SlotContainerProps {
   activeModule: ModuleId;
@@ -14,6 +16,8 @@ interface SlotContainerProps {
   isGlobalSettingsOpen?: boolean;
   pendingGraphGenSeq?: number;
   onConsumePendingGraphGen?: () => void;
+  pendingComparePayload?: { seq: number; detail: SendToCompareDetail } | null;
+  onConsumePendingCompare?: () => void;
 }
 
 export const SlotContainer: React.FC<SlotContainerProps> = ({
@@ -23,6 +27,8 @@ export const SlotContainer: React.FC<SlotContainerProps> = ({
   isGlobalSettingsOpen = false,
   pendingGraphGenSeq = 0,
   onConsumePendingGraphGen,
+  pendingComparePayload = null,
+  onConsumePendingCompare,
 }) => {
   return (
     <main className="flex-1 h-full w-full overflow-hidden box-border min-w-0 relative bg-transparent">
@@ -46,6 +52,11 @@ export const SlotContainer: React.FC<SlotContainerProps> = ({
           />
         ) : activeModule === 'docs' ? (
           <DocsView />
+        ) : activeModule === 'compare' ? (
+          <CompareView
+            pendingSendPayload={pendingComparePayload}
+            onConsumePendingSend={onConsumePendingCompare}
+          />
         ) : (
           <TasksView />
         )}

@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import {
+  buildBoundFolderQueue,
+  stepFolderQueue,
+  selectFolderQueueIndex,
+} from '../src/utils/folderQueueEngine.ts';
+import {
+  createInitialComparePanes,
+  normalizePersistedCompareStorage,
+  reconcileExternalFileStats,
+  resolveAutoRoutePaneIndex,
+  serializeCompareSnapshot,
+} from '../src/utils/compareSessionEngine.ts';
+import {
+  computeInlineWordDiff,
+  computeTextDiff,
+  diffTabularSheetsByKey,
+} from '../src/utils/compareDiffEngine.ts';
+import { searchAcrossComparePanes } from '../src/utils/compareSearchEngine.ts';
+
+function runTests() {
+  // 1. Folder Queue filtering, Office temp lock exclusion & < > carousel stepping (3 files)
+  const dirEntries = [
+    { name: '~$合同.docx', path: 'D:\\docs\\~$合同.docx', parentDir: 'D:\\docs', ext: 'docx', isDir: false, sizeBytes: 120, modifiedMs: 500, sourceKind: 'local_file' },
+    { name: '03_物料表.xlsx', path: 'D:\\docs\\03_物料表.xlsx', parentDir: 'D:\\docs', ext: 'xlsx', isDir: false, sizeBytes: 400, modifiedMs: 300, sourceKind: 'local_file' },
+    { name: '01_协议.docx', path: 'D:\\docs\\01_协议.docx', parentDir: 'D:\\docs', ext: 'docx', isDir: false, sizeBytes: 300, modifiedMs: 100, sourceKind: 'local_file' },
+    { name: '02_标准.pdf', path: 'D:\\docs\\02_标准.pdf', parentDir: 'D:\\docs', ext: 'pdf', isDir: false, sizeBytes: 900, modifiedMs: 200, sourceKind: 'local_file' },
+    { name: 'diagram.png', path: 'D:\\docs\\diagram.png', parentDir: 'D:\\docs', ext: 'png', isDir: false, sizeBytes: 500, modifiedMs: 250, sourceKind: 'local_file' },
+    { name: '子文件夹', path: 'D:\\docs\\子文件夹', parentDir: 'D:\\docs', ext: '', isDir: true, sizeBytes: 0, modifiedMs: 100, sourceKind: 'local_file' },
+  ];
+
+  const queue = buildBoundFolderQueue({
+    dirPath: 'D:\\docs',
+    entries: dirEntries,
+    filterGroup: 'supported',
+    sortOrder: 'name_asc',
+  });
+  assert.equal(queue.dirLabel, 'docs');
+  assert.equal(queue.entries.length, 3);
+  assert.equal(queue.currentIndex, 0);
+  assert.equal(queue.entries[0].name, '01_协议.docx');
+
+  const step1 = stepFolderQueue(queue, 1, true);
+  assert.equal(step1.queue.currentIndex, 1);
+  assert.equal(step1.selectedFile.name, '02_标准.pdf');
+
+  const step2 = stepFolderQueue(step1.queue, 1, true);
+  assert.equal(step2.queue.currentIndex, 2);
+  assert.equal(step2.selectedFile.name, '03_物料表.xlsx');
+
+  const stepWrap = stepFolderQueue(step2.queue, 1, true);
+  assert.equal(stepWrap.queue.currentIndex, 0);
+
+  const clampedPrev = stepFolderQueue(queue, -1, false);
+  assert.equal(clampedPrev.queue.currentIndex, 0);
+
+  const jumped = selectFolderQueueIndex(queue, 99);
+  assert.equal(jumped.queue.currentIndex, 2);
+  console.log('PASS: folder queue filters Office lockfiles, handles natural order, and steps 1/3 -> 2/3 -> 3/3 cleanly');
+
+  // 2. Negative empty folder queue + Blind Schema-Swap test (custom YAML/LOG format registry)
+  const emptyQueue = buildBoundFolderQueue({
+    dirPath: 'D:\\empty',
+    entries: [{ name: 'photo.png', path: 'D:\\empty\\photo.png', parentDir: 'D:\\empty', ext: 'png', isDir: false, sizeBytes: 10, modifiedMs: 1, sourceKind: 'local_file' }],
+    filterGroup: 'supported',
+  });
+  assert.equal(emptyQueue.entries.length, 0);
+  assert.equal(emptyQueue.currentIndex, -1);
+  assert.equal(stepFolderQueue(emptyQueue, 1).selectedFile, null);
+
+  const customSpecs = [
+    { ext: 'yaml', label: 'YAML Config', badgeText: 'YAML', family: 'text', decoderKind: 'text', capabilities: { visualView: true, outline: false, textExtract: true, tabular: false, textDiff: true, tabularDiff: false } },
+  ];
+  const customFilters = [{ id: 'supported', label: 'YAML Only', families: ['text'] }];
+  const blindQueue = buildBoundFolderQueue({
+    dirPath: '/configs',
+    entries: [
+      { name: 'app.yaml', path: '/configs/app.yaml', parentDir: '/configs', ext: 'yaml', isDir: false, sizeBytes: 50, modifiedMs: 1, sourceKind: 'local_file' },
+      { name: 'notes.docx', path: '/configs/notes.docx', parentDir: '/configs', ext: 'docx', isDir: false, sizeBytes: 50, modifiedMs: 1, sourceKind: 'local_file' },
+    ],
+    filterPolicies: customFilters,
+    formatSpecs: customSpecs,
+  });
+  assert.equal(blindQueue.entries.length, 1);
+  assert.equal(blindQueue.entries[0].ext, 'yaml');
+  console.log('PASS: empty folder boundary and blind custom L1 schema swap pass with zero engine edits');
+
+  // 3. Pin Lock pane routing, P2 session persistence normalization & P3 external file modification detection
+  const panes = createInitialComparePanes(3);
+  panes[0].isPinned = true;
+  panes[0].activeFile = { id: 'f1', sourceKind: 'local_file', name: 'base.docx', ext: 'docx', path: 'D:\\base.docx', parentDir: 'D:\\', sizeBytes: 100, modifiedMs: 1000 };
+  const route = resolveAutoRoutePaneIndex(panes, 2, 'pane-1');
+  assert.deepEqual(route, { status: 'ok', paneIndex: 1 });
+
+  panes[1].isPinned = true;
+  assert.deepEqual(resolveAutoRoutePaneIndex(panes, 2, 'pane-1'), { status: 'all_pinned', paneIndex: -1 });
+
+  const modifiedPanes = reconcileExternalFileStats(panes, [
+    { path: 'D:\\base.docx', exists: true, sizeBytes: 100, modifiedMs: 2500 },
+  ]);
+  assert.equal(modifiedPanes[0].externallyModified, true);
+
+  const snap = serializeCompareSnapshot({
+    id: 's1',
+    name: '合同核查',
+    layoutMode: '3-cols',
+    syncScroll: true,
+    diffMode: 'text',
+    diffLeftPaneId: 'pane-1',
+    diffRightPaneId: 'pane-2',
+    autoReDiffOnStep: true,
+    panes: modifiedPanes,
+  });
+  const normalized = normalizePersistedCompareStorage({
+    explorerCollapsed: true,
+    pinnedDirectories: [{ path: 'D:\\docs', label: '' }],
+    activeSession: snap,
+    savedSessions: [snap],
+  });
+  assert.equal(normalized.activeSession.layoutMode, '3-cols');
+  assert.equal(normalized.pinnedDirectories[0].label, 'docs');
+  assert.equal(normalizePersistedCompareStorage(null).activeSession.layoutMode, '2-cols');
+  console.log('PASS: Pin Lock protection, P2 session serialization/healing, and P3 external change detection pass');
+
+  // 4. Text Diff + Inline Word Diff + Tabular Key-Column Diff
+  const diffRes = computeTextDiff('pane-1', 'pane-2', '第一条 付款周期 30 天\n第二条 保留条\n', '第一条 付款周期 45 天\n第二条 保留条\n第三条 新增违约金\n');
+  assert.ok(diffRes.addedCount >= 2);
+  assert.ok(diffRes.removedCount >= 1);
+  assert.ok(diffRes.changeHunkIndices.length >= 2);
+  assert.equal(computeTextDiff('pane-1', 'pane-2', 'same\n', 'same\n').changeHunkIndices.length, 0);
+  const inlineSegs = computeInlineWordDiff('周期 30 天', '周期 45 天');
+  assert.ok(inlineSegs.some((s) => s.type === 'removed' && s.value.includes('30')));
+  assert.ok(inlineSegs.some((s) => s.type === 'added' && s.value.includes('45')));
+
+  const tabularDiff = diffTabularSheetsByKey(
+    'pane-1',
+    'pane-2',
+    'BOM',
+    { name: 'BOM', headers: ['编号', '名称', '含量'], rows: [['A01', '乙醇', '99%'], ['A02', '丙酮', '1%']], totalRows: 2, totalCols: 3 },
+    { name: 'BOM', headers: ['编号', '名称', '含量'], rows: [['A02', '丙酮', '1%'], ['A01', '乙醇', '98%'], ['A03', '水', '1%']], totalRows: 3, totalCols: 3 },
+    0
+  );
+  assert.deepEqual(tabularDiff.counts, { added: 1, removed: 0, modified: 1, unchanged: 1 });
+  const modRow = tabularDiff.rows.find((r) => r.key === 'A01');
+  assert.deepEqual(modRow.changedColIndices, [2]);
+  console.log('PASS: text diff anchors, inline word diff, and order-independent Excel Key-Column diff pass');
+
+  // 5. Cross-pane search across Markdown, PDF & Excel + invalid regex guard (negative)
+  const searchPanes = createInitialComparePanes(3);
+  const docs = {
+    'pane-1': {
+      decoderKind: 'markdown',
+      textBlocks: [{ index: 0, id: 'b0', text: '测试配方含有 64-17-5 乙醇溶液。' }],
+    },
+    'pane-2': {
+      decoderKind: 'pdf',
+      textBlocks: [{ index: 0, id: 'p2', pageNumber: 2, text: 'CAS No: 64-17-5 (Ethanol)' }],
+    },
+    'pane-3': {
+      decoderKind: 'tabular',
+      textBlocks: [],
+      sheets: [{ name: '成分表', headers: ['CAS', '名称'], rows: [['64-17-5', '乙醇'], ['67-64-1', '丙酮']], totalRows: 2, totalCols: 2 }],
+    },
+  };
+  const found = searchAcrossComparePanes(searchPanes, 3, docs, '64-17-5');
+  assert.equal(found.compiled.ok, true);
+  assert.equal(found.totalHits, 3);
+  assert.equal(found.results[1].matches[0].pageNumber, 2);
+  assert.equal(found.results[2].matches[0].sheetName, '成分表');
+
+  const badRegex = searchAcrossComparePanes(searchPanes, 3, docs, '[unclosed(', { isRegex: true });
+  assert.equal(badRegex.compiled.ok, false);
+  assert.equal(badRegex.totalHits, 0);
+  console.log('PASS: cross-pane multi-format search & malformed regex guard pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (5 suites)');
+}
+
+runTests();

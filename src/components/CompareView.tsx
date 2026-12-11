@@ -1,0 +1,951 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  CompareDiffMode,
+  CompareFileRef,
+  CompareFilterGroupId,
+  CompareLayoutMode,
+  ComparePaneState,
+  CompareWorkspaceSnapshot,
+  DecodedCompareDocument,
+  DirectoryEntryItem,
+  PersistedCompareStorage,
+} from '../types/compare.ts';
+import {
+  createComparePaneState,
+  createDefaultPersistedCompareStorage,
+  createInitialComparePanes,
+  getVisiblePaneCount,
+  pushRecentDirectory,
+  reconcileExternalFileStats,
+  removePinnedDirectory,
+  resolveAutoRoutePaneIndex,
+  serializeCompareSnapshot,
+  upsertPinnedDirectory,
+} from '../utils/compareSessionEngine.ts';
+import {
+  buildBoundFolderQueue,
+  selectFolderQueueIndex,
+  stepFolderQueue,
+} from '../utils/folderQueueEngine.ts';
+import { computeTextDiff } from '../utils/compareDiffEngine.ts';
+import { searchAcrossComparePanes } from '../utils/compareSearchEngine.ts';
+import {
+  isDesktopTauriRuntime,
+  listCompareDirectory,
+  pickCompareDirectory,
+  pickCompareFile,
+  registerBrowserFiles,
+  registerSyntheticVirtualDirectory,
+  revealOrLaunchExternalFile,
+  statCompareLocalFiles,
+} from '../services/compareBridge.ts';
+import { decodeCompareDocument } from '../services/compareDecoders.ts';
+import {
+  loadPersistedCompareStorage,
+  pushCompareExcerptToDoc,
+  pushCompareExcerptToTask,
+  savePersistedCompareStorage,
+  type SendToCompareDetail,
+} from '../services/compareSyncBridge.ts';
+import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
+import { useElementWidth, useResizablePanel } from '../hooks/useResizablePanel.ts';
+import { resolveToolbarDensity, type ToolbarDensityTier } from '../utils/toolbarDensity.ts';
+import { CompareExplorerSidebar } from './compare/CompareExplorerSidebar.tsx';
+import { CompareToolbar } from './compare/CompareToolbar.tsx';
+import { ComparePane } from './compare/ComparePane.tsx';
+import { CompareDiffView } from './compare/CompareDiffView.tsx';
+import { CompareInternalDocModal } from './compare/CompareInternalDocModal.tsx';
+
+const COMPARE_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'compact'>[] = [
+  { mode: 'comfortable', minWidth: 820 },
+];
+
+interface CompareViewProps {
+  pendingSendPayload?: { seq: number; detail: SendToCompareDetail } | null;
+  onConsumePendingSend?: () => void;
+}
+
+declare global {
+  interface Window {
+    __SELFWORK_COMPARE_TEST_HOOKS__?: {
+      registerVirtualDirectory: typeof registerSyntheticVirtualDirectory;
+      navigateExplorer: (dirPath: string) => Promise<void>;
+      bindDirectoryToPane: (dirPath: string, paneIdx: number) => Promise<void>;
+    };
+  }
+}
+
+export const CompareView: React.FC<CompareViewProps> = ({
+  pendingSendPayload = null,
+  onConsumePendingSend,
+}) => {
+  const [persisted, setPersisted] = useState<PersistedCompareStorage>(() =>
+    createDefaultPersistedCompareStorage()
+  );
+  const [hydrated, setHydrated] = useState(false);
+
+  const [panes, setPanes] = useState<ComparePaneState[]>(() => createInitialComparePanes(4));
+  const [docsByPaneId, setDocsByPaneId] = useState<Record<string, DecodedCompareDocument>>({});
+  const [activePaneId, setActivePaneId] = useState<string>('pane-1');
+  const [maximizedPaneId, setMaximizedPaneId] = useState<string | null>(null);
+
+  const [layoutMode, setLayoutMode] = useState<CompareLayoutMode>('2-cols');
+  const [syncScroll, setSyncScroll] = useState(false);
+  const [diffMode, setDiffMode] = useState<CompareDiffMode>('off');
+  const [diffLeftPaneId, setDiffLeftPaneId] = useState('pane-1');
+  const [diffRightPaneId, setDiffRightPaneId] = useState('pane-2');
+  const [autoReDiffOnStep, setAutoReDiffOnStep] = useState(true);
+  const [activeDiffCursor, setActiveDiffCursor] = useState(0);
+
+  const [explorerCollapsed, setExplorerCollapsed] = useState(false);
+  const [explorerDir, setExplorerDir] = useState('');
+  const [explorerParentDir, setExplorerParentDir] = useState<string | null>(null);
+  const [explorerEntries, setExplorerEntries] = useState<DirectoryEntryItem[]>([]);
+  const [explorerLoading, setExplorerLoading] = useState(false);
+  const [explorerError, setExplorerError] = useState<string | null>(null);
+  const [explorerFilterGroup, setExplorerFilterGroup] =
+    useState<CompareFilterGroupId>('supported');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const [internalModalPaneId, setInternalModalPaneId] = useState<string | null>(null);
+  const [paneWidthRatios, setPaneWidthRatios] = useState<number[]>([0.5, 0.5, 0.333, 0.25]);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageWidth = useElementWidth(stageRef);
+  const isCompactToolbar =
+    resolveToolbarDensity(stageWidth, COMPARE_HEADER_DENSITY_POLICY, 'compact') === 'compact';
+
+  const scrollContainersRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const syncingScrollGuardRef = useRef<string | null>(null);
+  const browserPickerInputRef = useRef<HTMLInputElement>(null);
+  const pendingBrowserPickPaneRef = useRef<string | null>(null);
+  const consumedSendSeqRef = useRef<number>(0);
+
+  const explorerResize = useResizablePanel({
+    id: 'compare-explorer-sidebar',
+    defaultWidth: 248,
+    minWidth: 196,
+    maxWidth: 380,
+    containerRef,
+    minRemainingWidth: 520,
+    direction: 'right',
+    disabled: explorerCollapsed,
+  });
+
+  const showToast = useCallback((msg: string) => {
+    setToastNotice(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastNotice) return;
+    const t = setTimeout(() => setToastNotice(null), 3200);
+    return () => clearTimeout(t);
+  }, [toastNotice]);
+
+  const loadFileIntoPane = useCallback(async (paneId: string, fileRef: CompareFileRef) => {
+    setPanes((prev) =>
+      prev.map((p) =>
+        p.id === paneId
+          ? {
+              ...p,
+              activeFile: fileRef,
+              externallyModified: false,
+              loadStatus: 'loading',
+              loadError: null,
+            }
+          : p
+      )
+    );
+    try {
+      const decoded = await decodeCompareDocument(fileRef);
+      setDocsByPaneId((prev) => ({ ...prev, [paneId]: decoded }));
+      setPanes((prev) =>
+        prev.map((p) =>
+          p.id === paneId
+            ? {
+                ...p,
+                activeFile: decoded.fileRef,
+                externallyModified: false,
+                loadStatus: 'ready',
+                loadError: null,
+              }
+            : p
+        )
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPanes((prev) =>
+        prev.map((p) =>
+          p.id === paneId
+            ? { ...p, loadStatus: 'error', loadError: msg }
+            : p
+        )
+      );
+    }
+  }, []);
+
+  const navigateExplorerDir = useCallback(async (dirPath: string) => {
+    setExplorerLoading(true);
+    setExplorerError(null);
+    try {
+      const res = await listCompareDirectory(dirPath, false);
+      setExplorerDir(res.dirPath);
+      setExplorerParentDir(res.parentPath);
+      setExplorerEntries(res.entries);
+      setPersisted((prev) => ({
+        ...prev,
+        lastDirectory: res.dirPath,
+        recentDirectories: pushRecentDirectory(prev.recentDirectories, res.dirPath),
+      }));
+    } catch (err) {
+      setExplorerError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExplorerLoading(false);
+    }
+  }, []);
+
+  const bindDirectoryToPane = useCallback(
+    async (dirPath: string, paneIdx: number, preferredFilePath?: string | null) => {
+      try {
+        const res = await listCompareDirectory(dirPath, false);
+        const queue = buildBoundFolderQueue({
+          dirPath: res.dirPath,
+          entries: res.entries,
+          filterGroup: explorerFilterGroup,
+          sortOrder: 'name_asc',
+          selectedFilePath: preferredFilePath,
+        });
+        const targetPane = panes[paneIdx];
+        if (!targetPane) return;
+
+        const chosenFile =
+          queue.currentIndex >= 0 ? queue.entries[queue.currentIndex] : null;
+        setPanes((prev) =>
+          prev.map((p, idx) =>
+            idx === paneIdx
+              ? {
+                  ...p,
+                  boundFolder: queue,
+                  activeFile: chosenFile ?? p.activeFile,
+                }
+              : p
+          )
+        );
+        setActivePaneId(targetPane.id);
+
+        if (chosenFile) {
+          await loadFileIntoPane(targetPane.id, chosenFile);
+        } else {
+          showToast(`目录「${queue.dirLabel}」下暂无匹配文档，已保留引导态`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [explorerFilterGroup, loadFileIntoPane, panes, showToast]
+  );
+
+  // 初始水合持久化状态（P2）
+  useEffect(() => {
+    let active = true;
+    loadPersistedCompareStorage()
+      .then(async (loaded) => {
+        if (!active) return;
+        setPersisted(loaded);
+        setExplorerCollapsed(loaded.explorerCollapsed);
+        setExplorerFilterGroup(loaded.explorerFilterGroup);
+        setLayoutMode(loaded.activeSession.layoutMode);
+        setSyncScroll(loaded.activeSession.syncScroll);
+        setDiffMode(loaded.activeSession.diffMode);
+        setDiffLeftPaneId(loaded.activeSession.diffLeftPaneId);
+        setDiffRightPaneId(loaded.activeSession.diffRightPaneId);
+        setAutoReDiffOnStep(loaded.activeSession.autoReDiffOnStep);
+
+        const nextPanes = loaded.activeSession.panes.map((saved, i) => ({
+          ...createComparePaneState(i),
+          id: saved.id,
+          isPinned: saved.isPinned,
+          activeFile: saved.activeFile,
+          zoomPercent: saved.zoomPercent,
+          activeSheetIndex: saved.activeSheetIndex,
+        }));
+        setPanes(nextPanes);
+        setHydrated(true);
+
+        if (loaded.lastDirectory) {
+          void navigateExplorerDir(loaded.lastDirectory).catch(() => undefined);
+        }
+
+        for (let i = 0; i < loaded.activeSession.panes.length; i++) {
+          const sp = loaded.activeSession.panes[i];
+          if (sp.boundFolderDir && sp.activeFile?.sourceKind === 'local_file') {
+            void bindDirectoryToPane(sp.boundFolderDir, i, sp.activeFile.path);
+          } else if (sp.activeFile && (sp.activeFile.sourceKind !== 'browser_file')) {
+            void loadFileIntoPane(sp.id, sp.activeFile);
+          }
+        }
+      })
+      .catch(() => setHydrated(true));
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 自动防抖落盘（P2）
+  useEffect(() => {
+    if (!hydrated) return;
+    const snap = serializeCompareSnapshot({
+      id: 'active',
+      name: '默认工作现场',
+      layoutMode,
+      syncScroll,
+      diffMode,
+      diffLeftPaneId,
+      diffRightPaneId,
+      autoReDiffOnStep,
+      panes,
+    });
+    const nextStorage: PersistedCompareStorage = {
+      ...persisted,
+      explorerCollapsed,
+      lastDirectory: explorerDir,
+      explorerFilterGroup,
+      activeSession: snap,
+    };
+    const timer = setTimeout(() => {
+      void savePersistedCompareStorage(nextStorage);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    hydrated,
+    layoutMode,
+    syncScroll,
+    diffMode,
+    diffLeftPaneId,
+    diffRightPaneId,
+    autoReDiffOnStep,
+    panes,
+    explorerCollapsed,
+    explorerDir,
+    explorerFilterGroup,
+    persisted,
+  ]);
+
+  // 外部磁盘文件变更轮询（P3）
+  useEffect(() => {
+    if (!isDesktopTauriRuntime()) return;
+    const pollStats = async () => {
+      const localPaths = panes
+        .map((p) => p.activeFile)
+        .filter((f): f is CompareFileRef => Boolean(f && f.sourceKind === 'local_file'))
+        .map((f) => f.path);
+      if (localPaths.length === 0) return;
+      try {
+        const stats = await statCompareLocalFiles(localPaths);
+        setPanes((prev) => reconcileExternalFileStats(prev, stats));
+      } catch {
+        // ignore transient FS stat noise
+      }
+    };
+    const timer = setInterval(() => void pollStats(), 4000);
+    return () => clearInterval(timer);
+  }, [panes]);
+
+  const visiblePaneCount = getVisiblePaneCount(layoutMode);
+
+  // 处理来自「文档表格」等模块的“送入多栏对比”事件
+  useEffect(() => {
+    if (!pendingSendPayload || pendingSendPayload.seq === consumedSendSeqRef.current) return;
+    consumedSendSeqRef.current = pendingSendPayload.seq;
+    const target = pendingSendPayload.detail.targetPaneId;
+    if (target) {
+      void loadFileIntoPane(target, pendingSendPayload.detail.fileRef);
+    } else {
+      const resolved = resolveAutoRoutePaneIndex(panes, visiblePaneCount, activePaneId);
+      if (resolved.status === 'all_pinned') {
+        showToast('所有可见栏位均已锁定，请先解锁至少一栏再接收外部对比文档');
+      } else {
+        const dstPane = panes[resolved.paneIndex];
+        if (dstPane) {
+          setActivePaneId(dstPane.id);
+          void loadFileIntoPane(dstPane.id, pendingSendPayload.detail.fileRef);
+        }
+      }
+    }
+    onConsumePendingSend?.();
+  }, [
+    pendingSendPayload,
+    panes,
+    visiblePaneCount,
+    activePaneId,
+    loadFileIntoPane,
+    onConsumePendingSend,
+    showToast,
+  ]);
+
+  // 暴露确定性 Web/CDP 验证钩子（供无头测试注入虚拟多格式文件夹，无任何生产硬编码）
+  useEffect(() => {
+    window.__SELFWORK_COMPARE_TEST_HOOKS__ = {
+      registerVirtualDirectory: (dirPath, items) => registerSyntheticVirtualDirectory(dirPath, items),
+      navigateExplorer: navigateExplorerDir,
+      bindDirectoryToPane: async (dirPath, paneIdx) => {
+        await bindDirectoryToPane(dirPath, paneIdx);
+      },
+    };
+    return () => {
+      delete window.__SELFWORK_COMPARE_TEST_HOOKS__;
+    };
+  }, [navigateExplorerDir, bindDirectoryToPane]);
+
+  const handleOpenFileAutoOrTarget = useCallback(
+    (fileRef: CompareFileRef, explicitPaneIdx?: number) => {
+      if (typeof explicitPaneIdx === 'number') {
+        const pane = panes[explicitPaneIdx];
+        if (!pane) return;
+        if (pane.isPinned) {
+          showToast(`栏 ${explicitPaneIdx + 1} 已锁定，请先解除图钉锁定再替换`);
+          return;
+        }
+        setActivePaneId(pane.id);
+        void loadFileIntoPane(pane.id, fileRef);
+        return;
+      }
+
+      const route = resolveAutoRoutePaneIndex(panes, visiblePaneCount, activePaneId);
+      if (route.status === 'all_pinned') {
+        showToast('当前可见栏位均已锁定，请解锁其中一栏或切换到更多栏位');
+        return;
+      }
+      const targetPane = panes[route.paneIndex];
+      if (!targetPane) return;
+      setActivePaneId(targetPane.id);
+      void loadFileIntoPane(targetPane.id, fileRef);
+    },
+    [panes, visiblePaneCount, activePaneId, loadFileIntoPane, showToast]
+  );
+
+  const handleStepFolder = useCallback(
+    (paneId: string, delta: number) => {
+      const target = panes.find((p) => p.id === paneId);
+      if (!target || !target.boundFolder) return;
+      const { queue, selectedFile } = stepFolderQueue(target.boundFolder, delta, true);
+      setPanes((prev) =>
+        prev.map((p) => (p.id === paneId ? { ...p, boundFolder: queue } : p))
+      );
+      if (selectedFile) {
+        void loadFileIntoPane(paneId, selectedFile);
+        if (diffMode !== 'off' && autoReDiffOnStep) {
+          setActiveDiffCursor(0);
+        }
+      }
+    },
+    [panes, loadFileIntoPane, diffMode, autoReDiffOnStep]
+  );
+
+  const handleSelectFolderIndex = useCallback(
+    (paneId: string, index: number) => {
+      const target = panes.find((p) => p.id === paneId);
+      if (!target || !target.boundFolder) return;
+      const { queue, selectedFile } = selectFolderQueueIndex(target.boundFolder, index);
+      setPanes((prev) =>
+        prev.map((p) => (p.id === paneId ? { ...p, boundFolder: queue } : p))
+      );
+      if (selectedFile) {
+        void loadFileIntoPane(paneId, selectedFile);
+      }
+    },
+    [panes, loadFileIntoPane]
+  );
+
+  const handleOpenLocalFileForPane = useCallback(
+    async (paneId: string) => {
+      if (isDesktopTauriRuntime()) {
+        const picked = await pickCompareFile();
+        if (picked) {
+          await loadFileIntoPane(paneId, picked);
+        }
+      } else {
+        pendingBrowserPickPaneRef.current = paneId;
+        browserPickerInputRef.current?.click();
+      }
+    },
+    [loadFileIntoPane]
+  );
+
+  const handleBindFolderForPane = useCallback(
+    async (paneId: string) => {
+      const paneIdx = panes.findIndex((p) => p.id === paneId);
+      if (paneIdx < 0) return;
+      if (isDesktopTauriRuntime()) {
+        const dir = await pickCompareDirectory();
+        if (dir) {
+          await navigateExplorerDir(dir);
+          await bindDirectoryToPane(dir, paneIdx);
+        }
+      } else if (explorerDir) {
+        await bindDirectoryToPane(explorerDir, paneIdx);
+      } else {
+        showToast('Web 预览请先通过左上角文件夹图标导入目录后绑定到栏位');
+      }
+    },
+    [panes, explorerDir, navigateExplorerDir, bindDirectoryToPane, showToast]
+  );
+
+  const registerScrollContainer = useCallback((paneId: string, el: HTMLDivElement | null) => {
+    if (el) scrollContainersRef.current.set(paneId, el);
+    else scrollContainersRef.current.delete(paneId);
+  }, []);
+
+  const handleScrollRatioChange = useCallback(
+    (sourcePaneId: string, ratio: number) => {
+      if (!syncScroll || syncingScrollGuardRef.current) return;
+      syncingScrollGuardRef.current = sourcePaneId;
+      for (const [id, el] of scrollContainersRef.current.entries()) {
+        if (id === sourcePaneId) continue;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        el.scrollTop = Math.round(maxScroll * ratio);
+      }
+      requestAnimationFrame(() => {
+        syncingScrollGuardRef.current = null;
+      });
+    },
+    [syncScroll]
+  );
+
+  // 跨栏联合搜索（L2）
+  const searchSummary = useMemo(
+    () => searchAcrossComparePanes(panes, visiblePaneCount, docsByPaneId, searchQuery),
+    [panes, visiblePaneCount, docsByPaneId, searchQuery]
+  );
+
+  // 自动计算文本 Diff（响应 P1 文件夹切档自动重算）
+  const leftDiffDoc = docsByPaneId[diffLeftPaneId];
+  const rightDiffDoc = docsByPaneId[diffRightPaneId];
+  const textDiffResult = useMemo(() => {
+    if (diffMode !== 'text' || !leftDiffDoc || !rightDiffDoc) return null;
+    if (leftDiffDoc.isScannedPdf || rightDiffDoc.isScannedPdf) return null;
+    return computeTextDiff(
+      diffLeftPaneId,
+      diffRightPaneId,
+      leftDiffDoc.plainText,
+      rightDiffDoc.plainText
+    );
+  }, [diffMode, diffLeftPaneId, diffRightPaneId, leftDiffDoc, rightDiffDoc]);
+
+  const diffChangeCount = textDiffResult?.changeHunkIndices.length ?? 0;
+
+  const handleStepDiffAnchor = (delta: number) => {
+    if (diffChangeCount === 0) return;
+    setActiveDiffCursor((prev) => ((prev + delta) % diffChangeCount + diffChangeCount) % diffChangeCount);
+  };
+
+  const handleSaveSession = (name: string) => {
+    const snap = serializeCompareSnapshot({
+      id: `cmp_${Date.now()}`,
+      name,
+      layoutMode,
+      syncScroll,
+      diffMode,
+      diffLeftPaneId,
+      diffRightPaneId,
+      autoReDiffOnStep,
+      panes,
+    });
+    setPersisted((prev) => ({
+      ...prev,
+      savedSessions: [snap, ...prev.savedSessions].slice(0, 20),
+    }));
+    showToast(`已保存比对工作集「${name}」`);
+  };
+
+  const handleLoadSession = (snap: CompareWorkspaceSnapshot) => {
+    setLayoutMode(snap.layoutMode);
+    setSyncScroll(snap.syncScroll);
+    setDiffMode(snap.diffMode);
+    setDiffLeftPaneId(snap.diffLeftPaneId);
+    setDiffRightPaneId(snap.diffRightPaneId);
+    setAutoReDiffOnStep(snap.autoReDiffOnStep);
+    const restoredPanes = snap.panes.map((sp, idx) => ({
+      ...createComparePaneState(idx),
+      id: sp.id,
+      isPinned: sp.isPinned,
+      activeFile: sp.activeFile,
+      zoomPercent: sp.zoomPercent,
+      activeSheetIndex: sp.activeSheetIndex,
+    }));
+    setPanes(restoredPanes);
+    snap.panes.forEach((sp, idx) => {
+      if (sp.boundFolderDir) {
+        void bindDirectoryToPane(sp.boundFolderDir, idx, sp.activeFile?.path);
+      } else if (sp.activeFile) {
+        void loadFileIntoPane(sp.id, sp.activeFile);
+      }
+    });
+    showToast(`已恢复工作集「${snap.name}」`);
+  };
+
+  const handleDeleteSession = (id: string) => {
+    setPersisted((prev) => ({
+      ...prev,
+      savedSessions: prev.savedSessions.filter((s) => s.id !== id),
+    }));
+  };
+
+  const displayedPanes = maximizedPaneId
+    ? panes.filter((p) => p.id === maximizedPaneId)
+    : panes.slice(0, visiblePaneCount);
+
+  return (
+    <div ref={containerRef} className="flex flex-1 h-full w-full overflow-hidden min-w-0">
+      <input
+        ref={browserPickerInputRef}
+        type="file"
+        multiple
+        accept=".docx,.doc,.md,.markdown,.txt,.pdf,.xlsx,.xls,.csv,.json,.log"
+        className="hidden"
+        onChange={async (e) => {
+          const files = e.target.files;
+          const targetPane = pendingBrowserPickPaneRef.current;
+          pendingBrowserPickPaneRef.current = null;
+          if (files && files.length > 0 && targetPane) {
+            const { fileRefs } = await registerBrowserFiles(files);
+            if (fileRefs[0]) await loadFileIntoPane(targetPane, fileRefs[0]);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {!explorerCollapsed && (
+        <>
+          <CompareExplorerSidebar
+            width={explorerResize.width}
+            isResizing={explorerResize.isDragging}
+            currentDir={explorerDir}
+            parentDir={explorerParentDir}
+            entries={explorerEntries}
+            loading={explorerLoading}
+            error={explorerError}
+            filterGroup={explorerFilterGroup}
+            pinnedDirs={persisted.pinnedDirectories}
+            recentDirs={persisted.recentDirectories}
+            activePaneIndex={Math.max(0, panes.findIndex((p) => p.id === activePaneId))}
+            visiblePaneCount={visiblePaneCount}
+            onChangeFilterGroup={setExplorerFilterGroup}
+            onNavigateDir={(d) => void navigateExplorerDir(d)}
+            onPickDirectoryNative={async () => {
+              const dir = await pickCompareDirectory();
+              if (dir) await navigateExplorerDir(dir);
+            }}
+            onImportBrowserDirectory={async (files) => {
+              const { dirPath } = await registerBrowserFiles(files);
+              await navigateExplorerDir(dirPath);
+            }}
+            onImportBrowserFiles={async (files) => {
+              const { dirPath, fileRefs } = await registerBrowserFiles(files);
+              await navigateExplorerDir(dirPath);
+              if (fileRefs[0]) handleOpenFileAutoOrTarget(fileRefs[0]);
+            }}
+            onTogglePinDir={(dirPath) => {
+              setPersisted((prev) => {
+                const exists = prev.pinnedDirectories.some(
+                  (p) => p.path.toLowerCase() === dirPath.toLowerCase()
+                );
+                return {
+                  ...prev,
+                  pinnedDirectories: exists
+                    ? removePinnedDirectory(prev.pinnedDirectories, dirPath)
+                    : upsertPinnedDirectory(prev.pinnedDirectories, dirPath),
+                };
+              });
+            }}
+            onOpenFileInPane={handleOpenFileAutoOrTarget}
+            onBindFolderToPane={(dir, idx) =>
+              void bindDirectoryToPane(dir, typeof idx === 'number' ? idx : 0)
+            }
+            onRevealInExplorer={(path) => void revealOrLaunchExternalFile(path, false)}
+            onCollapse={() => setExplorerCollapsed(true)}
+          />
+          <PanelResizeHandle
+            isDragging={explorerResize.isDragging}
+            onPointerDown={explorerResize.handlePointerDown}
+            onDoubleClick={explorerResize.resetWidth}
+            onKeyDown={explorerResize.handleKeyDown}
+            ariaLabel="调整目录资源管理器宽度"
+          />
+        </>
+      )}
+
+      {/* 右侧主对比舞台 */}
+      <div
+        ref={stageRef}
+        className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient relative"
+      >
+        <CompareToolbar
+          compactMode={isCompactToolbar}
+          explorerCollapsed={explorerCollapsed}
+          onExpandExplorer={() => setExplorerCollapsed(false)}
+          layoutMode={layoutMode}
+          onChangeLayoutMode={(m) => {
+            setMaximizedPaneId(null);
+            setLayoutMode(m);
+          }}
+          syncScroll={syncScroll}
+          onToggleSyncScroll={() => setSyncScroll((v) => !v)}
+          diffMode={diffMode}
+          onChangeDiffMode={(m) => {
+            setActiveDiffCursor(0);
+            setDiffMode(m);
+          }}
+          autoReDiffOnStep={autoReDiffOnStep}
+          onToggleAutoReDiff={() => setAutoReDiffOnStep((v) => !v)}
+          diffLeftPaneId={diffLeftPaneId}
+          diffRightPaneId={diffRightPaneId}
+          panes={panes}
+          visiblePaneCount={visiblePaneCount}
+          onChangeDiffPair={(l, r) => {
+            setDiffLeftPaneId(l);
+            setDiffRightPaneId(r);
+            setActiveDiffCursor(0);
+          }}
+          diffChangeCount={diffChangeCount}
+          activeDiffCursor={activeDiffCursor}
+          onStepDiffAnchor={handleStepDiffAnchor}
+          searchQuery={searchQuery}
+          onChangeSearchQuery={setSearchQuery}
+          searchError={searchSummary.compiled.ok ? null : searchSummary.compiled.error}
+          totalSearchHits={searchSummary.totalHits}
+          savedSessions={persisted.savedSessions}
+          onSaveSession={handleSaveSession}
+          onLoadSession={handleLoadSession}
+          onDeleteSession={handleDeleteSession}
+        />
+
+        {toastNotice && (
+          <div className="mx-3 mt-2 px-3 py-1.5 rounded-control vk-surface-popover text-ui-xs text-fg-primary shrink-0">
+            {toastNotice}
+          </div>
+        )}
+
+        {/* Diff 模式对比区 或 多栏阅览区 */}
+        {diffMode !== 'off' && !maximizedPaneId ? (
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            {/* 顶部保留紧凑栏头轮播控制带，方便边比对边左右切换文件夹文档（P1） */}
+            <div className="grid grid-cols-2 border-b border-border-subtle divide-x divide-border-subtle shrink-0">
+              {[diffLeftPaneId, diffRightPaneId].map((targetId, pairIdx) => {
+                const pIdx = panes.findIndex((p) => p.id === targetId);
+                const pane = panes[pIdx] ?? panes[pairIdx];
+                if (!pane) return null;
+                const q = pane.boundFolder;
+                return (
+                  <div
+                    key={pane.id}
+                    className="px-3 py-1.5 flex items-center justify-between gap-2 text-ui-xs vk-panel-header min-w-0"
+                  >
+                    <span className="truncate text-fg-primary font-medium">
+                      栏{(pIdx >= 0 ? pIdx : pairIdx) + 1}：{pane.activeFile?.name || '未选文档'}
+                    </span>
+                    {q && q.entries.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0 font-mono text-ui-2xs">
+                        <button
+                          type="button"
+                          data-testid={`compare-diff-step-prev-${pane.id}`}
+                          onClick={() => handleStepFolder(pane.id, -1)}
+                          className="px-1.5 py-0.5 rounded vk-btn-ghost"
+                        >
+                          ‹ 上一份
+                        </button>
+                        <span className="text-brand-sky tabular-nums">
+                          {q.currentIndex + 1}/{q.entries.length}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`compare-diff-step-next-${pane.id}`}
+                          onClick={() => handleStepFolder(pane.id, 1)}
+                          className="px-1.5 py-0.5 rounded vk-btn-ghost"
+                        >
+                          下一份 ›
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <CompareDiffView
+                diffMode={diffMode}
+                leftTitle={leftDiffDoc?.title || '左栏'}
+                rightTitle={rightDiffDoc?.title || '右栏'}
+                leftDoc={leftDiffDoc}
+                rightDoc={rightDiffDoc}
+                textDiff={textDiffResult}
+                activeChangeCursor={activeDiffCursor}
+              />
+            </div>
+          </div>
+        ) : (
+          <div
+            className={`flex-1 min-h-0 overflow-hidden ${
+              layoutMode === '2x2-grid' && !maximizedPaneId
+                ? 'grid grid-cols-2 grid-rows-2 divide-x divide-y divide-border-subtle'
+                : 'flex flex-row divide-x divide-border-subtle'
+            }`}
+          >
+            {displayedPanes.map((pane, idx) => {
+              const realIdx = panes.findIndex((p) => p.id === pane.id);
+              const paneSearchResult = searchSummary.results.find((r) => r.paneId === pane.id);
+              const useCustomRatio =
+                layoutMode === '2-cols' && !maximizedPaneId && displayedPanes.length === 2;
+              const styleObj = useCustomRatio
+                ? { flexBasis: `${Math.round((paneWidthRatios[idx] ?? 0.5) * 100)}%`, flexGrow: 1, flexShrink: 1 }
+                : undefined;
+
+              return (
+                <React.Fragment key={pane.id}>
+                  <div style={styleObj} className="flex flex-col min-w-0 min-h-0 flex-1 overflow-hidden">
+                    <ComparePane
+                      pane={pane}
+                      paneIndex={realIdx >= 0 ? realIdx : idx}
+                      isActive={activePaneId === pane.id}
+                      isMaximized={maximizedPaneId === pane.id}
+                      decodedDoc={docsByPaneId[pane.id]}
+                      searchQuery={searchQuery}
+                      searchResult={paneSearchResult}
+                      onFocusPane={setActivePaneId}
+                      onTogglePin={(id) =>
+                        setPanes((prev) =>
+                          prev.map((p) => (p.id === id ? { ...p, isPinned: !p.isPinned } : p))
+                        )
+                      }
+                      onStepFolder={handleStepFolder}
+                      onSelectFolderIndex={handleSelectFolderIndex}
+                      onOpenLocalFile={(id) => void handleOpenLocalFileForPane(id)}
+                      onBindFolderToPane={(id) => void handleBindFolderForPane(id)}
+                      onOpenInternalDocModal={setInternalModalPaneId}
+                      onDropFilesOnPane={async (id, files) => {
+                        const { fileRefs } = await registerBrowserFiles(files);
+                        if (fileRefs[0]) await loadFileIntoPane(id, fileRefs[0]);
+                      }}
+                      onDropInternalFileRefOnPane={(id, ref) => {
+                        void loadFileIntoPane(id, ref);
+                      }}
+                      onDropBrowserDirOnPane={async (id, files) => {
+                        const pIdx = panes.findIndex((p) => p.id === id);
+                        const { dirPath } = await registerBrowserFiles(files);
+                        await navigateExplorerDir(dirPath);
+                        if (pIdx >= 0) await bindDirectoryToPane(dirPath, pIdx);
+                      }}
+                      onReloadPaneFile={(id) => {
+                        const target = panes.find((p) => p.id === id);
+                        if (target?.activeFile) void loadFileIntoPane(id, target.activeFile);
+                      }}
+                      onClearPane={(id) => {
+                        setPanes((prev) =>
+                          prev.map((p) =>
+                            p.id === id
+                              ? {
+                                  ...p,
+                                  activeFile: null,
+                                  boundFolder: null,
+                                  externallyModified: false,
+                                  loadStatus: 'idle',
+                                  loadError: null,
+                                }
+                              : p
+                          )
+                        );
+                        setDocsByPaneId((prev) => {
+                          const next = { ...prev };
+                          delete next[id];
+                          return next;
+                        });
+                      }}
+                      onToggleMaximize={(id) =>
+                        setMaximizedPaneId((prev) => (prev === id ? null : id))
+                      }
+                      onChangeZoom={(id, delta) =>
+                        setPanes((prev) =>
+                          prev.map((p) =>
+                            p.id === id
+                              ? { ...p, zoomPercent: Math.max(60, Math.min(180, p.zoomPercent + delta)) }
+                              : p
+                          )
+                        )
+                      }
+                      onChangeSheetIndex={(id, sheetIdx) =>
+                        setPanes((prev) =>
+                          prev.map((p) => (p.id === id ? { ...p, activeSheetIndex: sheetIdx } : p))
+                        )
+                      }
+                      onChangePageNumber={(id, pageNum) =>
+                        setPanes((prev) =>
+                          prev.map((p) => (p.id === id ? { ...p, activePageNumber: pageNum } : p))
+                        )
+                      }
+                      onRevealExternal={(path, openDirect) =>
+                        void revealOrLaunchExternalFile(path, openDirect)
+                      }
+                      onPushToTask={async (id, excerpt) => {
+                        const docTitle = docsByPaneId[id]?.title || '对比文档';
+                        const res = await pushCompareExcerptToTask(excerpt, docTitle);
+                        showToast(`已生成待办：${res.taskTitle.slice(0, 28)}`);
+                      }}
+                      onPushToDoc={async (id, excerpt) => {
+                        const docTitle = docsByPaneId[id]?.title || '对比文档';
+                        const res = await pushCompareExcerptToDoc(excerpt, docTitle);
+                        showToast(`已创建文档：${res.title}`);
+                      }}
+                      onScrollRatioChange={handleScrollRatioChange}
+                      registerScrollContainer={registerScrollContainer}
+                    />
+                  </div>
+                  {layoutMode === '2-cols' && !maximizedPaneId && idx === 0 && (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      title="拖拽调整左右栏宽，双击恢复等宽"
+                      onPointerDown={(ev) => {
+                        const stageEl = stageRef.current;
+                        if (!stageEl) return;
+                        const rect = stageEl.getBoundingClientRect();
+                        if (rect.width <= 0) return;
+                        const onMove = (mv: PointerEvent) => {
+                          const rel = Math.max(0.24, Math.min(0.76, (mv.clientX - rect.left) / rect.width));
+                          setPaneWidthRatios([rel, 1 - rel, 0.333, 0.25]);
+                        };
+                        const onUp = () => {
+                          window.removeEventListener('pointermove', onMove);
+                          window.removeEventListener('pointerup', onUp);
+                        };
+                        ev.preventDefault();
+                        window.addEventListener('pointermove', onMove);
+                        window.addEventListener('pointerup', onUp);
+                      }}
+                      onDoubleClick={() => setPaneWidthRatios([0.5, 0.5, 0.333, 0.25])}
+                      className="w-1 bg-border-subtle hover:bg-brand-primary cursor-col-resize shrink-0 transition-colors"
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <CompareInternalDocModal
+        isOpen={Boolean(internalModalPaneId)}
+        onClose={() => setInternalModalPaneId(null)}
+        onSelectDoc={(fileRef) => {
+          if (internalModalPaneId) {
+            void loadFileIntoPane(internalModalPaneId, fileRef);
+          }
+        }}
+      />
+    </div>
+  );
+};

@@ -1,3 +1,4 @@
+pub mod compare_fs;
 pub mod db;
 pub mod db_migrations;
 pub mod db_portable;
@@ -59,7 +60,7 @@ fn str_to_wide_null(s: &str) -> Vec<u16> {
 /// 针对物理文件夹，通过 Windows 原生 explorer.exe /separate 毫秒级直达独立窗口唤起
 /// 针对 .lnk 快捷方式与 URL 网址，通过 Windows 原生 ShellExecuteW 秒级直达，消除 powershell 额外开销与黑框闪烁
 /// 剥离用户从资源管理器"复制文件地址"粘贴时带有的外层引号
-fn strip_outer_quotes(s: &str) -> &str {
+pub(crate) fn strip_outer_quotes(s: &str) -> &str {
     let t = s.trim();
     if t.len() >= 2
         && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
@@ -934,7 +935,7 @@ Write-Output $placedCount
 
 /// 将纯 ASCII 十六进制字符串无损还原为 UTF-8 字符串
 /// 彻底规避 Windows 控制台 OEM 代码页 (GBK / CP936) 导致的中文路径截断或乱码
-fn decode_hex_to_utf8(raw_hex: &str) -> Option<String> {
+pub(crate) fn decode_hex_to_utf8(raw_hex: &str) -> Option<String> {
     let trimmed = raw_hex.trim();
     if trimmed.is_empty() || trimmed.len() % 2 != 0 {
         return None;
@@ -1010,7 +1011,7 @@ pub struct PickedBinaryFile {
     pub base64_content: String,
 }
 
-fn encode_base64_bytes(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64_bytes(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
     let mut i = 0;
@@ -1170,7 +1171,7 @@ extern "system" {
 }
 
 #[cfg(windows)]
-fn run_win32_file_dialog(
+pub(crate) fn run_win32_file_dialog(
     is_save: bool,
     owner_hwnd: isize,
     title: &str,
@@ -1857,7 +1858,13 @@ pub fn run() {
             db_portable::db_import_database_file,
             db_portable::db_reset_local_data,
             local_api::local_api_get_status,
-            local_api::local_api_set_read_only
+            local_api::local_api_set_read_only,
+            compare_fs::compare_list_directory,
+            compare_fs::compare_read_local_file,
+            compare_fs::compare_stat_files,
+            compare_fs::compare_convert_doc_to_docx,
+            compare_fs::compare_pick_directory,
+            compare_fs::compare_pick_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running SelfWork desktop core");

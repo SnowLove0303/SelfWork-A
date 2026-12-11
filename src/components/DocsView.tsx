@@ -27,6 +27,7 @@ import { TableDatabaseView } from './docs/database/TableDatabaseView.tsx';
 import { DocGlobalSearchModal } from './docs/DocGlobalSearchModal.tsx';
 import { DocTrashDrawer } from './docs/DocTrashDrawer.tsx';
 import { copyDocumentResourcePath } from '../services/docPathService.ts';
+import { dispatchSendToCompare } from '../services/compareSyncBridge.ts';
 import { DocBatchManager } from './docs/DocBatchManager.tsx';
 import { DocBatchImporter } from './docs/DocBatchImporter.tsx';
 import { softDeleteDocPage } from '../services/docTrash.ts';
@@ -51,6 +52,7 @@ import {
   Upload,
   Copy,
   Network,
+  Columns2,
 } from 'lucide-react';
 
 const DOCS_EXPANDED_MINDMAP_GROUPS_KEY = 'sw_docs_expanded_mindmap_groups_v1';
@@ -1520,6 +1522,35 @@ export const DocsView: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 text-xs text-fg-secondary shrink-0">
+            {activeType === 'page' && selectedPage && (
+              <button
+                type="button"
+                data-testid="docs-send-to-compare-btn"
+                onClick={() =>
+                  dispatchSendToCompare({
+                    fileRef: {
+                      id: `internal_doc:swdoc://${selectedPage.id}`,
+                      sourceKind: 'internal_doc',
+                      name: `${selectedPage.title || '未命名笔记'}.swdoc`,
+                      ext: 'swdoc',
+                      path: `swdoc://${selectedPage.id}`,
+                      parentDir: '玄枢文档',
+                      sizeBytes: 0,
+                      modifiedMs: selectedPage.updatedAt,
+                      internalPageId: selectedPage.id,
+                    },
+                  })
+                }
+                className={`flex items-center justify-center gap-1.5 h-7 rounded-control text-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap vk-btn-ghost ${
+                  isCompactDocsHeader ? 'w-7 px-0' : 'px-2.5'
+                }`}
+                title="送入多栏对比阅览"
+              >
+                <Columns2 size={12} className="text-brand-sky shrink-0" />
+                {!isCompactDocsHeader && <span>多栏对比</span>}
+              </button>
+            )}
+
             {activeId && breadcrumbPath && (
               <button
                 type="button"

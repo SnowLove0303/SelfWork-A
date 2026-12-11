@@ -1,4 +1,4 @@
-export type ModuleId = 'launcher' | 'tasks' | 'mindmap' | 'docs';
+export type ModuleId = 'launcher' | 'tasks' | 'mindmap' | 'docs' | 'compare';
 
 export interface ModuleItem {
   id: ModuleId;
