@@ -2,6 +2,20 @@
 
 All notable changes and architectural invariants for SelfWork will be documented in this file.
 
+## [Unreleased] - 2026-12-11
+
+### Feat (多栏比对阅览模块、UI 设计系统化与双主题引擎)
+
+- **多栏比对阅览与目录导航模块（`compare` / 第 5 一级工作区模块）**：
+  - 支持 `2 / 3 / 4 / 2×2` 多栏并排布局、双栏拖拽调宽、基准参考栏 Pin 锁定、全屏放大及深/浅双主题无缝适配；
+  - 内置可折叠 **目录资源管理器**（路径回车直达、返回上级、常用目录置顶、格式家族过滤、自动过滤 `~$` Office 锁文件、拖拽与一键送入指定第 `N` 栏）；
+  - 支持 **指定栏绑定文件夹路径与栏内 `< 上一份 / 下一份 >` 左右切换预览**（含 `Alt + ← / →` 与文件队列下拉列表）；
+  - 打通 `.md` / `.txt` / `.docx` / `.pdf`（分页画布 + 抽取文本 + 扫描件识别）/ `.xlsx` / `.xls` / `.csv`（多 Sheet 与粘性表头）/ `.doc`（Tauri 本机 LibreOffice / Word / WPS 无头转码 + 降级文本提取与系统打开）及玄枢内部文档（`文档表格` 顶栏新增一键 **多栏对比**）；
+  - 内置 **全栏联合查找**、**按比例同步滚动**、**跨格式文本 Diff**（支持文件夹翻页自动重算 **P1**）、**Excel 主键列逐格对比（`新增 / 删除 / 变更 / 一致`）**、**SQLite 比对工作集记忆（P2）**、**外部磁盘改动检测提示（P3）** 与选段一键转待办/存文档。
+- **UI 设计系统化、无障碍原语与深/浅双主题引擎**：
+  - 引入 `@radix-ui/react-dialog`、`@radix-ui/react-select`、`@radix-ui/react-popover` 与 `tailwind-merge` 定制语义原语层，替换全工作区原生 `<select>` 与手写弹窗遮罩；
+  - 扩展 `工作台主题`（`深色` / `浅色` / `跟随系统`，默认 Cool-Slate 深色，新增高对比度 Paper-Porcelain 浅色体系与 `AmbientBackdrop` 双主题光晕），支持在 `设置 → 外观背景` 实时切换并持久化。
+
 ## [1.0.0] - 2026-12-11
 
 ### Release Milestone (玄枢 v1.0.0 正式版发布)
