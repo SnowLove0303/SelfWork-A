@@ -21,4 +21,4 @@
 - [x] **4.1** Run `pnpm check` (`tsc --noEmit`, unit tests including `test-appearance-engine.mjs` & `test-ui-primitives.mjs`, `check:graph`, `check:layout`, `check:opacity`) and scoped `check-ui-slop.mjs`.
 - [x] **4.2** Build (`pnpm build`) and run CDP suites (`pnpm run verify:geometry`, `pnpm run verify:memo`, `pnpm run verify:mindmap`).
 - [x] **4.3** Run `scripts/verify-dual-theme-and-primitives.mjs` against built `dist/` across `1440×900` & `1280×800` for Dark/Light themes (`consoleErrors === 0`, `networkFailures === 0`), visually inspect 7 PNG screenshots under `output/ui-acceptance/`, and run `openspec validate 2026-12-11-ui-design-system-and-dual-theme --strict`.
-- [ ] **4.4** Run interactive `browser` subagent live verification (`chrome_devtools` MCP) and generate final `--acceptance-report` JSON once Chrome remote debugging (`chrome://inspect/#remote-debugging`) is enabled on the host.
+- [x] **4.4** Run interactive `browser` subagent live verification (`chrome_devtools` MCP) and generate final `--acceptance-report` JSON once Chrome remote debugging (`chrome://inspect/#remote-debugging`) is enabled on the host.
