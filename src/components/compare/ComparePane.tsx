@@ -42,10 +42,10 @@ interface ComparePaneProps {
   onSelectFolderIndex: (paneId: string, index: number) => void;
   onOpenLocalFile: (paneId: string) => void;
   onBindFolderToPane: (paneId: string) => void;
+  onBindFolderPathToPane: (paneId: string, dirPath: string) => void;
   onOpenInternalDocModal: (paneId: string) => void;
   onDropFilesOnPane: (paneId: string, files: FileList) => void;
   onDropInternalFileRefOnPane: (paneId: string, fileRef: CompareFileRef) => void;
-  onDropBrowserDirOnPane: (paneId: string, files: FileList) => void;
   onReloadPaneFile: (paneId: string) => void;
   onClearPane: (paneId: string) => void;
   onToggleMaximize: (paneId: string) => void;
@@ -73,10 +73,10 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   onSelectFolderIndex,
   onOpenLocalFile,
   onBindFolderToPane,
+  onBindFolderPathToPane,
   onOpenInternalDocModal,
   onDropFilesOnPane,
   onDropInternalFileRefOnPane,
-  onDropBrowserDirOnPane,
   onReloadPaneFile,
   onClearPane,
   onToggleMaximize,
@@ -91,8 +91,13 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [queuePopoverOpen, setQueuePopoverOpen] = useState(false);
+  const [folderBindPopoverOpen, setFolderBindPopoverOpen] = useState(false);
+  const [paneFolderDraft, setPaneFolderDraft] = useState('');
   const filePickerRef = useRef<HTMLInputElement>(null);
-  const dirPickerRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    setPaneFolderDraft(pane.boundFolder?.dirPath || pane.activeFile?.parentDir || '');
+  }, [pane.boundFolder?.dirPath, pane.activeFile?.parentDir]);
 
   const fileSpec = pane.activeFile
     ? resolveFormatSpec(pane.activeFile.sourceKind === 'internal_doc' ? 'swdoc' : pane.activeFile.ext || pane.activeFile.name)
@@ -172,20 +177,6 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
           e.target.value = '';
         }}
       />
-      <input
-        ref={dirPickerRef}
-        type="file"
-        multiple
-        // @ts-expect-error non-standard webkitdirectory folder selector
-        webkitdirectory=""
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files && e.target.files.length > 0) {
-            onDropBrowserDirOnPane(pane.id, e.target.files);
-          }
-          e.target.value = '';
-        }}
-      />
 
       {/* 栏头控制栏（双层结构杜绝窄栏文件名与目录轮播器重叠） */}
       <div className="border-b border-border-subtle vk-panel-header shrink-0 min-w-0">
@@ -250,14 +241,59 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => onBindFolderToPane(pane.id)}
-              title="为该栏绑定本地文件夹并开启左右切换"
-              className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted"
-            >
-              <FolderOpen className="w-3 h-3" />
-            </button>
+            <Popover open={folderBindPopoverOpen} onOpenChange={setFolderBindPopoverOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  data-testid={`pane-bind-folder-btn-${pane.id}`}
+                  title={`为栏 ${paneIndex + 1} 绑定独立文件夹路径并左右切换`}
+                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-brand-sky"
+                >
+                  <FolderOpen className="w-3 h-3" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 p-2.5 space-y-2">
+                <div className="text-ui-xs font-medium text-fg-primary">
+                  为栏 {paneIndex + 1} 绑定独立文件夹
+                </div>
+                <form
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    const trimmed = paneFolderDraft.trim().replace(/^["']|["']$/g, '');
+                    if (!trimmed) return;
+                    onBindFolderPathToPane(pane.id, trimmed);
+                    setFolderBindPopoverOpen(false);
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="text"
+                    value={paneFolderDraft}
+                    onChange={(ev) => setPaneFolderDraft(ev.target.value)}
+                    placeholder="输入或粘贴此栏文件夹路径..."
+                    data-testid={`pane-folder-path-input-${pane.id}`}
+                    className="flex-1 min-w-0 h-7 px-2 rounded-control vk-input text-ui-xs font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="h-7 px-2 rounded-control vk-btn-primary text-ui-xs shrink-0"
+                  >
+                    绑定
+                  </button>
+                </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFolderBindPopoverOpen(false);
+                    onBindFolderToPane(pane.id);
+                  }}
+                  className="w-full h-7 px-2 rounded-control vk-btn-ghost text-ui-xs flex items-center justify-center gap-1.5"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-brand-sky" />
+                  <span>浏览并选择文件夹...</span>
+                </button>
+              </PopoverContent>
+            </Popover>
 
             <button
               type="button"
@@ -374,9 +410,21 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                   </button>
                 </div>
               ) : (
-                <span className="text-ui-2xs font-mono text-fg-muted truncate">
-                  {pane.activeFile?.parentDir}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-ui-2xs font-mono text-fg-muted truncate">
+                    {pane.activeFile?.parentDir}
+                  </span>
+                  {pane.activeFile?.parentDir && pane.activeFile.sourceKind !== 'internal_doc' && (
+                    <button
+                      type="button"
+                      onClick={() => onBindFolderPathToPane(pane.id, pane.activeFile!.parentDir)}
+                      className="h-5 px-1.5 rounded-control vk-btn-ghost text-ui-2xs text-brand-sky shrink-0"
+                      title="将该文件所在目录绑定为本栏可左右切换队列"
+                    >
+                      绑同级目录
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -475,7 +523,8 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => dirPickerRef.current?.click()}
+                data-testid={`pane-empty-bind-folder-${pane.id}`}
+                onClick={() => onBindFolderToPane(pane.id)}
                 className="h-7 px-2.5 rounded-control vk-btn-ghost text-ui-xs flex items-center gap-1"
               >
                 <FolderOpen className="w-3 h-3" />

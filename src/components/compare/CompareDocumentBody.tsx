@@ -11,7 +11,8 @@ import type {
   SearchMatchItem,
 } from '../../types/compare.ts';
 import { ComparePdfView } from './ComparePdfView.tsx';
-import { CompareTabularView } from './CompareTabularView.tsx';
+import { CompareDocxView } from './CompareDocxView.tsx';
+import { CompareExcelView } from './CompareExcelView.tsx';
 
 interface CompareDocumentBodyProps {
   paneId: string;
@@ -112,13 +113,70 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
 
   if (doc.decoderKind === 'tabular' && doc.sheets) {
     return (
-      <CompareTabularView
+      <CompareExcelView
+        paneId={paneId}
+        xlsxBytes={doc.binaryData ?? doc.normalizedXlsxBytes}
         sheets={doc.sheets}
         activeSheetIndex={activeSheetIndex}
         onSelectSheet={onChangeSheetIndex}
         searchMatches={searchMatches}
         activeSearchQuery={searchQuery}
       />
+    );
+  }
+
+  if ((doc.decoderKind === 'docx' || doc.decoderKind === 'doc') && doc.binaryData) {
+    return (
+      <div className="flex flex-col h-full min-h-0 relative">
+        {(doc.warnings.length > 0 || doc.outline.length > 0) && (
+          <div className="px-3 py-1.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {doc.outline.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOutline((v) => !v)}
+                  className={`h-6 px-2 rounded-control flex items-center gap-1 shrink-0 ${
+                    showOutline ? 'vk-seg-active text-brand-sky' : 'vk-btn-ghost text-fg-secondary'
+                  }`}
+                >
+                  <ListTree className="w-3 h-3" />
+                  <span>大纲 ({doc.outline.length})</span>
+                </button>
+              )}
+              {doc.warnings.length > 0 && (
+                <span className="text-brand-sky truncate">{doc.warnings[0]}</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          {showOutline && doc.outline.length > 0 && (
+            <div className="w-44 border-r border-border-subtle overflow-y-auto p-2 space-y-0.5 shrink-0">
+              {doc.outline.map((item) => (
+                <div
+                  key={item.id}
+                  className="px-2 py-1 text-ui-xs text-fg-secondary truncate"
+                  style={{ paddingLeft: `${Math.min(4, item.level) * 8}px` }}
+                  title={item.title}
+                >
+                  {item.title}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <CompareDocxView
+            paneId={paneId}
+            binaryData={doc.binaryData}
+            zoomPercent={zoomPercent}
+            searchQuery={searchQuery}
+            fallbackHtml={highlightedHtml}
+            onScrollRatioChange={onScrollRatioChange}
+            registerScrollContainer={registerScrollContainer}
+          />
+        </div>
+      </div>
     );
   }
 

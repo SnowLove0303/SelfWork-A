@@ -1267,6 +1267,88 @@ a:focus-visible {
   margin: 0.5em 0;
 }
 
+/* Faithful docx-preview stage & paper styling */
+.vk-docx-preview-scroll {
+  background: var(--color-canvas-inset);
+}
+
+.vk-docx-preview-host .docx-wrapper {
+  background: transparent !important;
+  padding: 18px 16px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.vk-docx-preview-host .docx-wrapper > section.docx {
+  box-shadow: var(--shadow-l2) !important;
+  border: 1px solid var(--color-border-subtle);
+  margin-bottom: 0 !important;
+}
+
+.vk-docx-search-mark {
+  background: #fde047 !important;
+  color: #111827 !important;
+  border-radius: 2px;
+  padding-inline: 1px;
+}
+
+/* Faithful Excel grid previewer container */
+.vk-excel-preview-host {
+  color-scheme: only light;
+  background: #ffffff;
+}
+
+/* PDF.js TextLayer overlay for selectable text and in-page search highlights */
+.vk-pdf-stage-bg {
+  background: var(--color-canvas-inset);
+}
+
+.textLayer {
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.textLayer span,
+.textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.textLayer span.vk-pdf-text-hit {
+  background-color: rgba(250, 204, 21, 0.42);
+  border-radius: 2px;
+}
+
 /* Dedicated @media print isolated vector sheet for reliable WebView2 & Browser Print/PDF */
 .vk-print-only {
   display: none;

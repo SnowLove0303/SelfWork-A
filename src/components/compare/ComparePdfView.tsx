@@ -14,37 +14,79 @@ interface ComparePdfViewProps {
   activeSearchQuery: string;
 }
 
+function highlightTextLayerSpans(container: HTMLElement, query: string): void {
+  container.querySelectorAll('span').forEach((span) => {
+    span.classList.remove('vk-pdf-text-hit');
+  });
+  const kw = query.trim().toLowerCase();
+  if (!kw) return;
+  container.querySelectorAll('span').forEach((span) => {
+    if ((span.textContent || '').toLowerCase().includes(kw)) {
+      span.classList.add('vk-pdf-text-hit');
+    }
+  });
+}
+
 const PdfCanvasPage: React.FC<{
   pdfDoc: pdfjsLib.PDFDocumentProxy;
   pageNumber: number;
   scale: number;
   isHighlighted: boolean;
-}> = ({ pdfDoc, pageNumber, scale, isHighlighted }) => {
+  searchQuery: string;
+}> = ({ pdfDoc, pageNumber, scale, isHighlighted, searchQuery }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [rendered, setRendered] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | null = null;
+    let textLayerTask: pdfjsLib.TextLayer | null = null;
 
     const renderPage = async () => {
       const canvas = canvasRef.current;
+      const textLayerEl = textLayerRef.current;
       if (!canvas) return;
       try {
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
         const viewport = page.getViewport({ scale });
         const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const cssW = Math.floor(viewport.width);
+        const cssH = Math.floor(viewport.height);
+
         canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
         canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
+
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         renderTask = page.render({ canvasContext: ctx, canvas, viewport });
         await renderTask.promise;
+        if (cancelled) return;
+
+        if (textLayerEl) {
+          textLayerEl.innerHTML = '';
+          textLayerEl.style.width = `${cssW}px`;
+          textLayerEl.style.height = `${cssH}px`;
+          textLayerEl.style.setProperty('--scale-factor', String(scale));
+          textLayerEl.style.setProperty('--total-scale-factor', String(scale));
+
+          const textContent = await page.getTextContent();
+          if (cancelled) return;
+          textLayerTask = new pdfjsLib.TextLayer({
+            textContentSource: textContent,
+            container: textLayerEl,
+            viewport,
+          });
+          await textLayerTask.render();
+          if (!cancelled && searchQuery.trim()) {
+            highlightTextLayerSpans(textLayerEl, searchQuery);
+          }
+        }
         if (!cancelled) setRendered(true);
       } catch {
         // ignore cancelled render during zoom/page switch
@@ -67,6 +109,7 @@ const PdfCanvasPage: React.FC<{
         cancelled = true;
         observer.disconnect();
         renderTask?.cancel();
+        textLayerTask?.cancel();
       };
     }
 
@@ -74,14 +117,20 @@ const PdfCanvasPage: React.FC<{
     return () => {
       cancelled = true;
       renderTask?.cancel();
+      textLayerTask?.cancel();
     };
-  }, [pdfDoc, pageNumber, scale]);
+  }, [pdfDoc, pageNumber, scale, searchQuery]);
+
+  useEffect(() => {
+    if (!rendered || !textLayerRef.current) return;
+    highlightTextLayerSpans(textLayerRef.current, searchQuery);
+  }, [rendered, searchQuery]);
 
   return (
     <div
       ref={hostRef}
       data-pdf-page={pageNumber}
-      className={`mx-auto rounded-control border bg-white p-1 shadow-vk-1 transition-all ${
+      className={`mx-auto w-fit rounded-control border bg-white p-1 shadow-vk-2 transition-all ${
         isHighlighted ? 'border-brand-primary ring-2 ring-brand-primary/30' : 'border-border-subtle'
       }`}
     >
@@ -89,7 +138,10 @@ const PdfCanvasPage: React.FC<{
         <span>第 {pageNumber} 页</span>
         {!rendered && <span>渲染中...</span>}
       </div>
-      <canvas ref={canvasRef} className="block max-w-full h-auto" />
+      <div className="relative overflow-hidden select-text">
+        <canvas ref={canvasRef} className="block" />
+        <div ref={textLayerRef} className="textLayer" />
+      </div>
     </div>
   );
 };
@@ -139,7 +191,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
   const highlightedPages = new Set(
     searchMatches.map((m) => m.pageNumber).filter((p): p is number => typeof p === 'number')
   );
-  const scale = (zoomPercent / 100) * 1.15;
+  const scale = (zoomPercent / 100) * 1.18;
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -204,7 +256,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
       )}
 
       {viewMode === 'canvas' ? (
-        <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
+        <div className="flex-1 overflow-auto p-3 space-y-3 min-h-0 vk-pdf-stage-bg">
           {pdfProxy &&
             Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
               <PdfCanvasPage
@@ -213,6 +265,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
                 pageNumber={pageNum}
                 scale={scale}
                 isHighlighted={highlightedPages.has(pageNum)}
+                searchQuery={activeSearchQuery}
               />
             ))}
         </div>

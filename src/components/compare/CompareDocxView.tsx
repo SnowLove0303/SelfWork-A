@@ -1,0 +1,160 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { renderAsync } from 'docx-preview';
+
+interface CompareDocxViewProps {
+  paneId: string;
+  binaryData: Uint8Array;
+  zoomPercent: number;
+  searchQuery: string;
+  fallbackHtml?: string;
+  onScrollRatioChange?: (paneId: string, ratio: number) => void;
+  registerScrollContainer?: (paneId: string, el: HTMLDivElement | null) => void;
+}
+
+function applySearchHighlightToDom(root: HTMLElement, query: string): void {
+  // Remove previous marks first
+  root.querySelectorAll('mark.vk-docx-search-mark').forEach((mark) => {
+    const parent = mark.parentNode;
+    if (parent) {
+      parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+      parent.normalize();
+    }
+  });
+
+  const q = query.trim();
+  if (!q) return;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(${escaped})`, 'gi');
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const pTag = node.parentElement?.tagName;
+    if (pTag === 'STYLE' || pTag === 'SCRIPT') continue;
+    if (node.nodeValue && re.test(node.nodeValue)) {
+      re.lastIndex = 0;
+      textNodes.push(node as Text);
+    }
+  }
+
+  for (const textNode of textNodes) {
+    const parts = (textNode.nodeValue || '').split(re);
+    const frag = document.createDocumentFragment();
+    parts.forEach((part, idx) => {
+      if (idx % 2 === 1) {
+        const mark = document.createElement('mark');
+        mark.className = 'vk-docx-search-mark';
+        mark.textContent = part;
+        frag.appendChild(mark);
+      } else if (part) {
+        frag.appendChild(document.createTextNode(part));
+      }
+    });
+    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+}
+
+export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
+  paneId,
+  binaryData,
+  zoomPercent,
+  searchQuery,
+  fallbackHtml,
+  onScrollRatioChange,
+  registerScrollContainer,
+}) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [renderedReady, setRenderedReady] = useState(false);
+
+  useEffect(() => {
+    registerScrollContainer?.(paneId, scrollRef.current);
+    return () => registerScrollContainer?.(paneId, null);
+  }, [paneId, registerScrollContainer]);
+
+  useEffect(() => {
+    let active = true;
+    const host = stageRef.current;
+    if (!host) return;
+    host.innerHTML = '';
+    setRenderError(null);
+    setRenderedReady(false);
+
+    const copy = new Uint8Array(binaryData);
+    renderAsync(copy.buffer, host, undefined, {
+      className: 'docx',
+      inWrapper: true,
+      ignoreWidth: false,
+      ignoreHeight: false,
+      ignoreFonts: false,
+      breakPages: true,
+      renderHeaders: true,
+      renderFooters: true,
+      renderFootnotes: true,
+      renderEndnotes: true,
+      useBase64URL: true,
+      ignoreLastRenderedPageBreak: false,
+    })
+      .then(() => {
+        if (!active) return;
+        setRenderedReady(true);
+        if (searchQuery.trim()) {
+          applySearchHighlightToDom(host, searchQuery);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setRenderError(err instanceof Error ? err.message : String(err));
+      });
+
+    return () => {
+      active = false;
+      host.innerHTML = '';
+    };
+    // Re-render document only when binaryData buffer updates
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [binaryData]);
+
+  useEffect(() => {
+    if (!renderedReady || !stageRef.current) return;
+    applySearchHighlightToDom(stageRef.current, searchQuery);
+  }, [renderedReady, searchQuery]);
+
+  if (renderError && fallbackHtml) {
+    return (
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto p-4 min-h-0 select-text"
+      >
+        <div className="mb-3 px-2.5 py-1.5 rounded-control border border-intent-warning/30 bg-intent-warning/10 text-ui-xs text-intent-warning-fg">
+          原貌渲染回退为兼容视图：{renderError}
+        </div>
+        <div
+          className="vk-compare-prose max-w-none"
+          dangerouslySetInnerHTML={{ __html: fallbackHtml }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={() => {
+        const el = scrollRef.current;
+        if (!el || !onScrollRatioChange) return;
+        const max = Math.max(1, el.scrollHeight - el.clientHeight);
+        onScrollRatioChange(paneId, el.scrollTop / max);
+      }}
+      data-testid={`compare-docx-viewer-${paneId}`}
+      className="flex-1 overflow-auto min-h-0 vk-docx-preview-scroll select-text"
+    >
+      <div
+        ref={stageRef}
+        className="vk-docx-preview-host"
+        style={{ zoom: zoomPercent / 100 }}
+      />
+    </div>
+  );
+};

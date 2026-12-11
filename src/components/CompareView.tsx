@@ -121,6 +121,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const syncingScrollGuardRef = useRef<string | null>(null);
   const browserPickerInputRef = useRef<HTMLInputElement>(null);
   const pendingBrowserPickPaneRef = useRef<string | null>(null);
+  const browserDirPickerInputRef = useRef<HTMLInputElement>(null);
+  const pendingBrowserDirPaneRef = useRef<string | null>(null);
   const consumedSendSeqRef = useRef<number>(0);
 
   const explorerResize = useResizablePanel({
@@ -486,13 +488,21 @@ export const CompareView: React.FC<CompareViewProps> = ({
           await navigateExplorerDir(dir);
           await bindDirectoryToPane(dir, paneIdx);
         }
-      } else if (explorerDir) {
-        await bindDirectoryToPane(explorerDir, paneIdx);
       } else {
-        showToast('Web 预览请先通过左上角文件夹图标导入目录后绑定到栏位');
+        pendingBrowserDirPaneRef.current = paneId;
+        browserDirPickerInputRef.current?.click();
       }
     },
-    [panes, explorerDir, navigateExplorerDir, bindDirectoryToPane, showToast]
+    [panes, navigateExplorerDir, bindDirectoryToPane]
+  );
+
+  const handleBindFolderPathForPane = useCallback(
+    async (paneId: string, dirPath: string) => {
+      const paneIdx = panes.findIndex((p) => p.id === paneId);
+      if (paneIdx < 0) return;
+      await bindDirectoryToPane(dirPath, paneIdx);
+    },
+    [panes, bindDirectoryToPane]
   );
 
   const registerScrollContainer = useCallback((paneId: string, el: HTMLDivElement | null) => {
@@ -614,6 +624,26 @@ export const CompareView: React.FC<CompareViewProps> = ({
           if (files && files.length > 0 && targetPane) {
             const { fileRefs } = await registerBrowserFiles(files);
             if (fileRefs[0]) await loadFileIntoPane(targetPane, fileRefs[0]);
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={browserDirPickerInputRef}
+        type="file"
+        multiple
+        // @ts-expect-error non-standard webkitdirectory attribute for Web folder selection
+        webkitdirectory=""
+        className="hidden"
+        onChange={async (e) => {
+          const files = e.target.files;
+          const targetPane = pendingBrowserDirPaneRef.current;
+          pendingBrowserDirPaneRef.current = null;
+          if (files && files.length > 0 && targetPane) {
+            const pIdx = panes.findIndex((p) => p.id === targetPane);
+            const { dirPath } = await registerBrowserFiles(files);
+            await navigateExplorerDir(dirPath);
+            if (pIdx >= 0) await bindDirectoryToPane(dirPath, pIdx);
           }
           e.target.value = '';
         }}
@@ -826,6 +856,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       onSelectFolderIndex={handleSelectFolderIndex}
                       onOpenLocalFile={(id) => void handleOpenLocalFileForPane(id)}
                       onBindFolderToPane={(id) => void handleBindFolderForPane(id)}
+                      onBindFolderPathToPane={(id, dirPath) => void handleBindFolderPathForPane(id, dirPath)}
                       onOpenInternalDocModal={setInternalModalPaneId}
                       onDropFilesOnPane={async (id, files) => {
                         const { fileRefs } = await registerBrowserFiles(files);
@@ -833,12 +864,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       }}
                       onDropInternalFileRefOnPane={(id, ref) => {
                         void loadFileIntoPane(id, ref);
-                      }}
-                      onDropBrowserDirOnPane={async (id, files) => {
-                        const pIdx = panes.findIndex((p) => p.id === id);
-                        const { dirPath } = await registerBrowserFiles(files);
-                        await navigateExplorerDir(dirPath);
-                        if (pIdx >= 0) await bindDirectoryToPane(dirPath, pIdx);
                       }}
                       onReloadPaneFile={(id) => {
                         const target = panes.find((p) => p.id === id);

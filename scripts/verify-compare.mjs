@@ -235,28 +235,36 @@ async function run() {
 
     const step1State = await cdp.evalJson(`({
       pane1Text: document.querySelector('[data-testid="compare-pane-pane-1"]')?.textContent || '',
+      pane1Carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-1"]')?.textContent || '',
       pane2Carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
       pane2Text: document.querySelector('[data-testid="compare-pane-pane-2"]')?.textContent || '',
-      hasDocxProse: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .vk-compare-prose'))
+      hasDocxSection: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .docx-wrapper section.docx')),
+      hasExplorerBindPane2: Boolean(document.querySelector('[data-testid="compare-bind-pane-2-btn"]')),
+      hasPane2BindTrigger: Boolean(document.querySelector('[data-testid="pane-bind-folder-btn-pane-2"]'))
     })`);
     assert.ok(step1State.pane1Text.includes('00_baseline.docx'));
-    assert.ok(step1State.pane2Carousel.includes('1/4'), `Expected 1/4, got ${step1State.pane2Carousel}`);
-    assert.equal(step1State.hasDocxProse, true);
+    assert.ok(step1State.pane1Carousel.includes('baseline_dir') && step1State.pane1Carousel.includes('1/2'));
+    assert.ok(step1State.pane2Carousel.includes('review_folder') && step1State.pane2Carousel.includes('1/4'), `Expected review_folder 1/4, got ${step1State.pane2Carousel}`);
+    assert.equal(step1State.hasDocxSection, true);
+    assert.equal(step1State.hasExplorerBindPane2, true);
+    assert.equal(step1State.hasPane2BindTrigger, true);
     assert.ok(step1State.pane2Text.includes('45 天'));
-    console.log('PASS: Pane 1 pinned on .docx, Pane 2 bound to 4-file folder excluding ~$ lockfile (1/4)');
+    console.log('PASS: Pane 1 (baseline_dir) & Pane 2 (review_folder) bound independently; docx-preview rendered native Word paper section');
 
-    // 3. Click Next > to 2/4 (.pdf) and verify PDF canvas + Cross-Pane Search (64-17-5)
+    // 3. Click Next > to 2/4 (.pdf) and verify PDF canvas + aligned TextLayer + Cross-Pane Search (64-17-5)
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
     await cdp.waitLayoutSettle(700);
     const step2Pdf = await cdp.evalJson(`({
       carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
       hasPdfPage: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] [data-pdf-page="1"]')),
+      textLayerCount: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer span').length,
       pane1StillBase: (document.querySelector('[data-testid="compare-pane-pane-1"]')?.textContent || '').includes('00_baseline.docx')
     })`);
     assert.ok(step2Pdf.carousel.includes('2/4'));
     assert.equal(step2Pdf.hasPdfPage, true);
+    assert.ok(step2Pdf.textLayerCount > 0, `Expected PDF TextLayer spans > 0, got ${step2Pdf.textLayerCount}`);
     assert.equal(step2Pdf.pane1StillBase, true);
-    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf) with real PDF page rendered & Pane 1 preserved');
+    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf) with Canvas + aligned TextLayer');
 
     // Cross-pane search across .docx + .pdf
     await cdp.evalJson(`(() => {
@@ -265,26 +273,30 @@ async function run() {
       setter.call(inp, '64-17-5');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await cdp.waitLayoutSettle(250);
+    await cdp.waitLayoutSettle(300);
     const searchHits = await cdp.evalJson(`({
       p1: document.querySelector('[data-testid="pane-hits-pane-1"]')?.textContent || '',
-      p2: document.querySelector('[data-testid="pane-hits-pane-2"]')?.textContent || ''
+      p2: document.querySelector('[data-testid="pane-hits-pane-2"]')?.textContent || '',
+      docxMarks: document.querySelectorAll('[data-testid="compare-pane-pane-1"] mark.vk-docx-search-mark').length,
+      pdfMarks: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer span.vk-pdf-text-hit').length
     })`);
     assert.ok(searchHits.p1.includes('1'));
     assert.ok(searchHits.p2.includes('1'));
-    console.log('PASS: Cross-pane search matched 64-17-5 in both .docx and .pdf simultaneously');
+    assert.ok(searchHits.docxMarks >= 1);
+    assert.ok(searchHits.pdfMarks >= 1);
+    console.log('PASS: Cross-pane search highlighted inside both docx-preview paper & PDF TextLayer');
 
-    // 4. Step to 3/4 (.xlsx) and capture Dark screenshot
+    // 4. Step to 3/4 (.xlsx) and verify @js-preview/excel mounted faithfully
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
-    await cdp.waitLayoutSettle(350);
+    await cdp.waitLayoutSettle(600);
     const step3Xlsx = await cdp.evalJson(`({
       carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
-      hasTable: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] table td'))
+      excelHostChildren: document.querySelector('[data-testid="compare-excel-viewer-pane-2"] .vk-excel-preview-host')?.children.length || 0
     })`);
     assert.ok(step3Xlsx.carousel.includes('3/4'));
-    assert.equal(step3Xlsx.hasTable, true);
+    assert.ok(step3Xlsx.excelHostChildren > 0, 'Expected @js-preview/excel container to render grid DOM');
     await saveShot(cdp, 'compare-dark-1440.png');
-    console.log('PASS: Pane 2 Next > stepped cleanly to 3/4 (.xlsx) with frozen-header table');
+    console.log('PASS: Pane 2 Next > stepped cleanly to 3/4 (.xlsx) rendered by @js-preview/excel');
 
     // 5. Switch Pane 1 to 01_bom_base.xlsx (index 1) and test Tabular Key-Column Diff
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-1"]').click()`);

@@ -270,15 +270,26 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
 
         {currentDir && (
           <div className="flex items-center justify-between gap-1 pt-0.5">
-            <button
-              type="button"
-              data-testid="compare-bind-current-dir-btn"
-              onClick={() => onBindFolderToPane(currentDir, activePaneIndex)}
-              className="flex-1 h-7 px-2 rounded-control vk-seg-active text-ui-xs text-fg-primary hover:brightness-110 transition-all truncate flex items-center justify-center gap-1"
-              title={`将当前目录全部文件绑定到第 ${activePaneIndex + 1} 栏并左右切换查看`}
-            >
-              <span>绑定目录队列 → 栏 {activePaneIndex + 1}</span>
-            </button>
+            <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto">
+              <span className="text-ui-2xs text-fg-muted shrink-0">绑至</span>
+              {Array.from({ length: visiblePaneCount }, (_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  data-testid={`compare-bind-pane-${idx + 1}-btn`}
+                  aria-current={idx === activePaneIndex ? 'true' : undefined}
+                  onClick={() => onBindFolderToPane(currentDir, idx)}
+                  className={`h-6 px-2 rounded-control text-ui-2xs transition-colors shrink-0 ${
+                    idx === activePaneIndex
+                      ? 'vk-seg-active text-fg-primary font-medium'
+                      : 'vk-btn-ghost text-fg-secondary hover:text-fg-primary'
+                  }`}
+                  title={`将目录「${currentDir}」绑定到第 ${idx + 1} 栏并左右切换查看`}
+                >
+                  栏 {idx + 1}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => onNavigateDir(currentDir)}

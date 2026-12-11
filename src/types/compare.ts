@@ -126,8 +126,10 @@ export interface DecodedCompareDocument {
   htmlContent?: string;
   /** Raw markdown string when applicable. */
   markdownContent?: string;
-  /** Raw binary buffer for `.pdf` page canvas rendering. */
+  /** Raw binary buffer for `.pdf` / `.docx` / `.xlsx` faithful viewers. */
   binaryData?: Uint8Array;
+  /** Normalized OOXML `.xlsx` bytes converted from `.xls` / `.csv` for `@js-preview/excel`. */
+  normalizedXlsxBytes?: Uint8Array;
   pdfPages?: ComparePdfPageText[];
   isScannedPdf?: boolean;
   sheets?: CompareTabularSheet[];

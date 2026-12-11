@@ -308,14 +308,6 @@ async function decodeDocxBytes(
   const result = await mammoth.convertToHtml({ arrayBuffer });
   const safeHtml = sanitizeDecodedHtml(result.value || '');
   const { outline, textBlocks, plainText } = extractHtmlOutlineAndBlocks(safeHtml);
-  const warnings = [
-    ...extraWarnings,
-    ...(result.messages || [])
-      .filter((m) => m.type === 'warning')
-      .slice(0, 3)
-      .map((m) => m.message),
-  ];
-
   return {
     fileRef,
     formatSpec,
@@ -325,7 +317,8 @@ async function decodeDocxBytes(
     textBlocks,
     outline,
     htmlContent: safeHtml,
-    warnings,
+    binaryData: bytes,
+    warnings: extraWarnings,
     loadedAtMs: Date.now(),
   };
 }
@@ -543,6 +536,16 @@ async function decodeTabularWorkbook(fileRef: CompareFileRef): Promise<DecodedCo
     });
   }
 
+  let normalizedXlsxBytes: Uint8Array | undefined;
+  if (updatedRef.ext === 'xls' || updatedRef.ext === 'csv') {
+    try {
+      const convertedBuf = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+      normalizedXlsxBytes = new Uint8Array(convertedBuf);
+    } catch {
+      normalizedXlsxBytes = undefined;
+    }
+  }
+
   return {
     fileRef: updatedRef,
     formatSpec,
@@ -556,6 +559,8 @@ async function decodeTabularWorkbook(fileRef: CompareFileRef): Promise<DecodedCo
       level: 1,
       anchorIndex: idx,
     })),
+    binaryData: updatedRef.ext === 'xlsx' ? bytes : undefined,
+    normalizedXlsxBytes,
     sheets,
     warnings: sheets.some((s) => s.truncated)
       ? [`部分工作表行数超过 ${MAX_TABULAR_ROWS_PER_SHEET} 行，仅加载前段数据以保障交互流畅。`]
