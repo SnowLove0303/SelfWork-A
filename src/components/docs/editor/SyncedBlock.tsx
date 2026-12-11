@@ -113,7 +113,7 @@ export const SyncedBlock: React.FC<SyncedBlockProps> = ({
   // 1. 空状态绑定引导卡片
   if (showPicker || !syncId) {
     return (
-      <div className="w-full my-3 p-4 rounded-2xl bg-[#0f1d1e]/80 border border-teal-500/25 shadow-xl select-none">
+      <div className="w-full my-3 p-4 rounded-2xl bg-canvas-inset/80 border border-teal-500/25 shadow-xl select-none">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-teal-300">
             <Link2 size={15} className="text-teal-400" />
@@ -163,21 +163,22 @@ export const SyncedBlock: React.FC<SyncedBlockProps> = ({
           <div className="pt-3 border-t border-white/5">
             <div className="max-h-32 overflow-y-auto space-y-1.5 custom-scrollbar pr-1">
               {allExisting.map((item) => (
-                <div
+                <button
                   key={item.syncId}
+                  type="button"
                   onClick={() => handleBindExisting(item.syncId)}
-                  className="p-2 rounded-lg bg-black/30 hover:bg-teal-500/10 border border-white/5 hover:border-teal-500/30 transition-all flex items-center justify-between text-xs cursor-pointer group/item"
+                  className="w-full text-left p-2 rounded-lg bg-canvas-inset/60 hover:bg-intent-success-bg border border-border-subtle hover:border-intent-success-border transition-all flex items-center justify-between text-xs cursor-pointer group/item"
                 >
                   <div className="flex items-center gap-2 truncate">
-                    <span className="font-mono text-[10px] text-teal-400/80 bg-teal-500/10 px-1.5 py-0.5 rounded">
+                    <span className="font-mono text-ui-2xs text-intent-success-fg bg-intent-success-bg px-1.5 py-0.5 rounded">
                       {item.syncId}
                     </span>
-                    <span className="truncate text-slate-300 group-hover/item:text-teal-200">
+                    <span className="truncate text-fg-secondary group-hover/item:text-fg-primary">
                       {item.content.replace(/<[^>]+>/g, '').slice(0, 30) || '无摘要内容'}
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-500 shrink-0">点击嵌入</span>
-                </div>
+                  <span className="text-ui-2xs text-fg-muted shrink-0">点击嵌入</span>
+                </button>
               ))}
             </div>
           </div>
@@ -187,7 +188,7 @@ export const SyncedBlock: React.FC<SyncedBlockProps> = ({
           <button
             type="button"
             onClick={onDelete}
-            className="text-[11px] text-slate-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
+            className="text-ui-xs text-slate-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
           >
             <Trash2 size={11} />
             <span>移除同步块</span>
@@ -204,15 +205,15 @@ export const SyncedBlock: React.FC<SyncedBlockProps> = ({
       <div className="h-7 px-3 bg-teal-950/40 border-b border-teal-500/20 flex items-center justify-between text-xs select-none">
         <div className="flex items-center gap-1.5">
           <Globe size={12} className="text-teal-400 animate-pulse" />
-          <span className="text-[11px] font-semibold text-teal-300">
+          <span className="text-ui-xs font-semibold text-teal-300">
             跨文档同步块
           </span>
-          <span className="font-mono text-[10px] text-teal-400/70 bg-teal-500/10 px-1.5 py-0.2 rounded border border-teal-500/20">
+          <span className="font-mono text-ui-2xs text-teal-400/70 bg-teal-500/10 px-1.5 py-0.2 rounded border border-teal-500/20">
             {syncId}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 text-[11px]">
+        <div className="flex items-center gap-1.5 text-ui-xs">
           <button
             type="button"
             onClick={handleCopySyncId}
@@ -222,12 +223,12 @@ export const SyncedBlock: React.FC<SyncedBlockProps> = ({
             {copiedId ? (
               <>
                 <Check size={11} className="text-emerald-400" />
-                <span className="text-[10px] text-emerald-400">已复制</span>
+                <span className="text-ui-2xs text-emerald-400">已复制</span>
               </>
             ) : (
               <>
                 <Copy size={11} />
-                <span className="text-[10px]">复制 ID</span>
+                <span className="text-ui-2xs">复制 ID</span>
               </>
             )}
           </button>

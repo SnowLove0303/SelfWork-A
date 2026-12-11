@@ -79,7 +79,8 @@ export const TableRowCell: React.FC<TableRowCellProps> = ({
     return (
       <div className="relative w-full h-full flex items-center px-3" ref={dropdownRef}>
         {selectedOpt ? (
-          <div
+          <button
+            type="button"
             onClick={() => setIsDropdownOpen(!isDropdownOpen)}
             className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border cursor-pointer hover:brightness-110 transition-all ${
               COLOR_MAP[selectedOpt.color] || COLOR_MAP.slate
@@ -87,15 +88,16 @@ export const TableRowCell: React.FC<TableRowCellProps> = ({
           >
             <span>{selectedOpt.label}</span>
             <ChevronDown size={11} className="opacity-60" />
-          </div>
+          </button>
         ) : (
-          <div
+          <button
+            type="button"
             onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-            className="text-xs text-slate-500 hover:text-slate-300 cursor-pointer flex items-center gap-1"
+            className="text-xs text-fg-muted hover:text-fg-primary cursor-pointer flex items-center gap-1"
           >
             <Plus size={12} />
             <span>选择</span>
-          </div>
+          </button>
         )}
 
         {isDropdownOpen && (
@@ -115,7 +117,7 @@ export const TableRowCell: React.FC<TableRowCellProps> = ({
                   }`}
                 >
                   <span
-                    className={`inline-block px-1.5 py-0.5 rounded border text-[11px] ${
+                    className={`inline-block px-1.5 py-0.5 rounded border text-ui-xs ${
                       COLOR_MAP[opt.color] || COLOR_MAP.slate
                     }`}
                   >
@@ -125,7 +127,7 @@ export const TableRowCell: React.FC<TableRowCellProps> = ({
                 </button>
               ))}
               {options.length === 0 && (
-                <div className="text-[11px] text-slate-500 text-center py-2">
+                <div className="text-ui-xs text-slate-500 text-center py-2">
                   无可用选项，请在表头添加
                 </div>
               )}
@@ -179,16 +181,17 @@ export const TableRowCell: React.FC<TableRowCellProps> = ({
     }
 
     return (
-      <div
+      <button
+        type="button"
         onClick={() => setIsEditing(true)}
-        className="w-full h-full flex items-center px-3 text-xs text-slate-300 cursor-text hover:bg-white/[0.02] truncate"
+        className="w-full h-full flex items-center px-3 text-xs text-fg-secondary cursor-text hover:bg-mist-hover truncate text-left"
       >
         {value !== null && value !== undefined && value !== '' ? (
-          <span className="font-mono">{value}</span>
+          <span className="font-mono tabular-nums">{value}</span>
         ) : (
-          <span className="text-slate-600 select-none">空</span>
+          <span className="text-fg-subtle select-none">空</span>
         )}
-      </div>
+      </button>
     );
   }
 
@@ -219,17 +222,18 @@ export const TableRowCell: React.FC<TableRowCellProps> = ({
   }
 
   return (
-    <div
+    <button
+      type="button"
       onClick={() => setIsEditing(true)}
-      className={`w-full h-full flex items-center px-3 text-xs cursor-text hover:bg-white/[0.02] truncate ${
-        isPrimary ? 'font-medium text-slate-100' : 'text-slate-300'
+      className={`w-full h-full flex items-center px-3 text-xs cursor-text hover:bg-mist-hover truncate text-left ${
+        isPrimary ? 'font-medium text-fg-primary' : 'text-fg-secondary'
       }`}
     >
       {value ? (
         <span className="truncate">{String(value)}</span>
       ) : (
-        <span className="text-slate-600 select-none">空</span>
+        <span className="text-fg-subtle select-none">空</span>
       )}
-    </div>
+    </button>
   );
 };

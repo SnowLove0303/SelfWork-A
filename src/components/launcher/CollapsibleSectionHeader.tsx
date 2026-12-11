@@ -42,7 +42,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
   onDeleteGroup,
 }) => {
   return (
-    <div className="group/sec flex items-center justify-between gap-2 min-h-[26px]">
+    <div className="group/sec flex items-center justify-between gap-2 min-h-ctrl-xs">
       {isRenaming ? (
         <div className="flex items-center gap-1.5">
           <input
@@ -56,14 +56,14 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
             }}
             onBlur={() => onConfirmRename?.()}
             placeholder="分组名称..."
-            className="h-6 w-44 px-2 rounded-[5px] vk-input text-xs"
+            className="h-6 w-44 px-2 rounded-item vk-input text-xs"
           />
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onConfirmRename?.()}
             title="确认重命名"
-            className="p-1 rounded-[5px] text-brand-primary hover:bg-mist-hover transition-colors"
+            className="p-1 rounded-item text-brand-primary hover:bg-mist-hover transition-colors"
           >
             <Check className="w-3.5 h-3.5" />
           </button>
@@ -72,7 +72,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onCancelRename?.()}
             title="取消"
-            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+            className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -83,7 +83,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
           onClick={onToggle}
           aria-expanded={!isCollapsed}
           title={isCollapsed ? `展开「${title}」` : `折叠「${title}」`}
-          className="flex items-center gap-1.5 min-w-0 py-0.5 px-1.5 -ml-1.5 rounded-[6px] text-left hover:bg-white/[0.045] transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 min-w-0 py-0.5 px-1.5 -ml-1.5 rounded-control text-left hover:bg-mist-hover transition-colors cursor-pointer"
         >
           <ChevronDown
             className={`w-3.5 h-3.5 text-fg-muted group-hover/sec:text-fg-secondary shrink-0 transition-transform duration-150 ${
@@ -94,15 +94,15 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
           <span className="text-xs font-semibold text-fg-secondary group-hover/sec:text-fg-primary truncate transition-colors">
             {title}
           </span>
-          <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0">
+          <span className="text-ui-115 tabular-nums text-fg-muted shrink-0">
             ({count})
           </span>
           {isCollapsed && runningCount > 0 && (
             <span
-              className="inline-flex items-center gap-1 ml-1 text-[11px] font-medium tabular-nums text-[#7be0ae] shrink-0"
+              className="inline-flex items-center gap-1 ml-1 text-ui-xs font-medium tabular-nums text-intent-success-fg shrink-0"
               title={`${runningCount} 项运行中`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#4cc38a]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-intent-success" />
               <span>{runningCount}</span>
             </span>
           )}
@@ -116,7 +116,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
               type="button"
               onClick={onAddItemToGroup}
               title="新建启动项到此分组"
-              className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -126,7 +126,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
               type="button"
               onClick={onStartRename}
               title="重命名分组"
-              className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <Edit2 className="w-3 h-3" />
             </button>
@@ -136,7 +136,7 @@ export const CollapsibleSectionHeader: React.FC<CollapsibleSectionHeaderProps> =
               type="button"
               onClick={onDeleteGroup}
               title="解散分组（保留启动项）"
-              className="p-1 rounded-[5px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.12] transition-colors"
+              className="p-1 rounded-item text-fg-muted hover:text-intent-danger-fg hover:bg-intent-danger-bg transition-colors"
             >
               <Trash2 className="w-3 h-3" />
             </button>

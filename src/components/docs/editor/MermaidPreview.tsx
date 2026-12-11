@@ -109,14 +109,14 @@ export const MermaidPreview: React.FC<MermaidPreviewProps> = ({
           <AlertCircle size={14} className="text-rose-400 shrink-0" />
           <span>Mermaid 语法解析提示</span>
         </div>
-        <div className="text-[11px] font-mono text-rose-400/90 bg-black/30 p-2 rounded-lg border border-rose-500/20 break-words whitespace-pre-wrap">
+        <div className="text-ui-xs font-mono text-rose-400/90 bg-black/30 p-2 rounded-lg border border-rose-500/20 break-words whitespace-pre-wrap">
           {errorMsg}
         </div>
         {onSwitchToCode && (
           <button
             type="button"
             onClick={onSwitchToCode}
-            className="self-start flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 hover:underline mt-1 cursor-pointer"
+            className="self-start flex items-center gap-1 text-ui-xs text-sky-400 hover:text-sky-300 hover:underline mt-1 cursor-pointer"
           >
             <Code size={12} />
             <span>切换至「⚙️ 源码」修改</span>
@@ -128,16 +128,16 @@ export const MermaidPreview: React.FC<MermaidPreviewProps> = ({
 
   if (!svgHtml) {
     return (
-      <div className="p-6 text-center text-xs text-slate-500 rounded-b-xl bg-[#0d1117]/60">
+      <div className="p-6 text-center text-xs text-slate-500 rounded-b-xl bg-canvas-code/60">
         图表内容为空，请在源码模式下输入 Mermaid 图表定义
       </div>
     );
   }
 
   return (
-    <div className="relative group/diagram bg-[#0d1117]/90 rounded-b-xl border-t border-white/[0.06] overflow-hidden flex flex-col items-center p-4">
+    <div className="relative group/diagram bg-canvas-code/90 rounded-b-xl border-t border-white/[0.06] overflow-hidden flex flex-col items-center p-4">
       {/* 悬停微型控制胶囊 */}
-      <div className="absolute top-2 right-2 opacity-0 group-hover/diagram:opacity-100 transition-opacity flex items-center gap-1 bg-[#161b22]/90 border border-white/10 rounded-lg p-1 text-[10px] text-slate-400 shadow-xl z-10 backdrop-blur-md">
+      <div className="absolute top-2 right-2 opacity-0 group-hover/diagram:opacity-100 transition-opacity flex items-center gap-1 bg-canvas-surface/90 border border-white/10 rounded-lg p-1 text-ui-2xs text-slate-400 shadow-xl z-10 backdrop-blur-md">
         <button
           type="button"
           onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(1))))}

@@ -87,7 +87,7 @@ export const MathBlock: React.FC<MathBlockProps> = ({
             <span>LaTeX 数学公式编辑</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-slate-500">
+            <span className="text-ui-2xs text-slate-500">
               Shift + Enter 完成 | Esc 退出
             </span>
             <button
@@ -130,7 +130,7 @@ export const MathBlock: React.FC<MathBlockProps> = ({
 
         {/* 即时渲染预览区 */}
         <div className="border-t border-white/[0.06] pt-2">
-          <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+          <div className="text-ui-2xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
             实时公式预览
           </div>
           <div
@@ -149,7 +149,7 @@ export const MathBlock: React.FC<MathBlockProps> = ({
       title="双击进入公式源码编辑"
     >
       {/* 悬停微型工具胶囊 */}
-      <div className="absolute top-2 right-2 opacity-0 group-hover/math:opacity-100 transition-opacity flex items-center gap-1 bg-[#161b22]/90 border border-white/10 rounded-lg p-1 text-[11px] text-slate-400 shadow-xl z-10 backdrop-blur-md select-none">
+      <div className="absolute top-2 right-2 opacity-0 group-hover/math:opacity-100 transition-opacity flex items-center gap-1 bg-canvas-surface/90 border border-white/10 rounded-lg p-1 text-ui-xs text-slate-400 shadow-xl z-10 backdrop-blur-md select-none">
         <button
           type="button"
           onClick={() => setIsEditing(true)}

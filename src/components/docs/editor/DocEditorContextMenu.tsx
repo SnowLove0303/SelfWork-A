@@ -107,11 +107,11 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
       aria-label="文档编辑器右键菜单"
       style={{ left: `${left}px`, top: `${top}px` }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 w-[268px] max-h-[calc(100vh-20px)] overflow-y-auto rounded-[10px] vk-surface-popover border border-border-default shadow-2xl p-1.5 select-none text-xs text-fg-primary"
+      className="fixed z-50 w-popover max-h-[calc(100vh-20px)] overflow-y-auto rounded-surface vk-surface-popover border border-border-default shadow-2xl p-1.5 select-none text-xs text-fg-primary"
     >
       {canApplyTemplate && (
         <>
-          <div className="px-2 py-1 flex items-center gap-1.5 text-[10.5px] font-medium text-fg-muted">
+          <div className="px-2 py-1 flex items-center gap-1.5 text-ui-105 font-medium text-fg-muted">
             <Sparkles size={12} className="text-sky-400 shrink-0" />
             <span>载入文档模板</span>
           </div>
@@ -127,13 +127,13 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
                   onSelectTemplate(tmpl);
                   onClose();
                 }}
-                className="w-full px-2 py-1.5 rounded-[6px] text-left flex items-center justify-between gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+                className="w-full px-2 py-1.5 rounded-control text-left flex items-center justify-between gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-sm leading-none shrink-0">{tmpl.icon}</span>
-                  <span className="truncate text-[12px]">{tmpl.name}</span>
+                  <span className="truncate text-ui-sm">{tmpl.name}</span>
                 </div>
-                <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-white/5 text-fg-subtle font-mono shrink-0">
+                <span className="text-ui-95 px-1.5 py-0.5 rounded bg-white/5 text-fg-subtle font-mono shrink-0">
                   {tmpl.category}
                 </span>
               </button>
@@ -152,7 +152,7 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
               onCopySelection();
               onClose();
             }}
-            className="w-full px-2 py-1.5 rounded-[6px] text-left flex items-center gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+            className="w-full px-2 py-1.5 rounded-control text-left flex items-center gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
           >
             <Copy size={13} className="text-fg-muted shrink-0" />
             <span>复制选中文本</span>
@@ -165,13 +165,13 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
             onOpenFind();
             onClose();
           }}
-          className="w-full px-2 py-1.5 rounded-[6px] text-left flex items-center justify-between gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+          className="w-full px-2 py-1.5 rounded-control text-left flex items-center justify-between gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
         >
           <span className="flex items-center gap-2">
             <Search size={13} className="text-fg-muted shrink-0" />
             <span>查找与替换</span>
           </span>
-          <span className="text-[10px] font-mono text-fg-subtle">Ctrl+F</span>
+          <span className="text-ui-2xs font-mono text-fg-subtle">Ctrl+F</span>
         </button>
         <button
           type="button"
@@ -180,7 +180,7 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
             onExportMarkdown();
             onClose();
           }}
-          className="w-full px-2 py-1.5 rounded-[6px] text-left flex items-center gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+          className="w-full px-2 py-1.5 rounded-control text-left flex items-center gap-2 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
         >
           <Download size={13} className="text-fg-muted shrink-0" />
           <span>导出为 Markdown (.md)</span>

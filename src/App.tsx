@@ -30,6 +30,7 @@ import {
 import {
   normalizeAppearanceSettings,
   resolveBackdropSurfaceVars,
+  resolveEffectiveTheme,
 } from './utils/appearanceEngine.ts';
 
 // 动态兼容 Tauri 与 Web 预览环境
@@ -118,6 +119,20 @@ export default function App(): React.JSX.Element {
   const [pendingGraphGenSeq, setPendingGraphGenSeq] = useState(0);
   const [dbEpoch, setDbEpoch] = useState(0);
   const nextGraphGenSeqRef = useRef(0);
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemPrefersDark(mq.matches);
+    const onChange = (ev: MediaQueryListEvent) => setSystemPrefersDark(ev.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const handleOpenSettings = useCallback((section?: SettingsSectionId) => {
     if (section) {
@@ -184,7 +199,17 @@ export default function App(): React.JSX.Element {
     saveAppearanceSettings(normalized);
   }, []);
 
-  const surfaceVars = resolveBackdropSurfaceVars(appearanceSettings);
+  const effectiveTheme = resolveEffectiveTheme(appearanceSettings.themeMode, systemPrefersDark);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = effectiveTheme;
+    root.classList.toggle('dark', effectiveTheme === 'dark');
+    root.classList.toggle('light', effectiveTheme === 'light');
+    root.style.colorScheme = effectiveTheme;
+  }, [effectiveTheme]);
+
+  const surfaceVars = resolveBackdropSurfaceVars(appearanceSettings, effectiveTheme);
 
   // 挂载时及每次切换/导入/重置数据库后通过 SQLite 权威水合外观与 API 状态并触发全工作台重载
   useEffect(() => {
@@ -269,7 +294,7 @@ export default function App(): React.JSX.Element {
       >
         {/* 当 scope === 'window' 时，在全工作区底层统一渲染玄枢氛围动效或自定义壁纸 */}
         {appearanceSettings.scope === 'window' && (
-          <AmbientBackdrop settings={appearanceSettings} />
+          <AmbientBackdrop settings={appearanceSettings} effectiveTheme={effectiveTheme} />
         )}
 
         {/* 侧边功能导航栏 */}
@@ -301,6 +326,7 @@ export default function App(): React.JSX.Element {
             key={dbEpoch}
             activeModule={activeModule}
             settings={appearanceSettings}
+            effectiveTheme={effectiveTheme}
             isGlobalSettingsOpen={isSettingsOpen}
             pendingGraphGenSeq={pendingGraphGenSeq}
             onConsumePendingGraphGen={handleConsumePendingGraphGen}
@@ -314,6 +340,7 @@ export default function App(): React.JSX.Element {
           onSelectSection={setSettingsSection}
           onClose={() => setIsSettingsOpen(false)}
           appearanceSettings={appearanceSettings}
+          effectiveTheme={effectiveTheme}
           onUpdateAppearance={handleUpdateAppearance}
           kernelStatus={kernelStatus}
           localApiRunning={localApiRunning}

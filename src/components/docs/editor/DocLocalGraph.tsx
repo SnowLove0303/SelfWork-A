@@ -272,7 +272,7 @@ export const DocLocalGraph: React.FC<DocLocalGraphProps> = ({
   return (
     <div
       ref={containerRef}
-      className="flex-1 flex flex-col min-h-[220px] select-none relative overflow-hidden"
+      className="flex-1 flex flex-col min-h-panel-md select-none relative overflow-hidden"
     >
       <svg
         width="100%"
@@ -390,8 +390,8 @@ export const DocLocalGraph: React.FC<DocLocalGraphProps> = ({
       </svg>
 
       {/* 底部或悬停微标签 */}
-      <div className="px-3 py-1.5 bg-black/40 border-t border-white/5 flex items-center justify-between text-[10px] text-slate-400">
-        <div className="flex items-center gap-1.5 truncate max-w-[140px]">
+      <div className="px-3 py-1.5 bg-black/40 border-t border-white/5 flex items-center justify-between text-ui-2xs text-slate-400">
+        <div className="flex items-center gap-1.5 truncate max-w-pill-max">
           {hoveredNodeId ? (
             (() => {
               const hNode = nodes.find((n) => n.id === hoveredNodeId);

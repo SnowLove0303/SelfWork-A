@@ -8,6 +8,7 @@ import {
   normalizeAppearanceSettings,
   isWallpaperActive,
   resolveBackdropSurfaceVars,
+  resolveEffectiveTheme,
 } from '../src/utils/appearanceEngine.ts';
 
 let passed = 0;
@@ -18,7 +19,8 @@ function test(name, fn) {
   console.log(`PASS: ${name}`);
 }
 
-test('default settings use celestial-mist preset with subtle motion and stage scope', () => {
+test('default settings use celestial-mist preset with subtle motion, stage scope and dark themeMode', () => {
+  assert.equal(DEFAULT_APPEARANCE_SETTINGS.themeMode, 'dark');
   assert.equal(DEFAULT_APPEARANCE_SETTINGS.type, 'preset');
   assert.equal(DEFAULT_APPEARANCE_SETTINGS.presetId, 'celestial-mist');
   assert.equal(DEFAULT_APPEARANCE_SETTINGS.motion, 'subtle');
@@ -43,6 +45,7 @@ test('legacy fluid settings migrate seamlessly to default ambient preset', () =>
 
 test('corrupt and out-of-range values self-heal and respect readability floor', () => {
   const healed = normalizeAppearanceSettings({
+    themeMode: 'neon-invalid',
     scope: 'invalid-scope',
     type: 'unknown-type',
     presetId: 'nonexistent-preset',
@@ -52,6 +55,7 @@ test('corrupt and out-of-range values self-heal and respect readability floor', 
     blur: 999,
     overlayDarkness: 0,
   });
+  assert.equal(healed.themeMode, 'dark');
   assert.equal(healed.scope, 'stage');
   assert.equal(healed.type, 'preset');
   assert.equal(healed.presetId, 'celestial-mist');
@@ -108,6 +112,19 @@ test('resolveBackdropSurfaceVars maps stage vs window scope and motion intensity
     motion: 'off',
   });
   assert.equal(offVars['--ambient-motion-opacity'], '0.82');
+
+  const lightWindowVars = resolveBackdropSurfaceVars(
+    { ...DEFAULT_APPEARANCE_SETTINGS, scope: 'window' },
+    'light'
+  );
+  assert.equal(lightWindowVars['--sidebar-surface-bg'], 'rgba(246, 248, 251, 0.78)');
+});
+
+test('resolveEffectiveTheme resolves dark, light and system modes deterministically', () => {
+  assert.equal(resolveEffectiveTheme('dark', false), 'dark');
+  assert.equal(resolveEffectiveTheme('light', true), 'light');
+  assert.equal(resolveEffectiveTheme('system', true), 'dark');
+  assert.equal(resolveEffectiveTheme('system', false), 'light');
 });
 
 console.log(`ALL_PASSED (${passed} tests)`);

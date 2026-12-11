@@ -170,7 +170,7 @@ export const DocBatchManager: React.FC<DocBatchManagerProps> = ({
 
         {showPartitionMenu && (
           <div className="absolute bottom-full mb-2 left-0 w-44 bg-slate-900 border border-white/10 rounded-lg shadow-xl p-1.5 space-y-0.5 text-xs">
-            <div className="text-[10px] text-slate-500 px-2 py-0.5 font-medium">目标分区</div>
+            <div className="text-ui-2xs text-slate-500 px-2 py-0.5 font-medium">目标分区</div>
             <button
               onClick={() => handleBatchMovePartition('part_private')}
               className="w-full text-left px-2 py-1 rounded hover:bg-white/10 text-slate-300 hover:text-white flex items-center gap-1.5 truncate"

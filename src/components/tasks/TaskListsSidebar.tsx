@@ -48,21 +48,21 @@ const SMART_VIEWS: readonly {
     id: 'smart:today',
     label: '今日聚焦',
     icon: Sun,
-    activeAccent: 'text-[#f6b868]',
+    activeAccent: 'text-intent-warning-fg',
     countKey: 'smartToday',
   },
   {
     id: 'smart:all',
     label: '全部待办',
     icon: Layers,
-    activeAccent: 'text-[#6cbaff]',
+    activeAccent: 'text-brand-sky',
     countKey: 'smartAllPending',
   },
   {
     id: 'smart:done',
     label: '已完成',
     icon: CheckCircle2,
-    activeAccent: 'text-[#52cc92]',
+    activeAccent: 'text-intent-success-fg',
     countKey: 'smartDone',
   },
 ];
@@ -163,10 +163,10 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
       }`}
     >
       {/* 顶栏：严格对齐 49px 水平基线 */}
-      <div className="h-[49px] px-3 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-1">
+      <div className="h-header px-3 vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-1">
         <div className="flex items-center gap-2 min-w-0">
-          <XuanshuTasksIcon tone="subtle" className="w-[16px] h-[16px] shrink-0" />
-          <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight truncate">
+          <XuanshuTasksIcon tone="subtle" className="w-4 h-4 shrink-0" />
+          <h2 className="text-ui font-semibold text-fg-primary tracking-tight truncate">
             清单
           </h2>
         </div>
@@ -179,7 +179,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
               setNewName('');
             }}
             title="新建清单"
-            className="flex items-center justify-center w-6 h-6 rounded-[6px] vk-btn-ghost cursor-pointer"
+            className="flex items-center justify-center w-6 h-6 rounded-control vk-btn-ghost cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -188,7 +188,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
             onClick={onCollapse}
             title="收起清单栏"
             aria-label="收起清单栏"
-            className="flex items-center justify-center w-6 h-6 rounded-[6px] vk-btn-ghost cursor-pointer"
+            className="flex items-center justify-center w-6 h-6 rounded-control vk-btn-ghost cursor-pointer"
           >
             <PanelLeftClose className="w-3.5 h-3.5" />
           </button>
@@ -198,7 +198,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
       {/* 行内新建清单输入框 */}
       {isCreating && (
         <div className="px-2.5 pt-2.5 space-y-1.5 shrink-0">
-          <div className="flex items-center gap-1 p-1 rounded-[6px] bg-canvas-inset border border-brand-primary">
+          <div className="flex items-center gap-1 p-1 rounded-control bg-canvas-inset border border-brand-primary">
             <input
               type="text"
               autoFocus
@@ -214,14 +214,14 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
             <button
               type="button"
               onClick={handleConfirmCreate}
-              className="p-1 text-brand-primary hover:bg-mist-hover rounded-[4px] shrink-0 cursor-pointer"
+              className="p-1 text-brand-primary hover:bg-mist-hover rounded-micro shrink-0 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={() => setIsCreating(false)}
-              className="p-1 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[4px] shrink-0 cursor-pointer"
+              className="p-1 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-micro shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -262,7 +262,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                 key={view.id}
                 type="button"
                 onClick={() => onSelectScope(view.id)}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[12.5px] transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-track text-ui-md transition-all cursor-pointer ${
                   isActive
                     ? 'vk-seg-active text-fg-primary font-medium'
                     : 'border border-transparent text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
@@ -276,7 +276,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                   />
                   <span className="truncate">{view.label}</span>
                 </div>
-                <span className="text-[11px] tabular-nums text-fg-muted/80 px-1 shrink-0">
+                <span className="text-ui-xs tabular-nums text-fg-muted/80 px-1 shrink-0">
                   {count}
                 </span>
               </button>
@@ -298,7 +298,15 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
             return (
               <div
                 key={list.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectScope(list.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectScope(list.id);
+                  }
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -323,7 +331,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                     onDropTaskToList(taskId, list.id);
                   }
                 }}
-                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-[7px] cursor-pointer text-[12.5px] transition-all ${
+                className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-track cursor-pointer text-ui-md transition-all ${
                   isDragOver
                     ? 'ring-1 ring-brand-primary bg-brand-subtle text-fg-primary'
                     : isActive
@@ -347,7 +355,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                         if (e.key === 'Escape') setRenamingId(null);
                       }}
                       onBlur={() => handleConfirmRename(list.id)}
-                      className="vk-input rounded-[4px] px-1.5 py-0.5 text-xs w-full min-w-0"
+                      className="vk-input rounded-micro px-1.5 py-0.5 text-xs w-full min-w-0"
                     />
                   ) : (
                     <span className="truncate">{list.name}</span>
@@ -355,7 +363,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
-                  <span className="text-[11px] tabular-nums px-1 text-fg-muted/75">
+                  <span className="text-ui-xs tabular-nums px-1 text-fg-muted/75">
                     {count}
                   </span>
                   <button
@@ -374,7 +382,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                     aria-label={`操作清单 ${list.name}`}
                     aria-haspopup="menu"
                     aria-expanded={isMenuOpen}
-                    className={`w-5 h-5 rounded-[5px] flex items-center justify-center transition-all cursor-pointer ${
+                    className={`w-5 h-5 rounded-item flex items-center justify-center transition-all cursor-pointer ${
                       isMenuOpen
                         ? 'opacity-100 bg-mist-active text-fg-primary'
                         : isActive
@@ -401,7 +409,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
             role="menu"
             aria-label={`清单「${menuList.name}」操作菜单`}
             style={{ left: contextMenu.x, top: contextMenu.y }}
-            className="fixed z-50 w-[176px] rounded-[10px] vk-surface-popover p-1.5 text-xs select-none"
+            className="fixed z-50 w-menu rounded-surface vk-surface-popover p-1.5 text-xs select-none"
           >
             <button
               type="button"
@@ -411,7 +419,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                 setEditingName(menuList.name);
                 setContextMenu(null);
               }}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[6px] text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-control text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
             >
               <Edit2 className="w-3.5 h-3.5 text-fg-muted shrink-0" />
               <span>重命名</span>
@@ -464,9 +472,9 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                 setContextMenu(null);
                 onDeleteList(targetId);
               }}
-              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] transition-colors ${
+              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-control transition-colors ${
                 canDeleteList
-                  ? 'text-[#f29999] hover:bg-[#e95454]/[0.14] cursor-pointer'
+                  ? 'text-intent-danger-fg hover:bg-intent-danger/[0.14] cursor-pointer'
                   : 'text-fg-muted/45 cursor-not-allowed'
               }`}
             >
@@ -475,7 +483,7 @@ export const TaskListsSidebar: React.FC<TaskListsSidebarProps> = ({
                 <span>删除清单</span>
               </span>
               {!canDeleteList && (
-                <span className="text-[10px] text-fg-muted/60 shrink-0">至少留 1 个</span>
+                <span className="text-ui-2xs text-fg-muted/60 shrink-0">至少留 1 个</span>
               )}
             </button>
           </div>,

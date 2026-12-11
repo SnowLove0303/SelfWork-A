@@ -120,8 +120,8 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
   const top = Math.max(10, Math.min(position.top, window.innerHeight - 48));
   const left = Math.max(10, Math.min(position.left, window.innerWidth - width - 10));
 
-  const btnCls = (active: boolean, activeClass = 'bg-[#3b95eb]/[0.20] text-[#85c5ff]') =>
-    `w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer ${
+  const btnCls = (active: boolean, activeClass = 'bg-brand-primary/[0.20] text-intent-info-fg') =>
+    `w-7 h-7 rounded-control flex items-center justify-center transition-colors cursor-pointer ${
       active
         ? activeClass
         : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
@@ -134,11 +134,11 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
       aria-label="便签排版格式条"
       data-memo-format-toolbar="true"
       style={{ left, top }}
-      className="fixed z-50 flex items-center gap-0.5 rounded-[9px] vk-surface-popover p-1 text-fg-secondary select-none"
+      className="fixed z-50 flex items-center gap-0.5 rounded-soft vk-surface-popover p-1 text-fg-secondary select-none"
     >
       {linkMode ? (
         <div className="flex items-center gap-1 px-1">
-          <Link2 className="w-3.5 h-3.5 text-[#7cc4ff] shrink-0" />
+          <Link2 className="w-3.5 h-3.5 text-intent-info-fg shrink-0" />
           <input
             ref={linkInputRef}
             type="text"
@@ -170,8 +170,8 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             }}
             placeholder="https://..."
             aria-label="链接地址"
-            className={`w-[186px] h-6 px-2 rounded-[5px] vk-input text-xs ${
-              linkInvalid ? '!border-[#e95454]' : ''
+            className={`w-sidebar-sm h-6 px-2 rounded-item vk-input text-xs ${
+              linkInvalid ? '!border-intent-danger-border' : ''
             }`}
           />
           <button
@@ -180,7 +180,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             onClick={handleConfirmLink}
             title="确认插入链接"
             aria-label="确认插入链接"
-            className="w-6 h-6 rounded-[5px] flex items-center justify-center text-[#7cc4ff] hover:bg-[#3b95eb]/[0.18] transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-item flex items-center justify-center text-intent-info-fg hover:bg-brand-primary/[0.18] transition-colors cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
           </button>
@@ -194,7 +194,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             }}
             title="取消"
             aria-label="取消链接"
-            className="w-6 h-6 rounded-[5px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-item flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -252,7 +252,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             onClick={() => onApplyFormat('code')}
             title="行内代码 (Ctrl+E)"
             aria-label="行内代码"
-            className={btnCls(activeFormats.code, 'bg-[#f6c453]/[0.18] text-[#f6c982]')}
+            className={btnCls(activeFormats.code, 'bg-intent-amber/[0.18] text-intent-amber-fg')}
           >
             <Code className="w-3.5 h-3.5" />
           </button>
@@ -265,8 +265,8 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             aria-label="荧光高亮"
             className={
               activeFormats.highlight
-                ? 'w-7 h-7 rounded-[6px] flex items-center justify-center bg-[#f6c453]/[0.24] text-[#fde68a] transition-colors cursor-pointer'
-                : 'w-7 h-7 rounded-[6px] flex items-center justify-center text-[#f6d365] hover:bg-[#ffd93d]/15 transition-colors cursor-pointer'
+                ? 'w-7 h-7 rounded-control flex items-center justify-center bg-intent-amber/[0.24] text-intent-gold-fg transition-colors cursor-pointer'
+                : 'w-7 h-7 rounded-control flex items-center justify-center text-intent-gold-fg hover:bg-intent-gold/15 transition-colors cursor-pointer'
             }
           >
             <Highlighter className="w-3.5 h-3.5" />
@@ -291,7 +291,7 @@ export const MemoFloatingFormatToolbar: React.FC<MemoFloatingFormatToolbarProps>
             onClick={() => onApplyFormat('clear')}
             title="清除格式"
             aria-label="清除格式"
-            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.14] transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-control flex items-center justify-center text-fg-muted hover:text-intent-danger-fg hover:bg-intent-danger/[0.14] transition-colors cursor-pointer"
           >
             <Eraser className="w-3.5 h-3.5" />
           </button>

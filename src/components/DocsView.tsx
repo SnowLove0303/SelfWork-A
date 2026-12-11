@@ -640,7 +640,7 @@ export const DocsView: React.FC = () => {
         }`}
       >
         {/* 侧栏顶端检索栏 */}
-        <div className="h-[49px] border-b border-border-subtle px-2.5 flex items-center justify-between shrink-0">
+        <div className="h-header border-b border-border-subtle px-2.5 flex items-center justify-between shrink-0">
           {!sidebarCollapsed && (
             <div className="flex items-center gap-1.5 flex-1 mr-1.5">
               <div className="relative flex-1">
@@ -653,12 +653,12 @@ export const DocsView: React.FC = () => {
                   placeholder="搜索文档..."
                   value={searchFilter}
                   onChange={(e) => setSearchFilter(e.target.value)}
-                  className="w-full h-7 vk-input rounded-[6px] pl-7 pr-12 text-xs"
+                  className="w-full h-7 vk-input rounded-control pl-7 pr-12 text-xs"
                 />
                 <button
                   onClick={() => setIsGlobalSearchOpen(true)}
                   title="全库模糊搜索 (Ctrl+Shift+F)"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[9.5px] text-fg-muted hover:text-fg-primary bg-canvas-elevated hover:bg-canvas-card rounded-[4px] border border-border-subtle transition-colors font-mono"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-ui-95 text-fg-muted hover:text-fg-primary bg-canvas-elevated hover:bg-canvas-card rounded-micro border border-border-subtle transition-colors font-mono"
                 >
                   ⌘F
                 </button>
@@ -670,7 +670,7 @@ export const DocsView: React.FC = () => {
             <>
               <button
                 onClick={() => setIsImporterOpen(true)}
-                className="p-1.5 mr-0.5 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-[5px] transition-colors shrink-0"
+                className="p-1.5 mr-0.5 text-fg-muted hover:text-fg-primary hover:bg-mist-hover rounded-item transition-colors shrink-0"
                 title="批量导入 Markdown"
               >
                 <Upload size={13} />
@@ -680,7 +680,7 @@ export const DocsView: React.FC = () => {
                   setIsBatchMode(!isBatchMode);
                   if (isBatchMode) setSelectedPageIds([]);
                 }}
-                className={`p-1.5 mr-0.5 rounded-[5px] transition-colors shrink-0 ${
+                className={`p-1.5 mr-0.5 rounded-item transition-colors shrink-0 ${
                   isBatchMode
                     ? 'text-brand-primary bg-brand-subtle'
                     : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
@@ -694,7 +694,7 @@ export const DocsView: React.FC = () => {
 
           <button
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="p-1.5 text-fg-muted hover:text-fg-primary rounded-[5px] hover:bg-mist-hover transition-colors shrink-0"
+            className="p-1.5 text-fg-muted hover:text-fg-primary rounded-item hover:bg-mist-hover transition-colors shrink-0"
             title={sidebarCollapsed ? '展开侧栏' : '折叠侧栏'}
           >
             {sidebarCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
@@ -706,9 +706,10 @@ export const DocsView: React.FC = () => {
           <div className="flex-1 overflow-y-auto p-2 space-y-3 text-xs">
             {/* 1. 私人 (Private) */}
             <div>
-              <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5">
-                <div
-                  className="flex items-center gap-1.5 flex-1"
+              <div className="flex items-center justify-between px-2 py-1 text-ui-xs font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5">
+                <button
+                  type="button"
+                  className="flex items-center gap-1.5 flex-1 text-left cursor-pointer"
                   onClick={() => handleTogglePartition('part_private')}
                 >
                   <ChevronDown
@@ -720,7 +721,7 @@ export const DocsView: React.FC = () => {
                     }`}
                   />
                   <span>私人</span>
-                </div>
+                </button>
                 <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button
                     onClick={() => setIsCreatingSubPart(true)}
@@ -788,9 +789,10 @@ export const DocsView: React.FC = () => {
 
                     return (
                       <div key={sub.id} className="rounded overflow-hidden my-0.5">
-                        <div className="flex items-center justify-between px-2 py-1 text-[11px] text-slate-300 hover:bg-white/5 cursor-pointer group">
-                          <div
-                            className="flex items-center gap-1.5 flex-1 min-w-0"
+                        <div className="flex items-center justify-between px-2 py-1 text-ui-xs text-slate-300 hover:bg-white/5 cursor-pointer group">
+                          <button
+                            type="button"
+                            className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
                             onClick={() => handleTogglePartition(sub.id)}
                           >
                             <ChevronDown
@@ -815,7 +817,7 @@ export const DocsView: React.FC = () => {
                               />
                             ) : (
                               <span
-                                className="truncate text-slate-300"
+                                className="truncate text-fg-secondary"
                                 onDoubleClick={(e) => {
                                   e.stopPropagation();
                                   setEditingPartId(sub.id);
@@ -825,7 +827,7 @@ export const DocsView: React.FC = () => {
                                 {sub.name}
                               </span>
                             )}
-                          </div>
+                          </button>
 
                           <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                             <button
@@ -876,11 +878,20 @@ export const DocsView: React.FC = () => {
                               return (
                                 <div
                                   key={c.id}
+                                  role="button"
+                                  tabIndex={0}
                                   onClick={() => {
                                     setActiveType('collection');
                                     setActiveId(c.id);
                                   }}
-                                  className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      setActiveType('collection');
+                                      setActiveId(c.id);
+                                    }
+                                  }}
+                                  className={`group flex items-center justify-between px-2 py-1 rounded-item cursor-pointer transition-colors ${
                                     isActive
                                       ? 'bg-mist-active text-fg-primary font-medium'
                                       : 'hover:bg-mist-hover text-fg-secondary'
@@ -923,11 +934,20 @@ export const DocsView: React.FC = () => {
                               return (
                                 <div
                                   key={p.id}
+                                  role="button"
+                                  tabIndex={0}
                                   onClick={() => {
                                     setActiveType('page');
                                     setActiveId(p.id);
                                   }}
-                                  className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      setActiveType('page');
+                                      setActiveId(p.id);
+                                    }
+                                  }}
+                                  className={`group flex items-center justify-between px-2 py-1 rounded-item cursor-pointer transition-colors ${
                                     isActive
                                       ? 'bg-mist-active text-fg-primary font-medium'
                                       : 'hover:bg-mist-hover text-fg-secondary'
@@ -994,11 +1014,20 @@ export const DocsView: React.FC = () => {
                       return (
                         <div
                           key={c.id}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             setActiveType('collection');
                             setActiveId(c.id);
                           }}
-                          className={`group flex items-center justify-between px-2 py-1.5 rounded-[5px] cursor-pointer transition-colors ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setActiveType('collection');
+                              setActiveId(c.id);
+                            }
+                          }}
+                          className={`group flex items-center justify-between px-2 py-1.5 rounded-item cursor-pointer transition-colors ${
                             isActive
                               ? 'bg-mist-active text-fg-primary font-medium'
                               : 'hover:bg-mist-hover text-fg-secondary'
@@ -1048,11 +1077,20 @@ export const DocsView: React.FC = () => {
                       return (
                         <div
                           key={p.id}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             setActiveType('page');
                             setActiveId(p.id);
                           }}
-                          className={`group flex items-center justify-between px-2 py-1.5 rounded-[5px] cursor-pointer transition-colors ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setActiveType('page');
+                              setActiveId(p.id);
+                            }
+                          }}
+                          className={`group flex items-center justify-between px-2 py-1.5 rounded-item cursor-pointer transition-colors ${
                             isActive
                               ? 'bg-mist-active text-fg-primary font-medium'
                               : 'hover:bg-mist-hover text-fg-secondary'
@@ -1111,8 +1149,9 @@ export const DocsView: React.FC = () => {
 
             {/* 2. 最近 (Recent) - 纯净无多余文字 */}
             <div>
-              <div
-                className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5"
+              <button
+                type="button"
+                className="w-full flex items-center justify-between px-2 py-1 text-ui-xs font-semibold text-fg-secondary hover:text-fg-primary cursor-pointer group rounded hover:bg-mist-hover"
                 onClick={() => handleTogglePartition('part_recent')}
               >
                 <div className="flex items-center gap-1.5 flex-1">
@@ -1126,7 +1165,7 @@ export const DocsView: React.FC = () => {
                   />
                   <span>最近</span>
                 </div>
-              </div>
+              </button>
 
               {!partitions.find((p) => p.id === 'part_recent')?.isCollapsed && recentItems.length > 0 && (
                 <div className="space-y-0.5 mt-0.5 pl-1.5">
@@ -1135,11 +1174,20 @@ export const DocsView: React.FC = () => {
                     return (
                       <div
                         key={item.id}
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setActiveType(item.type);
                           setActiveId(item.id);
                         }}
-                        className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveType(item.type);
+                            setActiveId(item.id);
+                          }
+                        }}
+                        className={`group flex items-center justify-between px-2 py-1 rounded-item cursor-pointer transition-colors ${
                           isActive
                             ? 'bg-mist-active text-fg-primary font-medium'
                             : 'hover:bg-mist-hover text-fg-secondary'
@@ -1162,8 +1210,9 @@ export const DocsView: React.FC = () => {
 
             {/* 3. 收藏 (Favorites) - 纯净无多余文字 */}
             <div>
-              <div
-                className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5"
+              <button
+                type="button"
+                className="w-full flex items-center justify-between px-2 py-1 text-ui-xs font-semibold text-fg-secondary hover:text-fg-primary cursor-pointer group rounded hover:bg-mist-hover"
                 onClick={() => handleTogglePartition('part_favorite')}
               >
                 <div className="flex items-center gap-1.5 flex-1">
@@ -1177,7 +1226,7 @@ export const DocsView: React.FC = () => {
                   />
                   <span>收藏</span>
                 </div>
-              </div>
+              </button>
 
               {!partitions.find((p) => p.id === 'part_favorite')?.isCollapsed && favoriteItems.length > 0 && (
                 <div className="space-y-0.5 mt-0.5 pl-1.5">
@@ -1186,11 +1235,20 @@ export const DocsView: React.FC = () => {
                     return (
                       <div
                         key={item.id}
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setActiveType(item.type);
                           setActiveId(item.id);
                         }}
-                        className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveType(item.type);
+                            setActiveId(item.id);
+                          }
+                        }}
+                        className={`group flex items-center justify-between px-2 py-1 rounded-item cursor-pointer transition-colors ${
                           isActive
                             ? 'bg-mist-active text-fg-primary font-medium'
                             : 'hover:bg-mist-hover text-fg-secondary'
@@ -1224,7 +1282,7 @@ export const DocsView: React.FC = () => {
                   role="button"
                   tabIndex={0}
                   aria-expanded={mindmapDocsExpanded || Boolean(searchFilter.trim())}
-                  className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5"
+                  className="flex items-center justify-between px-2 py-1 text-ui-xs font-semibold text-slate-400 hover:text-slate-200 cursor-pointer group rounded hover:bg-white/5"
                   onClick={() => {
                     if (searchFilter.trim()) return;
                     setMindmapDocsExpanded((v) => !v);
@@ -1246,7 +1304,7 @@ export const DocsView: React.FC = () => {
                     />
                     <span className="truncate">导图关联文档</span>
                   </div>
-                  <span className="text-[10px] font-mono text-slate-500 tabular-nums">
+                  <span className="text-ui-2xs font-mono text-slate-500 tabular-nums">
                     {mindmapLinkedPages.length}
                   </span>
                 </div>
@@ -1281,7 +1339,7 @@ export const DocsView: React.FC = () => {
                               }
                             }}
                             title={`${displayTitle}（${group.pages.length} 篇）`}
-                            className="flex items-center justify-between px-2 py-1 text-[11px] text-slate-300 hover:text-slate-100 hover:bg-white/5 cursor-pointer group rounded transition-colors"
+                            className="flex items-center justify-between px-2 py-1 text-ui-xs text-slate-300 hover:text-slate-100 hover:bg-white/5 cursor-pointer group rounded transition-colors"
                           >
                             <div className="flex items-center gap-1.5 flex-1 min-w-0">
                               <ChevronDown
@@ -1293,7 +1351,7 @@ export const DocsView: React.FC = () => {
                               <Network size={12} className="text-sky-400/80 shrink-0" />
                               <span className="truncate">{displayTitle}</span>
                             </div>
-                            <span className="text-[10px] font-mono text-slate-500 tabular-nums shrink-0 ml-1">
+                            <span className="text-ui-2xs font-mono text-slate-500 tabular-nums shrink-0 ml-1">
                               {group.pages.length}
                             </span>
                           </div>
@@ -1305,11 +1363,20 @@ export const DocsView: React.FC = () => {
                                 return (
                                   <div
                                     key={p.id}
+                                    role="button"
+                                    tabIndex={0}
                                     onClick={() => {
                                       setActiveType('page');
                                       setActiveId(p.id);
                                     }}
-                                    className={`group flex items-center justify-between px-2 py-1 rounded-[5px] cursor-pointer transition-colors ${
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setActiveType('page');
+                                        setActiveId(p.id);
+                                      }
+                                    }}
+                                    className={`group flex items-center justify-between px-2 py-1 rounded-item cursor-pointer transition-colors ${
                                       isActive
                                         ? 'bg-mist-active text-fg-primary font-medium'
                                         : 'hover:bg-mist-hover text-fg-secondary'
@@ -1372,7 +1439,7 @@ export const DocsView: React.FC = () => {
         <div className="p-2 border-t border-border-subtle shrink-0">
           <button
             onClick={() => setIsTrashOpen(true)}
-            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors group ${
+            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-control text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors group ${
               sidebarCollapsed ? 'justify-center px-0' : ''
             }`}
             title="废纸篓"
@@ -1380,12 +1447,12 @@ export const DocsView: React.FC = () => {
             <div className="flex items-center gap-2">
               <Trash2
                 size={13}
-                className="text-fg-muted group-hover:text-[#f29999] transition-colors shrink-0"
+                className="text-fg-muted group-hover:text-intent-danger-fg transition-colors shrink-0"
               />
               {!sidebarCollapsed && <span>废纸篓</span>}
             </div>
             {!sidebarCollapsed && pages.filter((p) => p.isDeleted).length > 0 && (
-              <span className="px-1.5 py-0.2 text-[10.5px] bg-[#e95454]/15 text-[#f29999] rounded-[4px] tabular-nums">
+              <span className="px-1.5 py-0.2 text-ui-105 bg-intent-danger/15 text-intent-danger-fg rounded-micro tabular-nums">
                 {pages.filter((p) => p.isDeleted).length}
               </span>
             )}
@@ -1429,7 +1496,7 @@ export const DocsView: React.FC = () => {
         className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient"
       >
         {/* 面包屑与顶部导航栏：统一 L1 呼吸留白，长路径安全截断不挤占右侧动作区 */}
-        <div className="h-[49px] border-b border-border-subtle vk-stage-gutter-x vk-header-bar flex items-center justify-between gap-3 shrink-0 min-w-0 select-none">
+        <div className="h-header border-b border-border-subtle vk-stage-gutter-x vk-header-bar flex items-center justify-between gap-3 shrink-0 min-w-0 select-none">
           <div className="flex items-center gap-2 text-xs text-fg-secondary min-w-0 flex-1 overflow-hidden">
             {breadcrumbPath && (
               <button
@@ -1441,7 +1508,7 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className="group/breadcrumb flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-[6px] hover:bg-mist-hover transition-colors cursor-pointer text-left min-w-0 max-w-full"
+                className="group/breadcrumb flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-control hover:bg-mist-hover transition-colors cursor-pointer text-left min-w-0 max-w-full"
                 title="点击复制完整文档路径"
               >
                 <span className="font-medium text-fg-primary truncate min-w-0 transition-colors">
@@ -1463,18 +1530,18 @@ export const DocsView: React.FC = () => {
                     handleCopyDocumentResource(selectedCollection);
                   }
                 }}
-                className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1.5 h-7 rounded-control text-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                   isCompactDocsHeader ? 'w-7 px-0' : 'px-2.5'
                 } ${
                   copiedTopPath
-                    ? 'bg-[#3fb97d]/15 text-[#7be0ae]'
+                    ? 'bg-intent-success/15 text-intent-success-fg'
                     : 'vk-btn-ghost'
                 }`}
                 title="复制文档路径到剪贴板"
               >
                 {copiedTopPath ? (
                   <>
-                    <Check size={12} className="text-[#52aa6f] shrink-0" />
+                    <Check size={12} className="text-intent-success shrink-0" />
                     {!isCompactDocsHeader && <span className="font-medium">已复制路径</span>}
                   </>
                 ) : (
@@ -1489,9 +1556,9 @@ export const DocsView: React.FC = () => {
             {activeId && (
               <button
                 onClick={handleToggleCurrentFavorite}
-                className={`p-1.5 rounded-[6px] transition-colors shrink-0 ${
+                className={`p-1.5 rounded-control transition-colors shrink-0 ${
                   isCurrentFavorite
-                    ? 'text-[#f4913a]'
+                    ? 'text-intent-warning'
                     : 'hover:bg-mist-hover text-fg-muted hover:text-fg-primary'
                 }`}
                 title={isCurrentFavorite ? '取消收藏' : '收藏'}
@@ -1530,8 +1597,10 @@ export const DocsView: React.FC = () => {
             />
           ) : (
             /* 纯粹极简留白：彻底移除 AI 说明卡片、多余废话段落与大按钮，直接静默留白 */
-            <div
-              className="flex-1 h-full cursor-text"
+            <button
+              type="button"
+              aria-label="在私人分区新建笔记"
+              className="flex-1 h-full w-full cursor-text"
               onClick={() => handleCreatePageInPartition('part_private')}
             />
           )}
@@ -1578,9 +1647,9 @@ export const DocsView: React.FC = () => {
       {/* 复制路径浮动 Toast 提示 */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 pointer-events-none select-none">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-[8px] vk-surface-popover text-xs text-fg-primary">
-            <Check size={13} className="text-[#52aa6f] shrink-0" />
-            <span className="font-medium text-[#74bb8c] shrink-0">已复制路径</span>
+          <div className="flex items-center gap-2 px-3 py-2 rounded-panel vk-surface-popover text-xs text-fg-primary">
+            <Check size={13} className="text-intent-success shrink-0" />
+            <span className="font-medium text-intent-success-fg shrink-0">已复制路径</span>
             <span className="text-fg-muted border-l border-border-default pl-2 max-w-xs truncate">
               {toastMessage.replace(/^已复制路径:\s*/, '')}
             </span>

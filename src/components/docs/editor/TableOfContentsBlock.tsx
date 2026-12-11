@@ -36,12 +36,12 @@ export const TableOfContentsBlock: React.FC<TableOfContentsBlockProps> = ({
   }, [allBlocks]);
 
   return (
-    <div className="my-3.5 rounded-2xl bg-[#0c1017] border border-white/10 shadow-xl p-4 select-none group/toc animate-in fade-in duration-150">
+    <div className="my-3.5 rounded-2xl bg-canvas-code border border-white/10 shadow-xl p-4 select-none group/toc animate-in fade-in duration-150">
       <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-white/[0.06]">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
           <ListTree size={15} className="text-sky-400" />
           <span>目录大纲 (TOC)</span>
-          <span className="text-[10px] text-slate-500 font-mono">
+          <span className="text-ui-2xs text-slate-500 font-mono">
             ({headings.length} 章节)
           </span>
         </div>
@@ -72,8 +72,8 @@ export const TableOfContentsBlock: React.FC<TableOfContentsBlockProps> = ({
                 h.type === 'h1'
                   ? 'font-medium text-slate-200 hover:text-sky-300 pl-2'
                   : h.type === 'h2'
-                  ? 'text-slate-400 hover:text-sky-300 pl-6 text-[11.5px]'
-                  : 'text-slate-500 hover:text-sky-300 pl-10 text-[11px]'
+                  ? 'text-slate-400 hover:text-sky-300 pl-6 text-ui-115'
+                  : 'text-slate-500 hover:text-sky-300 pl-10 text-ui-xs'
               }`}
               title={h.text}
             >

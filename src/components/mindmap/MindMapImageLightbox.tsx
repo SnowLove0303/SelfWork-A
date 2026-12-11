@@ -39,7 +39,7 @@ export const MindMapImageLightbox: React.FC<MindMapImageLightboxProps> = ({
         className="flex flex-col items-center gap-4 max-w-[88vw] max-h-[88vh]"
       >
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full vk-surface-popover text-xs">
-          <span className="text-fg-secondary max-w-[200px] truncate">{image.name || '图片预览'}</span>
+          <span className="text-fg-secondary max-w-crumb-max truncate">{image.name || '图片预览'}</span>
           <div className="w-px h-3.5 bg-border-default" />
           <button
             type="button"

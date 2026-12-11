@@ -44,10 +44,10 @@ interface MemoBoardProps {
 
 const THEME_FILTER_DOTS: readonly { id: MemoTheme; label: string; dot: string }[] = [
   { id: 'neutral', label: '中性', dot: 'bg-fg-muted' },
-  { id: 'blue', label: '海蓝', dot: 'bg-[#479eed]' },
-  { id: 'emerald', label: '青翠', dot: 'bg-[#52aa6f]' },
-  { id: 'purple', label: '星紫', dot: 'bg-[#9263e3]' },
-  { id: 'amber', label: '琥珀', dot: 'bg-[#f4913a]' },
+  { id: 'blue', label: '海蓝', dot: 'bg-brand-primary' },
+  { id: 'emerald', label: '青翠', dot: 'bg-intent-success' },
+  { id: 'purple', label: '星紫', dot: 'bg-intent-violet' },
+  { id: 'amber', label: '琥珀', dot: 'bg-intent-warning' },
 ];
 
 // 精工无框景深暗纸面色调映射（极柔和四边 + 轻色顶光沿）
@@ -57,29 +57,29 @@ function getThemeStyles(theme: MemoTheme) {
       return {
         bg: 'bg-gradient-to-b from-[#23303e] to-[#1c2530] hover:from-[#283747] hover:to-[#202b38]',
         border: 'border-white/[0.045] border-t-[#7cc4ff]/[0.34] hover:border-t-[#7cc4ff]/[0.52]',
-        accent: 'text-[#77bdfc]',
-        dot: 'bg-[#479eed]',
+        accent: 'text-intent-info-fg',
+        dot: 'bg-brand-primary',
       };
     case 'emerald':
       return {
         bg: 'bg-gradient-to-b from-[#20322a] to-[#192721] hover:from-[#253a31] hover:to-[#1e2e27]',
         border: 'border-white/[0.045] border-t-[#7ce2b0]/[0.32] hover:border-t-[#7ce2b0]/50',
-        accent: 'text-[#74d9a6]',
-        dot: 'bg-[#52aa6f]',
+        accent: 'text-intent-success-fg',
+        dot: 'bg-intent-success',
       };
     case 'purple':
       return {
         bg: 'bg-gradient-to-b from-[#2c273b] to-[#231f30] hover:from-[#322c44] hover:to-[#292438]',
         border: 'border-white/[0.045] border-t-[#c4b8ff]/[0.32] hover:border-t-[#c4b8ff]/50',
-        accent: 'text-[#b9acff]',
-        dot: 'bg-[#9263e3]',
+        accent: 'text-intent-violet-fg',
+        dot: 'bg-intent-violet',
       };
     case 'amber':
       return {
         bg: 'bg-gradient-to-b from-[#342c21] to-[#292219] hover:from-[#3c3326] hover:to-[#30281e]',
         border: 'border-white/[0.045] border-t-[#f7c17a]/[0.34] hover:border-t-[#f7c17a]/[0.52]',
-        accent: 'text-[#f6b868]',
-        dot: 'bg-[#f4913a]',
+        accent: 'text-intent-warning-fg',
+        dot: 'bg-intent-warning',
       };
     case 'neutral':
     default:
@@ -323,13 +323,13 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar/60 select-none min-w-0">
       {/* 顶部标题与操作栏：统一分栏呼吸留白，保障最右操作钮不贴边 */}
-      <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2">
+      <div className="h-header vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2">
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
-          <XuanshuMemoIcon tone="subtle" className="w-[17px] h-[17px] shrink-0" />
-          <h2 className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap">
+          <XuanshuMemoIcon tone="subtle" className="w-icon-sm h-icon-sm shrink-0" />
+          <h2 className="text-ui font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap">
             灵感便签
           </h2>
-          <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
+          <span className="text-ui-115 tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
             {isFiltered ? `${visibleMemos.length}/${memos.length}` : memos.length}
           </span>
         </div>
@@ -347,7 +347,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
               });
             }}
             title={isFilterOpen ? '收起筛选' : '搜索与色系筛选'}
-            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+            className={`w-7 h-7 rounded-control flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
               isFilterOpen || isFiltered
                 ? 'bg-mist-active text-fg-primary'
                 : 'vk-btn-ghost'
@@ -359,7 +359,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
           <button
             type="button"
             onClick={onAddMemo}
-            className="flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1 h-7 px-2.5 rounded-control text-xs font-medium vk-btn-primary shrink-0 whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>新建便签</span>
@@ -377,7 +377,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="筛选便签..."
-              className="w-full h-7 pl-8 pr-7 rounded-[6px] vk-input text-xs min-w-0"
+              className="w-full h-7 pl-8 pr-7 rounded-control vk-input text-xs min-w-0"
             />
             {searchQuery && (
               <button
@@ -394,7 +394,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
             <button
               type="button"
               onClick={() => setThemeFilter('all')}
-              className={`h-5 px-2 rounded-[5px] text-[10.5px] transition-colors cursor-pointer ${
+              className={`h-5 px-2 rounded-item text-ui-105 transition-colors cursor-pointer ${
                 themeFilter === 'all'
                   ? 'vk-seg-active text-fg-primary font-medium'
                   : 'text-fg-muted hover:text-fg-primary'
@@ -506,7 +506,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                   e.preventDefault();
                   handleDropMemo(memo.id);
                 }}
-                className={`group relative rounded-[10px] p-3.5 border transition-colors shadow-vk-1 hover:shadow-vk-2 flex flex-col gap-2 min-w-0 cursor-default ${
+                className={`group relative rounded-surface p-3.5 border transition-colors shadow-vk-1 hover:shadow-vk-2 flex flex-col gap-2 min-w-0 cursor-default ${
                   themeStyle.bg
                 } ${
                   isDragging
@@ -530,9 +530,9 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                         })
                       }
                       title={memo.isPinned ? '取消置顶' : '置顶便签'}
-                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                      className={`p-1 rounded-item transition-colors shrink-0 cursor-pointer ${
                         memo.isPinned
-                          ? 'text-[#f4913a] bg-[#f4913a]/[0.12]'
+                          ? 'text-intent-warning bg-intent-warning/[0.12]'
                           : 'hover:text-fg-primary opacity-0 group-hover:opacity-100 hover:bg-mist-hover'
                       }`}
                     >
@@ -549,7 +549,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       aria-label="选择卡片色调"
                       aria-haspopup="menu"
                       aria-expanded={isThemePickerOpen}
-                      className={`p-1 rounded-[5px] transition-colors flex items-center gap-1 shrink-0 cursor-pointer ${
+                      className={`p-1 rounded-item transition-colors flex items-center gap-1 shrink-0 cursor-pointer ${
                         isThemePickerOpen
                           ? 'opacity-100 bg-mist-active text-fg-primary'
                           : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
@@ -565,9 +565,9 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => handleToggleChecklistMode(memo)}
                       title={isChecklist ? '转为纯文本' : '转为勾选清单'}
-                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                      className={`p-1 rounded-item transition-colors shrink-0 cursor-pointer ${
                         isChecklist
-                          ? 'text-[#6cbaff] bg-[#3b95eb]/[0.12] opacity-100'
+                          ? 'text-brand-sky bg-brand-primary/[0.12] opacity-100'
                           : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
                       }`}
                     >
@@ -582,7 +582,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                         onClick={() => handleUndoMemo(memo)}
                         title="撤回上一步 (Ctrl+Z)"
                         aria-label="撤回修改"
-                        className="p-1 rounded-[5px] opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 cursor-pointer"
+                        className="p-1 rounded-item opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 cursor-pointer"
                       >
                         <Undo2 className="w-3.5 h-3.5 shrink-0" />
                       </button>
@@ -605,10 +605,10 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => handleConvertClick(memo)}
                       title={isConverted ? '已转入待办' : '一键转为待办'}
-                      className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+                      className={`p-1 rounded-item transition-colors shrink-0 cursor-pointer ${
                         isConverted
-                          ? 'text-[#52aa6f] bg-[#52aa6f]/15 opacity-100'
-                          : 'opacity-0 group-hover:opacity-100 hover:text-[#7cc4ff] hover:bg-[#3b95eb]/[0.14]'
+                          ? 'text-intent-success bg-intent-success/15 opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 hover:text-intent-info-fg hover:bg-brand-primary/[0.14]'
                       }`}
                     >
                       {isConverted ? (
@@ -624,9 +624,9 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => handleCopy(memo)}
                       title={isCopied ? '已复制' : '复制便签'}
-                      className={`p-1 rounded-[5px] transition-colors relative shrink-0 cursor-pointer ${
+                      className={`p-1 rounded-item transition-colors relative shrink-0 cursor-pointer ${
                         isCopied
-                          ? 'text-[#52aa6f] bg-[#52aa6f]/15 opacity-100'
+                          ? 'text-intent-success bg-intent-success/15 opacity-100'
                           : 'opacity-0 group-hover:opacity-100 hover:text-fg-primary hover:bg-mist-hover'
                       }`}
                     >
@@ -639,7 +639,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => onDeleteMemo(memo.id)}
                       title="删除便签"
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded-[5px] hover:bg-[#e95454]/15 hover:text-[#f29999] transition-colors shrink-0 cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded-item hover:bg-intent-danger/15 hover:text-intent-danger-fg transition-colors shrink-0 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5 shrink-0" />
                     </button>
@@ -659,7 +659,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                       updatedAt: Date.now(),
                     })
                   }
-                  className="bg-transparent border-none text-[13px] font-semibold text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 min-w-0 cursor-text"
+                  className="bg-transparent border-none text-ui font-semibold text-fg-primary placeholder:text-fg-subtle focus:outline-none focus:ring-0 p-0 min-w-0 cursor-text"
                 />
 
                 {/* 便签正文：真正所见即所得富排版编辑器（零裸 * 符号 + 独立多步 Ctrl+Z 撤回） */}
@@ -677,7 +677,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
                 />
 
                 {/* 底部更新时间 */}
-                <div className="flex items-center justify-end text-[10.5px] text-fg-muted tabular-nums select-none">
+                <div className="flex items-center justify-end text-ui-105 text-fg-muted tabular-nums select-none">
                   <span>{formatMemoTime(memo.updatedAt)}</span>
                 </div>
               </div>
@@ -698,7 +698,7 @@ export const MemoBoard: React.FC<MemoBoardProps> = ({
               role="menu"
               aria-label="选择便签卡片色调"
               style={{ left: themePicker.x, top: themePicker.y }}
-              className="fixed z-50 rounded-[9px] vk-surface-popover px-2 py-1.5 flex items-center gap-1.5 select-none"
+              className="fixed z-50 rounded-soft vk-surface-popover px-2 py-1.5 flex items-center gap-1.5 select-none"
             >
               {THEME_FILTER_DOTS.map((item) => {
                 const isSelected = targetMemo.theme === item.id;

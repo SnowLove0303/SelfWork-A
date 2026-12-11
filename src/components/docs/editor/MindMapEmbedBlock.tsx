@@ -218,11 +218,11 @@ export const MindMapEmbedBlock: React.FC<MindMapEmbedBlockProps> = ({
       className={`group relative flex flex-col bg-slate-950/80 border border-white/10 rounded-xl overflow-hidden shadow-2xl transition-all focus:outline-none focus:border-amber-500/40 ${
         isFullscreen
           ? 'fixed inset-4 z-50 bg-slate-950/95 backdrop-blur-2xl border-white/20 shadow-2xl'
-          : 'w-full h-[400px] my-2'
+          : 'w-full h-editor-lg my-2'
       }`}
     >
       {/* 36px 独立顶部 Header Bar */}
-      <div className="h-9 px-3 flex items-center justify-between border-b border-white/[0.08] bg-[#0c111a]/90 backdrop-blur-md select-none shrink-0 z-20">
+      <div className="h-9 px-3 flex items-center justify-between border-b border-white/[0.08] bg-canvas-code/90 backdrop-blur-md select-none shrink-0 z-20">
         {/* 左侧：图标、标题、节点统计 */}
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center justify-center w-5 h-5 rounded bg-amber-500/10 text-amber-400">
@@ -267,13 +267,13 @@ export const MindMapEmbedBlock: React.FC<MindMapEmbedBlockProps> = ({
             </span>
           )}
 
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-white/[0.06] text-slate-400">
+          <span className="text-ui-2xs font-mono px-1.5 py-0.5 rounded-full bg-white/[0.06] text-slate-400">
             {totalNodeCount} 节点
           </span>
         </div>
 
         {/* 右侧：增删分支、布局、彩虹、缩放、重置、全屏 */}
-        <div className="flex items-center gap-1 text-[11px] text-slate-400">
+        <div className="flex items-center gap-1 text-ui-xs text-slate-400">
           {/* 添加子节点 */}
           <button
             type="button"
@@ -356,7 +356,7 @@ export const MindMapEmbedBlock: React.FC<MindMapEmbedBlockProps> = ({
           >
             <ZoomOut size={12} />
           </button>
-          <span className="font-mono text-[10px] w-9 text-center text-slate-400">
+          <span className="font-mono text-ui-2xs w-9 text-center text-slate-400">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -445,7 +445,8 @@ export const MindMapEmbedBlock: React.FC<MindMapEmbedBlockProps> = ({
       {/* 当全屏时遮罩底层防滚动穿透 */}
       {isFullscreen && (
         <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+          role="presentation"
+          className="fixed inset-0 z-40 vk-overlay-backdrop backdrop-blur-sm"
           onClick={() => setIsFullscreen(false)}
         />
       )}

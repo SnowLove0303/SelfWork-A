@@ -13,6 +13,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { LauncherItem, LauncherCategory } from '../../types/launcher.ts';
+import { Dialog, DialogContent } from '../ui/Dialog.tsx';
 
 export interface ProcessStatusEntry {
   id: string;
@@ -224,21 +225,19 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-3xl max-h-[82vh] flex flex-col vk-surface-modal rounded-[12px] overflow-hidden text-fg-primary"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent
+        ariaTitle="运行清单"
+        hideCloseButton
+        className="w-full max-w-3xl max-h-[82vh] flex flex-col vk-surface-modal rounded-modal overflow-hidden text-fg-primary p-0"
       >
         {/* 顶部标题与操作栏 */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-border-default bg-canvas-sidebar">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-[7px] bg-canvas-elevated border border-border-default flex items-center justify-center shrink-0">
-              <Activity className="w-4 h-4 text-[#52aa6f]" />
+            <div className="w-7 h-7 rounded-track bg-canvas-elevated border border-border-default flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-intent-success" />
             </div>
-            <h2 className="text-[13.5px] font-semibold text-fg-primary tracking-tight">
+            <h2 className="text-ui-135 font-semibold text-fg-primary tracking-tight">
               运行清单
             </h2>
           </div>
@@ -247,7 +246,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
             <button
               type="button"
               onClick={handleManualRefresh}
-              className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn"
+              className="flex items-center gap-1.5 h-7 px-2.5 rounded-control text-xs font-medium vk-btn"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 text-fg-secondary ${isRefreshing ? 'animate-spin' : ''}`}
@@ -259,10 +258,10 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
               type="button"
               disabled={runningItems.length === 0 || isTerminatingAll}
               onClick={handleKillAllClick}
-              className={`flex items-center gap-1.5 h-7 px-3 rounded-[6px] text-xs font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`flex items-center gap-1.5 h-7 px-3 rounded-control text-xs font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                 confirmKillAll
-                  ? 'bg-[#e53232] hover:bg-[#bf2a2a] text-white border-[#e95454]'
-                  : 'bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border-[#e95454]/30'
+                  ? 'bg-intent-danger hover:bg-intent-danger-solid-hover text-fg-on-brand border-intent-danger'
+                  : 'bg-intent-danger-bg hover:bg-intent-danger/20 text-intent-danger-fg hover:text-fg-primary border-intent-danger-border'
               }`}
             >
               {isTerminatingAll ? (
@@ -285,7 +284,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="关闭"
-              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="w-7 h-7 rounded-control flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -294,11 +293,11 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
 
         {/* 分类 Tab 栏与搜索框 */}
         <div className="flex items-center justify-between gap-3 px-5 py-2.5 border-b border-border-subtle bg-canvas-default">
-          <div className="flex items-center gap-0.5 bg-canvas-inset p-0.5 rounded-[7px] border border-border-subtle overflow-x-auto no-scrollbar max-w-full">
+          <div className="flex items-center gap-0.5 bg-canvas-inset p-0.5 rounded-track border border-border-subtle overflow-x-auto no-scrollbar max-w-full">
             <button
               type="button"
               onClick={() => setActiveCategoryId('all')}
-              className={`px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap tabular-nums ${
+              className={`px-2.5 py-1 rounded-item text-xs font-medium transition-colors shrink-0 whitespace-nowrap tabular-nums ${
                 activeCategoryId === 'all'
                   ? 'bg-canvas-card text-fg-primary border border-border-default shadow-vk-1'
                   : 'text-fg-muted hover:text-fg-primary border border-transparent'
@@ -311,7 +310,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveCategoryId(tab.id)}
-                className={`px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap tabular-nums ${
+                className={`px-2.5 py-1 rounded-item text-xs font-medium transition-colors shrink-0 whitespace-nowrap tabular-nums ${
                   activeCategoryId === tab.id
                     ? 'bg-canvas-card text-fg-primary border border-border-default shadow-vk-1'
                     : 'text-fg-muted hover:text-fg-primary border border-transparent'
@@ -329,7 +328,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
               placeholder="搜索..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-7 vk-input rounded-[6px] pl-8 pr-7 text-xs"
+              className="w-full h-7 vk-input rounded-control pl-8 pr-7 text-xs"
             />
             {searchQuery && (
               <button
@@ -347,10 +346,10 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-canvas-default">
           {runningItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-center">
-              <div className="w-11 h-11 rounded-[10px] bg-canvas-elevated border border-border-default flex items-center justify-center mb-3">
+              <div className="w-11 h-11 rounded-surface bg-canvas-elevated border border-border-default flex items-center justify-center mb-3">
                 <CheckCircle2 className="w-5 h-5 text-fg-muted" />
               </div>
-              <p className="text-[13px] font-medium text-fg-secondary">
+              <p className="text-ui font-medium text-fg-secondary">
                 暂无运行中项目
               </p>
             </div>
@@ -376,28 +375,28 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                         return (
                           <div
                             key={combo.id}
-                            className="p-3 rounded-[8px] vk-tile flex items-center justify-between gap-3"
+                            className="p-3 rounded-panel vk-tile flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span
                                   className={`w-2 h-2 rounded-full shrink-0 ${
-                                    isAllRunning ? 'bg-[#52aa6f]' : 'bg-[#f4913a]'
+                                    isAllRunning ? 'bg-intent-success' : 'bg-intent-warning'
                                   }`}
                                 />
-                                <span className="text-[12.5px] font-semibold text-fg-primary truncate">
+                                <span className="text-ui-md font-semibold text-fg-primary truncate">
                                   {combo.name}
                                 </span>
                                 {activeCategoryId === 'all' && categoryMap[combo.categoryId] && (
-                                  <span className="text-[10.5px] px-1.5 py-0.5 rounded-[4px] bg-canvas-inset text-fg-muted border border-border-subtle shrink-0">
+                                  <span className="text-ui-105 px-1.5 py-0.5 rounded-micro bg-canvas-inset text-fg-muted border border-border-subtle shrink-0">
                                     {categoryMap[combo.categoryId]}
                                   </span>
                                 )}
                                 <span
-                                  className={`text-[10.5px] tabular-nums px-1.5 py-0.5 rounded-[4px] border ${
+                                  className={`text-ui-105 tabular-nums px-1.5 py-0.5 rounded-micro border ${
                                     isAllRunning
-                                      ? 'bg-[#2f9952]/15 text-[#74bb8c] border-[#2f9952]/30'
-                                      : 'bg-[#f27b13]/15 text-[#f6a762] border-[#f27b13]/30'
+                                      ? 'bg-intent-success-bg text-intent-success-fg border-intent-success-border'
+                                      : 'bg-intent-warning-bg text-intent-warning-fg border-intent-warning-border'
                                   }`}
                                 >
                                   {runningCount}/{detectableCount}
@@ -410,15 +409,15 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                                   return (
                                     <span
                                       key={sub.id}
-                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] border ${
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-item text-ui-xs border ${
                                         subRun
-                                          ? 'bg-[#2f9952]/10 text-[#97cca9] border-[#2f9952]/25'
+                                          ? 'bg-intent-success-bg text-intent-success-fg border-intent-success-border'
                                           : 'bg-canvas-inset text-fg-muted border-border-subtle'
                                       }`}
                                     >
                                       <span
                                         className={`w-1.5 h-1.5 rounded-full ${
-                                          subRun ? 'bg-[#52aa6f]' : 'bg-fg-subtle'
+                                          subRun ? 'bg-intent-success' : 'bg-fg-subtle'
                                         }`}
                                       />
                                       <span>{sub.name}</span>
@@ -432,7 +431,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                               type="button"
                               disabled={isKilling}
                               onClick={() => onTerminateCombo(combo)}
-                              className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 disabled:opacity-50"
+                              className="flex items-center gap-1.5 h-7 px-2.5 rounded-control text-xs font-medium bg-intent-danger-bg hover:bg-intent-danger/20 text-intent-danger-fg hover:text-fg-primary border border-intent-danger-border transition-colors shrink-0 disabled:opacity-50"
                             >
                               {isKilling ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -466,10 +465,10 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                       return (
                         <div
                           key={item.id}
-                          className="p-2.5 px-3 rounded-[8px] vk-tile flex items-center justify-between gap-3"
+                          className="p-2.5 px-3 rounded-panel vk-tile flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1" title={`${catName} · ${item.target}`}>
-                            <div className="w-8 h-8 rounded-[7px] bg-canvas-inset border border-border-subtle flex items-center justify-center shrink-0 overflow-hidden">
+                            <div className="w-8 h-8 rounded-track bg-canvas-inset border border-border-subtle flex items-center justify-center shrink-0 overflow-hidden">
                               {item.icon ? (
                                 <img
                                   src={item.icon}
@@ -477,19 +476,19 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                                   className="w-5 h-5 object-contain"
                                 />
                               ) : item.type === 'folder' ? (
-                                <FolderOpen className="w-4 h-4 text-[#f4913a]" />
+                                <FolderOpen className="w-4 h-4 text-intent-warning" />
                               ) : (
                                 <Cpu className="w-4 h-4 text-brand-primary" />
                               )}
                             </div>
 
                             <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <span className="w-2 h-2 rounded-full bg-[#52aa6f] shrink-0" />
-                              <span className="text-[12.5px] font-medium text-fg-primary truncate">
+                              <span className="w-2 h-2 rounded-full bg-intent-success shrink-0" />
+                              <span className="text-ui-md font-medium text-fg-primary truncate">
                                 {item.name}
                               </span>
                               {activeCategoryId === 'all' && (
-                                <span className="text-[10.5px] px-1.5 py-0.5 rounded-[4px] bg-canvas-inset text-fg-muted border border-border-subtle shrink-0">
+                                <span className="text-ui-105 px-1.5 py-0.5 rounded-micro bg-canvas-inset text-fg-muted border border-border-subtle shrink-0">
                                   {catName}
                                 </span>
                               )}
@@ -500,7 +499,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
                             type="button"
                             disabled={isKilling}
                             onClick={() => onTerminateItem(item)}
-                            className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs font-medium bg-[#e95454]/[0.12] hover:bg-[#e95454]/[0.22] text-[#f29999] hover:text-white border border-[#e95454]/30 transition-colors shrink-0 disabled:opacity-50"
+                            className="flex items-center gap-1.5 h-7 px-2.5 rounded-control text-xs font-medium bg-intent-danger-bg hover:bg-intent-danger/20 text-intent-danger-fg hover:text-fg-primary border border-intent-danger-border transition-colors shrink-0 disabled:opacity-50"
                           >
                             {isKilling ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -524,7 +523,7 @@ export const ProcessManifestModal: React.FC<ProcessManifestModalProps> = ({
             </>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

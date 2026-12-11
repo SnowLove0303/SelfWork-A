@@ -639,7 +639,15 @@ export const MindMapThemeEditorModal: React.FC<MindMapThemeEditorModalProps> = (
           <div className="flex-1 min-h-0 flex">
             {/* Left Live Preview */}
             <div
+              role="button"
+              tabIndex={0}
               onClick={() => setActiveTab('canvas')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActiveTab('canvas');
+                }
+              }}
               className="flex-1 relative overflow-hidden flex flex-col cursor-pointer"
               style={{
                 backgroundColor: previewBg,

@@ -13,7 +13,9 @@ import {
   type AppearanceSettings,
   type BackgroundScope,
   type BackgroundType,
+  type EffectiveTheme,
   type MotionIntensity,
+  type WorkbenchThemeMode,
 } from '../types/settings.ts';
 
 export const APPEARANCE_BOUNDS = {
@@ -25,6 +27,7 @@ export const APPEARANCE_BOUNDS = {
   maxDarkness: 0.85,
 } as const;
 
+const VALID_THEME_MODES: ReadonlySet<WorkbenchThemeMode> = new Set(['dark', 'light', 'system']);
 const VALID_SCOPES: ReadonlySet<BackgroundScope> = new Set(['window', 'stage']);
 const VALID_TYPES: ReadonlySet<BackgroundType> = new Set([
   'preset',
@@ -57,6 +60,12 @@ export function normalizeAppearanceSettings(raw: unknown): AppearanceSettings {
   }
 
   const input = raw as Record<string, unknown>;
+  const themeMode: WorkbenchThemeMode = VALID_THEME_MODES.has(
+    input.themeMode as WorkbenchThemeMode
+  )
+    ? (input.themeMode as WorkbenchThemeMode)
+    : DEFAULT_APPEARANCE_SETTINGS.themeMode;
+
   const scope: BackgroundScope = VALID_SCOPES.has(input.scope as BackgroundScope)
     ? (input.scope as BackgroundScope)
     : DEFAULT_APPEARANCE_SETTINGS.scope;
@@ -98,6 +107,7 @@ export function normalizeAppearanceSettings(raw: unknown): AppearanceSettings {
   );
 
   return {
+    themeMode,
     scope,
     type,
     presetId,
@@ -107,6 +117,18 @@ export function normalizeAppearanceSettings(raw: unknown): AppearanceSettings {
     blur,
     overlayDarkness,
   };
+}
+
+/**
+ * Pure L2 resolver mapping user themeMode + OS color-scheme signal to a concrete 'dark' | 'light' token.
+ */
+export function resolveEffectiveTheme(
+  themeMode: WorkbenchThemeMode,
+  systemPrefersDark: boolean
+): EffectiveTheme {
+  if (themeMode === 'light') return 'light';
+  if (themeMode === 'dark') return 'dark';
+  return systemPrefersDark ? 'dark' : 'light';
 }
 
 /**
@@ -124,16 +146,21 @@ export function isWallpaperActive(settings: AppearanceSettings): boolean {
  * cleanly from a single source of truth without scattering backdrop conditionals in views.
  */
 export function resolveBackdropSurfaceVars(
-  settings: AppearanceSettings
+  settings: AppearanceSettings,
+  effectiveTheme: EffectiveTheme = 'dark'
 ): Record<string, string> {
   const isWindowScope = settings.scope === 'window';
   const motionOpacity =
     settings.motion === 'vivid' ? '1.35' : settings.motion === 'off' ? '0.82' : '1';
+  const translucentSidebarBg =
+    effectiveTheme === 'light'
+      ? 'rgba(246, 248, 251, 0.78)'
+      : 'rgba(20, 24, 30, 0.72)';
 
   return {
     '--stage-surface-bg': 'transparent',
     '--sidebar-surface-bg': isWindowScope
-      ? 'rgba(20, 24, 30, 0.72)'
+      ? translucentSidebarBg
       : 'var(--color-canvas-sidebar)',
     '--sidebar-surface-blur': isWindowScope ? '16px' : '0px',
     '--ambient-motion-opacity': motionOpacity,

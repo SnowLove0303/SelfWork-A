@@ -180,8 +180,8 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       ref={panelRef}
       className="flex-1 flex flex-col h-full overflow-hidden vk-stage-ambient border-r border-border-default select-none min-w-0"
     >
-      {/* 顶部标题与过滤控制栏：严格对齐 h-[49px] 与 L1 统一分栏呼吸留白 */}
-      <div className="h-[49px] vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2">
+      {/* 顶部标题与过滤控制栏：严格对齐 h-header 与 L1 统一分栏呼吸留白 */}
+      <div className="h-header vk-split-gutter-x vk-header-bar flex items-center justify-between border-b border-border-subtle shrink-0 min-w-0 gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           {isListsSidebarCollapsed && (
             <button
@@ -189,31 +189,31 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
               onClick={onExpandListsSidebar}
               title="展开多清单栏"
               aria-label="展开多清单栏"
-              className="w-6 h-6 -ml-1 rounded-[6px] flex items-center justify-center vk-btn-ghost shrink-0 cursor-pointer"
+              className="w-6 h-6 -ml-1 rounded-control flex items-center justify-center vk-btn-ghost shrink-0 cursor-pointer"
             >
               <PanelLeftOpen className="w-3.5 h-3.5" />
             </button>
           )}
 
           {activeScope === 'smart:today' ? (
-            <Sun className="w-4 h-4 text-[#f6b868] shrink-0" />
+            <Sun className="w-4 h-4 text-intent-warning-fg shrink-0" />
           ) : activeScope === 'smart:all' ? (
-            <Layers className="w-4 h-4 text-[#6cbaff] shrink-0" />
+            <Layers className="w-4 h-4 text-brand-sky shrink-0" />
           ) : activeScope === 'smart:done' ? (
-            <CheckCircle2 className="w-4 h-4 text-[#52cc92] shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-intent-success-fg shrink-0" />
           ) : (
             <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${currentColorSpec.dotClass}`} />
           )}
 
           <h2
             title={headerTitle}
-            className="text-[13px] font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap"
+            className="text-ui font-semibold text-fg-primary tracking-tight truncate whitespace-nowrap"
           >
             {headerTitle}
           </h2>
 
           {!isCompactHeader && (
-            <span className="text-[11.5px] tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
+            <span className="text-ui-115 tabular-nums text-fg-muted shrink-0 whitespace-nowrap">
               {counts.pending} / {counts.all}
             </span>
           )}
@@ -229,7 +229,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
               });
             }}
             title={isSearchOpen ? '关闭搜索' : '筛选任务'}
-            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+            className={`w-7 h-7 rounded-control flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
               isSearchOpen || searchQuery
                 ? 'bg-mist-active text-fg-primary'
                 : 'vk-btn-ghost'
@@ -239,7 +239,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           </button>
 
           {showStatusTabs && (
-            <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-[8px] min-w-0 shrink overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-0.5 vk-track p-0.5 rounded-panel min-w-0 shrink overflow-x-auto no-scrollbar">
               {FILTER_TABS.map((tab) => {
                 const isActive = activeTab === tab.id;
                 const count = counts[tab.id];
@@ -248,7 +248,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center py-1 rounded-[6px] text-[11.5px] font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer ${
+                    className={`flex items-center py-1 rounded-control text-ui-115 font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer ${
                       isCompactHeader ? 'gap-1 px-1.5' : 'gap-1.5 px-2'
                     } ${
                       isActive
@@ -258,7 +258,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                   >
                     <span className="shrink-0">{tab.label}</span>
                     <span
-                      className={`text-[10px] tabular-nums px-1 rounded-[4px] shrink-0 ${
+                      className={`text-ui-2xs tabular-nums px-1 rounded-micro shrink-0 ${
                         isActive ? 'bg-mist-active text-fg-primary' : 'text-fg-subtle'
                       }`}
                     >
@@ -283,7 +283,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索任务标题、子任务、标签或备注..."
-              className="w-full h-7 pl-8 pr-7 rounded-[6px] vk-input text-xs min-w-0"
+              className="w-full h-7 pl-8 pr-7 rounded-control vk-input text-xs min-w-0"
             />
             {searchQuery && (
               <button
@@ -308,23 +308,23 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="添加任务，支持 !1 @今天 #标签，按 Enter..."
-              className="w-full h-9 pl-3 pr-9 rounded-[8px] vk-input text-[12.5px] min-w-0"
+              className="w-full h-9 pl-3 pr-9 rounded-panel vk-input text-ui-md min-w-0"
             />
             <button
               type="button"
               onClick={handleSubmitQuickAdd}
               disabled={!inputText.trim()}
               title="添加任务 (Enter)"
-              className="absolute right-1.5 w-6 h-6 flex items-center justify-center rounded-[5px] vk-btn-primary disabled:opacity-40 disabled:pointer-events-none shrink-0 cursor-pointer"
+              className="absolute right-1.5 w-6 h-6 flex items-center justify-center rounded-item vk-btn-primary disabled:opacity-40 disabled:pointer-events-none shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
             </button>
           </div>
 
           {hasQuickSyntaxPreview && (
-            <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-ui-105">
               {liveParsed.hadExplicitPriority && (
-                <span className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] text-fg-secondary">
+                <span className="px-1.5 py-0.5 rounded-micro bg-white/[0.06] text-fg-secondary">
                   {liveParsed.priority === 'p1'
                     ? '高优先级'
                     : liveParsed.priority === 'p3'
@@ -333,14 +333,14 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
                 </span>
               )}
               {liveParsed.dueDate && (
-                <span className="px-1.5 py-0.5 rounded-[4px] bg-[#f27b13]/[0.14] text-[#f6ad69] tabular-nums">
+                <span className="px-1.5 py-0.5 rounded-micro bg-intent-warning/[0.14] text-intent-warning-fg tabular-nums">
                   {liveParsed.isToday ? '今日' : liveParsed.dueDate}
                 </span>
               )}
               {liveParsed.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/[0.14] text-[#85c5ff]"
+                  className="px-1.5 py-0.5 rounded-micro bg-brand-primary/[0.14] text-intent-info-fg"
                 >
                   #{tag}
                 </span>
@@ -405,7 +405,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
       </div>
 
       {/* 底部极简状态与清理栏 */}
-      <div className="h-9 vk-split-gutter-x flex items-center justify-between border-t border-border-subtle bg-canvas-sidebar/50 shrink-0 text-[11px] text-fg-muted min-w-0">
+      <div className="h-9 vk-split-gutter-x flex items-center justify-between border-t border-border-subtle bg-canvas-sidebar/50 shrink-0 text-ui-xs text-fg-muted min-w-0">
         <span className="tabular-nums shrink-0 whitespace-nowrap">
           {counts.done > 0 ? `已完成 ${counts.done} 项` : '暂无已完成项'}
         </span>
@@ -414,7 +414,7 @@ export const TasksPanel: React.FC<TasksPanelProps> = ({
           <button
             type="button"
             onClick={onClearCompleted}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[11px] text-fg-muted hover:text-[#f29999] hover:bg-[#e95454]/[0.12] transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-item text-ui-xs text-fg-muted hover:text-intent-danger-fg hover:bg-intent-danger/[0.12] transition-colors shrink-0 whitespace-nowrap cursor-pointer"
           >
             <CheckCircle2 className="w-3 h-3 shrink-0" />
             <span>清理已完成</span>

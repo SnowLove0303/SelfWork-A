@@ -198,7 +198,7 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({
       }}
       className="fixed z-50 w-64 bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl p-1.5 text-slate-200 animate-in fade-in zoom-in-95 duration-100 max-h-72 overflow-y-auto"
     >
-      <div className="px-2 py-1 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+      <div className="px-2 py-1 text-ui-2xs font-semibold text-slate-500 uppercase tracking-wider">
         基础块类型
       </div>
       <div className="space-y-0.5">
@@ -216,7 +216,7 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({
             <div className="p-1 rounded bg-white/5">{item.icon}</div>
             <div className="flex-1 truncate">
               <div className="text-xs font-medium">{item.label}</div>
-              <div className="text-[10px] text-slate-500 truncate">{item.desc}</div>
+              <div className="text-ui-2xs text-slate-500 truncate">{item.desc}</div>
             </div>
           </button>
         ))}

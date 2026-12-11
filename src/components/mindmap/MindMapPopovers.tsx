@@ -224,19 +224,19 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-[12px] vk-surface-modal overflow-hidden"
+        className="w-full max-w-md rounded-modal vk-surface-modal overflow-hidden"
       >
         <div className="h-10 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[13px] font-semibold text-fg-primary">{titles[popover.type]}</span>
-            <span className="text-[11px] text-fg-muted truncate tabular-nums">
+            <span className="text-ui font-semibold text-fg-primary">{titles[popover.type]}</span>
+            <span className="text-ui-xs text-fg-muted truncate tabular-nums">
               · {isBatchLabel ? `已选 ${labelTargets.length} 主题` : node.title}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+            className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -245,7 +245,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
         {/* 1. 笔记 (Notes - 支持 Markdown 富文本预览与源码编辑切换) */}
         {popover.type === 'note' && (
           <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-note-popover">
-            <div className="flex items-center justify-between text-[11px]">
+            <div className="flex items-center justify-between text-ui-xs">
               <span className="text-slate-400">支持 Markdown 标题 / 列表 / 待办 / 代码块</span>
               <button
                 type="button"
@@ -260,7 +260,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             {notePreviewMode ? (
               <div
                 data-testid="mindmap-note-markdown-preview"
-                className="min-h-[156px] max-h-64 overflow-y-auto p-3 rounded-lg bg-black/35 border border-white/10 text-xs text-slate-200 space-y-1.5 select-text"
+                className="min-h-40 max-h-64 overflow-y-auto p-3 rounded-lg bg-black/35 border border-white/10 text-xs text-slate-200 space-y-1.5 select-text"
               >
                 {noteDraft.trim() ? (
                   parseMemoBlocks(noteDraft).map((block, bIdx) => {
@@ -270,7 +270,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                         if (tok.type === 'italic') return <em key={tIdx} className="italic text-slate-200">{tok.text}</em>;
                         if (tok.type === 'strike') return <del key={tIdx} className="line-through text-slate-400">{tok.text}</del>;
                         if (tok.type === 'highlight') return <mark key={tIdx} className="px-0.5 rounded bg-amber-400/25 text-amber-200">{tok.text}</mark>;
-                        if (tok.type === 'code') return <code key={tIdx} className="px-1 py-0.5 rounded bg-white/10 font-mono text-[11px] text-sky-300">{tok.text}</code>;
+                        if (tok.type === 'code') return <code key={tIdx} className="px-1 py-0.5 rounded bg-white/10 font-mono text-ui-xs text-sky-300">{tok.text}</code>;
                         if (tok.type === 'link') {
                           return (
                             <button
@@ -294,7 +294,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                     }
                     if (block.type === 'code') {
                       return (
-                        <pre key={bIdx} className="p-2 rounded bg-black/50 border border-white/10 font-mono text-[11px] text-emerald-300 overflow-x-auto">
+                        <pre key={bIdx} className="p-2 rounded bg-black/50 border border-white/10 font-mono text-ui-xs text-emerald-300 overflow-x-auto">
                           {block.code}
                         </pre>
                       );
@@ -361,7 +361,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onSaveNote(node.id, '');
                   onClose();
                 }}
-                className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15 transition-colors"
+                className="px-2.5 py-1 rounded text-ui-xs text-rose-300 hover:bg-rose-500/15 transition-colors"
               >
                 清空
               </button>
@@ -371,7 +371,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onSaveNote(node.id, noteDraft);
                   onClose();
                 }}
-                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+                className="px-3 py-1 rounded text-ui-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
               >
                 保存
               </button>
@@ -382,7 +382,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
         {/* 2. 标签 (Labels - 无 # 前缀，支持单选与多选三态批量增删) */}
         {popover.type === 'label' && (
           <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-label-popover">
-            <div className="flex flex-wrap items-center gap-1.5 min-h-[28px]">
+            <div className="flex flex-wrap items-center gap-1.5 min-h-7">
               {labelEntries.length > 0 ? (
                 labelEntries.map((entry) => {
                   const isPartial = entry.state === 'partial';
@@ -391,7 +391,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                       key={entry.label}
                       data-popover-label={entry.label}
                       data-label-state={entry.state}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-ui-xs border ${
                         isPartial
                           ? 'bg-sky-500/10 text-sky-200/90 border-sky-400/40 border-dashed'
                           : 'bg-sky-500/15 text-sky-200 border-sky-500/35'
@@ -399,7 +399,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                     >
                       <span>{entry.label}</span>
                       {isBatchLabel && isPartial && (
-                        <span className="text-[10px] font-mono tabular-nums opacity-75">
+                        <span className="text-ui-2xs font-mono tabular-nums opacity-75">
                           {entry.count}/{labelTargets.length}
                         </span>
                       )}
@@ -415,7 +415,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   );
                 })
               ) : (
-                <span className="text-[11px] text-slate-500">暂无标签，输入名称或从下方点选添加</span>
+                <span className="text-ui-xs text-slate-500">暂无标签，输入名称或从下方点选添加</span>
               )}
             </div>
             <form
@@ -459,7 +459,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             </form>
             {allLabels.length > 0 && (
               <div className="pt-2 border-t border-white/10 flex flex-col gap-1.5">
-                <span className="text-[10px] text-slate-400">已有标签</span>
+                <span className="text-ui-2xs text-slate-400">已有标签</span>
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                   {allLabels.map((lbl) => {
                     const state = labelStateMap.get(lbl) ?? 'none';
@@ -468,7 +468,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                         key={lbl}
                         type="button"
                         onClick={() => toggleLabel(lbl)}
-                        className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                        className={`px-2 py-0.5 rounded-full text-ui-xs border transition-colors cursor-pointer ${
                           state === 'all'
                             ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
                             : state === 'partial'
@@ -494,7 +494,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                       onUpdateLabels(node.id, []);
                     }
                   }}
-                  className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                  className="px-2.5 py-1 rounded text-ui-xs text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                 >
                   {isBatchLabel ? '清空已选标签' : '清空当前标签'}
                 </button>
@@ -523,7 +523,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                     onClose();
                   }}
                   title="移除内链"
-                  className="px-2 py-1.5 rounded-lg text-[11px] text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center gap-1"
+                  className="px-2 py-1.5 rounded-lg text-ui-xs text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 flex items-center gap-1"
                 >
                   <Unlink className="w-3.5 h-3.5" />
                   <span>解绑</span>
@@ -558,7 +558,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                         <Link2 className="w-3.5 h-3.5 shrink-0 text-sky-400" />
                         <span className="truncate">{item.title}</span>
                       </span>
-                      <span className="text-[10px] font-mono text-slate-500 shrink-0 ml-2">
+                      <span className="text-ui-2xs font-mono text-slate-500 shrink-0 ml-2">
                         {item.scopeLabel}
                       </span>
                     </button>
@@ -568,7 +568,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             {allSheets.length > 1 && onUpdateCrossSheetLink && (
               <div className="pt-2 border-t border-white/10 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <span className="text-ui-2xs text-slate-400 flex items-center gap-1">
                     <Layers className="w-3 h-3 text-amber-400" />
                     <span>跨画布直跳 (Cross-Sheet Link)</span>
                   </span>
@@ -579,7 +579,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                         onUpdateCrossSheetLink(node.id, undefined);
                         onClose();
                       }}
-                      className="text-[10px] text-rose-300 hover:underline"
+                      className="text-ui-2xs text-rose-300 hover:underline"
                     >
                       解绑跨画布
                     </button>
@@ -601,7 +601,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                             });
                             onClose();
                           }}
-                          className={`px-2 py-1 rounded-md text-[11px] border transition-colors ${
+                          className={`px-2 py-1 rounded-md text-ui-xs border transition-colors ${
                             active
                               ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
                               : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
@@ -621,7 +621,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
         {popover.type === 'webLink' && (
           <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-weblink-popover">
             <div className="space-y-1">
-              <label className="text-[10px] text-slate-400">网页链接 (HTTPS / URL)</label>
+              <label className="text-ui-2xs text-slate-400">网页链接 (HTTPS / URL)</label>
               <input
                 ref={inputRef}
                 type="text"
@@ -642,7 +642,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
 
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <label className="text-[10px] text-slate-400 flex items-center gap-1">
+                <label className="text-ui-2xs text-slate-400 flex items-center gap-1">
                   <FolderOpen className="w-3 h-3 text-emerald-400" />
                   <span>本地文件 / 目录直链 (原生调用打开)</span>
                 </label>
@@ -658,7 +658,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                       // user cancelled or unavailable
                     }
                   }}
-                  className="text-[10px] text-emerald-300 hover:underline cursor-pointer"
+                  className="text-ui-2xs text-emerald-300 hover:underline cursor-pointer"
                 >
                   选择本地文件...
                 </button>
@@ -689,7 +689,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                     onUpdateLocalPath?.(node.id, '');
                     onClose();
                   }}
-                  className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+                  className="px-2.5 py-1 rounded text-ui-xs text-rose-300 hover:bg-rose-500/15"
                 >
                   全部清除
                 </button>
@@ -697,7 +697,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenLink?.(localPathDraft.trim() || webLinkDraft.trim())}
-                    className="px-2.5 py-1 rounded text-[11px] text-slate-300 border border-white/15 hover:bg-white/10"
+                    className="px-2.5 py-1 rounded text-ui-xs text-slate-300 border border-white/15 hover:bg-white/10"
                   >
                     打开测试
                   </button>
@@ -710,7 +710,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onUpdateLocalPath?.(node.id, localPathDraft.trim());
                   onClose();
                 }}
-                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+                className="px-3 py-1 rounded text-ui-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
               >
                 保存
               </button>
@@ -729,7 +729,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onClick={() =>
                     setEqDraft((prev) => (prev ? `${prev} ${s.tex}` : s.tex))
                   }
-                  className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-sky-500/20 border border-white/10 text-[10px] text-slate-300"
+                  className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-sky-500/20 border border-white/10 text-ui-2xs text-slate-300"
                 >
                   {s.label}
                 </button>
@@ -750,13 +750,13 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
               placeholder="例如: E = mc^2 或 \frac{a}{b}"
               className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 select-text"
             />
-            <div className="min-h-[44px] px-3 py-2 rounded-lg bg-black/30 border border-white/10 flex items-center justify-center text-slate-100 overflow-x-auto">
+            <div className="min-h-11 px-3 py-2 rounded-lg bg-black/30 border border-white/10 flex items-center justify-center text-slate-100 overflow-x-auto">
               {katexState.html ? (
                 <div dangerouslySetInnerHTML={{ __html: katexState.html }} />
               ) : katexState.error ? (
-                <span className="text-[11px] text-rose-300 truncate">{katexState.error}</span>
+                <span className="text-ui-xs text-rose-300 truncate">{katexState.error}</span>
               ) : (
-                <span className="text-[11px] text-slate-500">公式预览</span>
+                <span className="text-ui-xs text-slate-500">公式预览</span>
               )}
             </div>
             <div className="flex items-center justify-between">
@@ -766,7 +766,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onUpdateEquation(node.id, undefined);
                   onClose();
                 }}
-                className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+                className="px-2.5 py-1 rounded text-ui-xs text-rose-300 hover:bg-rose-500/15"
               >
                 清除
               </button>
@@ -776,7 +776,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onUpdateEquation(node.id, eqDraft.trim() || undefined);
                   onClose();
                 }}
-                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+                className="px-3 py-1 rounded text-ui-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
               >
                 应用
               </button>
@@ -805,7 +805,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                       progress: st.id === 'done' ? 100 : prev.progress ?? 0,
                     }))
                   }
-                  className={`py-1.5 rounded border text-[11px] ${
+                  className={`py-1.5 rounded border text-ui-xs ${
                     taskDraft.status === st.id
                       ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
                       : 'bg-white/5 border-white/10 text-slate-400'
@@ -817,7 +817,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-slate-400 w-12 shrink-0">优先级</span>
+              <span className="text-ui-xs text-slate-400 w-12 shrink-0">优先级</span>
               <div className="flex gap-1 flex-1">
                 {([1, 2, 3, 4, 5, 6, 7] as const).map((p) => (
                   <button
@@ -829,7 +829,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                         priority: prev.priority === p ? undefined : p,
                       }))
                     }
-                    className={`flex-1 py-1 rounded text-[10px] font-mono border ${
+                    className={`flex-1 py-1 rounded text-ui-2xs font-mono border ${
                       taskDraft.priority === p
                         ? 'bg-amber-500/20 border-amber-400 text-amber-300'
                         : 'bg-white/5 border-white/10 text-slate-400'
@@ -842,7 +842,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-[11px] text-slate-400 w-12 shrink-0">进度</span>
+              <span className="text-ui-xs text-slate-400 w-12 shrink-0">进度</span>
               <input
                 type="range"
                 min={0}
@@ -859,32 +859,32 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 }}
                 className="flex-1 accent-sky-500"
               />
-              <span className="text-[11px] font-mono text-slate-300 w-9 text-right">
+              <span className="text-ui-xs font-mono text-slate-300 w-9 text-right">
                 {taskDraft.progress ?? 0}%
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] text-slate-500">开始日期</span>
+                <span className="text-ui-2xs text-slate-500">开始日期</span>
                 <input
                   type="date"
                   value={taskDraft.startDate ?? ''}
                   onChange={(e) =>
                     setTaskDraft((prev) => ({ ...prev, startDate: e.target.value || undefined }))
                   }
-                  className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
+                  className="px-2 py-1 rounded bg-black/40 border border-white/10 text-ui-xs text-slate-200"
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] text-slate-500">截止日期</span>
+                <span className="text-ui-2xs text-slate-500">截止日期</span>
                 <input
                   type="date"
                   value={taskDraft.endDate ?? ''}
                   onChange={(e) =>
                     setTaskDraft((prev) => ({ ...prev, endDate: e.target.value || undefined }))
                   }
-                  className="px-2 py-1 rounded bg-black/40 border border-white/10 text-[11px] text-slate-200"
+                  className="px-2 py-1 rounded bg-black/40 border border-white/10 text-ui-xs text-slate-200"
                 />
               </label>
             </div>
@@ -896,7 +896,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 setTaskDraft((prev) => ({ ...prev, assignee: e.target.value || undefined }))
               }
               placeholder="负责人"
-              className="px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-[11px] text-slate-100 placeholder:text-slate-600 select-text"
+              className="px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-ui-xs text-slate-100 placeholder:text-slate-600 select-text"
             />
 
             <div className="flex items-center justify-between pt-1">
@@ -906,7 +906,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onUpdateTask(node.id, undefined);
                   onClose();
                 }}
-                className="px-2.5 py-1 rounded text-[11px] text-rose-300 hover:bg-rose-500/15"
+                className="px-2.5 py-1 rounded text-ui-xs text-rose-300 hover:bg-rose-500/15"
               >
                 移除任务
               </button>
@@ -916,7 +916,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   onUpdateTask(node.id, taskDraft);
                   onClose();
                 }}
-                className="px-3 py-1 rounded text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
+                className="px-3 py-1 rounded text-ui-xs font-medium bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30"
               >
                 保存
               </button>
@@ -935,7 +935,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 >
                   <div className="min-w-0">
                     <div className="text-slate-200 truncate">{att.name}</div>
-                    <div className="text-[10px] font-mono text-slate-500 truncate">
+                    <div className="text-ui-2xs font-mono text-slate-500 truncate">
                       {att.pathOrUrl}
                     </div>
                   </div>
@@ -960,7 +960,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
               value={attPath}
               onChange={(e) => setAttPath(e.target.value)}
               placeholder="本地文件路径或 URL"
-              className="px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-[11px] font-mono text-slate-100 placeholder:text-slate-600 select-text"
+              className="px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-ui-xs font-mono text-slate-100 placeholder:text-slate-600 select-text"
             />
             <div className="flex gap-1.5">
               <input
@@ -968,7 +968,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                 value={attName}
                 onChange={(e) => setAttName(e.target.value)}
                 placeholder="显示名称（可选）"
-                className="flex-1 px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-[11px] text-slate-100 placeholder:text-slate-600 select-text"
+                className="flex-1 px-2.5 py-1.5 rounded bg-black/40 border border-white/10 text-ui-xs text-slate-100 placeholder:text-slate-600 select-text"
               />
               <button
                 type="button"
@@ -987,7 +987,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   setAttName('');
                   setAttPath('');
                 }}
-                className="px-3 py-1.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-[11px]"
+                className="px-3 py-1.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-ui-xs"
               >
                 添加
               </button>

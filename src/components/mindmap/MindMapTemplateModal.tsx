@@ -51,18 +51,18 @@ export const MindMapTemplateModal: React.FC<MindMapTemplateModalProps> = ({
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl rounded-[12px] vk-surface-modal overflow-hidden flex flex-col max-h-[82vh]"
+        className="w-full max-w-3xl rounded-modal vk-surface-modal overflow-hidden flex flex-col max-h-[82vh]"
       >
         <div className="h-11 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar shrink-0">
           <div className="flex items-center gap-2">
             <LayoutTemplate className="w-4 h-4 text-brand-primary" />
-            <span className="text-[13px] font-semibold text-fg-primary">模板中心</span>
+            <span className="text-ui font-semibold text-fg-primary">模板中心</span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+            className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
           >
             <X className="w-4 h-4" />
           </button>
@@ -75,9 +75,9 @@ export const MindMapTemplateModal: React.FC<MindMapTemplateModalProps> = ({
               key={cat}
               type="button"
               onClick={() => setCategory(cat)}
-              className={`h-7 px-2.5 rounded-[6px] text-xs transition-colors ${
+              className={`h-7 px-2.5 rounded-control text-xs transition-colors ${
                 category === cat
-                  ? 'bg-brand-subtle text-[#69aeee] border border-brand-border font-medium'
+                  ? 'bg-brand-subtle text-intent-info-fg border border-brand-border font-medium'
                   : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
               }`}
             >
@@ -101,10 +101,10 @@ export const MindMapTemplateModal: React.FC<MindMapTemplateModalProps> = ({
                   onSelectTemplate(tpl);
                   onClose();
                 }}
-                className="group text-left rounded-[10px] border border-border-default bg-canvas-elevated/70 hover:border-brand-primary/70 hover:bg-mist-hover p-3 flex flex-col gap-2.5 transition-all cursor-pointer"
+                className="group text-left rounded-surface border border-border-default bg-canvas-elevated/70 hover:border-brand-primary/70 hover:bg-mist-hover p-3 flex flex-col gap-2.5 transition-all cursor-pointer"
               >
                 {/* Mini Structural Glyph Preview */}
-                <div className="h-20 rounded-[7px] bg-[#0B111E] border border-white/5 flex items-center justify-center overflow-hidden">
+                <div className="h-20 rounded-track bg-canvas-code border border-white/5 flex items-center justify-center overflow-hidden">
                   <svg viewBox="0 0 160 72" className="w-full h-full" aria-hidden="true">
                     {tpl.structure === 'both' ? (
                       <>
@@ -200,10 +200,10 @@ export const MindMapTemplateModal: React.FC<MindMapTemplateModalProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-fg-primary group-hover:text-[#69aeee] truncate">
+                  <div className="text-xs font-semibold text-fg-primary group-hover:text-intent-info-fg truncate">
                     {tpl.title}
                   </div>
-                  <div className="flex items-center justify-between text-[10.5px] text-fg-muted tabular-nums">
+                  <div className="flex items-center justify-between text-ui-105 text-fg-muted tabular-nums">
                     <span>{structLabel}</span>
                     <span>{branchCount} 分支</span>
                   </div>

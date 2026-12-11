@@ -20,6 +20,7 @@ import {
 } from '../../services/db.ts';
 import { normalizeDocumentSheets } from './catalogs.ts';
 import { computeDocumentDiff, countSubtreeNodes } from './mindmapCommandExecutor.ts';
+import { Dialog, DialogContent } from '../ui/Dialog.tsx';
 
 interface MindMapSnapshotModalProps {
   open: boolean;
@@ -134,37 +135,34 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
     [selectedId, reloadSnapshots],
   );
 
-  if (!open) return null;
-
   const selectedMeta = snapshots.find((s) => s.id === selectedId);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-      data-testid="mindmap-snapshot-modal"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-4xl max-h-[82vh] flex flex-col rounded-xl bg-slate-900 border border-white/15 shadow-2xl overflow-hidden text-slate-200"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <DialogContent
+        data-testid="mindmap-snapshot-modal"
+        ariaTitle="历史快照与差异对比"
+        hideCloseButton
+        className="w-full max-w-4xl max-h-[82vh] flex flex-col rounded-xl vk-surface-modal border border-border-default shadow-vk-4 overflow-hidden text-fg-primary p-0"
       >
-        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-slate-950/80">
+        <div className="px-4 py-3 border-b border-border-default flex items-center justify-between bg-canvas-sidebar">
           <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amber-400" />
-            <span className="text-sm font-semibold text-white">历史快照与差异对比</span>
-            <span className="text-[11px] text-slate-400 font-mono">rev #{revision}</span>
+            <Clock className="w-4 h-4 text-intent-warning" />
+            <span className="text-sm font-semibold text-fg-primary">历史快照与差异对比</span>
+            <span className="text-ui-xs text-fg-muted font-mono tabular-nums">rev #{revision}</span>
           </div>
           <button
             type="button"
+            aria-label="关闭弹窗"
             onClick={onClose}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1 rounded-md text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
             title="关闭"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-4 py-2.5 border-b border-white/10 flex items-center gap-2 bg-slate-900/80">
+        <div className="px-4 py-2.5 border-b border-border-subtle flex items-center gap-2 bg-canvas-default">
           <input
             type="text"
             value={labelInput}
@@ -173,13 +171,13 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
               if (e.key === 'Enter') void handleCreateManualSnapshot();
             }}
             placeholder="输入快照备注（可选），如：结构定稿前"
-            className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/50"
+            className="flex-1 px-3 py-1.5 rounded-lg vk-input text-xs text-fg-primary placeholder:text-fg-muted focus:outline-none"
           />
           <button
             type="button"
             data-testid="mindmap-snapshot-create-btn"
             onClick={() => void handleCreateManualSnapshot()}
-            className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+            className="px-3 py-1.5 rounded-lg bg-intent-warning-bg hover:bg-intent-warning/25 border border-intent-warning-border text-intent-warning-fg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>立即留存快照</span>
@@ -187,12 +185,12 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
         </div>
 
         {errorMsg && (
-          <div className="px-4 py-2 text-xs text-rose-300 bg-rose-500/10 border-b border-rose-500/20">
+          <div className="px-4 py-2 text-xs text-intent-danger-fg bg-intent-danger-bg border-b border-intent-danger-border">
             {errorMsg}
           </div>
         )}
 
-        <div className="flex-1 min-h-0 grid grid-cols-12 divide-x divide-white/10">
+        <div className="flex-1 min-h-0 grid grid-cols-12 divide-x divide-border-subtle">
           <div className="col-span-5 overflow-y-auto p-3 space-y-1.5">
             {loading && snapshots.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-500">加载快照列表...</div>
@@ -207,8 +205,16 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
                 return (
                   <div
                     key={snap.id}
+                    role="button"
+                    tabIndex={0}
                     data-testid={`mindmap-snapshot-item-${snap.id}`}
                     onClick={() => void handleSelectSnapshot(snap)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void handleSelectSnapshot(snap);
+                      }
+                    }}
                     className={`p-2.5 rounded-lg border cursor-pointer transition-colors ${
                       isActive
                         ? 'bg-amber-500/15 border-amber-400/50'
@@ -227,7 +233,7 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
                             {snap.label}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400 font-mono">
+                        <div className="mt-1 flex items-center gap-2 text-ui-2xs text-slate-400 font-mono">
                           <span>{formatTime(snap.createdAt)}</span>
                           <span>·</span>
                           <span className="truncate">{snap.summary || snap.actor}</span>
@@ -264,7 +270,7 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
                   <div>
                     <div className="text-xs font-semibold text-white">{selectedMeta.label}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{diffReport.summary}</div>
+                    <div className="text-ui-xs text-slate-400 mt-0.5">{diffReport.summary}</div>
                   </div>
                   <button
                     type="button"
@@ -285,30 +291,30 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
                     <div className="text-lg font-bold text-emerald-300">
                       +{diffReport.addedNodeIds.length}
                     </div>
-                    <div className="text-[10px] text-slate-400">当前较快照新增</div>
+                    <div className="text-ui-2xs text-slate-400">当前较快照新增</div>
                   </div>
                   <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20">
                     <div className="text-lg font-bold text-amber-300">
                       ~{diffReport.modifiedNodes.length}
                     </div>
-                    <div className="text-[10px] text-slate-400">修改节点</div>
+                    <div className="text-ui-2xs text-slate-400">修改节点</div>
                   </div>
                   <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20">
                     <div className="text-lg font-bold text-rose-300">
                       -{diffReport.removedNodeIds.length}
                     </div>
-                    <div className="text-[10px] text-slate-400">已删除节点</div>
+                    <div className="text-ui-2xs text-slate-400">已删除节点</div>
                   </div>
                 </div>
 
                 {diffReport.addedNodeIds.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-emerald-300">新增节点 ID</div>
+                    <div className="text-ui-xs font-medium text-emerald-300">新增节点 ID</div>
                     <div className="space-y-1 max-h-32 overflow-y-auto">
                       {diffReport.addedNodeIds.slice(0, 20).map((nid) => (
                         <div
                           key={nid}
-                          className="px-2 py-1 rounded bg-emerald-500/10 text-[11px] font-mono text-emerald-200 truncate"
+                          className="px-2 py-1 rounded bg-emerald-500/10 text-ui-xs font-mono text-emerald-200 truncate"
                         >
                           + {nid}
                         </div>
@@ -319,15 +325,15 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
 
                 {diffReport.modifiedNodes.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-amber-300">修改节点</div>
+                    <div className="text-ui-xs font-medium text-amber-300">修改节点</div>
                     <div className="space-y-1 max-h-32 overflow-y-auto">
                       {diffReport.modifiedNodes.slice(0, 20).map((n) => (
                         <div
                           key={n.nodeId}
-                          className="px-2 py-1 rounded bg-amber-500/10 text-[11px] text-amber-200 flex items-center justify-between gap-2"
+                          className="px-2 py-1 rounded bg-amber-500/10 text-ui-xs text-amber-200 flex items-center justify-between gap-2"
                         >
                           <span className="truncate">~ {n.nextTitle}</span>
-                          <span className="text-[10px] text-slate-400 shrink-0">
+                          <span className="text-ui-2xs text-slate-400 shrink-0">
                             {n.changedFields.join(', ')}
                           </span>
                         </div>
@@ -338,12 +344,12 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
 
                 {diffReport.removedNodeIds.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[11px] font-medium text-rose-300">已移除节点 ID</div>
+                    <div className="text-ui-xs font-medium text-rose-300">已移除节点 ID</div>
                     <div className="space-y-1 max-h-32 overflow-y-auto">
                       {diffReport.removedNodeIds.slice(0, 20).map((nid) => (
                         <div
                           key={nid}
-                          className="px-2 py-1 rounded bg-rose-500/10 text-[11px] font-mono text-rose-200 truncate"
+                          className="px-2 py-1 rounded bg-rose-500/10 text-ui-xs font-mono text-rose-200 truncate"
                         >
                           - {nid}
                         </div>
@@ -355,7 +361,7 @@ export const MindMapSnapshotModal: React.FC<MindMapSnapshotModalProps> = ({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

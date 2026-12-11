@@ -56,7 +56,7 @@ export const FindReplaceBar: React.FC<FindReplaceBarProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="absolute top-3 right-6 z-40 bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl p-2 flex flex-col gap-1.5 w-[360px] text-xs text-slate-200 animate-in fade-in slide-in-from-top-2 duration-150 select-none">
+    <div className="absolute top-3 right-6 z-40 bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl p-2 flex flex-col gap-1.5 w-telemetry-col text-xs text-slate-200 animate-in fade-in slide-in-from-top-2 duration-150 select-none">
       {/* 查找主行 */}
       <div className="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-lg px-2 py-1 focus-within:border-sky-500/50 transition-colors">
         <button
@@ -98,7 +98,7 @@ export const FindReplaceBar: React.FC<FindReplaceBarProps> = ({
         </div>
 
         {/* 匹配项计数指示 */}
-        <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums px-1">
+        <span className="text-ui-2xs font-mono text-slate-400 shrink-0 tabular-nums px-1">
           {totalMatches > 0 ? `${currentMatch + 1}/${totalMatches}` : '无匹配'}
         </span>
 

@@ -605,7 +605,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-[12px] vk-surface-modal overflow-hidden flex flex-col max-h-[82vh]"
+        className="w-full max-w-2xl rounded-modal vk-surface-modal overflow-hidden flex flex-col max-h-[82vh]"
       >
         {/* Header */}
         <div className="h-11 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar shrink-0">
@@ -615,7 +615,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
             ) : (
               <Upload className="w-4 h-4 text-brand-primary" />
             )}
-            <span className="text-[13px] font-semibold text-fg-primary">
+            <span className="text-ui font-semibold text-fg-primary">
               {mode === 'export' ? '导出导图' : '导入导图'}
             </span>
           </div>
@@ -623,7 +623,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+            className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
           >
             <X className="w-4 h-4" />
           </button>
@@ -646,9 +646,9 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                     if (mode === 'export') setExportTab(t.id as ExportFormatTab);
                     else setImportTab(t.id as ImportFormatTab);
                   }}
-                  className={`h-7 px-2.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  className={`h-7 px-2.5 rounded-control text-xs font-medium flex items-center gap-1.5 transition-colors ${
                     active
-                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border'
+                      ? 'bg-brand-subtle text-intent-info-fg border border-brand-border'
                       : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
                   }`}
                 >
@@ -660,13 +660,13 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
           </div>
 
           {mode === 'import' && activeDoc && (
-            <div className="flex items-center gap-1 text-[11px]">
+            <div className="flex items-center gap-1 text-ui-xs">
               <button
                 type="button"
                 onClick={() => setReplaceMode('replace-sheet')}
-                className={`px-2 py-1 rounded-[5px] transition-colors ${
+                className={`px-2 py-1 rounded-item transition-colors ${
                   replaceMode === 'replace-sheet'
-                    ? 'bg-brand-subtle text-[#69aeee]'
+                    ? 'bg-brand-subtle text-intent-info-fg'
                     : 'text-fg-muted hover:text-fg-primary'
                 }`}
               >
@@ -675,9 +675,9 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
               <button
                 type="button"
                 onClick={() => setReplaceMode('new-doc')}
-                className={`px-2 py-1 rounded-[5px] transition-colors ${
+                className={`px-2 py-1 rounded-item transition-colors ${
                   replaceMode === 'new-doc'
-                    ? 'bg-brand-subtle text-[#69aeee]'
+                    ? 'bg-brand-subtle text-intent-info-fg'
                     : 'text-fg-muted hover:text-fg-primary'
                 }`}
               >
@@ -688,7 +688,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-3 min-h-[260px]">
+        <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-3 min-h-editor-md">
           <input
             ref={fileInputRef}
             type="file"
@@ -703,8 +703,8 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
 
           {mode === 'export' && exportTab === 'xmind' && activeDoc && (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 py-6">
-              <div className="w-12 h-12 rounded-[12px] bg-brand-subtle border border-brand-border flex items-center justify-center">
-                <FileArchive className="w-6 h-6 text-[#69aeee]" />
+              <div className="w-12 h-12 rounded-modal bg-brand-subtle border border-brand-border flex items-center justify-center">
+                <FileArchive className="w-6 h-6 text-intent-info-fg" />
               </div>
               <div className="text-center space-y-1">
                 <div className="text-sm font-semibold text-fg-primary">
@@ -718,7 +718,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 type="button"
                 data-testid="export-xmind-btn"
                 onClick={() => void handleDownloadXmind()}
-                className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                className="h-8 px-4 rounded-track text-xs font-medium vk-btn-primary flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>导出 .xmind</span>
@@ -733,7 +733,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   type="button"
                   data-testid="export-png-btn"
                   onClick={() => void handleDownloadPng()}
-                  className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                  className="h-7 px-3 rounded-control text-xs font-medium vk-btn-primary flex items-center gap-1.5"
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
                   <span>高清 PNG (2x)</span>
@@ -742,7 +742,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   type="button"
                   data-testid="export-svg-btn"
                   onClick={() => void handleDownloadText()}
-                  className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
+                  className="h-7 px-3 rounded-control text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>矢量 SVG</span>
@@ -751,14 +751,14 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   type="button"
                   data-testid="export-pdf-btn"
                   onClick={handlePrintPdf}
-                  className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
+                  className="h-7 px-3 rounded-control text-xs font-medium vk-btn-ghost border border-border-default flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>打印 / PDF</span>
                 </button>
               </div>
               <div
-                className="flex-1 min-h-[200px] max-h-[300px] rounded-[8px] border border-border-default bg-[#0B111E] overflow-auto flex items-center justify-center p-2"
+                className="flex-1 min-h-52 max-h-panel-lg rounded-panel border border-border-default bg-canvas-code overflow-auto flex items-center justify-center p-2"
                 dangerouslySetInnerHTML={{ __html: textValue }}
               />
             </div>
@@ -770,7 +770,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 <FileText className="w-7 h-7 text-sky-400" />
                 <div>
                   <div className="text-sm font-semibold text-fg-primary">Word 文档 (.docx)</div>
-                  <div className="text-[11px] text-fg-muted mt-1">
+                  <div className="text-ui-xs text-fg-muted mt-1">
                     标准 OOXML 标题层级、任务进度与节点备注
                   </div>
                 </div>
@@ -779,7 +779,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   data-testid="export-docx-btn"
                   disabled={isExporting}
                   onClick={() => void handleDownloadOffice('docx')}
-                  className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                  className="h-8 px-4 rounded-track text-xs font-medium vk-btn-primary flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>导出 .docx</span>
@@ -789,7 +789,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 <Presentation className="w-7 h-7 text-amber-400" />
                 <div>
                   <div className="text-sm font-semibold text-fg-primary">PowerPoint (.pptx)</div>
-                  <div className="text-[11px] text-fg-muted mt-1">
+                  <div className="text-ui-xs text-fg-muted mt-1">
                     按演说引擎自动生成封面、总览与分枝幻灯片
                   </div>
                 </div>
@@ -798,7 +798,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   data-testid="export-pptx-btn"
                   disabled={isExporting}
                   onClick={() => void handleDownloadOffice('pptx')}
-                  className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                  className="h-8 px-4 rounded-track text-xs font-medium vk-btn-primary flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>导出 .pptx</span>
@@ -817,7 +817,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 readOnly
                 value={textValue}
                 rows={12}
-                className="w-full flex-1 p-3 rounded-[8px] bg-black/35 border border-border-default text-xs font-mono text-fg-primary focus:outline-none select-text resize-none"
+                className="w-full flex-1 p-3 rounded-panel bg-black/35 border border-border-default text-xs font-mono text-fg-primary focus:outline-none select-text resize-none"
               />
             )}
 
@@ -829,7 +829,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 const f = e.dataTransfer.files?.[0];
                 if (f) void handleImportBinaryOrTextFile(f);
               }}
-              className="flex-1 flex flex-col items-center justify-center gap-3 py-8 rounded-[10px] border border-dashed border-border-default bg-white/[0.02]"
+              className="flex-1 flex flex-col items-center justify-center gap-3 py-8 rounded-surface border border-dashed border-border-default bg-white/[0.02]"
             >
               <FolderOpen className="w-8 h-8 text-brand-primary" />
               <div className="text-xs text-fg-secondary">
@@ -839,7 +839,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 type="button"
                 data-testid="import-file-picker-btn"
                 onClick={() => void handlePickImportFile()}
-                className="h-8 px-4 rounded-[7px] text-xs font-medium vk-btn-primary flex items-center gap-1.5"
+                className="h-8 px-4 rounded-track text-xs font-medium vk-btn-primary flex items-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>选择文件</span>
@@ -863,14 +863,14 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   ? '<?xml version="1.0"?><opml version="2.0"><body><outline text="中心主题" /></body></opml>'
                   : '{"format":"selfwork-mindmap-v2","sheets":[...]}'
               }
-              className="w-full flex-1 p-3 rounded-[8px] bg-black/35 border border-border-default text-xs font-mono text-fg-primary placeholder:text-fg-muted focus:outline-none focus:border-brand-primary select-text resize-none"
+              className="w-full flex-1 p-3 rounded-panel bg-black/35 border border-border-default text-xs font-mono text-fg-primary placeholder:text-fg-muted focus:outline-none focus:border-brand-primary select-text resize-none"
             />
           )}
 
           {errorMsg && (
             <div
               data-testid="io-error-banner"
-              className="px-3 py-2 rounded-[6px] bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200"
+              className="px-3 py-2 rounded-control bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200"
             >
               {errorMsg}
             </div>
@@ -878,7 +878,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
           {statusMsg && (
             <div
               data-testid="io-status-banner"
-              className="px-3 py-2 rounded-[6px] bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center justify-between gap-2"
+              className="px-3 py-2 rounded-control bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center justify-between gap-2"
             >
               <span className="break-all">{statusMsg}</span>
               {savedNativePath && (
@@ -886,7 +886,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                   type="button"
                   data-testid="io-reveal-folder-btn"
                   onClick={() => void revealSavedFile(savedNativePath)}
-                  className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-100 text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+                  className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-100 text-ui-xs flex items-center gap-1 shrink-0 cursor-pointer"
                 >
                   <FolderSearch className="w-3 h-3" />
                   <span>打开所在文件夹</span>
@@ -904,7 +904,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopy()}
-                  className="h-7 px-2.5 rounded-[6px] text-xs vk-btn-ghost border border-border-default flex items-center gap-1"
+                  className="h-7 px-2.5 rounded-control text-xs vk-btn-ghost border border-border-default flex items-center gap-1"
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied ? '已复制' : '复制'}</span>
@@ -914,7 +914,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                     type="button"
                     data-testid="export-text-download-btn"
                     onClick={() => void handleDownloadText()}
-                    className="h-7 px-2.5 rounded-[6px] text-xs font-medium vk-btn-primary flex items-center gap-1"
+                    className="h-7 px-2.5 rounded-control text-xs font-medium vk-btn-primary flex items-center gap-1"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>下载文件</span>
@@ -927,7 +927,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="h-7 px-3 rounded-[6px] text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
+              className="h-7 px-3 rounded-control text-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover"
             >
               {mode === 'export' ? '关闭' : '取消'}
             </button>
@@ -936,7 +936,7 @@ export const MindMapIOModal: React.FC<MindMapIOModalProps> = ({
                 type="button"
                 data-testid="import-confirm-btn"
                 onClick={handleConfirmTextImport}
-                className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn-primary"
+                className="h-7 px-3 rounded-control text-xs font-medium vk-btn-primary"
               >
                 导入
               </button>

@@ -24,7 +24,7 @@
       "minRightGapPx": 20
     }
   ],
-  "headerHeightMarker": "h-[49px]",
+  "headerHeightMarker": "vk-header-bar",
   "minHeadingWidthPx": 28,
   "overflowTolerancePx": 1,
   "forbiddenViewportLockedHeaderPatterns": [

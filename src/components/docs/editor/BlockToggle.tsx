@@ -147,7 +147,7 @@ export const BlockToggle: React.FC<BlockToggleProps> = ({
         <button
           type="button"
           onClick={toggleOpen}
-          className="mt-[3px] shrink-0 p-0.5 text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 rounded-md transition-all select-none"
+          className="mt-fine shrink-0 p-0.5 text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 rounded-md transition-all select-none"
           title={isOpen ? '点击收起' : '点击展开'}
         >
           <ChevronRight

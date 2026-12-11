@@ -7,13 +7,18 @@ import {
   Sparkles,
   Trash2,
   Link2,
+  Monitor,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import {
   AMBIENT_PRESETS,
   DEFAULT_APPEARANCE_SETTINGS,
+  THEME_MODE_OPTIONS,
   type AmbientPresetId,
   type AppearanceSettings,
   type BackgroundScope,
+  type EffectiveTheme,
   type MotionIntensity,
 } from '../../types/settings.ts';
 import {
@@ -24,6 +29,7 @@ import {
 
 interface AppearanceSettingsSectionProps {
   settings: AppearanceSettings;
+  effectiveTheme?: EffectiveTheme;
   onChange: (next: AppearanceSettings) => void;
 }
 
@@ -40,6 +46,7 @@ const SCOPE_OPTIONS: readonly { id: BackgroundScope; label: string }[] = [
 
 export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps> = ({
   settings,
+  effectiveTheme = 'dark',
   onChange,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -132,9 +139,51 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
 
   return (
     <div data-testid="settings-section-appearance" className="space-y-4">
+      {/* 工作台主题模式切换 (深色默认 / 浅色 / 跟随系统) */}
+      <div className="p-3.5 rounded-surface bg-canvas-inset/60 border border-border-subtle flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <div className="text-xs font-medium text-fg-primary">工作台主题</div>
+          <div className="text-ui-xs text-fg-muted mt-0.5">
+            切换深色石墨或纸瓷浅色外观，支持跟随系统配色
+          </div>
+        </div>
+        <div
+          role="group"
+          aria-label="工作台主题模式"
+          className="grid grid-cols-3 gap-0.5 vk-track p-0.5 rounded-track w-56 shrink-0"
+        >
+          {THEME_MODE_OPTIONS.map((opt) => {
+            const active = settings.themeMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`settings-theme-${opt.id}`}
+                aria-pressed={active}
+                onClick={() => onChange({ ...settings, themeMode: opt.id })}
+                className={`h-6 rounded-item text-ui-xs font-medium transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                  active
+                    ? 'vk-seg-active text-fg-primary'
+                    : 'text-fg-muted hover:text-fg-primary'
+                }`}
+              >
+                {opt.id === 'dark' ? (
+                  <Moon className="w-3 h-3 shrink-0" />
+                ) : opt.id === 'light' ? (
+                  <Sun className="w-3 h-3 shrink-0" />
+                ) : (
+                  <Monitor className="w-3 h-3 shrink-0" />
+                )}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* 顶部模式切换 + 恢复默认 */}
       <div className="flex items-center justify-between gap-3">
-        <div className="grid grid-cols-2 gap-1 vk-track p-0.5 rounded-[8px] w-[240px]">
+        <div className="grid grid-cols-2 gap-1 vk-track p-0.5 rounded-panel w-60">
           <button
             type="button"
             onClick={() => {
@@ -143,7 +192,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                 onChange({ ...settings, type: 'preset' });
               }
             }}
-            className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 h-7 rounded-control text-xs font-medium transition-all cursor-pointer ${
               activeTab === 'preset'
                 ? 'vk-seg-active text-fg-primary'
                 : 'text-fg-muted hover:text-fg-primary'
@@ -165,7 +214,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                 });
               }
             }}
-            className={`flex items-center justify-center gap-1.5 h-7 rounded-[6px] text-xs font-medium transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 h-7 rounded-control text-xs font-medium transition-all cursor-pointer ${
               activeTab === 'wallpaper'
                 ? 'vk-seg-active text-fg-primary'
                 : 'text-fg-muted hover:text-fg-primary'
@@ -181,7 +230,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
           data-testid="settings-appearance-reset-btn"
           onClick={handleReset}
           title="恢复默认外观"
-          className="flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] text-xs vk-btn-ghost cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 h-7 px-2.5 rounded-control text-xs vk-btn-ghost cursor-pointer shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5 shrink-0" />
           <span>恢复默认</span>
@@ -194,21 +243,23 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
           <div className="grid grid-cols-2 gap-3">
             {AMBIENT_PRESETS.map((preset) => {
               const isSelected = !hasWallpaper && settings.presetId === preset.id;
+              const swatchBg =
+                effectiveTheme === 'light' ? preset.lightPreviewStyle : preset.previewStyle;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   data-testid={`settings-preset-${preset.id}`}
                   onClick={() => handleSelectPreset(preset.id)}
-                  className={`group relative rounded-[10px] overflow-hidden border text-left transition-all cursor-pointer ${
+                  className={`group relative rounded-surface overflow-hidden border text-left transition-all cursor-pointer ${
                     isSelected
-                      ? 'border-[#6cbaff]/60 ring-1 ring-[#6cbaff]/35'
-                      : 'border-white/[0.08] hover:border-white/[0.18]'
+                      ? 'border-brand-primary/60 ring-1 ring-brand-primary/35'
+                      : 'border-border-default hover:border-border-emphasis'
                   }`}
                 >
                   <div
                     style={{
-                      background: preset.previewStyle,
+                      background: swatchBg,
                       backgroundSize:
                         preset.id === 'star-grid'
                           ? '10px 10px, 100% 100%, 100% 100%'
@@ -217,12 +268,12 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                     className="h-16 w-full relative"
                   >
                     {isSelected && (
-                      <span className="absolute top-2 right-2 w-4 h-4 rounded-full bg-[#3b95eb]/85 text-white flex items-center justify-center shadow-sm">
+                      <span className="absolute top-2 right-2 w-4 h-4 rounded-full bg-brand-primary text-fg-on-brand flex items-center justify-center shadow-sm">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
                     )}
                   </div>
-                  <div className="px-3 py-2 bg-[#1b2028] flex items-center gap-2">
+                  <div className="px-3 py-2 bg-canvas-elevated flex items-center gap-2 border-t border-border-subtle">
                     <span
                       style={{ backgroundColor: preset.accentDot }}
                       className="w-2 h-2 rounded-full shrink-0"
@@ -241,16 +292,16 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
           </div>
 
           {/* 动态效果强度 */}
-          <div className="p-3.5 rounded-[10px] bg-canvas-inset/60 border border-border-subtle flex items-center justify-between gap-3">
+          <div className="p-3.5 rounded-surface bg-canvas-inset/60 border border-border-subtle flex items-center justify-between gap-3">
             <div>
               <div className="text-xs font-medium text-fg-primary">动效强度</div>
-              <div className="text-[11px] text-fg-muted mt-0.5">
+              <div className="text-ui-xs text-fg-muted mt-0.5">
                 控制氛围流光的呼吸速率与能耗占比
               </div>
             </div>
             <div
               title={currentPreset.supportsMotion ? undefined : '当前预设为纯静态样式'}
-              className={`grid grid-cols-3 gap-0.5 vk-track p-0.5 rounded-[7px] w-[180px] shrink-0 ${
+              className={`grid grid-cols-3 gap-0.5 vk-track p-0.5 rounded-track w-44 shrink-0 ${
                 currentPreset.supportsMotion ? '' : 'opacity-45 pointer-events-none'
               }`}
             >
@@ -262,7 +313,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                     type="button"
                     disabled={!currentPreset.supportsMotion}
                     onClick={() => onChange({ ...settings, motion: opt.id })}
-                    className={`h-6 rounded-[5px] text-[11px] font-medium transition-all cursor-pointer ${
+                    className={`h-6 rounded-item text-ui-xs font-medium transition-all cursor-pointer ${
                       active
                         ? 'vk-seg-active text-fg-primary'
                         : 'text-fg-muted hover:text-fg-primary'
@@ -303,10 +354,10 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
               const file = e.dataTransfer.files?.[0];
               if (file) void handleFileUpload(file);
             }}
-            className={`relative rounded-[10px] border overflow-hidden transition-colors ${
+            className={`relative rounded-surface border overflow-hidden transition-colors ${
               isDraggingFile
-                ? 'border-[#6cbaff] bg-[#3b95eb]/10'
-                : 'border-white/[0.08] bg-canvas-inset/80'
+                ? 'border-brand-primary bg-brand-subtle'
+                : 'border-border-default bg-canvas-inset/80'
             }`}
           >
             {hasWallpaper ? (
@@ -320,7 +371,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="h-7 px-3 rounded-[6px] text-xs font-medium vk-btn cursor-pointer"
+                    className="h-7 px-3 rounded-control text-xs font-medium vk-btn cursor-pointer"
                   >
                     更换图片
                   </button>
@@ -328,7 +379,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                     type="button"
                     onClick={handleClearWallpaper}
                     title="移除壁纸"
-                    className="h-7 w-7 rounded-[6px] flex items-center justify-center bg-[#e95454]/20 hover:bg-[#e95454]/35 text-[#f8a0a0] border border-[#e95454]/30 cursor-pointer"
+                    className="h-7 w-7 rounded-control flex items-center justify-center bg-intent-danger-bg hover:bg-intent-danger/35 text-intent-danger-fg border border-intent-danger-border cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -339,9 +390,9 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                 type="button"
                 disabled={isProcessingImage}
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full h-28 flex flex-col items-center justify-center gap-2 text-fg-muted hover:text-fg-primary hover:bg-white/[0.025] transition-colors cursor-pointer disabled:opacity-50"
+                className="w-full h-28 flex flex-col items-center justify-center gap-2 text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer disabled:opacity-50"
               >
-                <Upload className="w-5 h-5 text-[#6cbaff]" />
+                <Upload className="w-5 h-5 text-brand-sky" />
                 <span className="text-xs font-medium">
                   {isProcessingImage ? '正在压缩处理图片...' : '点击选择或拖入本地壁纸图片'}
                 </span>
@@ -360,27 +411,27 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                   if (e.key === 'Enter') handleApplyUrl();
                 }}
                 placeholder="输入远程图片链接 http(s)://..."
-                className="w-full h-8 pl-8 pr-2.5 rounded-[7px] vk-input text-xs"
+                className="w-full h-8 pl-8 pr-2.5 rounded-track vk-input text-xs"
               />
             </div>
             <button
               type="button"
               disabled={!urlDraft.trim()}
               onClick={handleApplyUrl}
-              className="h-8 px-3 rounded-[7px] text-xs font-medium vk-btn-primary shrink-0 cursor-pointer"
+              className="h-8 px-3 rounded-track text-xs font-medium vk-btn-primary shrink-0 cursor-pointer"
             >
               应用链接
             </button>
           </div>
 
           {errorMessage && (
-            <div className="text-[11.5px] text-[#f29999] px-1">{errorMessage}</div>
+            <div className="text-ui-115 text-intent-danger-fg px-1">{errorMessage}</div>
           )}
 
-          <div className="p-3.5 rounded-[10px] bg-canvas-inset/60 border border-border-subtle space-y-3.5">
+          <div className="p-3.5 rounded-surface bg-canvas-inset/60 border border-border-subtle space-y-3.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-fg-secondary">暗化遮罩</span>
+                <span className="text-fg-secondary">遮罩浓度</span>
                 <span className="text-fg-muted tabular-nums">
                   {Math.round(settings.overlayDarkness * 100)}%
                 </span>
@@ -418,14 +469,14 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
       )}
 
       {/* 通用作用范围 */}
-      <div className="p-3.5 rounded-[10px] bg-canvas-inset/60 border border-border-subtle flex items-center justify-between gap-3">
+      <div className="p-3.5 rounded-surface bg-canvas-inset/60 border border-border-subtle flex items-center justify-between gap-3">
         <div>
           <div className="text-xs font-medium text-fg-primary">背景作用范围</div>
-          <div className="text-[11px] text-fg-muted mt-0.5">
+          <div className="text-ui-xs text-fg-muted mt-0.5">
             选择仅作用于右侧主舞台或覆盖全窗口（含侧边栏）
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-0.5 vk-track p-0.5 rounded-[7px] w-[180px] shrink-0">
+        <div className="grid grid-cols-2 gap-0.5 vk-track p-0.5 rounded-track w-44 shrink-0">
           {SCOPE_OPTIONS.map((opt) => {
             const active = settings.scope === opt.id;
             return (
@@ -434,7 +485,7 @@ export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps>
                 type="button"
                 data-testid={`settings-scope-${opt.id}`}
                 onClick={() => onChange({ ...settings, scope: opt.id })}
-                className={`h-6 rounded-[5px] text-[11px] font-medium transition-all cursor-pointer ${
+                className={`h-6 rounded-item text-ui-xs font-medium transition-all cursor-pointer ${
                   active
                     ? 'vk-seg-active text-fg-primary'
                     : 'text-fg-muted hover:text-fg-primary'

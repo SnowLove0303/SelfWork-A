@@ -33,18 +33,18 @@ export const MindMapKeyAssistModal: React.FC<MindMapKeyAssistModalProps> = ({
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl rounded-[12px] vk-surface-modal overflow-hidden"
+        className="w-full max-w-3xl rounded-modal vk-surface-modal overflow-hidden"
       >
         <div className="h-11 px-4 border-b border-border-default flex items-center justify-between bg-canvas-sidebar">
           <div className="flex items-center gap-2">
             <Keyboard className="w-4 h-4 text-brand-primary" />
-            <span className="text-[13px] font-semibold text-fg-primary">快捷键速查</span>
+            <span className="text-ui font-semibold text-fg-primary">快捷键速查</span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+            className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
           >
             <X className="w-4 h-4" />
           </button>
@@ -53,17 +53,17 @@ export const MindMapKeyAssistModal: React.FC<MindMapKeyAssistModalProps> = ({
         <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4 max-h-[70vh] overflow-y-auto">
           {MINDMAP_SHORTCUT_GROUPS.map((group) => (
             <div key={group.title} className="flex flex-col gap-2">
-              <div className="text-[11.5px] font-semibold text-fg-secondary pb-1 border-b border-border-subtle">
+              <div className="text-ui-115 font-semibold text-fg-secondary pb-1 border-b border-border-subtle">
                 {group.title}
               </div>
               <div className="flex flex-col gap-1.5">
                 {group.items.map((item) => (
                   <div
                     key={item.keys}
-                    className="flex items-center justify-between gap-2 text-[11.5px]"
+                    className="flex items-center justify-between gap-2 text-ui-115"
                   >
                     <span className="text-fg-secondary truncate">{item.desc}</span>
-                    <kbd className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] border border-border-default font-mono text-[10px] text-fg-primary shrink-0">
+                    <kbd className="px-1.5 py-0.5 rounded-micro bg-white/[0.06] border border-border-default font-mono text-ui-2xs text-fg-primary shrink-0">
                       {item.keys}
                     </kbd>
                   </div>

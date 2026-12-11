@@ -33,6 +33,7 @@ import {
 import { TableBlock } from './TableBlock.tsx';
 import { MindMapEmbedBlock } from './MindMapEmbedBlock.tsx';
 import { MermaidPreview } from './MermaidPreview.tsx';
+import { Dialog, DialogContent } from '../../ui/Dialog.tsx';
 import { MathBlock } from './MathBlock.tsx';
 import { MultiColumnBlock } from './MultiColumnBlock.tsx';
 import { TableOfContentsBlock } from './TableOfContentsBlock.tsx';
@@ -143,7 +144,7 @@ function markdownToHtml(raw: string): string {
     )
     .replace(
       /`([^`]+)`/g,
-      '<code class="px-1.5 py-0.5 mx-0.5 rounded bg-white/[0.08] text-amber-200/90 font-mono text-[12px] border border-white/[0.06]">$1</code>'
+      '<code class="px-1.5 py-0.5 mx-0.5 rounded bg-white/[0.08] text-amber-200/90 font-mono text-ui-sm border border-white/[0.06]">$1</code>'
     );
   // 裸 URL 自动链接（仅对不在 href="" 内的 http/https URL）
   html = html.replace(
@@ -968,7 +969,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
         } else {
           const codeEl = document.createElement('code');
           codeEl.className =
-            'px-1.5 py-0.5 mx-0.5 rounded bg-white/[0.08] text-amber-200/90 font-mono text-[12px] border border-white/[0.06]';
+            'px-1.5 py-0.5 mx-0.5 rounded bg-white/[0.08] text-amber-200/90 font-mono text-ui-sm border border-white/[0.06]';
           const frag = range.extractContents();
           codeEl.appendChild(frag);
           range.insertNode(codeEl);
@@ -1198,17 +1199,17 @@ export const BlockItem: React.FC<BlockItemProps> = ({
   const getBlockStyle = () => {
     switch (block.blockType) {
       case 'h1':
-        return 'text-[26px] font-bold text-white leading-tight tracking-tight';
+        return 'text-ui-3xl font-bold text-white leading-tight tracking-tight';
       case 'h2':
-        return 'text-[20px] font-semibold text-slate-100 leading-snug tracking-tight';
+        return 'text-ui-2xl font-semibold text-slate-100 leading-snug tracking-tight';
       case 'h3':
-        return 'text-[17px] font-semibold text-slate-200 leading-snug';
+        return 'text-ui-xl font-semibold text-slate-200 leading-snug';
       case 'quote':
         return 'italic text-slate-300 text-base leading-[1.75]';
       case 'code':
-        return 'font-mono text-[13px] text-slate-200 leading-[22px] tracking-normal';
+        return 'font-mono text-ui text-slate-200 leading-[22px] tracking-normal';
       default:
-        return 'text-[15px] text-slate-200 leading-[1.75] tracking-wide';
+        return 'text-ui-lg text-slate-200 leading-[1.75] tracking-wide';
     }
   };
 
@@ -1616,9 +1617,9 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                 <span>点击上传本地图片</span>
               </button>
 
-              <span className="text-[11px] text-slate-600">或</span>
+              <span className="text-ui-xs text-slate-600">或</span>
 
-              <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+              <div className="flex items-center gap-1.5 flex-1 min-w-crumb-max">
                 <input
                   type="text"
                   value={imageUrlInput}
@@ -1664,7 +1665,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
           <img
             src={src}
             alt={caption || 'image'}
-            className="rounded-xl border border-white/10 max-h-[500px] object-contain mx-auto shadow-lg"
+            className="rounded-xl border border-white/10 max-h-editor-xl object-contain mx-auto shadow-lg"
           />
 
           {/* 悬停显示「更换」与「删除」小胶囊（含快速对齐） */}
@@ -1679,7 +1680,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1 text-[11px] text-slate-300 hover:text-white px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer"
+              className="flex items-center gap-1 text-ui-xs text-slate-300 hover:text-white px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer"
               title="更换本地图片"
             >
               <RefreshCw size={11} className="text-pink-400" />
@@ -1714,7 +1715,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
             <button
               type="button"
               onClick={onDelete}
-              className="flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300 px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer"
+              className="flex items-center gap-1 text-ui-xs text-rose-400 hover:text-rose-300 px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer"
               title="删除图片块"
             >
               <Trash2 size={11} />
@@ -1750,6 +1751,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
   return (
     <div
       id={`block-${block.id}`}
+      role="group"
       onContextMenu={handleContextMenu}
       onClick={handleBlockClick}
       onDragOver={handleDragOver}
@@ -1766,7 +1768,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
         <div className="pt-1.5 pr-2.5 shrink-0 select-none">
           <button
             onClick={handleToggleTodo}
-            className={`w-[18px] h-[18px] rounded flex items-center justify-center transition-all ${
+            className={`w-icon-18 h-icon-18 rounded flex items-center justify-center transition-all ${
               isChecked
                 ? 'bg-cyan-500 text-black shadow-sm'
                 : 'border border-white/20 hover:border-cyan-400 bg-white/5'
@@ -1786,7 +1788,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
 
       {/* 有序列表序号 */}
       {block.blockType === 'numbered' && (
-        <div className="pt-[3px] pr-2 shrink-0 select-none min-w-[1.5rem] text-right">
+        <div className="pt-fine pr-2 shrink-0 select-none min-w-[1.5rem] text-right">
           <span className="text-sm font-mono text-slate-400">{seqNumber ?? 1}.</span>
         </div>
       )}
@@ -1807,21 +1809,21 @@ export const BlockItem: React.FC<BlockItemProps> = ({
           <div
             className={`flex-1 min-w-0 ${
               block.blockType === 'code'
-                ? 'my-3.5 rounded-2xl bg-[#0d1117] border border-white/[0.08] shadow-2xl overflow-hidden group/code transition-all hover:border-white/[0.14] focus-within:border-sky-500/40 focus-within:ring-1 focus-within:ring-sky-500/20'
+                ? 'my-3.5 rounded-2xl bg-canvas-code border border-white/[0.08] shadow-2xl overflow-hidden group/code transition-all hover:border-white/[0.14] focus-within:border-sky-500/40 focus-within:ring-1 focus-within:ring-sky-500/20'
                 : ''
             }`}
             style={{ textAlign: (block.format?.textAlign as any) || 'left' }}
           >
             {/* 现代化独立代码块 Header 控制栏 */}
             {block.blockType === 'code' && (
-              <div className="h-9 px-3 bg-[#161b22]/90 border-b border-white/[0.06] flex items-center justify-between select-none">
+              <div className="h-9 px-3 bg-canvas-surface/90 border-b border-white/[0.06] flex items-center justify-between select-none">
                 {/* 左侧语言选择 Pill */}
                 <div className="relative">
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowLangMenu(!showLangMenu)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] font-mono text-slate-300 hover:text-white transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-ui-xs font-mono text-slate-300 hover:text-white transition-colors cursor-pointer"
                     title="切换编程语言"
                   >
                     <span className="font-medium">
@@ -1833,7 +1835,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                   {showLangMenu && (
                     <div
                       onMouseDown={(e) => e.preventDefault()}
-                      className="absolute left-0 top-full mt-1.5 w-40 max-h-60 overflow-y-auto bg-[#161b22] border border-white/10 rounded-xl shadow-2xl py-1.5 z-50 text-xs backdrop-blur-md"
+                      className="absolute left-0 top-full mt-1.5 w-40 max-h-60 overflow-y-auto bg-canvas-surface border border-white/10 rounded-xl shadow-2xl py-1.5 z-50 text-xs backdrop-blur-md"
                     >
                       {SUPPORTED_CODE_LANGUAGES.map((lang) => (
                         <button
@@ -1871,7 +1873,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                 </div>
 
                 {/* 右侧操作胶囊栏 */}
-                <div className="flex items-center gap-1 text-[11px]">
+                <div className="flex items-center gap-1 text-ui-xs">
                   {/* Mermaid 双模切换胶囊 */}
                   {currentLang === 'mermaid' && (
                     <div className="flex items-center p-0.5 bg-black/40 border border-white/10 rounded-md mr-1">
@@ -1886,7 +1888,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                             true
                           );
                         }}
-                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] transition-colors cursor-pointer ${
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-ui-xs transition-colors cursor-pointer ${
                           viewMode === 'code'
                             ? 'bg-sky-500/20 text-sky-300 font-medium'
                             : 'text-slate-400 hover:text-slate-200'
@@ -1907,7 +1909,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                             true
                           );
                         }}
-                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] transition-colors cursor-pointer ${
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-ui-xs transition-colors cursor-pointer ${
                           viewMode === 'preview'
                             ? 'bg-sky-500/20 text-sky-300 font-medium'
                             : 'text-slate-400 hover:text-slate-200'
@@ -1932,7 +1934,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                         true
                       );
                     }}
-                    className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer ${
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md border text-ui-xs transition-colors cursor-pointer ${
                       isWrap
                         ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
                         : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200 border-white/[0.08]'
@@ -1955,7 +1957,7 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                         true
                       );
                     }}
-                    className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer ${
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md border text-ui-xs transition-colors cursor-pointer ${
                       isLineNumbersEnabled
                         ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
                         : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200 border-white/[0.08]'
@@ -1982,12 +1984,12 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                     {copiedCode ? (
                       <>
                         <Check size={12} className="text-emerald-400" />
-                        <span className="text-[11px] text-emerald-400 font-medium">已复制</span>
+                        <span className="text-ui-xs text-emerald-400 font-medium">已复制</span>
                       </>
                     ) : (
                       <>
                         <Copy size={12} />
-                        <span className="text-[11px]">复制</span>
+                        <span className="text-ui-xs">复制</span>
                       </>
                     )}
                   </button>
@@ -2020,11 +2022,11 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                   }}
                 />
               ) : (
-                <div className="flex font-mono text-[13px] leading-[22px] tracking-normal bg-[#0d1117] py-3 overflow-hidden">
+                <div className="flex font-mono text-ui leading-[22px] tracking-normal bg-canvas-code py-3 overflow-hidden">
                   {/* 行号呈现列：强制 1:1 锁死 line-height 与 padding */}
                   {isLineNumbersEnabled && (
                     <div
-                      className="select-none px-3.5 text-right text-slate-600 font-mono text-[13px] leading-[22px] border-r border-white/[0.06] shrink-0 tabular-nums"
+                      className="select-none px-3.5 text-right text-slate-600 font-mono text-ui leading-[22px] border-r border-white/[0.06] shrink-0 tabular-nums"
                       style={{ minWidth: '3rem' }}
                       aria-hidden="true"
                     >
@@ -2062,69 +2064,65 @@ export const BlockItem: React.FC<BlockItemProps> = ({
                   />
 
                   {/* 全屏阅读模态浮窗 */}
-                  {isFullscreenCode && (
-                    <div
-                      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in duration-150"
-                      onClick={() => setIsFullscreenCode(false)}
+                  <Dialog open={isFullscreenCode} onOpenChange={setIsFullscreenCode}>
+                    <DialogContent
+                      ariaTitle="代码全屏阅读"
+                      hideCloseButton
+                      className="w-full max-w-5xl h-[85vh] bg-canvas-code border border-border-emphasis rounded-2xl shadow-vk-4 flex flex-col overflow-hidden p-0"
                     >
-                      <div
-                        className="w-full max-w-5xl h-[85vh] bg-[#0d1117] border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="h-10 px-4 bg-[#161b22] border-b border-white/[0.08] flex items-center justify-between select-none">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-red-500/80" />
-                            <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/80" />
-                            <span className="w-2.5 h-2.5 rounded-full bg-green-500/80" />
-                            <span className="text-xs font-mono text-slate-300 ml-2 font-medium">
-                              {SUPPORTED_CODE_LANGUAGES.find((l) => l.id === currentLang)?.name || currentLang}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const text = editorRef.current?.innerText || block.content;
-                                navigator.clipboard.writeText(text);
-                                setCopiedCode(true);
-                                setTimeout(() => setCopiedCode(false), 1800);
-                              }}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.1] text-xs text-slate-200 transition-colors"
-                            >
-                              {copiedCode ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                              <span>{copiedCode ? '已复制' : '复制'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setIsFullscreenCode(false)}
-                              className="p-1 hover:bg-white/10 text-slate-400 hover:text-white rounded-lg transition-colors"
-                              title="退出全屏 (Esc)"
-                            >
-                              <Minimize2 size={14} />
-                            </button>
-                          </div>
+                      <div className="h-10 px-4 bg-canvas-surface border-b border-border-subtle flex items-center justify-between select-none">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-intent-danger" />
+                          <span className="w-2.5 h-2.5 rounded-full bg-intent-warning" />
+                          <span className="w-2.5 h-2.5 rounded-full bg-intent-success" />
+                          <span className="text-xs font-mono text-fg-secondary ml-2 font-medium">
+                            {SUPPORTED_CODE_LANGUAGES.find((l) => l.id === currentLang)?.name || currentLang}
+                          </span>
                         </div>
 
-                        <div className="flex-1 overflow-auto flex font-mono text-sm leading-[24px] p-4 bg-[#0d1117]">
-                          {isLineNumbersEnabled && (
-                            <div
-                              className="select-none pr-4 text-right text-slate-600 font-mono text-sm leading-[24px] border-r border-white/[0.08] shrink-0 tabular-nums"
-                              style={{ minWidth: '3.5rem' }}
-                            >
-                              {Array.from({ length: lineCount }, (_, i) => (
-                                <div key={i}>{i + 1}</div>
-                              ))}
-                            </div>
-                          )}
-                          <pre
-                            className="flex-1 pl-4 text-slate-200 outline-none overflow-x-auto"
-                            dangerouslySetInnerHTML={{ __html: highlightCode(block.content, currentLang) }}
-                          />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const text = editorRef.current?.innerText || block.content;
+                              navigator.clipboard.writeText(text);
+                              setCopiedCode(true);
+                              setTimeout(() => setCopiedCode(false), 1800);
+                            }}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-md vk-btn text-xs transition-colors cursor-pointer"
+                          >
+                            {copiedCode ? <Check size={12} className="text-intent-success" /> : <Copy size={12} />}
+                            <span>{copiedCode ? '已复制' : '复制'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsFullscreenCode(false)}
+                            className="p-1 hover:bg-mist-hover text-fg-muted hover:text-fg-primary rounded-lg transition-colors cursor-pointer"
+                            title="退出全屏 (Esc)"
+                          >
+                            <Minimize2 size={14} />
+                          </button>
                         </div>
                       </div>
-                    </div>
-                  )}
+
+                      <div className="flex-1 overflow-auto flex font-mono text-sm leading-6 p-4 bg-canvas-code">
+                        {isLineNumbersEnabled && (
+                          <div
+                            className="select-none pr-4 text-right text-fg-subtle font-mono text-sm leading-6 border-r border-border-subtle shrink-0 tabular-nums"
+                            style={{ minWidth: '3.5rem' }}
+                          >
+                            {Array.from({ length: lineCount }, (_, i) => (
+                              <div key={i}>{i + 1}</div>
+                            ))}
+                          </div>
+                        )}
+                        <pre
+                          className="flex-1 pl-4 text-fg-primary outline-none overflow-x-auto"
+                          dangerouslySetInnerHTML={{ __html: highlightCode(block.content, currentLang) }}
+                        />
+                      </div>
+                    </DialogContent>
+                  </Dialog>
                 </div>
               )
             ) : (

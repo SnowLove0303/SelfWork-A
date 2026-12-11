@@ -22,6 +22,7 @@ import {
   resolveFallbackListId,
   shiftIsoDate,
 } from '../../utils/tasksEngine.ts';
+import { Select } from '../ui/Select.tsx';
 
 interface TaskItemRowProps {
   task: TaskItem;
@@ -46,12 +47,12 @@ interface TaskItemRowProps {
 function getPriorityDot(p: TaskPriority) {
   switch (p) {
     case 'p1':
-      return { title: '高优先级 (点击切换)', className: 'bg-[#e95454]' };
+      return { title: '高优先级 (点击切换)', className: 'bg-intent-danger' };
     case 'p2':
-      return { title: '中优先级 (点击切换)', className: 'bg-[#f4913a]' };
+      return { title: '中优先级 (点击切换)', className: 'bg-intent-warning' };
     case 'p3':
     default:
-      return { title: '低优先级 (点击切换)', className: 'bg-[#52aa6f]' };
+      return { title: '低优先级 (点击切换)', className: 'bg-intent-success' };
   }
 }
 
@@ -155,7 +156,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
         e.preventDefault();
         onDropOnTask(task.id);
       }}
-      className={`group rounded-[8px] border transition-all min-w-0 overflow-hidden ${
+      className={`group rounded-panel border transition-all min-w-0 overflow-hidden ${
         isDragging
           ? 'opacity-35 border-dashed border-brand-primary bg-brand-subtle'
           : isDropTarget
@@ -166,7 +167,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
       }`}
     >
       {/* 主单行区域 */}
-      <div className="min-h-[40px] px-2.5 py-1.5 flex items-center gap-2 min-w-0 cursor-grab active:cursor-grabbing">
+      <div className="min-h-10 px-2.5 py-1.5 flex items-center gap-2 min-w-0 cursor-grab active:cursor-grabbing">
         {/* 拖拽抓手 */}
         <div
           title="拖拽排序或拖至左侧清单"
@@ -182,7 +183,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => onToggleStatus(task.id)}
           title={isDone ? '标记为未完成' : '标记为已完成'}
-          className={`w-4 h-4 rounded-[4px] shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+          className={`w-4 h-4 rounded-micro shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
             isDone
               ? 'bg-brand-primary border border-brand-primary text-white'
               : 'border border-border-strong hover:border-brand-primary bg-canvas-inset'
@@ -221,7 +222,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
                   setIsEditingTitle(false);
                 }
               }}
-              className="w-full h-6 px-1.5 rounded-[5px] vk-input text-[12.5px] min-w-0"
+              className="w-full h-6 px-1.5 rounded-item vk-input text-ui-md min-w-0"
             />
           ) : (
             <span
@@ -231,7 +232,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
               }}
               onClick={onToggleExpand}
               title="点击展开详情，双击修改标题"
-              className={`truncate text-[12.5px] select-none transition-colors cursor-pointer min-w-0 ${
+              className={`truncate text-ui-md select-none transition-colors cursor-pointer min-w-0 ${
                 isDone ? 'line-through text-fg-muted' : 'text-fg-primary'
               }`}
             >
@@ -243,14 +244,14 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
           {!isEditingTitle && (
             <div className="flex items-center gap-1.5 shrink-0">
               {showSourceListBadge && sourceList && (
-                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-[4px] bg-white/[0.04] text-fg-muted border border-white/[0.06] max-w-[84px] truncate">
+                <span className="hidden sm:inline-flex items-center gap-1 text-ui-2xs px-1.5 py-0.5 rounded-micro bg-white/[0.04] text-fg-muted border border-white/[0.06] max-w-label-max truncate">
                   <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sourceColor.dotClass}`} />
                   <span className="truncate">{sourceList.name}</span>
                 </span>
               )}
 
               {subtasks.length > 0 && (
-                <span className="inline-flex items-center gap-1 text-[10.5px] tabular-nums text-fg-muted px-1 py-0.5 rounded-[4px] bg-white/[0.04]">
+                <span className="inline-flex items-center gap-1 text-ui-105 tabular-nums text-fg-muted px-1 py-0.5 rounded-micro bg-white/[0.04]">
                   <ListChecks className="w-2.5 h-2.5 shrink-0" />
                   <span>
                     {doneSubtasks}/{subtasks.length}
@@ -260,13 +261,13 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
 
               {dueBadge && (
                 <span
-                  className={`inline-flex items-center text-[10.5px] tabular-nums px-1.5 py-0.5 rounded-[4px] border whitespace-nowrap ${
+                  className={`inline-flex items-center text-ui-105 tabular-nums px-1.5 py-0.5 rounded-micro border whitespace-nowrap ${
                     dueBadge.kind === 'overdue'
-                      ? 'bg-[#e95454]/[0.14] text-[#f69c9c] border-[#e95454]/30'
+                      ? 'bg-intent-danger/[0.14] text-intent-danger-fg border-intent-danger-border/30'
                       : dueBadge.kind === 'today'
-                      ? 'bg-[#f27b13]/[0.14] text-[#f6ad69] border-[#f27b13]/30'
+                      ? 'bg-intent-warning/[0.14] text-intent-warning-fg border-intent-warning-border/30'
                       : dueBadge.kind === 'tomorrow'
-                      ? 'bg-[#3b95eb]/[0.14] text-[#85c4ff] border-[#52a6f5]/25'
+                      ? 'bg-brand-primary/[0.14] text-intent-info-fg border-brand-border/25'
                       : 'bg-white/[0.04] text-fg-muted border-white/[0.06]'
                   }`}
                 >
@@ -281,7 +282,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
               {(task.tags || []).slice(0, 2).map((tag) => (
                 <span
                   key={tag}
-                  className="hidden md:inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/[0.12] text-[#85c5ff] whitespace-nowrap"
+                  className="hidden md:inline-flex items-center text-ui-2xs px-1.5 py-0.5 rounded-micro bg-brand-primary/[0.12] text-intent-info-fg whitespace-nowrap"
                 >
                   #{tag}
                 </span>
@@ -298,9 +299,9 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => onToggleToday(task.id)}
             title={task.isToday ? '移出今日聚焦' : '加入今日聚焦'}
-            className={`text-[10.5px] px-1.5 py-0.5 rounded-[5px] flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
+            className={`text-ui-105 px-1.5 py-0.5 rounded-item flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
               task.isToday
-                ? 'bg-[#f27b13]/15 text-[#f6a762] border border-[#f27b13]/30'
+                ? 'bg-intent-warning/15 text-intent-warning-fg border border-intent-warning-border/30'
                 : 'opacity-0 group-hover:opacity-100 text-fg-muted hover:text-fg-primary bg-mist-hover border border-transparent'
             }`}
           >
@@ -315,7 +316,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
             onClick={onToggleExpand}
             aria-expanded={isExpanded}
             title={isExpanded ? '收起详情' : '展开子任务与详情'}
-            className={`p-1 rounded-[5px] transition-colors shrink-0 cursor-pointer ${
+            className={`p-1 rounded-item transition-colors shrink-0 cursor-pointer ${
               isExpanded
                 ? 'text-fg-primary bg-mist-active'
                 : 'opacity-40 group-hover:opacity-100 text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
@@ -334,7 +335,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => onDeleteTask(task.id)}
             title="删除任务"
-            className="opacity-0 group-hover:opacity-100 p-1 rounded-[5px] hover:bg-[#e95454]/15 hover:text-[#f29999] text-fg-muted transition-colors shrink-0 cursor-pointer"
+            className="opacity-0 group-hover:opacity-100 p-1 rounded-item hover:bg-intent-danger/15 hover:text-intent-danger-fg text-fg-muted transition-colors shrink-0 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5 shrink-0" />
           </button>
@@ -348,7 +349,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
           className="border-t border-white/[0.05] px-3 py-2.5 bg-black/[0.16] space-y-2.5 cursor-default"
         >
           {/* 第一行：截止日期快捷选项 + 清单归属切换 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-ui-xs">
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-fg-muted mr-0.5">截止</span>
               {[
@@ -365,9 +366,9 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
                       isToday: opt.val === todayIso ? true : task.isToday,
                     })
                   }
-                  className={`h-6 px-2 rounded-[5px] transition-colors cursor-pointer ${
+                  className={`h-6 px-2 rounded-item transition-colors cursor-pointer ${
                     task.dueDate === opt.val
-                      ? 'bg-brand-subtle text-[#85c5ff] border border-brand-border/60'
+                      ? 'bg-brand-subtle text-intent-info-fg border border-brand-border/60'
                       : 'vk-btn-ghost text-fg-secondary'
                   }`}
                 >
@@ -381,14 +382,14 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
                   onUpdateTask(task.id, { dueDate: e.target.value || undefined })
                 }
                 aria-label="自定义截止日期"
-                className="h-6 px-1.5 rounded-[5px] vk-input text-[11px] tabular-nums [color-scheme:dark]"
+                className="h-6 px-1.5 rounded-item vk-input text-ui-xs tabular-nums [color-scheme:dark]"
               />
               {task.dueDate && (
                 <button
                   type="button"
                   onClick={() => onUpdateTask(task.id, { dueDate: undefined })}
                   title="清除截止日期"
-                  className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover cursor-pointer"
+                  className="h-6 w-6 rounded-item flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -397,18 +398,13 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
 
             <div className="flex items-center gap-1.5">
               <span className="text-fg-muted">清单</span>
-              <select
+              <Select
                 value={task.listId || fallbackListId}
-                onChange={(e) => onUpdateTask(task.id, { listId: e.target.value })}
-                aria-label="所属清单"
-                className="h-6 px-2 rounded-[5px] vk-input text-[11px] bg-canvas-inset text-fg-primary cursor-pointer"
-              >
-                {lists.map((l) => (
-                  <option key={l.id} value={l.id} className="bg-[#1b2028] text-fg-primary">
-                    {l.name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(nextListId) => onUpdateTask(task.id, { listId: nextListId })}
+                ariaLabel="所属清单"
+                triggerClassName="h-6 w-auto min-w-24 px-2 rounded-item text-ui-xs bg-canvas-inset text-fg-primary"
+                options={lists.map((l) => ({ value: l.id, label: l.name }))}
+              />
             </div>
           </div>
 
@@ -418,7 +414,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
               {task.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-[4px] bg-[#3b95eb]/[0.14] text-[#85c5ff]"
+                  className="inline-flex items-center gap-1 text-ui-105 px-1.5 py-0.5 rounded-micro bg-brand-primary/[0.14] text-intent-info-fg"
                 >
                   <span>#{tag}</span>
                   <button
@@ -443,26 +439,27 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
                 <button
                   type="button"
                   onClick={() => handleToggleSubtask(sub.id)}
-                  className={`w-3.5 h-3.5 rounded-[3px] shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`w-3.5 h-3.5 rounded-xs shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
                     sub.done
-                      ? 'bg-[#3fb97d] border border-[#3fb97d] text-white'
+                      ? 'bg-intent-success border border-intent-success-border text-white'
                       : 'border border-border-strong hover:border-brand-primary bg-canvas-inset'
                   }`}
                 >
                   {sub.done && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                 </button>
-                <span
+                <button
+                  type="button"
                   onClick={() => handleToggleSubtask(sub.id)}
-                  className={`flex-1 truncate cursor-pointer ${
+                  className={`flex-1 min-w-0 text-left truncate cursor-pointer ${
                     sub.done ? 'line-through text-fg-muted' : 'text-fg-secondary'
                   }`}
                 >
                   {sub.title}
-                </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleDeleteSubtask(sub.id)}
-                  className="opacity-0 group-hover/sub:opacity-100 p-0.5 text-fg-muted hover:text-[#f29999] rounded cursor-pointer"
+                  className="opacity-0 group-hover/sub:opacity-100 p-0.5 text-fg-muted hover:text-intent-danger-fg rounded cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -478,14 +475,14 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
                   if (e.key === 'Enter') handleAddSubtask();
                 }}
                 placeholder="添加子任务，按 Enter..."
-                className="flex-1 h-7 px-2 rounded-[5px] vk-input text-[11.5px] min-w-0"
+                className="flex-1 h-7 px-2 rounded-item vk-input text-ui-115 min-w-0"
               />
               <button
                 type="button"
                 disabled={!newSubtaskTitle.trim()}
                 onClick={handleAddSubtask}
                 title="添加子任务"
-                className="h-7 w-7 rounded-[5px] vk-btn flex items-center justify-center disabled:opacity-40 shrink-0 cursor-pointer"
+                className="h-7 w-7 rounded-item vk-btn flex items-center justify-center disabled:opacity-40 shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -498,7 +495,7 @@ export const TaskItemRow: React.FC<TaskItemRowProps> = ({
             value={task.notes || ''}
             onChange={(e) => onUpdateTask(task.id, { notes: e.target.value || undefined })}
             placeholder="补充备注..."
-            className="w-full px-2 py-1.5 rounded-[6px] vk-input text-[11.5px] leading-relaxed resize-y select-text"
+            className="w-full px-2 py-1.5 rounded-control vk-input text-ui-115 leading-relaxed resize-y select-text"
           />
         </div>
       )}

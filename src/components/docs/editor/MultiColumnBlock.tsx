@@ -76,9 +76,9 @@ export const MultiColumnBlock: React.FC<MultiColumnBlockProps> = ({
   };
 
   return (
-    <div className="my-3.5 rounded-2xl bg-[#0d1117] border border-white/[0.08] shadow-xl overflow-hidden group/columns select-text">
+    <div className="my-3.5 rounded-2xl bg-canvas-code border border-white/[0.08] shadow-xl overflow-hidden group/columns select-text">
       {/* 顶部控制栏 (34px 高度) */}
-      <div className="h-[34px] px-3.5 bg-black/40 border-b border-white/[0.06] flex items-center justify-between select-none">
+      <div className="h-ctrl-sm px-3.5 bg-black/40 border-b border-white/[0.06] flex items-center justify-between select-none">
         <div className="flex items-center gap-2 text-xs text-slate-400">
           {columnCount === 2 ? (
             <Columns2 size={13} className="text-sky-400" />
@@ -86,12 +86,12 @@ export const MultiColumnBlock: React.FC<MultiColumnBlockProps> = ({
             <Columns3 size={13} className="text-sky-400" />
           )}
           <span className="font-medium text-slate-300">多栏排版</span>
-          <span className="text-[11px] text-slate-500">({columnCount} 栏布局)</span>
+          <span className="text-ui-xs text-slate-500">({columnCount} 栏布局)</span>
         </div>
 
         <div className="flex items-center gap-1.5">
           {/* 2栏/3栏切换胶囊 */}
-          <div className="flex items-center bg-white/[0.04] p-0.5 rounded-lg border border-white/5 text-[10px]">
+          <div className="flex items-center bg-white/[0.04] p-0.5 rounded-lg border border-white/5 text-ui-2xs">
             <button
               type="button"
               onClick={() => handleToggleColumnCount(2)}
@@ -165,7 +165,7 @@ const ColumnItemEditor: React.FC<ColumnItemEditorProps> = ({
 
   return (
     <div className="p-3 rounded-xl bg-black/30 border border-white/[0.06] hover:border-white/15 focus-within:border-sky-500/40 focus-within:ring-1 focus-within:ring-sky-500/20 transition-all flex flex-col min-h-[6.5rem]">
-      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/[0.04] text-[10px] text-slate-500 select-none">
+      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-white/[0.04] text-ui-2xs text-slate-500 select-none">
         <span>第 {index + 1} 栏</span>
       </div>
       <div

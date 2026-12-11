@@ -86,18 +86,18 @@ export const Titlebar: React.FC<TitlebarProps> = ({ activeModule }) => {
       {/* 左侧：品牌标识与当前模块路径（清爽无衬线，带模块语义色指示点） */}
       <div className="flex items-center gap-2 min-w-0 shrink-0 pointer-events-none">
         <BrandLogo size={20} />
-        <span className="text-[12.5px] font-semibold text-fg-primary tracking-wide whitespace-nowrap">
+        <span className="text-ui-md font-semibold text-fg-primary tracking-wide whitespace-nowrap">
           玄枢
         </span>
-        <span className="text-[11px] text-fg-subtle select-none">/</span>
+        <span className="text-ui-xs text-fg-subtle select-none">/</span>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${MODULE_ACCENTS[currentMod.id].dot}`} />
-        <span className="text-[12px] font-medium text-fg-secondary whitespace-nowrap">
+        <span className="text-ui-sm font-medium text-fg-secondary whitespace-nowrap">
           {currentMod.name}
         </span>
       </div>
 
       {/* 中间：全域原生窗口拖拽抓手 */}
-      <div data-tauri-drag-region className="flex-1 h-full min-w-[20px] cursor-default" />
+      <div data-tauri-drag-region className="flex-1 h-full min-w-count-min cursor-default" />
 
       {/* 右侧：Xmind Win32 比例原生窗口控制键 (44px 宽，贴边无外框噪点) */}
       <div className="flex items-stretch h-full shrink-0" data-tauri-no-drag="true">
@@ -140,7 +140,7 @@ export const Titlebar: React.FC<TitlebarProps> = ({ activeModule }) => {
           onClick={handleClose}
           title="关闭"
           aria-label="关闭"
-          className="flex h-full w-11 items-center justify-center text-fg-secondary hover:text-white hover:bg-[#c42b1c] active:bg-[#a82316] transition-colors"
+          className="flex h-full w-11 items-center justify-center text-fg-secondary hover:text-fg-on-brand hover:bg-intent-danger-solid active:bg-intent-danger-solid-hover transition-colors"
         >
           <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none">
             <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />

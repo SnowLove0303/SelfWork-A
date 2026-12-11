@@ -540,14 +540,14 @@ export const TasksView: React.FC = () => {
         typeof document !== 'undefined' &&
         createPortal(
           <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none select-none">
-            <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] vk-surface-popover text-xs text-fg-primary">
-              <Check className="w-3.5 h-3.5 text-[#52aa6f] shrink-0" />
+            <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-panel vk-surface-popover text-xs text-fg-primary">
+              <Check className="w-3.5 h-3.5 text-intent-success shrink-0" />
               <span>{toast.message}</span>
               {toast.onUndo && (
                 <button
                   type="button"
                   onClick={toast.onUndo}
-                  className="ml-0.5 px-2 py-0.5 rounded-[5px] text-[11.5px] font-medium text-[#7ec0ff] bg-[#3b95eb]/[0.14] hover:bg-[#3b95eb]/[0.24] border border-[#52a6f5]/30 transition-colors cursor-pointer shrink-0"
+                  className="ml-0.5 px-2 py-0.5 rounded-item text-ui-115 font-medium text-intent-info-fg bg-brand-primary/[0.14] hover:bg-brand-primary/[0.24] border border-brand-border/30 transition-colors cursor-pointer shrink-0"
                 >
                   {toast.undoLabel || '撤销'}
                 </button>

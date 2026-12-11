@@ -47,19 +47,19 @@ export const MODULE_ACCENTS: Record<
   }
 > = {
   launcher: {
-    dot: 'bg-[#58aef9]',
+    dot: 'bg-brand-primary',
     pillActive: 'vk-seg-active text-fg-primary font-medium',
   },
   tasks: {
-    dot: 'bg-[#52cc92]',
+    dot: 'bg-intent-success',
     pillActive: 'vk-seg-active text-fg-primary font-medium',
   },
   mindmap: {
-    dot: 'bg-[#a390fb]',
+    dot: 'bg-intent-violet',
     pillActive: 'vk-seg-active text-fg-primary font-medium',
   },
   docs: {
-    dot: 'bg-[#f1a446]',
+    dot: 'bg-intent-warning',
     pillActive: 'vk-seg-active text-fg-primary font-medium',
   },
 };
@@ -82,8 +82,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         isResizing ? '' : 'transition-[width] duration-200 ease-out'
       }`}
     >
-      {/* 顶部控制行：严格对齐各模块 h-[49px] 水平基线 */}
-      <div className="flex h-[49px] items-center vk-header-bar border-b border-border-subtle px-2.5 overflow-hidden box-border shrink-0">
+      {/* 顶部控制行：严格对齐各模块 h-header 水平基线 */}
+      <div className="flex h-header items-center vk-header-bar border-b border-border-subtle px-2.5 overflow-hidden box-border shrink-0">
         {collapsed ? (
           <div className="w-full flex items-center justify-center">
             <button
@@ -91,14 +91,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onToggleCollapse}
               title="展开侧边栏"
               aria-label="展开侧边栏"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
           </div>
         ) : (
           <div className="w-full flex items-center justify-between min-w-0 pl-1">
-            <span className="text-[11.5px] font-medium text-fg-muted tracking-wide truncate">
+            <span className="text-ui-115 font-medium text-fg-muted tracking-wide truncate">
               工作区
             </span>
             <button
@@ -106,7 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onToggleCollapse}
               title="收起侧边栏"
               aria-label="收起侧边栏"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <PanelLeftClose className="h-4 w-4" />
             </button>
@@ -126,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => onSelectModule(mod.id)}
               title={collapsed ? mod.name : undefined}
               aria-current={isActive ? 'page' : undefined}
-              className={`group relative flex w-full h-9 items-center rounded-[8px] text-[13px] transition-all overflow-hidden ${
+              className={`group relative flex w-full h-9 items-center rounded-panel text-ui transition-all overflow-hidden ${
                 collapsed ? 'justify-center px-0 gap-0' : 'px-2.5 gap-2.5'
               } ${
                 isActive
@@ -137,7 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <XuanshuModuleIcon
                 moduleId={mod.id}
                 tone={isActive ? 'accent' : 'muted'}
-                className="w-[18px] h-[18px] shrink-0 transition-transform duration-150 group-hover:scale-[1.05]"
+                className="w-icon-18 h-icon-18 shrink-0 transition-transform duration-150 group-hover:scale-[1.05]"
               />
               <span
                 className={`truncate text-left transition-opacity duration-150 ${
@@ -163,7 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-expanded={isSettingsOpen}
             onClick={onOpenSettings}
             title={collapsed ? '设置 (Ctrl+,)' : '系统设置：外观背景、MCP 接入与常规 (Ctrl+,)'}
-            className={`group relative flex w-full h-8 items-center rounded-[7px] text-[12.5px] transition-all overflow-hidden cursor-pointer ${
+            className={`group relative flex w-full h-8 items-center rounded-track text-ui-md transition-all overflow-hidden cursor-pointer ${
               collapsed ? 'justify-center px-0 gap-0' : 'px-2.5 gap-2.5'
             } ${
               isSettingsOpen
@@ -174,7 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="relative flex items-center justify-center shrink-0">
               <Settings
                 className={`w-4 h-4 shrink-0 transition-colors ${
-                  isSettingsOpen ? 'text-[#6cbaff]' : 'text-fg-muted group-hover:text-fg-secondary'
+                  isSettingsOpen ? 'text-brand-sky' : 'text-fg-muted group-hover:text-fg-secondary'
                 }`}
               />
               {localApiRunning && collapsed && (

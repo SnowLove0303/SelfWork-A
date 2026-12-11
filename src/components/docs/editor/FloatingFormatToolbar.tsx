@@ -109,7 +109,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
         left: `${left}px`,
         zIndex: 999990,
       }}
-      className="flex items-center gap-0.5 bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
+      className="flex items-center gap-0.5 bg-canvas-code/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100"
     >
       {/* 链接输入框展开模式 */}
       {mode === 'link' ? (
@@ -152,7 +152,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
       ) : mode === 'highlight' ? (
         /* 高亮色板展开模式 */
         <div className="flex items-center gap-1 px-1">
-          <span className="text-[10px] text-slate-400 mr-0.5">高亮</span>
+          <span className="text-ui-2xs text-slate-400 mr-0.5">高亮</span>
           {HIGHLIGHT_COLORS.map(({ color, label }) => (
             <button
               key={color}
@@ -174,7 +174,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
               setMode('default');
             }}
             title="清除高亮"
-            className="w-5 h-5 rounded-md border border-white/20 hover:scale-110 transition-transform bg-transparent flex items-center justify-center text-slate-400 text-[10px]"
+            className="w-5 h-5 rounded-md border border-white/20 hover:scale-110 transition-transform bg-transparent flex items-center justify-center text-slate-400 text-ui-2xs"
           >
             ✕
           </button>
@@ -253,7 +253,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
             className="p-1.5 rounded-lg hover:bg-yellow-500/20 text-yellow-300 hover:text-yellow-200 transition-colors relative"
             title="文字高亮"
           >
-            <span className="text-[13px] font-bold leading-none">A</span>
+            <span className="text-ui font-bold leading-none">A</span>
             <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-3 h-0.5 rounded-full bg-yellow-400" />
           </button>
 

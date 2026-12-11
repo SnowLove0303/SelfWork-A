@@ -97,7 +97,7 @@ export const MediaEmbedBlock: React.FC<MediaEmbedBlockProps> = ({
   // 1. 空状态或编辑链接卡片
   if (isEditingUrl || !currentUrl) {
     return (
-      <div className="w-full my-3 p-4 rounded-2xl bg-[#12161f]/80 border border-white/10 shadow-lg select-none">
+      <div className="w-full my-3 p-4 rounded-2xl bg-canvas-inset/80 border border-white/10 shadow-lg select-none">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
             <Film size={15} className="text-sky-400" />
@@ -133,13 +133,13 @@ export const MediaEmbedBlock: React.FC<MediaEmbedBlockProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="flex items-center justify-between text-ui-xs text-slate-500">
             <div className="flex items-center gap-2">
               <span>支持类型:</span>
-              <span className="px-1.5 py-0.5 rounded bg-white/5 font-mono text-[10px] text-slate-400">
+              <span className="px-1.5 py-0.5 rounded bg-white/5 font-mono text-ui-2xs text-slate-400">
                 MP4 / WebM
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-white/5 font-mono text-[10px] text-slate-400">
+              <span className="px-1.5 py-0.5 rounded bg-white/5 font-mono text-ui-2xs text-slate-400">
                 MP3 / WAV
               </span>
             </div>
@@ -193,7 +193,7 @@ export const MediaEmbedBlock: React.FC<MediaEmbedBlockProps> = ({
               <Music size={13} className="text-sky-400 shrink-0" />
               <span className="truncate">{props.title || currentUrl.split('/').pop() || '音频媒体'}</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-2">
+            <span className="text-ui-2xs font-mono text-slate-400 shrink-0 ml-2">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
           </div>
@@ -251,10 +251,10 @@ export const MediaEmbedBlock: React.FC<MediaEmbedBlockProps> = ({
   return (
     <div className="group/video relative w-full my-3 rounded-2xl bg-black/60 border border-white/10 shadow-2xl overflow-hidden select-none">
       {/* 顶栏微光标题条 */}
-      <div className="h-8 px-3 bg-[#12161f]/90 border-b border-white/5 flex items-center justify-between text-xs text-slate-400">
+      <div className="h-8 px-3 bg-canvas-inset/90 border-b border-white/5 flex items-center justify-between text-xs text-slate-400">
         <div className="flex items-center gap-1.5 truncate">
           <Video size={13} className="text-sky-400" />
-          <span className="truncate text-[11px] font-mono text-slate-300">
+          <span className="truncate text-ui-xs font-mono text-slate-300">
             {props.title || currentUrl.split('/').pop() || '视频播放器'}
           </span>
         </div>

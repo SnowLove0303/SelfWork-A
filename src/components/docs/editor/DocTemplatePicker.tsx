@@ -36,33 +36,34 @@ export const DocTemplatePicker: React.FC<DocTemplatePickerProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {DOC_TEMPLATES.map((tmpl) => (
-          <div
+          <button
             key={tmpl.id}
+            type="button"
             onClick={() => onSelectTemplate(tmpl)}
-            className="group relative p-4 rounded-xl bg-black/30 hover:bg-white/[0.05] border border-white/10 hover:border-sky-500/40 shadow-sm transition-all duration-200 cursor-pointer flex flex-col justify-between"
+            className="w-full text-left group relative p-4 rounded-xl bg-canvas-elevated/60 hover:bg-mist-hover border border-border-default hover:border-brand-border shadow-sm transition-all duration-200 cursor-pointer flex flex-col justify-between"
           >
-            <div>
+            <div className="w-full">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2.5">
                   <span className="text-2xl leading-none">{tmpl.icon}</span>
-                  <span className="text-sm font-medium text-slate-200 group-hover:text-white transition-colors">
+                  <span className="text-sm font-medium text-fg-primary transition-colors">
                     {tmpl.name}
                   </span>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400 border border-white/10 font-mono">
+                <span className="text-ui-2xs px-2 py-0.5 rounded-full bg-canvas-inset text-fg-muted border border-border-default font-mono">
                   {tmpl.category}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed mb-3 line-clamp-2">
+              <p className="text-xs text-fg-secondary leading-relaxed mb-3 line-clamp-2">
                 {tmpl.description}
               </p>
             </div>
 
-            <div className="flex items-center justify-end text-xs font-medium text-sky-400 group-hover:text-sky-300 transition-colors gap-1 pt-1 border-t border-white/[0.04]">
+            <div className="w-full flex items-center justify-end text-xs font-medium text-brand-primary transition-colors gap-1 pt-1 border-t border-border-subtle">
               <span>载入此模板</span>
               <ArrowRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
             </div>
-          </div>
+          </button>
         ))}
       </div>
     </div>

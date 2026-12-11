@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-settings-catalog.mjs && node scripts/test-portable-db.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs && node scripts/test-memo-rich-editor.mjs && node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs && node scripts/test-capability-graph-and-executor.mjs",
+    "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-ui-primitives.mjs && node scripts/test-settings-catalog.mjs && node scripts/test-portable-db.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs && node scripts/test-memo-rich-editor.mjs && node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs && node scripts/test-capability-graph-and-executor.mjs",
     "test:mcp": "node scripts/test-mcp-e2e.mjs",
     "check:graph": "node scripts/check-capability-graph-coverage.mjs",
     "check:layout": "node scripts/test-toolbar-density.mjs && node scripts/check-responsive-toolbar-contract.mjs",
@@ -22,6 +22,9 @@
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@luzixu/harmonyos-sans": "^0.1.2",
+    "@radix-ui/react-dialog": "^1.3.4",
+    "@radix-ui/react-popover": "^1.3.4",
+    "@radix-ui/react-select": "^2.4.4",
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-shell": "^2.2.0",
     "clsx": "^2.1.1",
@@ -29,7 +32,8 @@
     "lucide-react": "^1.16.0",
     "mermaid": "^12.3.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0",

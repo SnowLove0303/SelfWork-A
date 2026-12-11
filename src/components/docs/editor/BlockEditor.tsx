@@ -12,6 +12,7 @@ import { BacklinksPanel } from './BacklinksPanel.tsx';
 import { DocLocalGraph } from './DocLocalGraph.tsx';
 import { DocCommentDrawer } from './DocCommentDrawer.tsx';
 import { getCommentsForPage, addComment } from '../../../services/docComments.ts';
+import { Dialog, DialogContent } from '../../ui/Dialog.tsx';
 import {
   FileText,
   ListTree,
@@ -1160,7 +1161,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     >
       {/* 顶部状态与动作栏 (49px 高度对齐基准线；compact 分屏态精简尾部块数与大纲文字以保证 380px 零溢出) */}
       <div
-        className={`h-[49px] border-b border-border-subtle ${
+        className={`h-header border-b border-border-subtle ${
           compact ? 'px-3' : 'px-5'
         } flex items-center justify-between gap-2 bg-canvas-default shrink-0 min-w-0 overflow-hidden`}
       >
@@ -1170,7 +1171,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           {!compact && (
             <>
               <span className="text-fg-subtle shrink-0">·</span>
-              <span className="text-[11px] text-fg-muted tabular-nums shrink-0">
+              <span className="text-ui-xs text-fg-muted tabular-nums shrink-0">
                 {blocks.length} 个块
               </span>
             </>
@@ -1180,7 +1181,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         {/* 右侧动作栏 */}
         <div className="flex items-center gap-1.5 shrink-0">
           {headerActions}
-          <div className="flex items-center bg-canvas-elevated border border-border-default rounded-[6px] p-0.5 select-none">
+          <div className="flex items-center bg-canvas-elevated border border-border-default rounded-control p-0.5 select-none">
             <button
               onClick={() => handleUndo()}
               className="p-1 hover:bg-white/10 text-slate-400 hover:text-slate-200 rounded transition-colors"
@@ -1246,7 +1247,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             >
               <MessageSquare size={13} />
               {unresolvedCommentCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-sky-500 text-[9px] text-white font-bold flex items-center justify-center shadow-md animate-pulse">
+                <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-sky-500 text-ui-3xs text-white font-bold flex items-center justify-center shadow-md animate-pulse">
                   {unresolvedCommentCount}
                 </span>
               )}
@@ -1254,7 +1255,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
             {/* 全局折叠块展开/收起胶囊 */}
             {toggleCount > 0 && (
-              <div className="flex items-center gap-0.5 p-0.5 bg-white/[0.04] border border-white/5 rounded-md text-[10px] text-slate-400">
+              <div className="flex items-center gap-0.5 p-0.5 bg-white/[0.04] border border-white/5 rounded-md text-ui-2xs text-slate-400">
                 <button
                   type="button"
                   onClick={() => handleToggleFoldAll(true)}
@@ -1296,7 +1297,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
               {showExportMenu && (
                 <div
-                  className="absolute right-0 top-full mt-1.5 w-48 vk-surface-popover rounded-[8px] p-1 z-50 select-none text-xs text-fg-primary"
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 w-48 vk-surface-popover rounded-panel p-1 z-50 select-none text-xs text-fg-primary"
                   onClick={() => setShowExportMenu(false)}
                 >
                   <button
@@ -1330,7 +1332,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             onClick={() => setShowOutline(!showOutline)}
             className={`flex items-center justify-center gap-1.5 h-7 ${
               compact ? 'w-7 px-0' : 'px-2.5'
-            } text-xs rounded-[6px] transition-colors select-none border shrink-0 ${
+            } text-xs rounded-control transition-colors select-none border shrink-0 ${
               showOutline
                 ? 'bg-mist-active text-fg-primary border-border-emphasis font-medium'
                 : 'vk-btn'
@@ -1346,7 +1348,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               <>
                 <span>大纲</span>
                 {outlineHeadings.length > 0 && (
-                  <span className="text-[10.5px] tabular-nums text-fg-muted">
+                  <span className="text-ui-105 tabular-nums text-fg-muted">
                     ({outlineHeadings.length})
                   </span>
                 )}
@@ -1456,7 +1458,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                       onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                       className={`text-2xl p-1.5 rounded-xl transition-all cursor-pointer select-none ${
                         page.cover
-                          ? 'bg-[#0a0d14]/90 backdrop-blur border border-white/10 shadow-lg hover:bg-white/10'
+                          ? 'bg-canvas-code/90 backdrop-blur border border-white/10 shadow-lg hover:bg-white/10'
                           : 'hover:bg-white/5'
                       }`}
                       title="更换图标"
@@ -1465,7 +1467,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                     </button>
 
                     {showEmojiPicker && (
-                      <div className="absolute left-0 top-full mt-1 vk-surface-popover rounded-[10px] p-2 z-50 flex gap-1.5">
+                      <div className="absolute left-0 top-full mt-1 vk-surface-popover rounded-surface p-2 z-50 flex gap-1.5">
                         {EMOJI_OPTIONS.map((emo) => (
                           <button
                             key={emo}
@@ -1521,7 +1523,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                         {new Date(previewSnapshot.timestamp).toLocaleString()}
                       </span>
                     </span>
-                    <span className="text-amber-400/70 font-mono text-[11px]">
+                    <span className="text-amber-400/70 font-mono text-ui-xs">
                       ({previewSnapshot.blockCount} 块 · {previewSnapshot.wordCount} 字)
                     </span>
                   </div>
@@ -1544,7 +1546,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
             {/* 块流渲染 (解冻垂直排版外边距，彻底移除破坏性的 space-y-*) */}
             <div
-              className="min-h-[400px]"
+              className="min-h-editor-lg"
               onMouseDown={(e) => {
                 if (e.button !== 0) return;
                 const target = e.target as HTMLElement;
@@ -1647,12 +1649,13 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             />
 
             {/* 底部打字机留白与点击空白插入块 */}
-            <div
+            <button
+              type="button"
               onClick={() => handleInsertBelow(blocks[blocks.length - 1]?.id || '', 'p')}
-              className="py-10 mt-6 cursor-text flex items-center justify-center text-xs font-mono text-slate-600 hover:text-slate-400 transition-colors border border-dashed border-transparent hover:border-white/10 rounded-xl select-none"
+              className="w-full py-10 mt-6 cursor-text flex items-center justify-center text-xs font-mono text-fg-muted hover:text-fg-secondary transition-colors border border-dashed border-transparent hover:border-border-default rounded-xl select-none"
             >
               + 点击此处添加新段落，或按 '/' 唤出快捷菜单...
-            </div>
+            </button>
           </div>
         </div>
       </div>
@@ -1663,11 +1666,11 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         {showOutline && (
           <div className="w-52 border-l border-border-default bg-canvas-sidebar p-3 flex flex-col shrink-0 select-none">
             <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-border-subtle">
-              <div className="flex items-center gap-0.5 bg-canvas-inset p-0.5 rounded-[7px] border border-border-subtle w-full">
+              <div className="flex items-center gap-0.5 bg-canvas-inset p-0.5 rounded-track border border-border-subtle w-full">
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('toc')}
-                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-[5px] text-[11px] transition-colors ${
+                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-item text-ui-xs transition-colors ${
                     rightPanelTab === 'toc'
                       ? 'bg-canvas-card text-fg-primary font-medium border border-border-default shadow-vk-1'
                       : 'text-fg-muted hover:text-fg-primary border border-transparent'
@@ -1679,7 +1682,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('graph')}
-                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-[5px] text-[11px] transition-colors ${
+                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-item text-ui-xs transition-colors ${
                     rightPanelTab === 'graph'
                       ? 'bg-canvas-card text-fg-primary font-medium border border-border-default shadow-vk-1'
                       : 'text-fg-muted hover:text-fg-primary border border-transparent'
@@ -1696,12 +1699,12 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 {/* 智能层级过滤胶囊组与全局折叠微操作 */}
                 {/* 大纲结构头部与全局折叠快捷微操作 */}
                 {outlineHeadingsWithMeta.some((h) => h.hasChildren) && (
-                  <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-white/5 text-[11px] text-slate-400">
-                    <span className="font-mono text-[10px] text-slate-500 uppercase tracking-wider">目录结构</span>
+                  <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-white/5 text-ui-xs text-slate-400">
+                    <span className="font-mono text-ui-2xs text-slate-500 uppercase tracking-wider">目录结构</span>
                     <button
                       type="button"
                       onClick={toggleAllHeadingsFold}
-                      className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-sky-300 hover:bg-white/5 rounded border border-white/5 transition-colors flex items-center gap-1"
+                      className="px-2 py-0.5 text-ui-2xs text-slate-400 hover:text-sky-300 hover:bg-white/5 rounded border border-white/5 transition-colors flex items-center gap-1"
                       title={hasAnyCollapsed ? "一键全部展开" : "一键全部折叠"}
                     >
                       {hasAnyCollapsed ? <ChevronsDown size={11} /> : <ChevronsUp size={11} />}
@@ -1711,7 +1714,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 )}
 
                 {filteredHeadings.length === 0 ? (
-                  <div className="text-[11px] text-slate-600 py-6 text-center italic">
+                  <div className="text-ui-xs text-slate-600 py-6 text-center italic">
                     当前文档暂无标题 (H1/H2/H3)
                   </div>
                 ) : (
@@ -1722,7 +1725,15 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                       return (
                         <div
                           key={heading.id}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => handleScrollToHeading(heading.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleScrollToHeading(heading.id);
+                            }
+                          }}
                           className={`w-full group/item text-left rounded-md transition-all flex items-center text-xs py-1 px-1.5 relative cursor-pointer select-none ${
                             isActive
                               ? 'bg-sky-500/10 text-sky-300 font-medium'
@@ -1730,7 +1741,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                               ? 'font-medium text-slate-200 hover:text-white hover:bg-white/5'
                               : heading.type === 'h2'
                               ? 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
-                              : 'text-slate-500 hover:text-slate-300 hover:bg-white/5 text-[11px]'
+                              : 'text-slate-500 hover:text-slate-300 hover:bg-white/5 text-ui-xs'
                           } ${
                             heading.depth === 1 ? 'pl-1.5' : heading.depth === 2 ? 'pl-3.5' : heading.depth === 3 ? 'pl-5.5' : 'pl-7'
                           }`}
@@ -1762,7 +1773,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
                           {/* 折叠时展示包含子标题数量小 Badge */}
                           {isCollapsed && heading.childCount > 0 && (
-                            <span className="text-[9px] font-mono px-1 py-0.2 bg-white/5 text-slate-400 rounded shrink-0 ml-1">
+                            <span className="text-ui-3xs font-mono px-1 py-0.2 bg-white/5 text-slate-400 rounded shrink-0 ml-1">
                               +{heading.childCount}
                             </span>
                           )}
@@ -1809,95 +1820,94 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       </div>
 
       {/* 封面选择器弹窗 (CoverPicker) */}
-      {showCoverPicker && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-150"
-          onClick={() => setShowCoverPicker(false)}
+      <Dialog open={showCoverPicker} onOpenChange={setShowCoverPicker}>
+        <DialogContent
+          ariaTitle="选择封面壁纸"
+          hideCloseButton
+          className="vk-surface-modal rounded-modal p-5 w-full max-w-md space-y-4 select-none text-fg-primary"
         >
-          <div
-            className="vk-surface-modal rounded-[12px] p-5 w-full max-w-md space-y-4 select-none text-fg-primary"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-white/5">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
-                <Palette size={16} className="text-sky-400" />
-                <span>选择封面壁纸</span>
-              </div>
-              <button
-                onClick={() => setShowCoverPicker(false)}
-                className="p-1 hover:bg-white/10 text-slate-400 hover:text-white rounded-lg transition-colors"
-                title="关闭"
-              >
-                <X size={15} />
-              </button>
+          <div className="flex items-center justify-between pb-2 border-b border-border-subtle">
+            <div className="flex items-center gap-2 text-sm font-medium text-fg-primary">
+              <Palette size={16} className="text-brand-primary" />
+              <span>选择封面壁纸</span>
             </div>
+            <button
+              type="button"
+              aria-label="关闭弹窗"
+              onClick={() => setShowCoverPicker(false)}
+              className="p-1 hover:bg-mist-hover text-fg-muted hover:text-fg-primary rounded-panel transition-colors cursor-pointer"
+              title="关闭"
+            >
+              <X size={15} />
+            </button>
+          </div>
 
-            {/* 8 款预设渐变壁纸 */}
-            <div>
-              <div className="text-xs text-slate-400 mb-2 font-medium">渐变壁纸</div>
-              <div className="grid grid-cols-4 gap-2.5">
-                {PRESET_COVERS.map((preset) => {
-                  const isSelected = page.cover === preset.value;
-                  return (
-                    <button
-                      key={preset.id}
-                      onClick={() => {
-                        onUpdatePageCover?.(preset.value);
-                      }}
-                      className={`group relative h-14 rounded-xl overflow-hidden border transition-all duration-200 flex items-end p-1.5 text-left ${
-                        isSelected
-                          ? 'border-sky-400 ring-2 ring-sky-400/30 scale-105'
-                          : 'border-white/10 hover:border-white/30 hover:scale-[1.03]'
-                      }`}
-                      style={{ background: preset.value }}
-                      title={preset.name}
-                    >
-                      <span className="text-[11px] font-medium text-white/90 drop-shadow-md truncate">
-                        {preset.name}
+          {/* 8 款预设渐变壁纸 */}
+          <div>
+            <div className="text-xs text-fg-muted mb-2 font-medium">渐变壁纸</div>
+            <div className="grid grid-cols-4 gap-2.5">
+              {PRESET_COVERS.map((preset) => {
+                const isSelected = page.cover === preset.value;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      onUpdatePageCover?.(preset.value);
+                    }}
+                    className={`group relative h-14 rounded-xl overflow-hidden border transition-all duration-200 flex items-end p-1.5 text-left cursor-pointer ${
+                      isSelected
+                        ? 'border-brand-primary ring-2 ring-brand-primary/30 scale-105'
+                        : 'border-border-default hover:border-border-emphasis hover:scale-[1.03]'
+                    }`}
+                    style={{ background: preset.value }}
+                    title={preset.name}
+                  >
+                    <span className="text-ui-xs font-medium text-white/90 drop-shadow-md truncate">
+                      {preset.name}
+                    </span>
+                    {isSelected && (
+                      <span className="absolute top-1 right-1 bg-brand-primary text-fg-on-brand rounded-full p-0.5 shadow">
+                        <Check size={10} strokeWidth={3} />
                       </span>
-                      {isSelected && (
-                        <span className="absolute top-1 right-1 bg-sky-500 text-white rounded-full p-0.5 shadow">
-                          <Check size={10} strokeWidth={3} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 自定义图片 URL */}
-            <div className="pt-2 border-t border-white/5">
-              <div className="text-xs text-slate-400 mb-2 font-medium">自定义图片 URL</div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (customCoverUrl.trim()) {
-                    onUpdatePageCover?.(customCoverUrl.trim());
-                    setShowCoverPicker(false);
-                  }
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="url"
-                  value={customCoverUrl}
-                  onChange={(e) => setCustomCoverUrl(e.target.value)}
-                  placeholder="输入图片网络链接 (https://...)"
-                  className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-sky-500 transition-colors"
-                />
-                <button
-                  type="submit"
-                  disabled={!customCoverUrl.trim()}
-                  className="px-3.5 py-2 bg-sky-500 hover:bg-sky-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium rounded-xl transition-colors shrink-0 shadow-sm"
-                >
-                  应用
-                </button>
-              </form>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        </div>
-      )}
+
+          {/* 自定义图片 URL */}
+          <div className="pt-2 border-t border-border-subtle">
+            <div className="text-xs text-fg-muted mb-2 font-medium">自定义图片 URL</div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (customCoverUrl.trim()) {
+                  onUpdatePageCover?.(customCoverUrl.trim());
+                  setShowCoverPicker(false);
+                }
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="url"
+                value={customCoverUrl}
+                onChange={(e) => setCustomCoverUrl(e.target.value)}
+                placeholder="输入图片网络链接 (https://...)"
+                className="flex-1 vk-input rounded-xl px-3 py-2 text-xs text-fg-primary outline-none transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={!customCoverUrl.trim()}
+                className="px-3.5 py-2 vk-btn-primary text-xs font-medium rounded-xl transition-colors shrink-0 cursor-pointer"
+              >
+                应用
+              </button>
+            </form>
+          </div>
+        </DialogContent>
+      </Dialog>
       {/* 编辑区右键上下文菜单（模板载入 + 快捷文档操作） */}
       <DocEditorContextMenu
         position={editorContextMenu ? { x: editorContextMenu.x, y: editorContextMenu.y } : null}

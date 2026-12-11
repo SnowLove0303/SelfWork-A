@@ -12,6 +12,7 @@ import {
   Film,
   Sparkles,
 } from 'lucide-react';
+import { Dialog, DialogContent } from '../../ui/Dialog.tsx';
 
 interface DocStatsBadgeProps {
   blocks: DocBlock[];
@@ -104,8 +105,16 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
     <>
       <div className="fixed bottom-4 right-6 z-40 select-none">
         <div
+          role="button"
+          tabIndex={0}
           onClick={() => setShowModal(true)}
-          className="bg-slate-900/90 backdrop-blur-md border border-white/10 hover:border-sky-500/30 rounded-full px-3 py-1.5 shadow-xl shadow-black/50 transition-all flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer group/badge"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowModal(true);
+            }
+          }}
+          className="vk-surface-popover hover:border-brand-border rounded-full px-3 py-1.5 shadow-vk-3 transition-all flex items-center gap-2.5 text-xs text-fg-secondary cursor-pointer group/badge"
           title="点击查看全景阅读与统计透视"
         >
           {selectedStats ? (
@@ -119,7 +128,7 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
               <div className="flex items-center gap-1 text-slate-300 group-hover/badge:text-sky-300 transition-colors">
                 <FileText size={12} className="text-sky-400" />
                 <span className="font-medium text-white">{metrics.totalWords}</span>
-                <span className="text-[11px] text-slate-400">字</span>
+                <span className="text-ui-xs text-slate-400">字</span>
               </div>
 
               <div className="w-px h-3 bg-white/15" />
@@ -136,7 +145,7 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
                     <BarChart3 size={12} className="text-emerald-400" />
                     <span>{metrics.chineseChars} 中文</span>
                   </div>
-                  <div className="text-[11px] text-slate-500">· {blocks.length} 块</div>
+                  <div className="text-ui-xs text-slate-500">· {blocks.length} 块</div>
                 </>
               )}
             </div>
@@ -157,107 +166,104 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
       </div>
 
       {/* 全景细粒度阅读指标透视弹窗 */}
-      {showModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150 select-none"
-          onClick={() => setShowModal(false)}
+      <Dialog open={showModal} onOpenChange={setShowModal}>
+        <DialogContent
+          ariaTitle="文档阅读指标透视"
+          hideCloseButton
+          className="w-full max-w-md vk-surface-modal rounded-modal p-5 space-y-4 text-fg-primary"
         >
-          <div
-            className="w-full max-w-md bg-[#111622] border border-white/10 rounded-2xl shadow-2xl p-5 space-y-4 animate-in zoom-in-95 duration-150 text-slate-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* 顶栏 */}
-            <div className="flex items-center justify-between pb-3 border-b border-white/5">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
-                  <BarChart3 size={15} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-white">文档阅读指标透视</h3>
-                  <p className="text-[10px] text-slate-400">实时字数、结构密度与朗读预估</p>
-                </div>
+          {/* 顶栏 */}
+          <div className="flex items-center justify-between pb-3 border-b border-border-subtle">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-panel bg-brand-subtle border border-brand-border flex items-center justify-center text-brand-primary">
+                <BarChart3 size={15} />
               </div>
-              <button
-                type="button"
-                onClick={() => setShowModal(false)}
-                className="p-1 hover:bg-white/10 text-slate-400 hover:text-white rounded-lg transition-colors"
-              >
-                <X size={15} />
-              </button>
+              <div>
+                <h3 className="text-sm font-semibold text-fg-primary">文档阅读指标透视</h3>
+                <p className="text-ui-2xs text-fg-muted">实时字数、结构密度与朗读预估</p>
+              </div>
             </div>
+            <button
+              type="button"
+              aria-label="关闭弹窗"
+              onClick={() => setShowModal(false)}
+              className="p-1 hover:bg-mist-hover text-fg-muted hover:text-fg-primary rounded-panel transition-colors cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          </div>
 
-            {/* 核心字数指标卡片 */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1">
-                <div className="text-[11px] text-slate-400">总字数 (Words)</div>
-                <div className="text-xl font-bold text-white font-mono">{metrics.totalWords}</div>
-                <div className="text-[10px] text-slate-500 flex gap-2">
-                  <span>中文: {metrics.chineseChars}</span>
-                  <span>英文: {metrics.englishWords}</span>
-                </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1">
-                <div className="text-[11px] text-slate-400">预计阅读时长</div>
-                <div className="text-xl font-bold text-amber-300 font-mono">
-                  {metrics.estimatedSilentReadMinutes} <span className="text-xs font-normal">分钟</span>
-                </div>
-                <div className="text-[10px] text-slate-500">
-                  朗读演讲: 约 {metrics.estimatedSpeechMinutes} 分钟
-                </div>
+          {/* 核心字数指标卡片 */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-xl bg-canvas-inset/60 border border-border-subtle space-y-1">
+              <div className="text-ui-xs text-fg-muted">总字数 (Words)</div>
+              <div className="text-xl font-bold text-fg-primary font-mono tabular-nums">{metrics.totalWords}</div>
+              <div className="text-ui-2xs text-fg-muted flex gap-2 tabular-nums">
+                <span>中文: {metrics.chineseChars}</span>
+                <span>英文: {metrics.englishWords}</span>
               </div>
             </div>
 
-            {/* 内容结构密度透视 */}
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
-                <Sparkles size={13} className="text-sky-400" />
-                <span>结构组成密度</span>
+            <div className="p-3 rounded-xl bg-canvas-inset/60 border border-border-subtle space-y-1">
+              <div className="text-ui-xs text-fg-muted">预计阅读时长</div>
+              <div className="text-xl font-bold text-intent-warning-fg font-mono tabular-nums">
+                {metrics.estimatedSilentReadMinutes} <span className="text-xs font-normal">分钟</span>
               </div>
-
-              <div className="grid grid-cols-4 gap-2 text-center">
-                <div className="p-2 rounded-lg bg-white/[0.02] border border-white/5">
-                  <div className="text-sm font-bold text-slate-200 font-mono">{blocks.length}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">总块数</div>
-                </div>
-                <div className="p-2 rounded-lg bg-white/[0.02] border border-white/5">
-                  <div className="text-sm font-bold text-sky-400 font-mono">{metrics.codeLines}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 flex items-center justify-center gap-0.5">
-                    <Code2 size={10} />
-                    <span>代码行</span>
-                  </div>
-                </div>
-                <div className="p-2 rounded-lg bg-white/[0.02] border border-white/5">
-                  <div className="text-sm font-bold text-indigo-400 font-mono">{metrics.tableCount}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 flex items-center justify-center gap-0.5">
-                    <TableIcon size={10} />
-                    <span>表格</span>
-                  </div>
-                </div>
-                <div className="p-2 rounded-lg bg-white/[0.02] border border-white/5">
-                  <div className="text-sm font-bold text-pink-400 font-mono">{metrics.imageCount}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 flex items-center justify-center gap-0.5">
-                    <Film size={10} />
-                    <span>媒体</span>
-                  </div>
-                </div>
+              <div className="text-ui-2xs text-fg-muted tabular-nums">
+                朗读演讲: 约 {metrics.estimatedSpeechMinutes} 分钟
               </div>
-            </div>
-
-            {/* 提示底栏 */}
-            <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-500">
-              <span>默读按 350 字/分 · 朗读按 180 字/分计算</span>
-              <button
-                type="button"
-                onClick={() => setShowModal(false)}
-                className="px-3 py-1 bg-white/10 hover:bg-white/15 text-slate-200 rounded-lg transition-colors text-xs"
-              >
-                关闭
-              </button>
             </div>
           </div>
-        </div>
-      )}
+
+          {/* 内容结构密度透视 */}
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-fg-secondary flex items-center gap-1.5">
+              <Sparkles size={13} className="text-brand-primary" />
+              <span>结构组成密度</span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="p-2 rounded-panel bg-canvas-inset/60 border border-border-subtle">
+                <div className="text-sm font-bold text-fg-primary font-mono tabular-nums">{blocks.length}</div>
+                <div className="text-ui-2xs text-fg-muted mt-0.5">总块数</div>
+              </div>
+              <div className="p-2 rounded-panel bg-canvas-inset/60 border border-border-subtle">
+                <div className="text-sm font-bold text-brand-primary font-mono tabular-nums">{metrics.codeLines}</div>
+                <div className="text-ui-2xs text-fg-muted mt-0.5 flex items-center justify-center gap-0.5">
+                  <Code2 size={10} />
+                  <span>代码行</span>
+                </div>
+              </div>
+              <div className="p-2 rounded-panel bg-canvas-inset/60 border border-border-subtle">
+                <div className="text-sm font-bold text-intent-violet-fg font-mono tabular-nums">{metrics.tableCount}</div>
+                <div className="text-ui-2xs text-fg-muted mt-0.5 flex items-center justify-center gap-0.5">
+                  <TableIcon size={10} />
+                  <span>表格</span>
+                </div>
+              </div>
+              <div className="p-2 rounded-panel bg-canvas-inset/60 border border-border-subtle">
+                <div className="text-sm font-bold text-intent-danger-fg font-mono tabular-nums">{metrics.imageCount}</div>
+                <div className="text-ui-2xs text-fg-muted mt-0.5 flex items-center justify-center gap-0.5">
+                  <Film size={10} />
+                  <span>媒体</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 提示底栏 */}
+          <div className="pt-2 border-t border-border-subtle flex items-center justify-between text-ui-xs text-fg-muted">
+            <span>默读按 350 字/分 · 朗读按 180 字/分计算</span>
+            <button
+              type="button"
+              onClick={() => setShowModal(false)}
+              className="px-3 py-1 vk-btn rounded-panel transition-colors text-xs cursor-pointer"
+            >
+              关闭
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 };

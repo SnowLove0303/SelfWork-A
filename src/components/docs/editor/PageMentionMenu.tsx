@@ -48,9 +48,9 @@ export const PageMentionMenu: React.FC<PageMentionMenuProps> = ({
       }}
       className="fixed z-50 w-72 bg-slate-900/95 backdrop-blur-xl border border-sky-500/30 rounded-xl shadow-2xl p-1.5 text-slate-200 animate-in fade-in zoom-in-95 duration-100 max-h-64 overflow-y-auto"
     >
-      <div className="px-2.5 py-1 text-[10px] font-semibold text-sky-400 uppercase tracking-wider flex items-center justify-between border-b border-white/[0.06] mb-1">
+      <div className="px-2.5 py-1 text-ui-2xs font-semibold text-sky-400 uppercase tracking-wider flex items-center justify-between border-b border-white/[0.06] mb-1">
         <span>链接到工作区文档</span>
-        <span className="text-[9px] text-slate-500 font-normal">输入回车选定</span>
+        <span className="text-ui-3xs text-slate-500 font-normal">输入回车选定</span>
       </div>
 
       {filteredPages.length === 0 ? (

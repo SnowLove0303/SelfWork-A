@@ -4173,8 +4173,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               style={{ width: outlinePanelResize.width }}
               className="shrink-0 h-full vk-seam-r bg-canvas-sidebar flex flex-col overflow-hidden select-none min-w-0"
             >
-              <div className="h-[49px] px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-1 shrink-0">
-                <span className="text-[12.5px] font-semibold text-fg-primary truncate">大纲导航</span>
+              <div className="h-header px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-1 shrink-0">
+                <span className="text-ui-md font-semibold text-fg-primary truncate">大纲导航</span>
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
@@ -4196,9 +4196,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                         ? '已开启：大纲折叠与画布同步（点击切回独立折叠）'
                         : '当前：大纲独立折叠，不影响画布（点击切换为同步画布）'
                     }
-                    className={`p-1 rounded-[5px] transition-colors ${
+                    className={`p-1 rounded-item transition-colors ${
                       syncOutlineFoldToCanvas
-                        ? 'bg-brand-subtle text-[#69aeee]'
+                        ? 'bg-brand-subtle text-intent-info-fg'
                         : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
                     }`}
                   >
@@ -4219,7 +4219,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                       }
                     }}
                     title="全部展开"
-                    className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                    className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
                   >
                     <ChevronsUpDown className="w-3.5 h-3.5" />
                   </button>
@@ -4242,7 +4242,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                       }
                     }}
                     title="全部折叠（保留一级分支）"
-                    className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                    className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
                   >
                     <ChevronsDownUp className="w-3.5 h-3.5" />
                   </button>
@@ -4251,7 +4251,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     data-testid="outline-sidebar-add-floating-btn"
                     onClick={() => handleCreateFloatingTopic()}
                     title="新建自由主题"
-                    className="p-1 rounded-[5px] text-fg-muted hover:text-violet-300 hover:bg-mist-hover"
+                    className="p-1 rounded-item text-fg-muted hover:text-violet-300 hover:bg-mist-hover"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -4259,7 +4259,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     type="button"
                     onClick={() => setIsOutlineOpen(false)}
                     title="收起大纲导航"
-                    className="p-1 rounded-[5px] text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
+                    className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -4304,14 +4304,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                       >
                         <span
                           className={`w-1.5 h-1.5 shrink-0 ${
-                            group.kind === 'zone' ? 'rounded-[2px]' : 'rotate-45 rounded-[1px]'
+                            group.kind === 'zone' ? 'rounded-2xs' : 'rotate-45 rounded-hairline'
                           }`}
                           style={{
                             backgroundColor:
                               group.kind === 'zone' ? group.zoneColor || '#38BDF8' : '#A78BFA',
                           }}
                         />
-                        <span className="text-[10.5px] font-medium text-fg-muted whitespace-nowrap">
+                        <span className="text-ui-105 font-medium text-fg-muted whitespace-nowrap">
                           {group.kind === 'zone' ? `分区 · ${group.label}` : group.label}
                         </span>
                       </div>
@@ -4370,9 +4370,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                             focusNodeInViewport(node.id);
                           }}
                           style={{ paddingLeft: `${6 + depth * 14}px` }}
-                          className={`w-full text-left pr-2.5 py-1 rounded-[5px] text-[12px] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                          className={`w-full text-left pr-2.5 py-1 rounded-item text-ui-sm transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                             isCur
-                              ? 'bg-brand-subtle text-[#99c7f2] font-medium'
+                              ? 'bg-brand-subtle text-intent-info-fg font-medium'
                               : depth === 0
                               ? 'text-fg-primary font-semibold hover:bg-mist-hover'
                               : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
@@ -4389,7 +4389,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                                 e.stopPropagation();
                                 toggleOutlineRowFold(node.id);
                               }}
-                              className="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 text-fg-muted hover:text-fg-primary hover:bg-white/10 transition-colors"
+                              className="w-4 h-4 rounded-micro flex items-center justify-center shrink-0 text-fg-muted hover:text-fg-primary hover:bg-white/10 transition-colors"
                             >
                               {collapsed ? (
                                 <ChevronRight className="w-3 h-3" />
@@ -4409,7 +4409,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                             <span className="w-4 h-4 flex items-center justify-center shrink-0">
                               {isFloatingRoot ? (
                                 <span
-                                  className={`w-1.5 h-1.5 rotate-45 rounded-[1px] ${
+                                  className={`w-1.5 h-1.5 rotate-45 rounded-hairline ${
                                     isCur ? 'bg-brand-primary' : 'bg-violet-400'
                                   }`}
                                 />
@@ -4439,13 +4439,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                           {hasChildren && collapsed && descendantCount > 0 && (
                             <span
                               data-outline-collapsed-count={descendantCount}
-                              className="ml-1 px-1 py-0 rounded text-[10px] font-mono bg-white/10 text-fg-muted shrink-0"
+                              className="ml-1 px-1 py-0 rounded text-ui-2xs font-mono bg-white/10 text-fg-muted shrink-0"
                             >
                               +{descendantCount}
                             </span>
                           )}
                           {isFloatingRoot && (
-                            <span className="text-[9px] text-violet-300/80 shrink-0 ml-1">自由</span>
+                            <span className="text-ui-3xs text-violet-300/80 shrink-0 ml-1">自由</span>
                           )}
                         </div>
                       );
@@ -4475,16 +4475,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             <div
               className={
                 viewMode === 'split' || viewMode === 'doc'
-                  ? 'h-[52px] shrink-0 px-3.5 border-b border-border-subtle bg-canvas-base/85 backdrop-blur-md z-40 flex items-center justify-between gap-2.5'
+                  ? 'h-ctrl-lg shrink-0 px-3.5 border-b border-border-subtle bg-canvas-base/85 backdrop-blur-md z-40 flex items-center justify-between gap-2.5'
                   : 'pointer-events-none absolute top-3.5 inset-x-3.5 z-40 flex items-center justify-between gap-2.5'
               }
             >
               {/* 左上角 Xmind 风格悬浮导航与大纲切换胶囊 */}
-              <div className="pointer-events-auto h-9 flex items-center gap-1.5 px-2 rounded-[10px] vk-surface-popover text-xs min-w-0 shrink overflow-hidden">
+              <div className="pointer-events-auto h-9 flex items-center gap-1.5 px-2 rounded-surface vk-surface-popover text-xs min-w-0 shrink overflow-hidden">
                 <button
                   type="button"
                   onClick={handleBackToPartitions}
-                  className="flex items-center gap-1 h-7 px-2 rounded-[6px] text-xs font-medium text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 whitespace-nowrap"
+                  className="flex items-center gap-1 h-7 px-2 rounded-control text-xs font-medium text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0 whitespace-nowrap"
                   title="返回分区管理"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -4496,9 +4496,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   aria-pressed={isOutlineOpen}
                   onClick={() => setIsOutlineOpen((v) => !v)}
                   title={isOutlineOpen ? '收起大纲导航' : '展开大纲导航'}
-                  className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors shrink-0 ${
+                  className={`h-7 w-7 rounded-control flex items-center justify-center transition-colors shrink-0 ${
                     isOutlineOpen
-                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60'
+                      ? 'bg-brand-subtle text-intent-info-fg border border-brand-border/60'
                       : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
                   }`}
                 >
@@ -4510,7 +4510,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   data-testid="mindmap-import-btn"
                   onClick={() => setIoModal({ open: true, mode: 'import' })}
                   title="导入 (.xmind / OPML / MD / JSON)"
-                  className="h-7 w-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0"
+                  className="h-7 w-7 rounded-control flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0"
                 >
                   <Upload className="w-3.5 h-3.5" />
                 </button>
@@ -4519,7 +4519,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   data-testid="mindmap-export-btn"
                   onClick={() => setIoModal({ open: true, mode: 'export' })}
                   title="导出 (.xmind / PNG / SVG / PDF / OPML / MD)"
-                  className="h-7 w-7 rounded-[6px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0"
+                  className="h-7 w-7 rounded-control flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors shrink-0"
                 >
                   <Download className="w-3.5 h-3.5" />
                 </button>
@@ -4546,9 +4546,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                       aria-pressed={viewMode === m.id}
                       onClick={() => switchViewMode(m.id)}
                       title={m.label}
-                      className={`h-7 px-1.5 rounded-[6px] flex items-center gap-1 text-[11.5px] transition-colors shrink-0 whitespace-nowrap ${
+                      className={`h-7 px-1.5 rounded-control flex items-center gap-1 text-ui-115 transition-colors shrink-0 whitespace-nowrap ${
                         viewMode === m.id
-                          ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60 font-medium'
+                          ? 'bg-brand-subtle text-intent-info-fg border border-brand-border/60 font-medium'
                           : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
                       }`}
                     >
@@ -4558,8 +4558,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   ))}
                 </div>
                 <div className="w-px h-4 bg-border-default hidden xl:block shrink-0" />
-                <div className="hidden xl:flex items-center gap-1.5 text-[12px] text-fg-muted pr-1 min-w-0">
-                  <span className="truncate max-w-[84px] shrink-0">
+                <div className="hidden xl:flex items-center gap-1.5 text-ui-sm text-fg-muted pr-1 min-w-0">
+                  <span className="truncate max-w-label-max shrink-0">
                     {activePartition?.name || '默认分区'}
                   </span>
                   <span className="text-fg-subtle shrink-0">/</span>
@@ -4630,7 +4630,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               )}
 
               {/* 右上角互斥面板切换胶囊（标记 Marker | 格式 Format，对齐 Xmind 面板机制） */}
-              <div className="pointer-events-auto h-9 flex items-center gap-0.5 px-1 rounded-[10px] vk-surface-popover shrink-0">
+              <div className="pointer-events-auto h-9 flex items-center gap-0.5 px-1 rounded-surface vk-surface-popover shrink-0">
                 <button
                   type="button"
                   aria-pressed={rightPanelMode === 'marker'}
@@ -4638,9 +4638,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     setRightPanelMode((m) => (m === 'marker' ? 'closed' : 'marker'))
                   }
                   title={rightPanelMode === 'marker' ? '收起标记面板' : '展开标记面板'}
-                  className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`h-7 w-7 rounded-control flex items-center justify-center transition-colors cursor-pointer ${
                     rightPanelMode === 'marker'
-                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60'
+                      ? 'bg-brand-subtle text-intent-info-fg border border-brand-border/60'
                       : 'text-fg-secondary hover:bg-mist-hover hover:text-fg-primary'
                   }`}
                 >
@@ -4654,9 +4654,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     setRightPanelMode((m) => (m === 'format' ? 'closed' : 'format'))
                   }
                   title={rightPanelMode === 'format' ? '收起格式面板' : '展开格式面板'}
-                  className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`h-7 w-7 rounded-control flex items-center justify-center transition-colors cursor-pointer ${
                     rightPanelMode === 'format'
-                      ? 'bg-brand-subtle text-[#69aeee] border border-brand-border/60'
+                      ? 'bg-brand-subtle text-intent-info-fg border border-brand-border/60'
                       : 'text-fg-secondary hover:bg-mist-hover hover:text-fg-primary'
                   }`}
                 >
@@ -4670,7 +4670,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           {ioNotice && (
             <div
               data-testid="mindmap-io-toast"
-              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 max-w-[78%] px-3 py-1.5 rounded-[9px] border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs ${
+              className={`absolute top-14 left-1/2 -translate-x-1/2 z-50 max-w-[78%] px-3 py-1.5 rounded-soft border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs ${
                 ioNotice.kind === 'error'
                   ? 'bg-rose-950/90 border-rose-500/45 text-rose-100'
                   : 'bg-emerald-950/90 border-emerald-500/45 text-emerald-100'
@@ -4681,7 +4681,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void revealSavedFile(ioNotice.path!)}
-                  className="px-1.5 py-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-50 text-[11px] shrink-0 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-50 text-ui-xs shrink-0 cursor-pointer"
                 >
                   打开所在文件夹
                 </button>
@@ -4701,9 +4701,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           {branchFocus?.isFocused && (
             <div
               data-testid="branch-focus-bar"
-              className="absolute top-14 left-3.5 z-40 h-8 px-2.5 rounded-[10px] vk-surface-popover border-brand-border flex items-center gap-1 text-[11.5px] max-w-[65%] overflow-x-auto"
+              className="absolute top-14 left-3.5 z-40 h-8 px-2.5 rounded-surface vk-surface-popover border-brand-border flex items-center gap-1 text-ui-115 max-w-[65%] overflow-x-auto"
             >
-              <Crosshair className="w-3.5 h-3.5 text-[#69aeee] shrink-0" />
+              <Crosshair className="w-3.5 h-3.5 text-intent-info-fg shrink-0" />
               {branchFocus.breadcrumbs.map((crumb, idx) => (
                 <React.Fragment key={crumb.id}>
                   {idx > 0 && <ChevronRight className="w-3 h-3 text-fg-subtle shrink-0" />}
@@ -4712,7 +4712,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     onClick={() =>
                       setBranchFocusId(idx === 0 ? null : crumb.id)
                     }
-                    className={`px-1.5 py-0.5 rounded-[5px] truncate max-w-[120px] transition-colors ${
+                    className={`px-1.5 py-0.5 rounded-item truncate max-w-tag-max transition-colors ${
                       idx === branchFocus.breadcrumbs.length - 1
                         ? 'text-fg-primary font-medium'
                         : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
@@ -4726,7 +4726,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                 type="button"
                 data-testid="exit-branch-focus-btn"
                 onClick={() => setBranchFocusId(null)}
-                className="ml-1 px-1.5 py-0.5 rounded-[5px] text-[11px] text-[#99c7f2] hover:bg-brand-subtle shrink-0"
+                className="ml-1 px-1.5 py-0.5 rounded-item text-ui-xs text-intent-info-fg hover:bg-brand-subtle shrink-0"
               >
                 全图
               </button>
@@ -4735,7 +4735,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
           {/* 关联线交互态极简取消胶囊 */}
           {relationshipCreation && (
-            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full vk-surface-popover border-brand-border text-[11.5px] text-[#99c7f2]">
+            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1 rounded-full vk-surface-popover border-brand-border text-ui-115 text-intent-info-fg">
               <span>{relationshipCreation.sourceId ? '点击目标节点连接' : '点击起点节点'}</span>
               <button
                 type="button"
@@ -4791,7 +4791,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               data-testid="mindmap-doc-split-degraded"
               className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col"
             >
-              <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0">
+              <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-ui-xs text-amber-200 shrink-0">
                 <span>当前窗口较窄，已自动切换为单栏文档协同视图</span>
                 <button
                   type="button"
@@ -5084,7 +5084,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             (layoutDirection === 'matrix' || layoutDirection === 'treetable') && (
               <div
                 data-testid="mindmap-matrix-controls"
-                className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 h-8 px-2 rounded-[10px] vk-surface-popover border border-white/15 flex items-center gap-1.5 text-[11px] text-slate-200 shadow-lg select-none"
+                className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 h-8 px-2 rounded-surface vk-surface-popover border border-white/15 flex items-center gap-1.5 text-ui-xs text-slate-200 shadow-lg select-none"
               >
                 <span className="text-slate-400 px-1">
                   {layoutDirection === 'matrix' ? '矩阵编辑' : '树表编辑'}
@@ -5149,7 +5149,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
           {/* 右下角 Xmind 风格计数、检索、打码、快捷键、缩放步进、适应画布与专注模式 HUD（仅非文档协同模式显示在舞台右下，避免遮挡文档编辑区） */}
           {viewMode !== 'split' && viewMode !== 'doc' && (
-          <div className="absolute bottom-5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-[10px] vk-surface-popover text-[11.5px] text-fg-secondary tabular-nums select-none">
+          <div className="absolute bottom-5 right-3.5 z-30 h-8 flex items-center gap-1 px-2 rounded-surface vk-surface-popover text-ui-115 text-fg-secondary tabular-nums select-none">
             <span className="px-1 text-fg-muted">主题 {allNodeOptions.length}</span>
             <div className="w-px h-3.5 bg-border-default mx-0.5" />
             <button
@@ -5160,9 +5160,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                 requestAnimationFrame(() => searchInputRef.current?.focus());
               }}
               title="查找 / 替换 / 筛选 (Ctrl+F)"
-              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+              className={`h-6 w-6 rounded-item flex items-center justify-center transition-colors ${
                 isSearchOpen || filterSpotlight.active
-                  ? 'bg-brand-subtle text-[#69aeee]'
+                  ? 'bg-brand-subtle text-intent-info-fg'
                   : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
               }`}
             >
@@ -5174,9 +5174,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               aria-pressed={dataMasking}
               onClick={() => updateActiveDocConfig({ dataMasking: !dataMasking })}
               title={dataMasking ? '关闭隐私打码' : '隐私打码 (投屏脱敏)'}
-              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+              className={`h-6 w-6 rounded-item flex items-center justify-center transition-colors ${
                 dataMasking
-                  ? 'bg-brand-subtle text-[#69aeee]'
+                  ? 'bg-brand-subtle text-intent-info-fg'
                   : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
               }`}
             >
@@ -5192,9 +5192,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                 setIsMapShotMode((v) => !v);
               }}
               title="区域截图 (Map Shot)"
-              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+              className={`h-6 w-6 rounded-item flex items-center justify-center transition-colors ${
                 isMapShotMode
-                  ? 'bg-brand-subtle text-[#69aeee]'
+                  ? 'bg-brand-subtle text-intent-info-fg'
                   : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
               }`}
             >
@@ -5205,7 +5205,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               data-testid="mindmap-quick-entry-btn"
               onClick={() => setIsQuickEntryOpen(true)}
               title="灵感速记 Quick Entry (Ctrl+Shift+M)"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-amber-300 hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-amber-300 hover:bg-mist-hover transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" />
             </button>
@@ -5214,7 +5214,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               data-testid="mindmap-snapshots-btn"
               onClick={() => setIsSnapshotModalOpen(true)}
               title="历史快照与差异对比"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-amber-300 hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-amber-300 hover:bg-mist-hover transition-colors"
             >
               <Clock className="w-3.5 h-3.5" />
             </button>
@@ -5227,7 +5227,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                 )
               }
               title="打开设置 → MCP 接入与能力图谱"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-sky-300 hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-sky-300 hover:bg-mist-hover transition-colors"
             >
               <Bot className="w-3.5 h-3.5" />
             </button>
@@ -5236,7 +5236,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               data-testid="mindmap-keyassist-btn"
               onClick={() => setIsKeyAssistOpen(true)}
               title="快捷键速查 (Ctrl+/)"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <Keyboard className="w-3.5 h-3.5" />
             </button>
@@ -5245,7 +5245,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               type="button"
               onClick={() => handleZoomChange(Math.max(0.35, Math.round((zoom - 0.1) * 100) / 100))}
               title="缩小"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <Minus className="w-3 h-3" />
             </button>
@@ -5253,7 +5253,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               type="button"
               onClick={handleResetViewAndRecenter}
               title="重置 100% 并居中"
-              className="min-w-[42px] h-6 px-1 rounded-[5px] text-center hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+              className="min-w-key-min h-6 px-1 rounded-item text-center hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -5261,7 +5261,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               type="button"
               onClick={() => handleZoomChange(Math.min(2.2, Math.round((zoom + 0.1) * 100) / 100))}
               title="放大"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <Plus className="w-3 h-3" />
             </button>
@@ -5281,9 +5281,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   ? '退出画布拖曳手型工具 (Esc)'
                   : '画布拖曳手型工具 (左键拖曳平移，亦可按住空格临时拖曳)'
               }
-              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+              className={`h-6 w-6 rounded-item flex items-center justify-center transition-colors ${
                 isHandMode
-                  ? 'bg-brand-subtle text-[#69aeee]'
+                  ? 'bg-brand-subtle text-intent-info-fg'
                   : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
               }`}
             >
@@ -5293,7 +5293,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               type="button"
               onClick={handleFitToCanvas}
               title="适应画布 (Fit Map)"
-              className="h-6 w-6 rounded-[5px] flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
@@ -5302,9 +5302,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               aria-pressed={isZenMode}
               onClick={() => setIsZenMode((v) => !v)}
               title={isZenMode ? '退出专注模式' : '专注模式 (隐藏周边工具栏)'}
-              className={`h-6 w-6 rounded-[5px] flex items-center justify-center transition-colors ${
+              className={`h-6 w-6 rounded-item flex items-center justify-center transition-colors ${
                 isZenMode
-                  ? 'bg-brand-subtle text-[#69aeee]'
+                  ? 'bg-brand-subtle text-intent-info-fg'
                   : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
               }`}
             >

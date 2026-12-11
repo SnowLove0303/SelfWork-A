@@ -35,12 +35,12 @@ export const PanelResizeHandle: React.FC<PanelResizeHandleProps> = ({
       onKeyDown={onKeyDown}
       className={`relative z-30 w-0 shrink-0 select-none focus-visible:outline-none group ${className}`}
     >
-      <div className="absolute inset-y-0 -left-[3px] w-[7px] cursor-col-resize flex items-center justify-center">
+      <div className="absolute inset-y-0 -left-gutter-off w-gutter-hit cursor-col-resize flex items-center justify-center">
         <div
-          className={`h-full w-[2px] rounded-full transition-colors duration-150 ${
+          className={`h-full w-0.5 rounded-full transition-colors duration-150 ${
             isDragging
-              ? 'bg-[#52a6f5]'
-              : 'bg-transparent group-hover:bg-[#52a6f5]/55 group-focus-visible:bg-[#52a6f5]/75'
+              ? 'bg-brand-hover'
+              : 'bg-transparent group-hover:bg-brand-hover/55 group-focus-visible:bg-brand-hover/75'
           }`}
         />
       </div>

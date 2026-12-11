@@ -83,7 +83,8 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-y-0 right-0 z-50 w-80 bg-[#121620]/95 backdrop-blur-xl border-l border-white/10 shadow-2xl flex flex-col select-none animate-in slide-in-from-right duration-200 text-slate-200"
+      role="presentation"
+      className="fixed inset-y-0 right-0 z-50 w-80 bg-canvas-sidebar/95 backdrop-blur-xl border-l border-border-default shadow-vk-4 flex flex-col select-none animate-in slide-in-from-right duration-200 text-fg-primary"
       onClick={(e) => e.stopPropagation()}
     >
       {/* 顶栏标题与关闭 */}
@@ -91,7 +92,7 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
         <div className="flex items-center gap-2">
           <MessageSquare size={16} className="text-sky-400" />
           <span className="font-semibold text-xs text-white">行内批注与评论</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+          <span className="text-ui-2xs font-mono px-1.5 py-0.2 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
             {openCount} 待办
           </span>
         </div>
@@ -116,7 +117,7 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
           <button
             key={tab.id}
             onClick={() => setFilter(tab.id)}
-            className={`flex-1 py-1 rounded-lg text-center text-[11px] font-medium transition-all ${
+            className={`flex-1 py-1 rounded-lg text-center text-ui-xs font-medium transition-all ${
               filter === tab.id
                 ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 shadow-sm'
                 : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
@@ -150,7 +151,7 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
               >
                 {/* 划选引用原文片段 */}
                 {comment.highlightedText && (
-                  <div className="flex items-start gap-1.5 p-2 rounded-lg bg-yellow-500/[0.07] border-l-2 border-yellow-400/80 text-[11px] text-yellow-200/90 font-mono italic">
+                  <div className="flex items-start gap-1.5 p-2 rounded-lg bg-yellow-500/[0.07] border-l-2 border-yellow-400/80 text-ui-xs text-yellow-200/90 font-mono italic">
                     <Quote size={12} className="text-yellow-400 shrink-0 mt-0.5" />
                     <span className="line-clamp-2">{comment.highlightedText}</span>
                   </div>
@@ -160,10 +161,10 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 mb-1">
-                      <span className="text-[11px] font-medium text-slate-300">
+                      <span className="text-ui-xs font-medium text-slate-300">
                         {comment.author}
                       </span>
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-ui-2xs text-slate-500">
                         {formatRelativeTime(comment.createdAt)}
                       </span>
                     </div>
@@ -199,7 +200,7 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
                   <div className="pl-3 border-l border-white/10 space-y-1.5 mt-2">
                     {comment.replies.map((reply) => (
                       <div key={reply.id} className="text-xs space-y-0.5">
-                        <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                        <div className="flex items-center gap-1 text-ui-2xs text-slate-400">
                           <span className="font-medium text-slate-300">{reply.author}</span>
                           <span>•</span>
                           <span>{formatRelativeTime(reply.createdAt)}</span>
@@ -230,7 +231,7 @@ export const DocCommentDrawer: React.FC<DocCommentDrawerProps> = ({
                         }
                       }}
                       placeholder="回复批注 (Enter 发送)..."
-                      className="flex-1 bg-black/40 border border-white/10 rounded-md px-2 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500/50"
+                      className="flex-1 bg-black/40 border border-white/10 rounded-md px-2 py-1 text-ui-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500/50"
                     />
                     <button
                       type="button"

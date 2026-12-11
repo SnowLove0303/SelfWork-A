@@ -259,7 +259,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
         }`}
       >
         {/* 顶部多视图 Tab 栏与工具栏 (49px 高度对齐基准线 + 统一 L1 呼吸留白) */}
-        <div className="h-[49px] border-b border-border-subtle vk-stage-gutter-x flex items-center justify-between gap-3 bg-canvas-default shrink-0 min-w-0">
+        <div className="h-header border-b border-border-subtle vk-stage-gutter-x flex items-center justify-between gap-3 bg-canvas-default shrink-0 min-w-0">
           <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
             {views.map((v) => {
               const isActive = activeViewId === v.id;
@@ -267,7 +267,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                 <button
                   key={v.id}
                   onClick={() => setActiveViewId(v.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-control text-xs font-medium transition-colors shrink-0 whitespace-nowrap ${
                     isActive
                       ? 'bg-mist-active text-fg-primary border border-border-default'
                       : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
@@ -291,13 +291,13 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                 placeholder="搜索记录..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-7 vk-input rounded-[6px] pl-8 pr-2.5 text-xs"
+                className="w-full h-7 vk-input rounded-control pl-8 pr-2.5 text-xs"
               />
             </div>
 
             <button
               onClick={() => setIsAddColModalOpen(true)}
-              className="h-7 w-7 flex items-center justify-center vk-btn-ghost rounded-[6px] shrink-0"
+              className="h-7 w-7 flex items-center justify-center vk-btn-ghost rounded-control shrink-0"
               title="添加属性字段"
             >
               <SlidersHorizontal size={13} />
@@ -305,7 +305,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
 
             <button
               onClick={handleAddRow}
-              className="flex items-center gap-1.5 h-7 px-3 vk-btn-primary rounded-[6px] text-xs font-medium shrink-0 whitespace-nowrap"
+              className="flex items-center gap-1.5 h-7 px-3 vk-btn-primary rounded-control text-xs font-medium shrink-0 whitespace-nowrap"
             >
               <Plus size={13} strokeWidth={2.5} />
               <span>新建</span>
@@ -319,7 +319,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
           <table className="w-full border-collapse text-left border-b border-border-subtle">
             <thead>
               <tr className="bg-gradient-to-b from-[#232932] to-[#1b2027] border-b border-border-default shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sticky top-0 z-20">
-                <th className="w-10 px-2 py-2 text-center text-[11px] text-fg-muted border-r border-border-subtle tabular-nums select-none">
+                <th className="w-10 px-2 py-2 text-center text-ui-xs text-fg-muted border-r border-border-subtle tabular-nums select-none">
                   #
                 </th>
                 {columns.map((col, idx) => (
@@ -364,12 +364,12 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                   >
                     {/* 序号与删除按钮 */}
                     <td className="w-10 px-2 text-center border-r border-border-subtle relative">
-                      <span className="text-[11px] text-fg-muted font-mono tabular-nums group-hover:hidden select-none">
+                      <span className="text-ui-xs text-fg-muted font-mono tabular-nums group-hover:hidden select-none">
                         {rowIdx + 1}
                       </span>
                       <button
                         onClick={() => handleDeleteRow(row.id)}
-                        className="hidden group-hover:flex items-center justify-center w-full text-fg-muted hover:text-[#f29999] transition-colors"
+                        className="hidden group-hover:flex items-center justify-center w-full text-fg-muted hover:text-intent-danger-fg transition-colors"
                         title="删除此行"
                       >
                         <Trash2 size={12} />
@@ -386,7 +386,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                           {colIdx === 0 && (
                             <button
                               onClick={() => setActiveRowId(row.id)}
-                              className="opacity-0 group-hover/cell:opacity-100 flex items-center gap-0.5 px-1.5 py-0.5 vk-btn text-fg-primary rounded-[5px] text-[10px] ml-1.5 transition-all shrink-0"
+                              className="opacity-0 group-hover/cell:opacity-100 flex items-center gap-0.5 px-1.5 py-0.5 vk-btn text-fg-primary rounded-item text-ui-2xs ml-1.5 transition-all shrink-0"
                               title="在侧边预览抽屉打开 (Side Peek)"
                             >
                               <span>打开</span>
@@ -436,7 +436,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
         </div>
 
         {/* 底部汇总统计 (移除开发引擎水印) */}
-        <div className="h-8 border-t border-border-subtle px-4 flex items-center justify-between text-[11px] text-fg-muted bg-canvas-sidebar shrink-0 tabular-nums">
+        <div className="h-8 border-t border-border-subtle px-4 flex items-center justify-between text-ui-xs text-fg-muted bg-canvas-sidebar shrink-0 tabular-nums">
           <div>共计 {filteredRows.length} 项记录</div>
         </div>
       </div>

@@ -14,6 +14,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { DocPage, DocBlock, BlockType } from '../../types/docs.ts';
+import { Dialog, DialogContent } from '../ui/Dialog.tsx';
 
 interface SearchResultItem {
   id: string; // pageId + blockId
@@ -231,14 +232,12 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/60 backdrop-blur-[3px] select-none"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-2xl vk-surface-modal rounded-[12px] overflow-hidden flex flex-col max-h-[75vh]"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent
+        ariaTitle="全库文档检索"
+        hideCloseButton
         onKeyDown={handleKeyDown}
+        className="top-20 translate-y-0 w-full max-w-2xl vk-surface-modal rounded-modal overflow-hidden flex flex-col max-h-[75vh] p-0"
       >
         {/* 顶部搜索框 */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-border-default bg-canvas-sidebar">
@@ -253,16 +252,17 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
           />
           {query && (
             <button
+              type="button"
               onClick={() => {
                 setQuery('');
                 inputRef.current?.focus();
               }}
-              className="p-1 text-fg-muted hover:text-fg-primary rounded"
+              className="p-1 text-fg-muted hover:text-fg-primary rounded cursor-pointer"
             >
               <X size={14} />
             </button>
           )}
-          <kbd className="px-1.5 py-0.5 text-[10px] text-fg-muted bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
+          <kbd className="px-1.5 py-0.5 text-ui-2xs text-fg-muted bg-canvas-elevated border border-border-default rounded-micro font-mono">
             ESC
           </kbd>
         </div>
@@ -279,8 +279,9 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
           ].map((cat) => (
             <button
               key={cat.id}
+              type="button"
               onClick={() => setActiveCategory(cat.id as FilterCategory)}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-[5px] text-[11px] transition-colors ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-item text-ui-xs transition-colors cursor-pointer ${
                 activeCategory === cat.id
                   ? 'bg-mist-active text-fg-primary border border-border-default font-medium'
                   : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover border border-transparent'
@@ -290,7 +291,7 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
               <span>{cat.label}</span>
             </button>
           ))}
-          <span className="ml-auto text-[10.5px] text-fg-muted tabular-nums">
+          <span className="ml-auto text-ui-105 text-fg-muted tabular-nums">
             {searchResults.length} 条匹配
           </span>
         </div>
@@ -298,75 +299,76 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
         {/* 搜索结果列表 */}
         <div ref={listRef} className="flex-1 overflow-y-auto p-2 space-y-1">
           {query.trim() === '' ? (
-            <div className="py-12 flex flex-col items-center justify-center text-xs text-slate-500 gap-1.5">
-              <Search size={22} className="text-slate-600 mb-1" />
+            <div className="py-12 flex flex-col items-center justify-center text-xs text-fg-muted gap-1.5">
+              <Search size={22} className="text-fg-subtle mb-1" />
               <span>输入关键字以检索全库文档及多维块内容</span>
-              <span className="text-[10px] text-slate-600 font-mono">
+              <span className="text-ui-2xs text-fg-subtle font-mono">
                 快捷键: Ctrl + Shift + F 随时唤出
               </span>
             </div>
           ) : searchResults.length === 0 ? (
-            <div className="py-12 flex flex-col items-center justify-center text-xs text-slate-500">
+            <div className="py-12 flex flex-col items-center justify-center text-xs text-fg-muted">
               <span>未在全库找到相关匹配内容</span>
             </div>
           ) : (
             searchResults.map((item, index) => {
               const isSelected = index === selectedIndex;
               return (
-                <div
+                <button
                   key={item.id}
+                  type="button"
                   onClick={() => {
                     onNavigateToBlock(item.pageId, item.blockId);
                     onClose();
                   }}
                   onMouseEnter={() => setSelectedIndex(index)}
-                  className={`search-result-item flex items-start gap-2.5 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
+                  className={`search-result-item w-full text-left flex items-start gap-2.5 px-3 py-2 rounded-panel cursor-pointer transition-colors ${
                     isSelected
-                      ? 'bg-sky-500/15 border border-sky-500/30 text-white'
-                      : 'hover:bg-white/5 text-slate-300'
+                      ? 'bg-brand-subtle border border-brand-border text-fg-primary'
+                      : 'hover:bg-mist-hover border border-transparent text-fg-secondary'
                   }`}
                 >
                   <div className="mt-0.5 shrink-0">
                     {getBlockTypeIcon(item.blockType)}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300 truncate">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-fg-primary truncate">
                       <span>{item.pageIcon || '📄'}</span>
                       <span className="truncate">{item.pageTitle}</span>
-                      <span className="text-[10px] text-slate-500 ml-auto font-mono">
+                      <span className="text-ui-2xs text-fg-muted ml-auto font-mono">
                         {item.blockType === 'page_title' ? '标题' : item.blockType}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                    <div className="text-xs text-fg-secondary mt-1 line-clamp-2 leading-relaxed">
                       {renderHighlightedSnippet(item.snippet, query.trim())}
                     </div>
                   </div>
                   {isSelected && (
                     <CornerDownLeft
                       size={12}
-                      className="text-sky-400 shrink-0 self-center opacity-70"
+                      className="text-brand-primary shrink-0 self-center opacity-70"
                     />
                   )}
-                </div>
+                </button>
               );
             })
           )}
         </div>
 
         {/* 底部按键提示栏 */}
-        <div className="flex items-center justify-between px-4 py-2 border-t border-border-subtle bg-canvas-sidebar text-[10.5px] text-fg-muted">
+        <div className="flex items-center justify-between px-4 py-2 border-t border-border-subtle bg-canvas-sidebar text-ui-105 text-fg-muted">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
-              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
+              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-micro font-mono">
                 <ArrowUp size={9} className="inline" />
               </kbd>
-              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
+              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-micro font-mono">
                 <ArrowDown size={9} className="inline" />
               </kbd>
               <span>移动</span>
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-[4px] font-mono">
+              <kbd className="px-1 py-0.5 bg-canvas-elevated border border-border-default rounded-micro font-mono">
                 Enter
               </kbd>
               <span>跳转</span>
@@ -374,7 +376,7 @@ export const DocGlobalSearchModal: React.FC<DocGlobalSearchModalProps> = ({
           </div>
           <span>全库检索</span>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

@@ -129,20 +129,20 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
       <div className="shrink-0 p-3 border-b border-white/[0.08] flex flex-col gap-2.5 bg-canvas-default/30 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2.5 flex-wrap sm:flex-nowrap">
           {/* 搜索过滤框 */}
-          <div className="relative flex-1 min-w-[140px]">
+          <div className="relative flex-1 min-w-cat-min">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg-muted pointer-events-none shrink-0" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="快速检索服务、目标或端口..."
-              className="w-full h-8 pl-8 pr-3 text-xs rounded-lg bg-black/40 border border-white/[0.08] text-fg-primary placeholder-fg-muted/60 focus:outline-none focus:border-brand-primary/60 transition-colors"
+              className="w-full h-8 pl-8 pr-3 text-xs rounded-lg vk-input focus:outline-none transition-colors"
             />
             {searchTerm && (
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-fg-muted hover:text-fg-primary"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ui-2xs text-fg-muted hover:text-fg-primary"
               >
                 ✕
               </button>
@@ -151,8 +151,8 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
 
           {/* 状态统计与全局操作按钮 */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="px-2 py-1 rounded bg-white/[0.04] border border-white/[0.06] flex items-center gap-1.5 text-[11px] font-mono text-fg-secondary shrink-0 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)] shrink-0" />
+            <div className="px-2 py-1 rounded bg-mist-hover border border-border-subtle flex items-center gap-1.5 text-ui-xs font-mono tabular-nums text-fg-secondary shrink-0 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-intent-success shrink-0" />
               <span>
                 {runningServices}/{totalServices} 运行中
               </span>
@@ -193,7 +193,7 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
 
         {/* 集群快捷筛选标签 */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar text-xs">
-          <span className="text-[11px] text-fg-muted shrink-0 flex items-center gap-1 whitespace-nowrap">
+          <span className="text-ui-xs text-fg-muted shrink-0 flex items-center gap-1 whitespace-nowrap">
             <Filter className="w-3 h-3 shrink-0" />
             分类:
           </span>
@@ -212,10 +212,10 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setSelectedClusterFilter(tab.id)}
-                className={`px-2 py-0.5 rounded text-[11px] whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-2 py-0.5 rounded text-ui-xs whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'bg-brand-primary/20 text-brand-primary border border-brand-primary/40 font-medium'
-                    : 'text-fg-secondary hover:text-fg-primary hover:bg-white/[0.05] border border-transparent'
+                    ? 'bg-brand-subtle text-brand-primary border border-brand-border font-medium'
+                    : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover border border-transparent'
                 }`}
               >
                 {tab.label}
@@ -253,7 +253,7 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                     <span className="text-xs font-semibold text-fg-primary tracking-tight truncate min-w-0">
                       {cluster.name}
                     </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-fg-secondary shrink-0 whitespace-nowrap">
+                    <span className="text-ui-2xs font-mono tabular-nums px-1.5 py-0.5 rounded bg-mist-hover text-fg-secondary shrink-0 whitespace-nowrap">
                       {clusterRunningCount}/{cluster.items.length}
                     </span>
                   </div>
@@ -265,7 +265,7 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                       disabled={hasTransitioning}
                       onClick={() => onStartCluster(cluster)}
                       title={`一键拉起 ${cluster.name}`}
-                      className="h-6 px-2 rounded-md text-[11px] border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 tactile-btn flex items-center gap-1 shrink-0 whitespace-nowrap disabled:opacity-50"
+                      className="h-6 px-2 rounded-md text-ui-xs border border-intent-success-border bg-intent-success-bg hover:bg-intent-success/20 text-intent-success-fg tactile-btn flex items-center gap-1 shrink-0 whitespace-nowrap disabled:opacity-50"
                     >
                       <Play className="w-2.5 h-2.5 fill-current shrink-0" />
                       <span>启动</span>
@@ -275,7 +275,7 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                       disabled={hasTransitioning}
                       onClick={() => onStopCluster(cluster)}
                       title={`一键关闭 ${cluster.name}`}
-                      className="h-6 px-2 rounded-md text-[11px] border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 tactile-btn flex items-center gap-1 shrink-0 whitespace-nowrap disabled:opacity-50"
+                      className="h-6 px-2 rounded-md text-ui-xs border border-intent-danger-border bg-intent-danger-bg hover:bg-intent-danger/20 text-intent-danger-fg tactile-btn flex items-center gap-1 shrink-0 whitespace-nowrap disabled:opacity-50"
                     >
                       <Square className="w-2.5 h-2.5 fill-current shrink-0" />
                       <span>停止</span>
@@ -317,10 +317,10 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                               type="button"
                               onClick={() => item.url && onOpenUrl(item.url)}
                               title={isRunning ? `点击在浏览器打开 ${item.url}` : `服务未运行 (端口 :${item.port})`}
-                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all shrink-0 whitespace-nowrap ${
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-ui-2xs font-mono border transition-all shrink-0 whitespace-nowrap ${
                                 isRunning
-                                  ? 'bg-sky-500/15 border-sky-400/40 text-sky-300 hover:bg-sky-500/25 hover:border-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.3)] cursor-pointer'
-                                  : 'bg-white/[0.04] border-white/[0.08] text-fg-muted cursor-default'
+                                  ? 'bg-brand-subtle border-intent-info-border text-intent-info-fg hover:bg-brand-primary/25 cursor-pointer'
+                                  : 'bg-mist-hover border-border-default text-fg-muted cursor-default'
                               }`}
                             >
                               <span>:{item.port}</span>
@@ -332,7 +332,7 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                           {isRunning && item.pids && item.pids.length > 0 && (
                             <span
                               title={`真实存活进程 PID: ${item.pids.join(', ')}`}
-                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.2)] shrink-0 whitespace-nowrap"
+                              className="inline-flex items-center px-1.5 py-0.5 rounded text-ui-2xs font-mono bg-intent-success-bg border border-intent-success-border text-intent-success-fg shrink-0 whitespace-nowrap"
                             >
                               PID: {item.pids[0]}{item.pids.length > 1 ? `+${item.pids.length - 1}` : ''}
                             </span>
@@ -342,7 +342,7 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                         {/* 右侧：状态指示灯与启停控制开关 */}
                         <div className="flex items-center gap-2.5 shrink-0">
                           {/* 状态呼吸指示灯 */}
-                          <div className="flex items-center gap-1.5 font-mono text-[11px] shrink-0 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 font-mono text-ui-xs shrink-0 whitespace-nowrap">
                             {item.status === 'running' && (
                               <>
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse shrink-0" />
@@ -383,10 +383,10 @@ export const SwitchboardPanel: React.FC<SwitchboardPanelProps> = ({
                               }
                             }}
                             title={isRunning ? `停止 ${item.name}` : `启动 ${item.name}`}
-                            className={`h-6 px-2 rounded-md text-[11px] border flex items-center gap-1 transition-all tactile-btn shrink-0 whitespace-nowrap disabled:opacity-50 ${
+                            className={`h-6 px-2 rounded-md text-ui-xs border flex items-center gap-1 transition-all tactile-btn shrink-0 whitespace-nowrap disabled:opacity-50 ${
                               isRunning
-                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20'
-                                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+                                ? 'bg-intent-danger-bg border-intent-danger-border text-intent-danger-fg hover:bg-intent-danger/20'
+                                : 'bg-intent-success-bg border-intent-success-border text-intent-success-fg hover:bg-intent-success/20'
                             }`}
                           >
                             {isRunning ? (

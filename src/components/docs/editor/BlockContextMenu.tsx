@@ -238,11 +238,11 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           zIndex: 999999,
         }}
         onContextMenu={(e) => e.preventDefault()}
-        className="w-64 bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl p-2 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100 space-y-2 pointer-events-auto"
+        className="w-64 bg-canvas-code/95 backdrop-blur-2xl border border-white/20 rounded-2xl shadow-2xl p-2 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-100 space-y-2 pointer-events-auto"
       >
         {/* 1. 行内排版工具行 */}
         <div>
-          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 mb-1 px-1">
+          <div className="text-ui-2xs uppercase font-mono tracking-wider text-slate-500 mb-1 px-1">
             {hasSelection ? '选区排版格式' : '快捷排版'}
           </div>
           <div className="flex items-center gap-0.5 bg-white/[0.03] p-1 rounded-xl border border-white/5">
@@ -314,7 +314,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
               }`}
               title="文字高亮"
             >
-              <span className="text-[12px] font-bold leading-none">A</span>
+              <span className="text-ui-sm font-bold leading-none">A</span>
               <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-2.5 h-0.5 rounded-full bg-yellow-400" />
             </button>
             <div className="w-px h-3.5 bg-white/10 mx-0.5" />
@@ -378,7 +378,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
                   onClose();
                 }}
                 title="清除高亮"
-                className="w-5 h-5 rounded-md border border-white/20 hover:scale-110 transition-transform bg-transparent flex items-center justify-center text-slate-400 text-[10px]"
+                className="w-5 h-5 rounded-md border border-white/20 hover:scale-110 transition-transform bg-transparent flex items-center justify-center text-slate-400 text-ui-2xs"
               >
                 ✕
               </button>
@@ -388,7 +388,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
 
         {/* 2. 块级转换 (Turn into...) 包含标题二级子弹窗聚合 */}
         <div className="pt-1 border-t border-white/5">
-          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 mb-1 px-1">
+          <div className="text-ui-2xs uppercase font-mono tracking-wider text-slate-500 mb-1 px-1">
             转换为... (Turn into)
           </div>
           <div className="space-y-0.5 pr-0.5">
@@ -516,7 +516,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
 
         {/* 3. 剪贴板动作 */}
         {hasSelection && (
-          <div className="pt-1 border-t border-white/5 flex items-center gap-1 text-[11px] text-slate-400">
+          <div className="pt-1 border-t border-white/5 flex items-center gap-1 text-ui-xs text-slate-400">
             <button
               onMouseDown={(e) => e.preventDefault()}
               onClick={onCopy}
@@ -554,9 +554,9 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           onMouseEnter={handleCancelCloseSubmenu}
           onMouseLeave={handleScheduleCloseSubmenu}
           onContextMenu={(e) => e.preventDefault()}
-          className="w-48 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
+          className="w-48 max-h-[calc(100vh-24px)] overflow-y-auto bg-canvas-code/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
         >
-          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
+          <div className="text-ui-2xs uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
             选择标题层级
           </div>
           <button
@@ -568,7 +568,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
               <Heading1 size={13} className="text-sky-400" />
               <span className="font-semibold text-white">一级标题</span>
             </div>
-            <span className="text-[10px] text-slate-500 font-mono">H1</span>
+            <span className="text-ui-2xs text-slate-500 font-mono">H1</span>
           </button>
           <button
             onMouseDown={(e) => e.preventDefault()}
@@ -579,7 +579,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
               <Heading2 size={13} className="text-emerald-400" />
               <span className="font-medium text-slate-200">二级小节</span>
             </div>
-            <span className="text-[10px] text-slate-500 font-mono">H2</span>
+            <span className="text-ui-2xs text-slate-500 font-mono">H2</span>
           </button>
           <button
             onMouseDown={(e) => e.preventDefault()}
@@ -590,7 +590,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
               <Heading3 size={13} className="text-amber-400" />
               <span className="text-slate-300">三级重点</span>
             </div>
-            <span className="text-[10px] text-slate-500 font-mono">H3</span>
+            <span className="text-ui-2xs text-slate-500 font-mono">H3</span>
           </button>
         </div>
       )}
@@ -612,9 +612,9 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
           onMouseEnter={handleCancelCloseSubmenu}
           onMouseLeave={handleScheduleCloseSubmenu}
           onContextMenu={(e) => e.preventDefault()}
-          className="w-64 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#0c101a]/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
+          className="w-64 max-h-[calc(100vh-24px)] overflow-y-auto bg-canvas-code/95 backdrop-blur-2xl border border-white/20 rounded-xl shadow-2xl p-1.5 text-slate-200 select-none animate-in fade-in zoom-in-95 duration-75 space-y-0.5 pointer-events-auto"
         >
-          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
+          <div className="text-ui-2xs uppercase font-mono tracking-wider text-slate-500 px-2 py-0.5">
             选择文档模板
           </div>
           {DOC_TEMPLATES.map((tmpl) => (
@@ -636,7 +636,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
                 <span className="text-sm leading-none shrink-0">{tmpl.icon}</span>
                 <span className="truncate">{tmpl.name}</span>
               </div>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 font-mono shrink-0">
+              <span className="text-ui-2xs px-1.5 py-0.5 rounded bg-white/5 text-slate-400 font-mono shrink-0">
                 {tmpl.category}
               </span>
             </button>

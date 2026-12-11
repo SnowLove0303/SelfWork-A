@@ -91,12 +91,12 @@ export const TableNineGridAlignment: React.FC<{
   className?: string;
 }> = ({ currentH, currentV, onSelect, className = '' }) => {
   return (
-    <div className={`p-1.5 bg-[#161b22] border border-white/10 rounded-xl shadow-2xl ${className}`}>
-      <div className="text-[10px] text-slate-400 font-medium px-1 mb-1 flex items-center justify-between">
+    <div className={`p-1.5 bg-canvas-surface border border-white/10 rounded-xl shadow-2xl ${className}`}>
+      <div className="text-ui-2xs text-slate-400 font-medium px-1 mb-1 flex items-center justify-between">
         <span>对齐方式 (Word 9宫格)</span>
-        <span className="text-[9px] text-sky-400/80 font-mono">水平×垂直</span>
+        <span className="text-ui-3xs text-sky-400/80 font-mono">水平×垂直</span>
       </div>
-      <div className="grid grid-cols-3 gap-1 w-[96px] h-[96px]">
+      <div className="grid grid-cols-3 gap-1 w-24 h-24">
         {NINE_GRID_CONFIG.map((item) => {
           const isActive = item.hAlign === currentH && item.vAlign === currentV;
           return (
@@ -115,7 +115,7 @@ export const TableNineGridAlignment: React.FC<{
               }`}
             >
               {/* 微对齐视效指示块 */}
-              <div className="w-5 h-5 relative border border-dashed border-white/20 rounded-[3px]">
+              <div className="w-5 h-5 relative border border-dashed border-white/20 rounded-xs">
                 <span
                   className={`absolute w-1.5 h-1.5 rounded-full ${
                     isActive ? 'bg-brand-primary' : 'bg-fg-muted'
@@ -139,8 +139,8 @@ export const TableShadingPicker: React.FC<{
   className?: string;
 }> = ({ currentColor, onSelect, className = '' }) => {
   return (
-    <div className={`p-1.5 bg-[#161b22] border border-white/10 rounded-xl shadow-2xl w-[140px] ${className}`}>
-      <div className="text-[10px] text-slate-400 font-medium px-1 mb-1 flex items-center justify-between">
+    <div className={`p-1.5 bg-canvas-surface border border-white/10 rounded-xl shadow-2xl w-36 ${className}`}>
+      <div className="text-ui-2xs text-slate-400 font-medium px-1 mb-1 flex items-center justify-between">
         <span>底纹颜色</span>
         <PaintBucket size={10} className="text-slate-400" />
       </div>
@@ -164,7 +164,7 @@ export const TableShadingPicker: React.FC<{
               style={{ backgroundColor: c.value || 'transparent' }}
             >
               {!c.value ? (
-                <div className="w-full h-full border border-dashed border-white/30 rounded-md flex items-center justify-center text-[9px] text-slate-400">
+                <div className="w-full h-full border border-dashed border-white/30 rounded-md flex items-center justify-center text-ui-3xs text-slate-400">
                   ×
                 </div>
               ) : isSelected ? (
@@ -284,7 +284,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
       ref={menuRef}
       data-table-popup="true"
       style={{ left: `${Math.max(8, clampedX)}px`, top: `${Math.max(8, clampedY)}px` }}
-      className="fixed z-[999995] w-[224px] rounded-2xl bg-[#161b22]/95 backdrop-blur-2xl border border-white/10 shadow-2xl p-1.5 text-[12px] text-slate-300 select-none animate-in fade-in zoom-in-95 duration-100"
+      className="fixed z-[999995] w-56 rounded-2xl bg-canvas-surface/95 backdrop-blur-2xl border border-white/10 shadow-2xl p-1.5 text-ui-sm text-slate-300 select-none animate-in fade-in zoom-in-95 duration-100"
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* 顶部 Word 风格浮动微格式工具栏 (Mini Toolbar) */}
@@ -321,7 +321,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
         >
           <Strikethrough size={12} />
         </button>
-        <div className="w-[1px] h-3 bg-white/10" />
+        <div className="w-px h-3 bg-white/10" />
         {/* 9 宫格对齐微按钮 */}
         <button
           type="button"
@@ -384,14 +384,14 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
 
       {/* 多选范围指示器 */}
       {isRangeActive && (
-        <div className="mb-1 px-2.5 py-1 rounded-xl bg-sky-500/15 border border-sky-500/25 text-sky-300 text-[11px] font-medium flex items-center justify-between">
+        <div className="mb-1 px-2.5 py-1 rounded-xl bg-sky-500/15 border border-sky-500/25 text-sky-300 text-ui-xs font-medium flex items-center justify-between">
           <span>已选中 {selectedCellCount} 个单元格</span>
-          <span className="text-[10px] text-sky-400/80 font-mono">矩阵</span>
+          <span className="text-ui-2xs text-sky-400/80 font-mono">矩阵</span>
         </div>
       )}
 
       {/* 1. 剪贴板与数据操作组 */}
-      <div className="px-1.5 py-0.5 text-[10px] font-medium text-slate-500 uppercase tracking-wider flex items-center justify-between">
+      <div className="px-1.5 py-0.5 text-ui-2xs font-medium text-slate-500 uppercase tracking-wider flex items-center justify-between">
         <span>剪贴板与数据</span>
       </div>
       <button
@@ -406,7 +406,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
           <Copy size={13} className="text-sky-400" />
           <span>{isRangeActive ? '复制选中单元格 (TSV)' : '复制当前单元格'}</span>
         </span>
-        <span className="text-[10px] text-slate-500 font-mono">Ctrl+C</span>
+        <span className="text-ui-2xs text-slate-500 font-mono">Ctrl+C</span>
       </button>
 
       <button
@@ -421,7 +421,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
           <Eraser size={13} className="text-amber-400" />
           <span>{isRangeActive ? `清空所选 ${selectedCellCount} 格内容` : '清空当前格内容'}</span>
         </span>
-        <span className="text-[10px] text-slate-500 font-mono">Del</span>
+        <span className="text-ui-2xs text-slate-500 font-mono">Del</span>
       </button>
 
       <div className="my-1 border-t border-white/[0.08]" />
@@ -450,7 +450,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onInsertRowAbove();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-emerald-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-emerald-300 text-left cursor-pointer text-ui-xs"
             >
               <ArrowUp size={11} className="text-emerald-400" />
               <span>在上方插入行</span>
@@ -461,7 +461,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onInsertRowBelow();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-emerald-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-emerald-300 text-left cursor-pointer text-ui-xs"
             >
               <ArrowDown size={11} className="text-emerald-400" />
               <span>在下方插入行</span>
@@ -472,7 +472,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onInsertColLeft();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-sky-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-sky-300 text-left cursor-pointer text-ui-xs"
             >
               <ArrowLeft size={11} className="text-sky-400" />
               <span>在左侧插入列</span>
@@ -483,7 +483,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onInsertColRight();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-sky-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-sky-300 text-left cursor-pointer text-ui-xs"
             >
               <ArrowRight size={11} className="text-sky-400" />
               <span>在右侧插入列</span>
@@ -517,7 +517,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onDeleteRow();
                 onClose();
               }}
-              className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-[11px] ${
+              className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-ui-xs ${
                 rowCount <= 1
                   ? 'opacity-30 cursor-not-allowed text-slate-500'
                   : 'hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 cursor-pointer'
@@ -533,7 +533,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onDeleteCol();
                 onClose();
               }}
-              className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-[11px] ${
+              className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-ui-xs ${
                 colCount <= 1
                   ? 'opacity-30 cursor-not-allowed text-slate-500'
                   : 'hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 cursor-pointer'
@@ -548,7 +548,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onClearRow();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-amber-500/15 text-slate-300 hover:text-amber-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-amber-500/15 text-slate-300 hover:text-amber-300 text-left cursor-pointer text-ui-xs"
             >
               <Eraser size={11} className="text-amber-400" />
               <span>清空当前行内容</span>
@@ -559,7 +559,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onClearCol();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-amber-500/15 text-slate-300 hover:text-amber-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-amber-500/15 text-slate-300 hover:text-amber-300 text-left cursor-pointer text-ui-xs"
             >
               <Eraser size={11} className="text-amber-400" />
               <span>清空当前列内容</span>
@@ -570,7 +570,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onDeleteTable();
                 onClose();
               }}
-              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 text-left cursor-pointer text-ui-xs"
             >
               <Trash2 size={11} />
               <span>删除整张表格</span>
@@ -603,7 +603,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onToggleHeaderRow();
                 onClose();
               }}
-              className="w-full flex items-center justify-between px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-indigo-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center justify-between px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-indigo-300 text-left cursor-pointer text-ui-xs"
             >
               <span className="flex items-center gap-2">
                 {hasHeaderRow ? <ToggleRight size={13} className="text-indigo-400" /> : <ToggleLeft size={13} className="text-slate-500" />}
@@ -617,7 +617,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
                 onToggleBandedRows();
                 onClose();
               }}
-              className="w-full flex items-center justify-between px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-purple-300 text-left cursor-pointer text-[11px]"
+              className="w-full flex items-center justify-between px-2 py-1 rounded-md hover:bg-white/5 text-slate-300 hover:text-purple-300 text-left cursor-pointer text-ui-xs"
             >
               <span className="flex items-center gap-2">
                 {hasBandedRows ? <ToggleRight size={13} className="text-purple-400" /> : <ToggleLeft size={13} className="text-slate-500" />}
@@ -632,7 +632,7 @@ const TableContextMenu: React.FC<TableContextMenuProps> = ({
       <div className="my-1 border-t border-white/[0.08]" />
 
       {/* 4. 几何与分布 (Word 风格) */}
-      <div className="px-1.5 py-0.5 text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+      <div className="px-1.5 py-0.5 text-ui-2xs font-medium text-slate-500 uppercase tracking-wider">
         尺寸与分布
       </div>
       <button
@@ -1272,7 +1272,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         } else {
           const codeEl = document.createElement('code');
           codeEl.className =
-            'px-1.5 py-0.5 mx-0.5 rounded bg-white/[0.08] text-amber-200/90 font-mono text-[12px] border border-white/[0.06]';
+            'px-1.5 py-0.5 mx-0.5 rounded bg-white/[0.08] text-amber-200/90 font-mono text-ui-sm border border-white/[0.06]';
           const frag = range.extractContents();
           codeEl.appendChild(frag);
           range.insertNode(codeEl);
@@ -1510,37 +1510,37 @@ export const TableBlock: React.FC<TableBlockProps> = ({
     <div
       ref={tableContainerRef}
       id={`block-${block.id}`}
-      className="group/table relative my-3.5 rounded-2xl bg-[#0d1117] border border-white/[0.08] shadow-2xl overflow-hidden transition-all hover:border-white/[0.14]"
+      className="group/table relative my-3.5 rounded-2xl bg-canvas-code border border-white/[0.08] shadow-2xl overflow-hidden transition-all hover:border-white/[0.14]"
     >
       {/* 顶部极简指示条 (Header Bar) */}
-      <div className="h-9 px-3 bg-[#161b22]/90 border-b border-white/[0.06] flex items-center justify-between select-none">
+      <div className="h-9 px-3 bg-canvas-surface/90 border-b border-white/[0.06] flex items-center justify-between select-none">
         {/* 左侧表格元数据与规格指示 */}
-        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
+        <div className="flex items-center gap-2 text-ui-xs font-mono text-slate-400">
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.06] text-indigo-400 font-medium">
             <Table size={12} />
             <span>数据表格</span>
           </div>
-          <span className="text-slate-500 text-[10px]">
+          <span className="text-slate-500 text-ui-2xs">
             {colCount} 列 × {rowCount} 行
           </span>
           {isRangeActive ? (
-            <span className="text-sky-400 text-[10px] bg-sky-500/15 px-2 py-0.5 rounded-md border border-sky-500/30 font-medium">
+            <span className="text-sky-400 text-ui-2xs bg-sky-500/15 px-2 py-0.5 rounded-md border border-sky-500/30 font-medium">
               已选 {selectedCellCount} 格 ({normalizedRange!.minR + 1},{normalizedRange!.minC + 1}) → ({normalizedRange!.maxR + 1},{normalizedRange!.maxC + 1})
             </span>
           ) : activeCell ? (
-            <span className="text-slate-500 text-[10px]">
+            <span className="text-slate-500 text-ui-2xs">
               第 {activeCell.rIdx + 1} 行 · 第 {activeCell.cIdx + 1} 列
             </span>
           ) : null}
         </div>
 
         {/* 右侧极简辅助操作 */}
-        <div className="flex items-center gap-1 text-[11px]">
+        <div className="flex items-center gap-1 text-ui-xs">
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleCopyMarkdown}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-slate-200 transition-colors cursor-pointer text-[10px]"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-400 hover:text-slate-200 transition-colors cursor-pointer text-ui-2xs"
             title="复制为标准 Markdown 表格"
           >
             {copied ? (
@@ -1570,7 +1570,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
       <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-white/10 hover:scrollbar-thumb-white/20 scrollbar-track-transparent select-text p-2.5">
         <div className="relative inline-block min-w-full">
           <table
-            className="border-collapse text-left font-sans text-[13px] border border-white/[0.12] bg-[#0d1117]"
+            className="border-collapse text-left font-sans text-ui border border-white/[0.12] bg-canvas-code"
             style={{
               tableLayout: 'fixed',
               width: `${Math.max(totalTableWidth, 100)}px`,
@@ -1593,7 +1593,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
                     key={rIdx}
                     className={`group/row transition-colors relative ${
                       isHeader
-                        ? 'bg-[#161b22] font-semibold text-slate-100'
+                        ? 'bg-canvas-surface font-semibold text-slate-100'
                         : isBanded
                         ? 'bg-white/[0.025] hover:bg-white/[0.04]'
                         : 'hover:bg-white/[0.02]'
@@ -1826,10 +1826,10 @@ export const TableBlock: React.FC<TableBlockProps> = ({
                           {rIdx === 0 && (
                             <div
                               onMouseDown={(e) => handleResizeStart(e, cIdx)}
-                              className="absolute top-0 right-[-3px] bottom-0 w-[6px] cursor-col-resize hover:bg-sky-500/40 active:bg-sky-500 z-20 select-none group/resize"
+                              className="absolute top-0 right-[-3px] bottom-0 w-1.5 cursor-col-resize hover:bg-sky-500/40 active:bg-sky-500 z-20 select-none group/resize"
                               title="左右拖动调整列宽"
                             >
-                              <div className="w-[1px] h-full mx-auto bg-transparent group-hover/resize:bg-sky-400 group-active/resize:bg-sky-400 transition-colors" />
+                              <div className="w-px h-full mx-auto bg-transparent group-hover/resize:bg-sky-400 group-active/resize:bg-sky-400 transition-colors" />
                             </div>
                           )}
 
@@ -1950,7 +1950,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
           </table>
 
           {/* 表格底部极简辅助扩展栏 */}
-          <div className="flex items-center gap-3 mt-1.5 px-1 text-[11px] text-slate-500 select-none">
+          <div className="flex items-center gap-3 mt-1.5 px-1 text-ui-xs text-slate-500 select-none">
             <button
               type="button"
               onClick={handleAddRow}
@@ -1986,9 +1986,9 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         <div
           data-table-popup="true"
           style={{ left: `${activeColMenu.x}px`, top: `${activeColMenu.y}px` }}
-          className="fixed z-[999996] w-48 rounded-xl bg-[#161b22]/95 backdrop-blur-xl border border-white/10 shadow-2xl p-1.5 text-[12px] text-slate-300 select-none animate-in fade-in zoom-in-95"
+          className="fixed z-[999996] w-48 rounded-xl bg-canvas-surface/95 backdrop-blur-xl border border-white/10 shadow-2xl p-1.5 text-ui-sm text-slate-300 select-none animate-in fade-in zoom-in-95"
         >
-          <div className="px-2 py-0.5 text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-1">
+          <div className="px-2 py-0.5 text-ui-2xs font-medium text-slate-400 uppercase tracking-wider mb-1">
             第 {activeColMenu.cIdx + 1} 列快速设置
           </div>
           <button
@@ -2048,9 +2048,9 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         <div
           data-table-popup="true"
           style={{ left: `${activeRowMenu.x}px`, top: `${activeRowMenu.y}px` }}
-          className="fixed z-[999996] w-48 rounded-xl bg-[#161b22]/95 backdrop-blur-xl border border-white/10 shadow-2xl p-1.5 text-[12px] text-slate-300 select-none animate-in fade-in zoom-in-95"
+          className="fixed z-[999996] w-48 rounded-xl bg-canvas-surface/95 backdrop-blur-xl border border-white/10 shadow-2xl p-1.5 text-ui-sm text-slate-300 select-none animate-in fade-in zoom-in-95"
         >
-          <div className="px-2 py-0.5 text-[10px] font-medium text-slate-400 uppercase tracking-wider mb-1">
+          <div className="px-2 py-0.5 text-ui-2xs font-medium text-slate-400 uppercase tracking-wider mb-1">
             第 {activeRowMenu.rIdx + 1} 行快速设置
           </div>
           <button

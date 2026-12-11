@@ -57,28 +57,28 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
     switch (level) {
       case 'info':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-brand-subtle text-[#69aeee] border border-brand-border/50 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-micro text-ui-2xs bg-brand-subtle text-intent-info-fg border border-brand-border/50 shrink-0 whitespace-nowrap">
             <Info className="w-2.5 h-2.5 shrink-0" />
             INFO
           </span>
         );
       case 'success':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-[#2f9952]/15 text-[#74bb8c] border border-[#2f9952]/30 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-micro text-ui-2xs bg-intent-success-bg text-intent-success-fg border border-intent-success-border shrink-0 whitespace-nowrap">
             <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
             OK
           </span>
         );
       case 'warn':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-[#f27b13]/15 text-[#f6a762] border border-[#f27b13]/30 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-micro text-ui-2xs bg-intent-warning-bg text-intent-warning-fg border border-intent-warning-border shrink-0 whitespace-nowrap">
             <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
             WARN
           </span>
         );
       case 'error':
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-[4px] text-[10px] bg-[#e53232]/15 text-[#f29999] border border-[#e53232]/30 shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-micro text-ui-2xs bg-intent-danger-bg text-intent-danger-fg border border-intent-danger-border shrink-0 whitespace-nowrap">
             <AlertCircle className="w-2.5 h-2.5 shrink-0" />
             ERR
           </span>
@@ -87,15 +87,15 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar border-l border-border-default shadow-[inset_1px_0_0_rgba(235,244,255,0.05)] select-text min-w-0">
-      {/* 终端顶部操作栏：严格对齐主工作区 h-[49px] 水平基线，筛选条分置次行防窄抽屉溢出 */}
-      <div className="shrink-0 h-[49px] px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-2 bg-canvas-sidebar min-w-0">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-canvas-sidebar border-l border-border-default select-text min-w-0">
+      {/* 终端顶部操作栏：严格对齐主工作区 h-header 水平基线，筛选条分置次行防窄抽屉溢出 */}
+      <div className="shrink-0 h-header px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-2 bg-canvas-sidebar min-w-0">
         <div className="flex items-center gap-1.5 min-w-0 shrink">
-          <Terminal className="w-3.5 h-3.5 text-[#7cc4ff] shrink-0" />
-          <span className="text-[12.5px] font-semibold text-fg-primary tracking-tight whitespace-nowrap truncate">
+          <Terminal className="w-3.5 h-3.5 text-brand-sky shrink-0" />
+          <span className="text-ui-md font-semibold text-fg-primary tracking-tight whitespace-nowrap truncate">
             报文
           </span>
-          <span className="text-[11px] tabular-nums text-fg-muted shrink-0">
+          <span className="text-ui-xs tabular-nums text-fg-muted shrink-0">
             {logs.length}
           </span>
         </div>
@@ -106,9 +106,9 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
             type="button"
             onClick={() => setAutoScroll((prev) => !prev)}
             title={autoScroll ? '已开启自动滚屏 (点击暂停)' : '已锁定滚屏 (点击开启)'}
-            className={`h-6 w-6 rounded-[6px] flex items-center justify-center transition-colors shrink-0 ${
+            className={`h-6 w-6 rounded-control flex items-center justify-center transition-colors shrink-0 ${
               autoScroll
-                ? 'bg-brand-subtle text-[#77bdfc]'
+                ? 'bg-brand-subtle text-brand-sky'
                 : 'vk-btn-ghost text-fg-muted'
             }`}
           >
@@ -120,10 +120,10 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
             onClick={handleCopy}
             disabled={logs.length === 0}
             title="复制全部报文"
-            className="h-6 w-6 rounded-[6px] vk-btn-ghost flex items-center justify-center shrink-0 disabled:opacity-35"
+            className="h-6 w-6 rounded-control vk-btn-ghost flex items-center justify-center shrink-0 disabled:opacity-35"
           >
             {copied ? (
-              <Check className="w-3 h-3 text-[#52aa6f] shrink-0" />
+              <Check className="w-3 h-3 text-intent-success shrink-0" />
             ) : (
               <Copy className="w-3 h-3 shrink-0" />
             )}
@@ -134,7 +134,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
             onClick={onClearLogs}
             disabled={logs.length === 0}
             title="清空报文"
-            className="h-6 w-6 rounded-[6px] vk-btn-ghost hover:text-[#f29999] hover:bg-[#e95454]/[0.14] flex items-center justify-center shrink-0 disabled:opacity-35"
+            className="h-6 w-6 rounded-control vk-btn-ghost hover:text-intent-danger-fg hover:bg-intent-danger-bg flex items-center justify-center shrink-0 disabled:opacity-35"
           >
             <Trash2 className="w-3 h-3 shrink-0" />
           </button>
@@ -144,7 +144,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
               type="button"
               onClick={onClose}
               title="收起报文面板"
-              className="h-6 w-6 rounded-[6px] vk-btn-ghost flex items-center justify-center shrink-0 ml-0.5"
+              className="h-6 w-6 rounded-control vk-btn-ghost flex items-center justify-center shrink-0 ml-0.5"
             >
               <X className="w-3.5 h-3.5 shrink-0" />
             </button>
@@ -154,13 +154,13 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
 
       {/* 日志级别内凹分段筛选条 */}
       <div className="shrink-0 px-3 py-2 border-b border-border-subtle bg-canvas-sidebar select-none">
-        <div className="grid grid-cols-4 gap-0.5 vk-track p-0.5 rounded-[7px]">
+        <div className="grid grid-cols-4 gap-0.5 vk-track p-0.5 rounded-track">
           {(['all', 'info', 'warn', 'error'] as const).map((lvl) => (
             <button
               key={lvl}
               type="button"
               onClick={() => setFilterLevel(lvl === filterLevel ? 'all' : lvl)}
-              className={`py-1 rounded-[5px] text-[10.5px] text-center transition-all whitespace-nowrap ${
+              className={`py-1 rounded-item text-ui-105 text-center transition-all whitespace-nowrap ${
                 filterLevel === lvl
                   ? 'vk-seg-active text-fg-primary font-medium'
                   : 'border border-transparent text-fg-muted hover:text-fg-primary'
@@ -175,11 +175,11 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
       {/* 终端报文输出区域 */}
       <div
         ref={logContainerRef}
-        className="flex-1 p-3 overflow-y-auto font-mono text-[11.5px] leading-relaxed space-y-2 select-text min-w-0 bg-canvas-inset/60"
+        className="flex-1 p-3 overflow-y-auto font-mono text-ui-115 leading-relaxed space-y-2 select-text min-w-0 bg-canvas-inset/60"
       >
         {filteredLogs.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-fg-muted gap-2.5 select-none font-sans">
-            <div className="w-10 h-10 rounded-[10px] border border-border-default bg-canvas-elevated flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-surface border border-border-default bg-canvas-elevated flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5 text-fg-muted" />
             </div>
             <p className="text-xs text-fg-muted">暂无执行报文</p>
@@ -188,15 +188,15 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ logs, onClearLog
           filteredLogs.map((log) => (
             <div
               key={log.id}
-              className="group p-2 rounded-[6px] bg-canvas-elevated/40 hover:bg-canvas-elevated/80 transition-colors border border-border-subtle min-w-0"
+              className="group p-2 rounded-control bg-canvas-elevated/40 hover:bg-canvas-elevated/80 transition-colors border border-border-subtle min-w-0"
             >
-              <div className="flex items-center gap-2 mb-1 flex-wrap text-[10px]">
+              <div className="flex items-center gap-2 mb-1 flex-wrap text-ui-2xs">
                 <span className="text-fg-muted flex items-center gap-1 shrink-0 whitespace-nowrap tabular-nums">
                   <Clock className="w-2.5 h-2.5 shrink-0" />
                   {log.timestamp}
                 </span>
                 {getLevelBadge(log.level)}
-                <span className="px-1.5 py-0.2 rounded-[4px] bg-canvas-card border border-border-subtle text-fg-secondary font-sans shrink-0 whitespace-nowrap">
+                <span className="px-1.5 py-0.2 rounded-micro bg-canvas-card border border-border-subtle text-fg-secondary font-sans shrink-0 whitespace-nowrap">
                   {log.target}
                 </span>
               </div>

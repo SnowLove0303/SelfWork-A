@@ -80,13 +80,13 @@ export const DocHistoryDrawer: React.FC<DocHistoryDrawerProps> = ({
   };
 
   return (
-    <div className="w-80 border-l border-white/10 bg-[#0c1017]/95 backdrop-blur-xl flex flex-col shrink-0 select-none z-30 shadow-2xl">
+    <div className="w-80 border-l border-white/10 bg-canvas-code/95 backdrop-blur-xl flex flex-col shrink-0 select-none z-30 shadow-2xl">
       {/* 头部标题与关闭 */}
-      <div className="h-[49px] px-4 border-b border-white/10 flex items-center justify-between bg-black/20">
+      <div className="h-header px-4 border-b border-white/10 flex items-center justify-between bg-black/20">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
           <History size={15} className="text-sky-400" />
           <span>版本历史与快照</span>
-          <span className="text-[10px] text-slate-500 font-mono">({snapshots.length})</span>
+          <span className="text-ui-2xs text-slate-500 font-mono">({snapshots.length})</span>
         </div>
         <button
           onClick={() => {
@@ -124,7 +124,15 @@ export const DocHistoryDrawer: React.FC<DocHistoryDrawerProps> = ({
             return (
               <div
                 key={snap.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleTogglePreview(snap)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleTogglePreview(snap);
+                  }
+                }}
                 className={`p-3 rounded-xl border transition-all cursor-pointer ${
                   isPreviewing
                     ? 'bg-sky-500/15 border-sky-500/50 shadow-lg shadow-sky-500/10 ring-1 ring-sky-500/30'
@@ -136,7 +144,7 @@ export const DocHistoryDrawer: React.FC<DocHistoryDrawerProps> = ({
                     <Clock size={12} className={isPreviewing ? 'text-sky-400' : 'text-slate-400'} />
                     <span>{formatRelative(snap.timestamp)}</span>
                     {snap.label && (
-                      <span className="text-[10px] px-1.5 py-0.2 bg-white/10 rounded text-slate-400">
+                      <span className="text-ui-2xs px-1.5 py-0.2 bg-white/10 rounded text-slate-400">
                         {snap.label}
                       </span>
                     )}
@@ -150,11 +158,11 @@ export const DocHistoryDrawer: React.FC<DocHistoryDrawerProps> = ({
                   </button>
                 </div>
 
-                <div className="text-[11px] text-slate-400 font-mono mb-2">
+                <div className="text-ui-xs text-slate-400 font-mono mb-2">
                   {formatTime(snap.timestamp)}
                 </div>
 
-                <div className="flex items-center justify-between pt-1.5 border-t border-white/[0.04] text-[11px] text-slate-400">
+                <div className="flex items-center justify-between pt-1.5 border-t border-white/[0.04] text-ui-xs text-slate-400">
                   <span className="text-slate-500">
                     {snap.blockCount} 块 · {snap.wordCount} 字
                   </span>
@@ -166,7 +174,7 @@ export const DocHistoryDrawer: React.FC<DocHistoryDrawerProps> = ({
                         e.stopPropagation();
                         handleTogglePreview(snap);
                       }}
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors flex items-center gap-1 ${
+                      className={`px-2 py-0.5 rounded text-ui-2xs font-medium transition-colors flex items-center gap-1 ${
                         isPreviewing
                           ? 'bg-sky-400 text-slate-950'
                           : 'bg-white/5 hover:bg-white/10 text-slate-300'
@@ -179,7 +187,7 @@ export const DocHistoryDrawer: React.FC<DocHistoryDrawerProps> = ({
                     <button
                       type="button"
                       onClick={(e) => handleRestore(snap, e)}
-                      className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition-colors flex items-center gap-1"
+                      className="px-2 py-0.5 rounded text-ui-2xs font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition-colors flex items-center gap-1"
                       title="回滚恢复到此版本"
                     >
                       <RotateCcw size={10} />

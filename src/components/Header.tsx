@@ -38,10 +38,10 @@ export const Header: React.FC<HeaderProps> = ({
           <h1 className="text-xs font-semibold text-fg-primary tracking-tight font-mono whitespace-nowrap">
             {currentMod.name}
           </h1>
-          <span className="text-[10px] text-fg-muted/40 font-mono hidden sm:inline select-none">
+          <span className="text-ui-2xs text-fg-muted/40 font-mono hidden sm:inline select-none">
             ·
           </span>
-          <span className="text-[11px] text-fg-muted/60 font-mono hidden sm:inline truncate max-w-[200px] select-none">
+          <span className="text-ui-xs text-fg-muted/60 font-mono hidden sm:inline truncate max-w-crumb select-none">
             {currentMod.shortDesc}
           </span>
         </div>
@@ -53,15 +53,15 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onRefreshKernel}
           title="点击重新探测连接状态"
-          className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/[0.16] px-2.5 py-0.5 text-[11px] font-mono text-fg-muted hover:text-fg-secondary tactile-pill transition-colors shrink-0"
+          className="flex items-center gap-1.5 rounded-full border border-border-default bg-mist-hover hover:bg-mist-active hover:border-border-emphasis px-2.5 py-0.5 text-ui-xs font-mono text-fg-muted hover:text-fg-secondary tactile-pill transition-colors shrink-0"
         >
           <span
             className={`h-1.5 w-1.5 rounded-full transition-colors ${
               kernelStatus.status === 'ready'
-                ? 'bg-[#52aa6f]'
+                ? 'bg-intent-success'
                 : kernelStatus.status === 'fallback_web'
-                ? 'bg-[#f4913a]'
-                : 'bg-[#e95454]'
+                ? 'bg-intent-warning'
+                : 'bg-intent-danger'
             }`}
           />
           <span>{kernelStatus.status === 'ready' ? 'Desktop' : 'Web Preview'}</span>

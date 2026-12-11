@@ -125,7 +125,7 @@ export const TableHeaderCell: React.FC<TableHeaderCellProps> = ({
         >
           {/* 列名修改 */}
           <div className="mb-3">
-            <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block mb-1">
+            <label className="text-ui-2xs text-slate-400 font-semibold uppercase tracking-wider block mb-1">
               字段名称
             </label>
             {isEditingName ? (
@@ -143,25 +143,26 @@ export const TableHeaderCell: React.FC<TableHeaderCellProps> = ({
                 />
                 <button
                   onClick={handleNameSave}
-                  className="px-2 py-1 bg-sky-500 hover:bg-sky-400 text-white rounded-md text-[11px] font-medium"
+                  className="px-2 py-1 bg-sky-500 hover:bg-sky-400 text-white rounded-md text-ui-xs font-medium"
                 >
                   保存
                 </button>
               </div>
             ) : (
-              <div
+              <button
+                type="button"
                 onClick={() => setIsEditingName(true)}
-                className="flex items-center justify-between p-1.5 bg-white/5 hover:bg-white/10 rounded-md cursor-pointer text-slate-200"
+                className="w-full flex items-center justify-between p-1.5 bg-mist-hover hover:bg-mist-active rounded-md cursor-pointer text-fg-primary"
               >
                 <span>{column.name}</span>
-                <Edit2 size={12} className="text-slate-400" />
-              </div>
+                <Edit2 size={12} className="text-fg-muted" />
+              </button>
             )}
           </div>
 
           {/* 属性类型切换 */}
           <div className="mb-3">
-            <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block mb-1">
+            <label className="text-ui-2xs text-slate-400 font-semibold uppercase tracking-wider block mb-1">
               数据类型
             </label>
             <div className="grid grid-cols-2 gap-1">
@@ -192,7 +193,7 @@ export const TableHeaderCell: React.FC<TableHeaderCellProps> = ({
           {/* 选项管理 (针对 select 与 status) */}
           {(column.type === 'select' || column.type === 'status') && (
             <div className="mb-3 border-t border-white/5 pt-2">
-              <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block mb-1.5">
+              <label className="text-ui-2xs text-slate-400 font-semibold uppercase tracking-wider block mb-1.5">
                 标签选项
               </label>
               <div className="space-y-1 mb-2 max-h-28 overflow-y-auto">
