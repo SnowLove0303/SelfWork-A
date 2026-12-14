@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  Check,
   CheckSquare,
   ChevronDown,
   ChevronLeft,
@@ -132,7 +131,6 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [queuePopoverOpen, setQueuePopoverOpen] = useState(false);
   const [pathPopoverOpen, setPathPopoverOpen] = useState(false);
-  const [pdfModePopoverOpen, setPdfModePopoverOpen] = useState(false);
   const [morePopoverOpen, setMorePopoverOpen] = useState(false);
   const [paneFolderDraft, setPaneFolderDraft] = useState('');
   const [pdfViewMode, setPdfViewMode] = useState<PdfViewEngineMode>('pdfjs');
@@ -500,133 +498,6 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             </PopoverContent>
           </Popover>
 
-          {/* 紧凑 PDF 页码 + 渲染模式选择器（收拢于同一栏头，彻底移除正文上方第 3 层条） */}
-          {isPdfActive && (
-            <>
-              {pdfViewMode !== 'native' && effectivePdfTotal > 0 && (
-                <div className="inline-flex items-center gap-0.5 rounded-control vk-track px-1 h-6 shrink-0">
-                  <button
-                    type="button"
-                    disabled={pane.activePageNumber <= 1}
-                    onClick={() => onChangePageNumber(pane.id, Math.max(1, pane.activePageNumber - 1))}
-                    title="PDF 上一页"
-                    className="h-5 w-4 flex items-center justify-center rounded hover:bg-mist-hover disabled:opacity-35"
-                  >
-                    <ChevronLeft className="w-3 h-3" />
-                  </button>
-                  <span className="text-ui-2xs font-mono text-fg-secondary tabular-nums px-0.5">
-                    {Math.min(pane.activePageNumber, effectivePdfTotal)}/{effectivePdfTotal}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={pane.activePageNumber >= effectivePdfTotal}
-                    onClick={() =>
-                      onChangePageNumber(pane.id, Math.min(effectivePdfTotal, pane.activePageNumber + 1))
-                    }
-                    title="PDF 下一页"
-                    className="h-5 w-4 flex items-center justify-center rounded hover:bg-mist-hover disabled:opacity-35"
-                  >
-                    <ChevronRight className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
-
-              <Popover open={pdfModePopoverOpen} onOpenChange={setPdfModePopoverOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    data-testid={`compare-pdf-mode-trigger-${pane.id}`}
-                    title="切换 PDF 渲染视图"
-                    className="h-6 px-1.5 rounded-control vk-btn-ghost text-ui-2xs text-fg-secondary hover:text-brand-sky flex items-center gap-0.5 shrink-0"
-                  >
-                    <span>
-                      {pdfViewMode === 'native'
-                        ? '原生PDF'
-                        : pdfViewMode === 'text'
-                        ? '文本'
-                        : 'PDF.js'}
-                    </span>
-                    <ChevronDown className="w-2.5 h-2.5 text-fg-muted" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-40 p-1 space-y-0.5">
-                  <button
-                    type="button"
-                    data-testid={`compare-pdf-mode-pdfjs-${pane.id}`}
-                    onClick={() => {
-                      setPdfViewMode('pdfjs');
-                      setPdfModePopoverOpen(false);
-                    }}
-                    className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center justify-between text-ui-xs"
-                  >
-                    <span>开源 PDF.js</span>
-                    {pdfViewMode === 'pdfjs' && <Check className="w-3 h-3 text-brand-sky" />}
-                  </button>
-                  {nativePdfSupported && (
-                    <button
-                      type="button"
-                      data-testid={`compare-pdf-mode-native-${pane.id}`}
-                      onClick={() => {
-                        setPdfViewMode('native');
-                        setPdfModePopoverOpen(false);
-                      }}
-                      className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center justify-between text-ui-xs"
-                    >
-                      <span>原生极速</span>
-                      {pdfViewMode === 'native' && <Check className="w-3 h-3 text-brand-sky" />}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid={`compare-pdf-mode-text-${pane.id}`}
-                    onClick={() => {
-                      setPdfViewMode('text');
-                      if (!decodedDoc?.indexed) onRequestIndex?.(pane.id);
-                      setPdfModePopoverOpen(false);
-                    }}
-                    className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center justify-between text-ui-xs"
-                  >
-                    <span>抽取文本</span>
-                    {pdfViewMode === 'text' && <Check className="w-3 h-3 text-brand-sky" />}
-                  </button>
-                </PopoverContent>
-              </Popover>
-            </>
-          )}
-
-          {/* 表格视图切换（原生工作簿 / 检索定位表） */}
-          {isTabularActive && (
-            <button
-              type="button"
-              data-testid={`compare-excel-mode-toggle-${pane.id}`}
-              onClick={() => {
-                const next = tabularViewMode === 'native' ? 'search_grid' : 'native';
-                setTabularViewMode(next);
-                if (next === 'search_grid' && !decodedDoc?.indexed) onRequestIndex?.(pane.id);
-              }}
-              title="切换原生工作簿或可搜索定位单元格表"
-              className="h-6 px-1.5 rounded-control vk-btn-ghost text-ui-2xs text-fg-secondary hover:text-brand-sky shrink-0"
-            >
-              {tabularViewMode === 'native' ? '检索表' : '工作簿'}
-            </button>
-          )}
-
-          {showViewToggle && (
-            <button
-              type="button"
-              data-testid={`compare-switch-oss-view-${pane.id}`}
-              onClick={() => onToggleNativeEngine?.(pane.id)}
-              title={
-                nativeEngineOff
-                  ? `切回原生预览 (${decodedDoc?.nativeHandlerName || 'Office/WPS'})`
-                  : '切到内置视图'
-              }
-              className="h-6 px-1.5 rounded-control vk-btn-ghost text-ui-2xs text-fg-secondary hover:text-brand-sky shrink-0"
-            >
-              {nativeEngineOff ? '原生' : '内置'}
-            </button>
-          )}
-
           {pane.externallyModified && (
             <button
               type="button"
@@ -639,20 +510,134 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             </button>
           )}
 
+          {/* 100% 对称：全格式控制项统一收拢于结构化「···」抽屉，确保任意格式栏头零偏移/零堆叠 */}
           <Popover open={morePopoverOpen} onOpenChange={setMorePopoverOpen}>
             <PopoverTrigger asChild>
               <button
                 type="button"
                 data-testid={`pane-more-btn-${pane.id}`}
-                title="更多视图与工具"
+                title="视图切换、缩放与文档工具"
                 className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-fg-primary"
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-56 p-1.5 space-y-1">
+            <PopoverContent align="end" className="w-60 p-2 space-y-1.5">
+              {showViewToggle && (
+                <div className="pb-1.5 border-b border-border-subtle flex items-center justify-between gap-2">
+                  <span className="text-ui-xs text-fg-muted">预览引擎</span>
+                  <button
+                    type="button"
+                    data-testid={`compare-switch-oss-view-${pane.id}`}
+                    onClick={() => {
+                      onToggleNativeEngine?.(pane.id);
+                      setMorePopoverOpen(false);
+                    }}
+                    className="h-6 px-2 rounded-control vk-btn-ghost text-ui-xs text-brand-sky"
+                  >
+                    {nativeEngineOff ? '切回原生视图' : '切为内置视图'}
+                  </button>
+                </div>
+              )}
+
+              {isPdfActive && (
+                <div className="pb-1.5 border-b border-border-subtle space-y-1.5">
+                  {pdfViewMode !== 'native' && effectivePdfTotal > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-ui-xs text-fg-muted">PDF 页码</span>
+                      <div className="inline-flex items-center gap-1 rounded-control vk-track px-1 h-6">
+                        <button
+                          type="button"
+                          disabled={pane.activePageNumber <= 1}
+                          onClick={() =>
+                            onChangePageNumber(pane.id, Math.max(1, pane.activePageNumber - 1))
+                          }
+                          className="h-5 w-5 flex items-center justify-center rounded hover:bg-mist-hover disabled:opacity-35"
+                        >
+                          <ChevronLeft className="w-3 h-3" />
+                        </button>
+                        <span className="text-ui-xs font-mono tabular-nums px-1">
+                          {Math.min(pane.activePageNumber, effectivePdfTotal)}/{effectivePdfTotal}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={pane.activePageNumber >= effectivePdfTotal}
+                          onClick={() =>
+                            onChangePageNumber(
+                              pane.id,
+                              Math.min(effectivePdfTotal, pane.activePageNumber + 1)
+                            )
+                          }
+                          className="h-5 w-5 flex items-center justify-center rounded hover:bg-mist-hover disabled:opacity-35"
+                        >
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-ui-xs text-fg-muted shrink-0">PDF 引擎</span>
+                    <div className="flex items-center gap-0.5 rounded-control vk-track p-0.5">
+                      <button
+                        type="button"
+                        data-testid={`compare-pdf-mode-pdfjs-${pane.id}`}
+                        onClick={() => setPdfViewMode('pdfjs')}
+                        className={`h-5 px-1.5 rounded text-ui-2xs ${
+                          pdfViewMode === 'pdfjs' ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
+                        }`}
+                      >
+                        PDF.js
+                      </button>
+                      {nativePdfSupported && (
+                        <button
+                          type="button"
+                          data-testid={`compare-pdf-mode-native-${pane.id}`}
+                          onClick={() => setPdfViewMode('native')}
+                          className={`h-5 px-1.5 rounded text-ui-2xs ${
+                            pdfViewMode === 'native' ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
+                          }`}
+                        >
+                          原生
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`compare-pdf-mode-text-${pane.id}`}
+                        onClick={() => {
+                          setPdfViewMode('text');
+                          if (!decodedDoc?.indexed) onRequestIndex?.(pane.id);
+                        }}
+                        className={`h-5 px-1.5 rounded text-ui-2xs ${
+                          pdfViewMode === 'text' ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
+                        }`}
+                      >
+                        文本
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isTabularActive && (
+                <div className="pb-1.5 border-b border-border-subtle flex items-center justify-between gap-2">
+                  <span className="text-ui-xs text-fg-muted">表格视图</span>
+                  <button
+                    type="button"
+                    data-testid={`compare-excel-mode-toggle-${pane.id}`}
+                    onClick={() => {
+                      const next = tabularViewMode === 'native' ? 'search_grid' : 'native';
+                      setTabularViewMode(next);
+                      if (next === 'search_grid' && !decodedDoc?.indexed) onRequestIndex?.(pane.id);
+                    }}
+                    className="h-6 px-2 rounded-control vk-btn-ghost text-ui-xs text-brand-sky"
+                  >
+                    {tabularViewMode === 'native' ? '切至检索定位表' : '切回原生工作簿'}
+                  </button>
+                </div>
+              )}
+
               {pane.activeFile && (
-                <div className="px-2 py-1 flex items-center justify-between border-b border-border-subtle">
+                <div className="pb-1.5 flex items-center justify-between border-b border-border-subtle">
                   <span className="text-ui-xs text-fg-muted">视图缩放</span>
                   <div className="flex items-center gap-1">
                     <button
@@ -662,8 +647,10 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                     >
                       <ZoomOut className="w-3 h-3" />
                     </button>
-                    <span className="text-ui-xs font-mono tabular-nums w-9 text-center">
-                      {pane.zoomPercent}%
+                    <span className="text-ui-xs font-mono tabular-nums w-10 text-center">
+                      {pane.zoomPercent === 100 && isPdfActive && pdfViewMode === 'pdfjs'
+                        ? '适宽'
+                        : `${pane.zoomPercent}%`}
                     </span>
                     <button
                       type="button"

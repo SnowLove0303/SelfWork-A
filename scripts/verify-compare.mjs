@@ -287,33 +287,34 @@ async function run() {
     await cdp.waitLayoutSettle(150);
     console.log('PASS: Per-pane Explorer tabs (栏 1 vs 栏 2), 拆分双树 dual-split mode, and Pane single-row Path Popover verified');
 
-    // 3. Click Next > to 2/4 (.pdf) and verify Official Mozilla PDF.js TextLayer default + aligned 1-row headers + visible scrollbars + PDF mode popover
+    // 3. Click Next > to 2/4 (.pdf) and verify Official Mozilla PDF.js TextLayer default + symmetrical 1-row headers + visible scrollbars + PDF mode inside ···
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
     await cdp.waitLayoutSettle(700);
     const step2Pdfjs = await cdp.evalJson(`({
       carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
       hasPdfjsPage: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .pdfViewer [data-page-number="1"]')),
       textLayerCount: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer span').length,
-      hasPdfModeTrigger: Boolean(document.querySelector('[data-testid="compare-pdf-mode-trigger-pane-2"]')),
       hasVisibleScrollbarClass: Boolean(document.querySelector('[data-testid="compare-pdf-viewer-pane-2"] .vk-compare-scroll')),
       pane1BodyTop: Math.round(document.querySelector('[data-testid="compare-docx-viewer-pane-1"]')?.getBoundingClientRect().top || 0),
       pane2BodyTop: Math.round(document.querySelector('[data-testid="compare-pdf-viewer-pane-2"]')?.getBoundingClientRect().top || 0),
+      explorerHeaderH: Math.round(document.querySelector('[data-testid="compare-explorer-sidebar"] .vk-header-bar')?.getBoundingClientRect().height || 0),
+      toolbarHeaderH: Math.round(document.querySelector('[data-testid="compare-layout-2-cols"]')?.closest('.vk-header-bar')?.getBoundingClientRect().height || 0),
       pane1StillBase: (document.querySelector('[data-testid="compare-pane-pane-1"]')?.textContent || '').includes('00_baseline.docx')
     })`);
     assert.ok(step2Pdfjs.carousel.includes('2/4'));
     assert.equal(step2Pdfjs.hasPdfjsPage, true);
     assert.ok(step2Pdfjs.textLayerCount > 0, `Expected official PDF.js TextLayer spans > 0, got ${step2Pdfjs.textLayerCount}`);
-    assert.equal(step2Pdfjs.hasPdfModeTrigger, true);
     assert.equal(step2Pdfjs.hasVisibleScrollbarClass, true);
     assert.equal(step2Pdfjs.pane1BodyTop, step2Pdfjs.pane2BodyTop, `Mixed DOCX/PDF headers must align cleanly (${step2Pdfjs.pane1BodyTop} vs ${step2Pdfjs.pane2BodyTop})`);
+    assert.equal(step2Pdfjs.explorerHeaderH, step2Pdfjs.toolbarHeaderH, `Explorer & Toolbar heights must match (${step2Pdfjs.explorerHeaderH} vs ${step2Pdfjs.toolbarHeaderH})`);
     assert.equal(step2Pdfjs.pane1StillBase, true);
-    await cdp.evalJson(`document.querySelector('[data-testid="compare-pdf-mode-trigger-pane-2"]').click()`);
-    await cdp.waitLayoutSettle(120);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
     const hasNativeOption = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="compare-pdf-mode-native-pane-2"]'))`);
     assert.equal(hasNativeOption, true);
     await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
     await cdp.waitLayoutSettle(120);
-    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf), aligned 1-row headers across DOCX/PDF & verified high-contrast scrollbars');
+    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf), symmetrical aligned headers & top bar alignment verified');
 
     // Cross-pane lazy search across unindexed .docx + .pdf
     await cdp.evalJson(`(() => {
@@ -431,8 +432,10 @@ async function run() {
     const hasErrCard = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="pane-error-card-pane-2"]'))`);
     assert.equal(hasErrCard, true, 'Invalid path must display inline error card inside target pane');
 
-    // Verify Explorer 栏 2 interactive navigation auto-binds Pane 2 immediately ("所选即所绑")
+    // Verify Explorer 栏 2 interactive navigation via Directory Popover auto-binds Pane 2 immediately ("所选即所绑")
     await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-tab-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-dir-popover-btn"]').click()`);
     await cdp.waitLayoutSettle(120);
     await cdp.evalJson(`(() => {
       const inp = document.querySelector('[data-testid="compare-explorer-path-input"]');

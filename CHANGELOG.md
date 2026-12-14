@@ -9,9 +9,10 @@ All notable changes and architectural invariants for SelfWork will be documented
 - **Windows 原生壳层预览嵌入（`IPreviewHandler`）与极速多栏比对阅览（`compare` / 第 5 一级工作区模块）**：
   - **真机 WPS / Office 原生内嵌预览**：桌面端经注册表 `HKCR` 动态解析本地已安装预览器（如 `WPS文字 预览器` / `WPS表格 预览器` / `KWPS PDF` 或 Microsoft Office），通过 Win32 `IPreviewHandler` 将原生预览窗体直接嵌入多栏子窗口视口，同栏切换复用句柄低至 ~15ms，弹窗/找差/切模块自动避让（支持一键切 `内置定位视图`）；
   - **非阻塞内置渲染 + 零拷贝 HTTP 流 + 后台按需懒索引**：内置定位视图下 `.pdf` 采用 **Mozilla 官方 `pdfjs-dist/web/pdf_viewer.mjs`（`PDFViewer` + `PDFFindController`）** 配合 `127.0.0.1` HTTP `Range` 分片流；`.docx` 采用 **`docx-preview`**（支持一键转 Office 印刷 PDF）；`.xlsx`/`.xls`/`.csv` 采用 **`@js-preview/excel`**；Markdown 采用 **`markdown-it` + `highlight.js` + `DOMPurify`**；全格式搜索与 Diff 索引均按需后台懒提取；
-  - 支持 **极简单行栏头、高可见双向滚动条、全布局自由伸缩与四栏 2×2 默认四宫格**：
-    - 全格式分栏统一收拢为单一 `38px` 极简栏头（`栏号 · Pin · 文档标题 · < 队列轮播 > · 📁 路径弹层 · 视图/页码 · ··· · 最大化 · 关闭`），彻底移除常驻第 2 行黑色长路径框与 PDF/DOCX 正文上方第 3 层横向子栏；
-    - 新增深/浅双主题高对比度双向滚动条样式（`.vk-compare-scroll`，`10px` 可视轨道与实体滑块），覆盖 PDF.js、DOCX、Excel 检索表、MD/纯文本与资源管理器；
+  - 支持 **极简对称单行栏头、高可见双向滚动条、全布局自由伸缩与四栏 2×2 默认四宫格**：
+    - 左侧资源管理器与右侧工具栏严格等高对齐（`h-header`），资源管理器收口为 `[栏1/栏2] + [拆分双树/收起]` 与 `[↑] [📁 当前目录▾] + [筛选/搜索]`，去除截断长框与杂乱目录标签堆；
+    - 全格式分栏头实现 100% 几何对称（`[栏号 · Pin · 文档标题 · < 目录轮播 > · 📁 · ··· · ⤢ · ×]`），统一将 `PDF.js/原生/文本`、`原生/内置`、`工作簿/检索表`、适宽/缩放与大纲收拢至结构化 `···` 抽屉，彻底消除格式间高度与按钮不对称；
+    - PDF.js 默认启用 `'page-width'` 自动适宽（拖拽栏宽实时重适宽），配合中性灰板舞台背景（`--vk-paper-stage-bg`）与高对比度 `.vk-compare-scroll` 双向滚动条（`11px` 可视轨道与实体滑块），彻底消除纯黑粗页缝与贴边裁切；
     - 新增 L2 `splitLayoutEngine.ts` 与水平/垂直双轴 `PanelResizeHandle`，支持 `双栏`、`三栏`、`四栏(2×2)`（左右垂直 + 上下水平 + 交叉点四向调节，双击恢复均分）及左侧边栏在固定总宽/总高内自由伸缩，并在拖拽期间自动挂起 Win32 原生预览 `HWND`；
     - 精简布局切换为 `双栏 | 三栏 | 四栏`，4 栏起默认采用 2×2 上下左右四宫格布局并兼容迁移旧版 `'4-cols'` 配置。
   - 支持 **零空白/黑屏渲染保障**：

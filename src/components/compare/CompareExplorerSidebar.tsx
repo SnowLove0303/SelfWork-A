@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowUp,
-  ChevronRight,
+  ChevronDown,
   Columns2,
   ExternalLink,
   Folder,
@@ -28,9 +28,11 @@ import {
   isIgnoredTempFileName,
   matchesFilterGroup,
   sortCompareFileRefs,
+  stripOuterPathQuotes,
 } from '../../utils/folderQueueEngine.ts';
 import { isDesktopTauriRuntime } from '../../services/compareBridge.ts';
 import { Select } from '../ui/Select.tsx';
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
 
 interface CompareExplorerSidebarProps {
   width: number;
@@ -72,6 +74,8 @@ interface ExplorerSlotPanelProps {
   onChangeFilterGroup: (group: CompareFilterGroupId) => void;
   onNavigateDir: (dirPath: string) => void;
   onPickDirectoryNative: () => void;
+  onSyncDirToAllPanes?: (dirPath: string) => void;
+  onTriggerBrowserDir?: () => void;
   onTogglePinDir: (dirPath: string) => void;
   onOpenFileInPane: (fileRef: CompareFileRef, targetPaneIdx?: number) => void;
   onBindFolderToPane: (dirPath: string, targetPaneIdx?: number) => void;
@@ -93,13 +97,17 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
   onChangeFilterGroup,
   onNavigateDir,
   onPickDirectoryNative,
+  onSyncDirToAllPanes,
+  onTriggerBrowserDir,
   onTogglePinDir,
   onOpenFileInPane,
   onBindFolderToPane,
   onRevealInExplorer,
 }) => {
   const [pathDraft, setPathDraft] = useState(slot.currentDir);
+  const [dirPopoverOpen, setDirPopoverOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const isDesktop = isDesktopTauriRuntime();
 
   useEffect(() => {
     setPathDraft(slot.currentDir);
@@ -156,16 +164,9 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
         </div>
       )}
 
-      {/* 精简地址与筛选区（2 行收口） */}
-      <div className="p-2 space-y-1.5 border-b border-border-subtle shrink-0">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const trimmed = pathDraft.trim();
-            if (trimmed) onNavigateDir(trimmed);
-          }}
-          className="flex items-center gap-1"
-        >
+      {/* 精简目录选择器 + 筛选行：告别截断长路径输入框与杂乱胶囊墙 */}
+      <div className="px-2 py-2 space-y-1.5 border-b border-border-subtle shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
             disabled={!slot.parentDir}
@@ -175,28 +176,199 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
-          <input
-            type="text"
-            value={pathDraft}
-            onChange={(e) => setPathDraft(e.target.value)}
-            placeholder={`粘贴${paneTitle}目录路径回车直达...`}
-            data-testid={
-              isPrimaryPanel
-                ? 'compare-explorer-path-input'
-                : `compare-explorer-path-input-${slot.paneId}`
-            }
-            className="flex-1 min-w-0 h-7 px-2 rounded-control vk-input text-ui-xs font-mono text-fg-primary"
-          />
-          <button
-            type="submit"
-            title="前往此路径"
-            className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost text-fg-secondary hover:text-fg-primary"
-          >
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </form>
 
-        <div className="flex items-center gap-1 min-w-0">
+          <Popover open={dirPopoverOpen} onOpenChange={setDirPopoverOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                data-testid={
+                  isPrimaryPanel
+                    ? 'compare-explorer-dir-popover-btn'
+                    : `compare-explorer-dir-popover-btn-${slot.paneId}`
+                }
+                title={slot.currentDir || `选择 ${paneTitle} 文件夹或粘贴路径`}
+                className="flex-1 min-w-0 h-7 px-2 rounded-control vk-btn flex items-center justify-between gap-1.5 text-ui-xs"
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <FolderOpen className="w-3.5 h-3.5 text-brand-sky shrink-0" />
+                  <span className="truncate font-medium text-fg-primary">
+                    {slot.currentDir ? currentDirLabel : '选择目录...'}
+                  </span>
+                </span>
+                <ChevronDown className="w-3 h-3 text-fg-muted shrink-0" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-ui-2xs text-fg-muted">
+                <span>{paneTitle} 目录地址</span>
+                <div className="flex items-center gap-1">
+                  {slot.currentDir && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinDir(slot.currentDir)}
+                        className={`h-5 px-1.5 rounded text-ui-2xs flex items-center gap-1 ${
+                          isCurrentPinned
+                            ? 'vk-seg-active text-brand-sky'
+                            : 'vk-btn-ghost text-fg-muted'
+                        }`}
+                      >
+                        {isCurrentPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+                        <span>{isCurrentPinned ? '已置顶' : '置顶'}</span>
+                      </button>
+                      {onSyncDirToAllPanes && (
+                        <button
+                          type="button"
+                          data-testid="compare-explorer-sync-all-btn"
+                          onClick={() => {
+                            onSyncDirToAllPanes(slot.currentDir);
+                            setDirPopoverOpen(false);
+                          }}
+                          className="h-5 px-1.5 rounded vk-btn-ghost text-ui-2xs flex items-center gap-1"
+                          title="将当前目录同步到所有未锁定栏"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          <span>同步各栏</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={isPrimaryPanel ? 'compare-pick-dir-btn' : undefined}
+                    onClick={() => {
+                      setDirPopoverOpen(false);
+                      onPickDirectoryNative();
+                    }}
+                    className="h-5 px-2 rounded vk-btn-primary text-ui-2xs"
+                  >
+                    浏览...
+                  </button>
+                  {!isDesktop && onTriggerBrowserDir && (
+                    <button
+                      type="button"
+                      data-testid={isPrimaryPanel ? 'compare-browser-dir-btn' : undefined}
+                      onClick={() => {
+                        onFocusSlot();
+                        setDirPopoverOpen(false);
+                        onTriggerBrowserDir();
+                      }}
+                      className="h-5 px-1.5 rounded vk-btn-ghost text-ui-2xs"
+                      title="浏览器目录选择"
+                    >
+                      <FolderPlus className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = stripOuterPathQuotes(pathDraft);
+                  if (clean) {
+                    onNavigateDir(clean);
+                    setDirPopoverOpen(false);
+                  }
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={pathDraft}
+                  onChange={(e) => setPathDraft(e.target.value)}
+                  placeholder={`粘贴${paneTitle}目录路径回车直达...`}
+                  data-testid={
+                    isPrimaryPanel
+                      ? 'compare-explorer-path-input'
+                      : `compare-explorer-path-input-${slot.paneId}`
+                  }
+                  className="flex-1 min-w-0 h-7 px-2 rounded-control vk-input text-ui-xs font-mono text-fg-primary"
+                />
+                <button
+                  type="submit"
+                  className="h-7 px-2.5 rounded-control vk-btn-primary text-ui-xs shrink-0"
+                >
+                  前往
+                </button>
+              </form>
+
+              {(pinnedDirs.length > 0 || recentDirs.length > 0) && (
+                <div className="space-y-1 pt-1 border-t border-border-subtle">
+                  <div className="text-ui-2xs text-fg-muted">置顶与最近目录</div>
+                  <div className="max-h-44 overflow-y-auto vk-compare-scroll space-y-0.5">
+                    {pinnedDirs.map((pin) => (
+                      <div key={pin.path} className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onNavigateDir(pin.path);
+                            setDirPopoverOpen(false);
+                          }}
+                          title={pin.path}
+                          className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2 py-1 rounded-control text-left text-ui-xs hover:bg-mist-hover text-fg-primary"
+                        >
+                          <span className="truncate font-medium flex items-center gap-1">
+                            <Pin className="w-2.5 h-2.5 text-brand-sky shrink-0" />
+                            <span>{pin.label}</span>
+                          </span>
+                          <span className="truncate font-mono text-ui-2xs text-fg-muted">
+                            {pin.path}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onTogglePinDir(pin.path)}
+                          aria-label={`移除置顶 ${pin.label}`}
+                          className="h-6 w-6 flex items-center justify-center rounded-control text-fg-muted hover:text-intent-danger shrink-0"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                    {recentDirs
+                      .filter(
+                        (dir) => !pinnedDirs.some((p) => p.path.toLowerCase() === dir.toLowerCase())
+                      )
+                      .slice(0, 8)
+                      .map((dir) => (
+                        <button
+                          key={dir}
+                          type="button"
+                          onClick={() => {
+                            onNavigateDir(dir);
+                            setDirPopoverOpen(false);
+                          }}
+                          title={dir}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-control text-left text-ui-xs hover:bg-mist-hover text-fg-secondary hover:text-fg-primary"
+                        >
+                          <span className="truncate font-medium shrink-0 max-w-28">
+                            {extractDirLabel(dir)}
+                          </span>
+                          <span className="truncate font-mono text-ui-2xs text-fg-muted flex-1 text-right">
+                            {dir}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+
+          {slot.currentDir && (
+            <button
+              type="button"
+              onClick={() => onNavigateDir(slot.currentDir)}
+              title="刷新目录"
+              className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${slot.loading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 min-w-0">
           <div className="w-24 shrink-0">
             <Select
               value={slot.filterGroup}
@@ -217,78 +389,12 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="筛选..."
+              placeholder="搜索文件名..."
               className="w-full h-7 pl-6 pr-2 rounded-control vk-input text-ui-xs"
             />
           </div>
-          {slot.currentDir && (
-            <>
-              <button
-                type="button"
-                onClick={() => onTogglePinDir(slot.currentDir)}
-                title={isCurrentPinned ? '取消置顶' : '置顶目录'}
-                className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost"
-              >
-                {isCurrentPinned ? (
-                  <PinOff className="w-3.5 h-3.5 text-brand-sky" />
-                ) : (
-                  <Pin className="w-3.5 h-3.5 text-fg-muted" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateDir(slot.currentDir)}
-                title="刷新目录"
-                className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost"
-              >
-                <RefreshCw className={`w-3 h-3 ${slot.loading ? 'animate-spin' : ''}`} />
-              </button>
-            </>
-          )}
         </div>
       </div>
-
-      {/* 常用/最近目录快捷条 */}
-      {!isDualSplit && (pinnedDirs.length > 0 || recentDirs.length > 0) && (
-        <div className="px-2 py-1 border-b border-border-subtle flex flex-wrap gap-1 shrink-0 max-h-20 overflow-y-auto">
-          {pinnedDirs.map((pin) => (
-            <div
-              key={pin.path}
-              className="inline-flex items-center max-w-full rounded-control vk-btn-ghost px-1.5 h-6 text-ui-xs gap-1"
-            >
-              <button
-                type="button"
-                onClick={() => onNavigateDir(pin.path)}
-                title={pin.path}
-                className="truncate max-w-pill-max text-fg-secondary hover:text-fg-primary flex items-center gap-1"
-              >
-                <Pin className="w-2.5 h-2.5 text-brand-sky shrink-0" />
-                <span className="truncate">{pin.label}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onTogglePinDir(pin.path)}
-                aria-label={`移除置顶 ${pin.label}`}
-                className="text-fg-muted hover:text-intent-danger"
-              >
-                <X className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          ))}
-          {pinnedDirs.length === 0 &&
-            recentDirs.slice(0, 4).map((dir) => (
-              <button
-                key={dir}
-                type="button"
-                onClick={() => onNavigateDir(dir)}
-                title={dir}
-                className="h-6 px-1.5 rounded-control vk-btn-ghost text-ui-xs text-fg-muted hover:text-fg-primary truncate max-w-pill-max"
-              >
-                {extractDirLabel(dir)}
-              </button>
-            ))}
-        </div>
-      )}
 
       {/* 目录树与文档列表 */}
       <div className="flex-1 overflow-y-auto vk-compare-scroll p-1.5 space-y-0.5 min-h-0">
@@ -433,8 +539,6 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
 
   const visiblePaneCount = Math.max(1, slots.length);
   const safeActiveIdx = Math.max(0, Math.min(activeSlotIdx, visiblePaneCount - 1));
-  const activeSlot = slots[safeActiveIdx];
-  const isDesktop = isDesktopTauriRuntime();
 
   const dualSlotIndices = React.useMemo(() => {
     if (!dualMode || visiblePaneCount < 2) return [safeActiveIdx];
@@ -511,36 +615,6 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
           )}
           <button
             type="button"
-            data-testid="compare-explorer-sync-all-btn"
-            disabled={!activeSlot?.currentDir}
-            onClick={() => activeSlot?.currentDir && onSyncDirToAllPanes(activeSlot.currentDir)}
-            title="将当前目录同步到所有未锁定栏"
-            className="h-7 w-7 flex items-center justify-center rounded-control text-fg-muted hover:text-fg-primary hover:bg-mist-hover disabled:opacity-35 disabled:pointer-events-none"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onPickDirectoryNativeForPane.bind(null, safeActiveIdx)}
-            title={`为栏 ${safeActiveIdx + 1} 选择文件夹`}
-            data-testid="compare-pick-dir-btn"
-            className="h-7 w-7 flex items-center justify-center rounded-control text-fg-muted hover:text-brand-sky hover:bg-mist-hover transition-colors"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-          </button>
-          {!isDesktop && (
-            <button
-              type="button"
-              onClick={() => dirInputRef.current?.click()}
-              title="浏览器目录选择（Web 兼容）"
-              data-testid="compare-browser-dir-btn"
-              className="h-7 w-7 flex items-center justify-center rounded-control text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
             onClick={onCollapse}
             title="收起资源管理器"
             className="h-7 w-7 flex items-center justify-center rounded-control text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors"
@@ -588,6 +662,8 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
               onChangeFilterGroup={(g) => onChangeFilterGroupForPane(slotIdx, g)}
               onNavigateDir={(d) => onNavigateDirForPane(slotIdx, d)}
               onPickDirectoryNative={() => onPickDirectoryNativeForPane(slotIdx)}
+              onSyncDirToAllPanes={onSyncDirToAllPanes}
+              onTriggerBrowserDir={() => dirInputRef.current?.click()}
               onTogglePinDir={onTogglePinDir}
               onOpenFileInPane={onOpenFileInPane}
               onBindFolderToPane={onBindFolderToPane}

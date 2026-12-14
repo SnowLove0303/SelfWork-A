@@ -17,7 +17,7 @@ The workbench SHALL provide a fifth pluggable workspace module (`多栏阅览`, 
 - **THEN** adjacent panes resize proportionally (`newA + newB === prevA + prevB`) without overflowing total viewport width/height, native Win32 preview windows yield pointer events cleanly during drag and re-sync upon release, and double-clicking any divider restores equal proportions.
 
 ### Requirement: Integrated Folder Explorer & Path-Bound Pane Carousel
-The module SHALL embed a collapsible folder Explorer with per-pane independent directory memory (`栏 1`..`栏 N` slots), optional dual-split directory tree mode (`拆分双树`), auto-bind-on-navigate for unlocked pane slots when selecting directories with supported files, direct path navigation, pinned/recent directories, format filtering, explicit per-pane independent folder assignment, and a single uniform minimal header row per pane (`栏号 + Pin + 文件名 + 目录快切/路径弹层 + 队列轮播 + 视图/页码控件 + ··· 菜单 + 最大化 + 关闭`) eliminating permanent multi-row address/format sub-bars above documents across all file types while providing empty panes with an inline path/folder binding starter card.
+The module SHALL embed a collapsible folder Explorer with per-pane independent directory memory (`栏 1`..`栏 N` slots) whose top bar aligns strictly in height with the stage toolbar (`h-header`), minimal top controls (`栏` tabs, optional `拆分双树` split view, and collapse), a clean Directory Selector Popover (`[↑] [目录名 ▾]` combining path pasting, native folder picking, pin/unpin, sync-to-all, and recent/pinned quick-pick without cluttering the sidebar with truncated full-width path inputs or multi-row chip walls), a compact filter+search row, and a 100% symmetrical minimal pane header (`[栏i · Pin · 文件名]` + `[< 队列 ▾ > · 📁 · ··· · ⤢ · ×]`) across all file formats.
 
 #### Scenario: Stepping through a 3-document folder inside Pane 2
 - **WHEN** a user binds a directory containing 3 supported documents (e.g., `feedback_a.docx`, `spec_b.pdf`, `bom_c.xlsx`) to Pane 2 while ignoring Office lock files (`~$*.docx`)
@@ -46,19 +46,19 @@ The module SHALL embed a collapsible folder Explorer with per-pane independent d
 
 #### Scenario: Uniform single-row header alignment across mixed formats
 - **WHEN** Pane 1 displays a Word document and Pane 2 displays a PDF document
-- **THEN** both pane headers SHALL render cleanly in a single aligned horizontal bar with zero stacked permanent address-input strips or extra PDF/DOCX sub-toolbars inside the document viewport, while clicking the pane's folder/path pill opens an on-demand popover supporting direct path pasting, folder browsing, recent/pinned directories, and recursive subfolder scanning.
+- **THEN** both pane headers SHALL render identical aligned horizontal controls (`[栏i · Pin · 文件名]` and `[< 队列 ▾ > · 📁 · ··· · ⤢ · ×]`) without asymmetric format-specific button pileups, while placing Explorer's path/recent controls cleanly inside `[目录名 ▾]` and format view switches inside `···`.
 
 ### Requirement: Multi-Format Decoders & L3 Legacy `.doc` Bridge
 All supported file types (`.md`, `.txt`, `.docx`, `.pdf`, `.xlsx`, `.xls`, `.csv`, legacy `.doc`, and internal SelfWork documents) SHALL support reliable zero-blank rendering on Desktop and Web Preview:
 - On Windows Desktop, Office/WPS document formats whose extensions have a registered `IPreviewHandler` CLSID in `HKCR` (`.doc`, `.docx`, `.xlsx`, `.xls`) SHALL embed that native OS handler cleanly inside a freshly constructed DPR-scaled child `HWND` per file switch (disposing previous single-use COM proxies cleanly and applying `SetRect` after `DoPreview()`), hiding automatically when overlays, splitter drags, Diff mode, or other modules become active.
-- `.pdf` local and browser files SHALL default directly to official Mozilla `pdfjs-dist/web/pdf_viewer.mjs` (`PDFViewer` + `PDFFindController`) streaming via `/api/compare/raw` (with automatic `readCompareFileBytes` fallback on HTTP fetch error) so PDFs render crisply without third-party Shell `Preview Handler Class` blank-canvas failures.
-- All built-in scrollable document viewers (PDF, DOCX, Excel fallback, Markdown/Text, and Explorer lists) SHALL render high-visibility, theme-aware vertical and horizontal scrollbars (`"滑动框"`) whenever content exceeds the pane viewport.
-- Users MAY switch views (`原生` / `内置` for Office native handlers; `开源 PDF.js` / `原生极速` / `抽取文本` and page stepping for PDF) seamlessly from the pane header or `···` popover without creating an extra stacked toolbar above the viewport.
+- `.pdf` local and browser files SHALL default directly to official Mozilla `pdfjs-dist/web/pdf_viewer.mjs` (`PDFViewer` + `PDFFindController`) streaming via `/api/compare/raw` (with automatic `readCompareFileBytes` fallback on HTTP fetch error), defaulting to responsive `'page-width'` fit with symmetrical stage margins and smooth ResizeObserver refitting, free of harsh jet-black page gaps.
+- All built-in scrollable document viewers (PDF, DOCX, Excel fallback, Markdown/Text, and Explorer lists) SHALL render high-contrast, unmistakable vertical and horizontal scrollbars (`"滑动框"`) whenever content exceeds the pane viewport.
+- Users MAY switch views (`原生` / `内置` for Office native handlers; `开源 PDF.js` / `原生极速` / `抽取文本` for PDF; `原生工作簿` / `检索定位表` for spreadsheets) cleanly from the pane's unified `···` popover without cluttering the header or adding extra sub-bars.
 - Loopback HTTP `/api/compare/raw` MUST support `OPTIONS` PNA preflight and `Range` chunked streaming; `.docx`/`tabular`/`.pdf` fallback viewers MUST continue using lazy Search/Diff indexing without upfront full-document blocking; and `.doc` fallback text extraction MUST filter raw OLE2 internal stream metadata tokens.
 
 #### Scenario: Instant non-blocking PDF and `.docx` / `.xlsx` open
 - **WHEN** the user opens a `.pdf` file on Windows Desktop OR opens `.docx` / `.xlsx` / `.md` in `内置` view
-- **THEN** `.pdf` SHALL mount Mozilla `PDFViewer` directly over `127.0.0.1` HTTP `Range` stream (falling back to IPC byte decode if loopback stream fails) with zero blank white/black screens
+- **THEN** `.pdf` SHALL mount Mozilla `PDFViewer` in comfortable `'page-width'` fit over `127.0.0.1` HTTP `Range` stream (falling back to IPC byte decode if loopback stream fails) with clean margins and zero blank white/black screens
 - **AND** lazy indexing populates `textBlocks` / `sheets` seamlessly when Global Search, `检索定位表`, or Text/Tabular Diff is invoked.
 
 #### Scenario: Legacy `.doc` renders via direct cached `.pdf` conversion
@@ -76,7 +76,7 @@ All supported file types (`.md`, `.txt`, `.docx`, `.pdf`, `.xlsx`, `.xls`, `.csv
 
 #### Scenario: Faithful `.docx`, `.xlsx`, and `.pdf` TextLayer rendering
 - **WHEN** a user views `.docx`, `.xlsx`/`.xls`/`.csv`, or `.pdf` in `内置` view
-- **THEN** `.docx` SHALL render via `docx-preview`; `.xlsx`/`.xls`/`.csv` SHALL render via `@js-preview/excel`; and `.pdf` SHALL render via official Mozilla `pdfjs-dist/web/pdf_viewer.mjs` (`PDFViewer`) supporting virtualized rendering, text selection, and search highlight marks alongside visible vertical/horizontal scrollbars.
+- **THEN** `.docx` SHALL render via `docx-preview`; `.xlsx`/`.xls`/`.csv` SHALL render via `@js-preview/excel`; and `.pdf` SHALL render via official Mozilla `pdfjs-dist/web/pdf_viewer.mjs` (`PDFViewer`) supporting virtualized rendering, text selection, responsive page-width fitting, and search highlight marks alongside unmistakable high-contrast scrollbars.
 
 ### Requirement: Cross-Pane Search, Sync Scroll, Text Diff, and Tabular Key-Column Diff
 The compare workbench SHALL support unified cross-pane keyword search with per-pane match counts and jumping, optional proportional sync scroll, cross-format plain-text Diff with automatic recalculation on folder stepping (**P1**), and spreadsheet key-column row/cell Diff.
