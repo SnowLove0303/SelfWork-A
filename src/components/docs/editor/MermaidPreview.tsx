@@ -1,6 +1,9 @@
 import React, { useEffect, useState, useRef } from 'react';
 import mermaid from 'mermaid';
 import { AlertCircle, Code, Copy, Check, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { DEFAULT_DOC_RENDER_POLICY, DocRecordCache } from '../../../utils/docRenderPipeline.ts';
+
+const MERMAID_SVG_CACHE = new DocRecordCache<string>(DEFAULT_DOC_RENDER_POLICY.mermaidCacheCapacity);
 
 interface MermaidPreviewProps {
   code: string;
@@ -48,21 +51,52 @@ export const MermaidPreview: React.FC<MermaidPreviewProps> = ({
   code,
   onSwitchToCode,
 }) => {
-  const [svgHtml, setSvgHtml] = useState<string>('');
+  const cleanCode = code.trim();
+  const cachedInitialSvg = cleanCode ? MERMAID_SVG_CACHE.get(cleanCode) || '' : '';
+  const [svgHtml, setSvgHtml] = useState<string>(cachedInitialSvg);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [isNearViewport, setIsNearViewport] = useState<boolean>(
+    () => Boolean(cachedInitialSvg) || typeof IntersectionObserver === 'undefined'
+  );
+  const containerRef = useRef<HTMLDivElement>(null);
   const renderSeqRef = useRef(0);
 
   useEffect(() => {
-    ensureMermaidInit();
-    const cleanCode = code.trim();
+    if (isNearViewport || !containerRef.current || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: `${DEFAULT_DOC_RENDER_POLICY.mermaidViewportMarginPx}px 0px` }
+    );
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, [isNearViewport]);
+
+  useEffect(() => {
     if (!cleanCode) {
       setSvgHtml('');
       setErrorMsg(null);
       return;
     }
 
+    const cached = MERMAID_SVG_CACHE.get(cleanCode);
+    if (cached) {
+      setSvgHtml(cached);
+      setErrorMsg(null);
+      return;
+    }
+
+    if (!isNearViewport) return;
+
+    ensureMermaidInit();
     const currentSeq = ++renderSeqRef.current;
     const uniqueId = `mermaid-svg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -70,6 +104,7 @@ export const MermaidPreview: React.FC<MermaidPreviewProps> = ({
     mermaid
       .render(uniqueId, cleanCode)
       .then((res) => {
+        MERMAID_SVG_CACHE.set(cleanCode, res.svg);
         if (currentSeq === renderSeqRef.current) {
           setSvgHtml(res.svg);
           setErrorMsg(null);
@@ -93,7 +128,7 @@ export const MermaidPreview: React.FC<MermaidPreviewProps> = ({
           setSvgHtml('');
         }
       });
-  }, [code]);
+  }, [cleanCode, isNearViewport]);
 
   const handleCopySvg = () => {
     if (!svgHtml) return;
@@ -128,14 +163,20 @@ export const MermaidPreview: React.FC<MermaidPreviewProps> = ({
 
   if (!svgHtml) {
     return (
-      <div className="p-6 text-center text-xs text-slate-500 rounded-b-xl bg-canvas-code/60">
-        图表内容为空，请在源码模式下输入 Mermaid 图表定义
+      <div
+        ref={containerRef}
+        className="p-6 text-center text-xs text-slate-500 rounded-b-xl bg-canvas-code/60"
+      >
+        {cleanCode ? '图表按需加载中...' : '图表内容为空，请在源码模式下输入 Mermaid 图表定义'}
       </div>
     );
   }
 
   return (
-    <div className="relative group/diagram bg-canvas-code/90 rounded-b-xl border-t border-white/[0.06] overflow-hidden flex flex-col items-center p-4">
+    <div
+      ref={containerRef}
+      className="relative group/diagram bg-canvas-code/90 rounded-b-xl border-t border-white/[0.06] overflow-hidden flex flex-col items-center p-4"
+    >
       {/* 悬停微型控制胶囊 */}
       <div className="absolute top-2 right-2 opacity-0 group-hover/diagram:opacity-100 transition-opacity flex items-center gap-1 bg-canvas-surface/90 border border-white/10 rounded-lg p-1 text-ui-2xs text-slate-400 shadow-xl z-10 backdrop-blur-md">
         <button

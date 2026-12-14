@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { DocBlock, DocReadingMetrics } from '../../../types/docs.ts';
 import {
   FileText,
@@ -24,6 +24,7 @@ interface DocStatsBadgeProps {
  * - 点击唤出全景透视卡片 (中文、英文、代码行、多媒体、双速阅读时长)
  */
 export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
+  const deferredBlocks = useDeferredValue(blocks);
   const [selectedStats, setSelectedStats] = useState<{ words: number; chars: number } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -67,7 +68,7 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
     let imageCount = 0;
     let tableCount = 0;
 
-    blocks.forEach((b) => {
+    deferredBlocks.forEach((b) => {
       if (b.blockType === 'code') {
         const lines = (b.content || '').split('\n').length;
         codeLines += Math.max(1, lines);
@@ -99,7 +100,7 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
       estimatedSilentReadMinutes,
       estimatedSpeechMinutes,
     };
-  }, [blocks]);
+  }, [deferredBlocks]);
 
   return (
     <>

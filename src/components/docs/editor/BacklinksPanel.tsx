@@ -80,7 +80,7 @@ export const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="text-base leading-none">{item.sourcePageIcon || '📄'}</span>
                   <span className="text-xs font-medium text-fg-primary transition-colors">
-                    {item.sourcePageTitle}
+                    {item.sourcePageTitle || '无标题文档'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-ui-xs text-fg-muted font-mono tabular-nums">

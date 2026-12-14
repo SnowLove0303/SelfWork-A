@@ -1,5 +1,9 @@
 import { healDocumentBlocks } from './docHealingService.ts';
 import {
+  DEFAULT_DOC_RENDER_POLICY,
+  DocRecordCache,
+} from '../utils/docRenderPipeline.ts';
+import {
   DocPage,
   DocBlock,
   DbCollection,
@@ -17,6 +21,100 @@ const DOCS_INIT_KEY = 'selfwork_docs_v2_initialized';
 const PLACEHOLDER_PURGED_MARK = 'selfwork_docs_placeholder_purged_v1';
 const LEGACY_PLACEHOLDER_PAGE_IDS = ['page_plm_readme', 'page_python_notes', 'page_env_variables'];
 const LEGACY_PLACEHOLDER_COL_IDS = ['col_plm_survey'];
+
+// ==================== L3 内存有界缓存与跨库失效总线 ====================
+
+let partitionsCache: DocPartition[] | null = null;
+let pagesCache: DocPage[] | null = null;
+let collectionsCache: DbCollection[] | null = null;
+const blocksCache = new DocRecordCache<DocBlock[]>(DEFAULT_DOC_RENDER_POLICY.blocksCacheCapacity);
+const collectionRowsCache = new DocRecordCache<DbCollectionRow[]>(DEFAULT_DOC_RENDER_POLICY.rowsCacheCapacity);
+const serializedBlocksMap = new Map<string, string>();
+const inFlightBlocksLoad = new Map<string, Promise<DocBlock[]>>();
+const inFlightRowsLoad = new Map<string, Promise<DbCollectionRow[]>>();
+const blocksMutationSeqMap = new Map<string, number>();
+const rowsMutationSeqMap = new Map<string, number>();
+const docsCacheInvalidateListeners = new Set<() => void>();
+const blockChangeListeners = new Set<(pageId: string, blocks: DocBlock[]) => void>();
+
+function bumpBlocksMutationSeq(pageId: string): number {
+  const next = (blocksMutationSeqMap.get(pageId) ?? 0) + 1;
+  blocksMutationSeqMap.set(pageId, next);
+  inFlightBlocksLoad.delete(pageId);
+  return next;
+}
+
+function bumpRowsMutationSeq(collectionId: string): number {
+  const next = (rowsMutationSeqMap.get(collectionId) ?? 0) + 1;
+  rowsMutationSeqMap.set(collectionId, next);
+  inFlightRowsLoad.delete(collectionId);
+  return next;
+}
+
+export function subscribeDocsCacheInvalidation(listener: () => void): () => void {
+  docsCacheInvalidateListeners.add(listener);
+  return () => {
+    docsCacheInvalidateListeners.delete(listener);
+  };
+}
+
+export function subscribeDocBlocksUpdated(
+  listener: (pageId: string, blocks: DocBlock[]) => void
+): () => void {
+  blockChangeListeners.add(listener);
+  return () => {
+    blockChangeListeners.delete(listener);
+  };
+}
+
+export function invalidateAllDocsCaches(): void {
+  partitionsCache = null;
+  pagesCache = null;
+  collectionsCache = null;
+  blocksCache.clear();
+  collectionRowsCache.clear();
+  serializedBlocksMap.clear();
+  inFlightBlocksLoad.clear();
+  inFlightRowsLoad.clear();
+  blocksMutationSeqMap.clear();
+  rowsMutationSeqMap.clear();
+  docsCacheInvalidateListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch (err) {
+      console.warn('[docsDb] invalidation listener error:', err);
+    }
+  });
+}
+
+function safeWriteLocalStorage(key: string, value: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (err) {
+    console.warn(`[docsDb] localStorage.setItem(${key}) failed:`, err);
+  }
+}
+
+function safeReadLocalStorageJson<T>(key: string): T | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch (err) {
+    console.warn(`[docsDb] Failed to parse localStorage JSON (${key}):`, err);
+    return null;
+  }
+}
+
+function persistBlocksLocalMirrorIfChanged(pageId: string, blocks: DocBlock[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const serialized = JSON.stringify(blocks);
+  if (serializedBlocksMap.get(pageId) === serialized) return;
+  serializedBlocksMap.set(pageId, serialized);
+  safeWriteLocalStorage(`${DOC_BLOCKS_PREFIX}${pageId}`, serialized);
+}
 
 async function tauriInvoke<T>(
   cmd: string,
@@ -79,6 +177,7 @@ export const INITIAL_DOC_PAGES: DocPage[] = [];
 // ==================== 旧占位数据安全定向清算 ====================
 
 export async function purgeLegacyPlaceholders(): Promise<void> {
+  if (typeof window === 'undefined' || !window.localStorage) return;
   if (localStorage.getItem(PLACEHOLDER_PURGED_MARK) === 'true') {
     return;
   }
@@ -86,25 +185,27 @@ export async function purgeLegacyPlaceholders(): Promise<void> {
     for (const colId of LEGACY_PLACEHOLDER_COL_IDS) {
       try {
         await tauriInvoke('db_delete_collection', { id: colId });
-      } catch (_) {}
+      } catch (err) {
+        console.debug(`[docsDb] Legacy placeholder collection purge skipped (${colId}):`, err);
+      }
       localStorage.removeItem(`${DB_ROWS_PREFIX}${colId}`);
     }
     for (const pageId of LEGACY_PLACEHOLDER_PAGE_IDS) {
       try {
         await tauriInvoke('db_delete_page', { id: pageId });
-      } catch (_) {}
+      } catch (err) {
+        console.debug(`[docsDb] Legacy placeholder page purge skipped (${pageId}):`, err);
+      }
       localStorage.removeItem(`${DOC_BLOCKS_PREFIX}${pageId}`);
     }
-    const savedPages = localStorage.getItem(DOC_PAGES_STORAGE_KEY);
-    if (savedPages) {
-      const parsed: DocPage[] = JSON.parse(savedPages);
-      const filtered = parsed.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
+    const savedPages = safeReadLocalStorageJson<DocPage[]>(DOC_PAGES_STORAGE_KEY);
+    if (Array.isArray(savedPages)) {
+      const filtered = savedPages.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
       localStorage.setItem(DOC_PAGES_STORAGE_KEY, JSON.stringify(filtered));
     }
-    const savedCols = localStorage.getItem(DB_COLLECTIONS_STORAGE_KEY);
-    if (savedCols) {
-      const parsed: DbCollection[] = JSON.parse(savedCols);
-      const filtered = parsed.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
+    const savedCols = safeReadLocalStorageJson<DbCollection[]>(DB_COLLECTIONS_STORAGE_KEY);
+    if (Array.isArray(savedCols)) {
+      const filtered = savedCols.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
       localStorage.setItem(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(filtered));
     }
     localStorage.setItem(PLACEHOLDER_PURGED_MARK, 'true');
@@ -128,19 +229,27 @@ function normalizePartitions(raw: any[]): DocPartition[] {
     updatedAt: p.updatedAt || Date.now(),
   }));
 
-  // 保证三大核心模块根节点完备存在 (私人/最近/收藏)，过滤旧的假工作空间
   const filtered = list.filter((p) => p.id !== 'part_workspace');
   for (const defaultP of INITIAL_PARTITIONS) {
     const exist = filtered.find((p) => p.id === defaultP.id);
     if (!exist) {
       filtered.push(defaultP);
     } else {
-      // 纠正名称 (例如旧的'最爱'升级为'收藏')
       exist.name = defaultP.name;
       exist.type = defaultP.type;
     }
   }
   return filtered.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+}
+
+export function getCachedDocPartitions(): DocPartition[] | null {
+  if (partitionsCache) return partitionsCache;
+  const saved = safeReadLocalStorageJson<any[]>(DOC_PARTITIONS_STORAGE_KEY);
+  if (Array.isArray(saved) && saved.length > 0) {
+    partitionsCache = normalizePartitions(saved);
+    return partitionsCache;
+  }
+  return null;
 }
 
 export async function loadDocPartitions(): Promise<DocPartition[]> {
@@ -149,10 +258,10 @@ export async function loadDocPartitions(): Promise<DocPartition[]> {
     if (Array.isArray(raw)) {
       if (raw.length > 0) {
         const normalized = normalizePartitions(raw);
-        localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(normalized));
+        partitionsCache = normalized;
+        safeWriteLocalStorage(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(normalized));
         return normalized;
       }
-      // 仅在桌面端 SQLite 真为空（新库/清空后）时自动播种三大系统分区，绝不读回旧库 localStorage
       for (const p of INITIAL_PARTITIONS) {
         await tauriInvoke('db_save_partition', {
           partition: {
@@ -167,16 +276,21 @@ export async function loadDocPartitions(): Promise<DocPartition[]> {
           },
         });
       }
-      localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
+      partitionsCache = INITIAL_PARTITIONS;
+      safeWriteLocalStorage(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
       return INITIAL_PARTITIONS;
     }
   } catch (err) {
-    // 非 Tauri 桌面浏览器预览模式下才降级读取 localStorage
     console.debug('[DocPartition] Fallback to localStorage outside Tauri runtime', err);
   }
-  const saved = localStorage.getItem(DOC_PARTITIONS_STORAGE_KEY);
-  if (saved) return normalizePartitions(JSON.parse(saved));
-  localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
+  const saved = safeReadLocalStorageJson<any[]>(DOC_PARTITIONS_STORAGE_KEY);
+  if (Array.isArray(saved)) {
+    const normalized = normalizePartitions(saved);
+    partitionsCache = normalized;
+    return normalized;
+  }
+  partitionsCache = INITIAL_PARTITIONS;
+  safeWriteLocalStorage(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(INITIAL_PARTITIONS));
   return INITIAL_PARTITIONS;
 }
 
@@ -197,14 +311,15 @@ export async function saveDocPartition(partition: DocPartition): Promise<void> {
   } catch (err) {
     console.warn('[DocPartition] Tauri IPC save failed, using fallback', err);
   }
-  const partitions = await loadDocPartitions();
-  const idx = partitions.findIndex((p) => p.id === partition.id);
+  const current = partitionsCache ? [...partitionsCache] : await loadDocPartitions();
+  const idx = current.findIndex((p) => p.id === partition.id);
   if (idx >= 0) {
-    partitions[idx] = partition;
+    current[idx] = partition;
   } else {
-    partitions.push(partition);
+    current.push(partition);
   }
-  localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(partitions));
+  partitionsCache = current;
+  safeWriteLocalStorage(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(current));
 }
 
 export async function deleteDocPartition(id: string): Promise<void> {
@@ -213,8 +328,10 @@ export async function deleteDocPartition(id: string): Promise<void> {
   } catch (err) {
     console.warn('[DocPartition] Tauri IPC delete failed, using fallback', err);
   }
-  const partitions = (await loadDocPartitions()).filter((p) => p.id !== id);
-  localStorage.setItem(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(partitions));
+  const current = partitionsCache ? [...partitionsCache] : await loadDocPartitions();
+  const filtered = current.filter((p) => p.id !== id);
+  partitionsCache = filtered;
+  safeWriteLocalStorage(DOC_PARTITIONS_STORAGE_KEY, JSON.stringify(filtered));
 }
 
 export async function createSubPartition(parentId: string, name: string): Promise<DocPartition> {
@@ -233,6 +350,17 @@ export async function createSubPartition(parentId: string, name: string): Promis
 }
 
 // ==================== 文档页面服务 (DocPages) ====================
+
+export function getCachedDocPages(): DocPage[] | null {
+  if (pagesCache) return pagesCache;
+  const saved = safeReadLocalStorageJson<DocPage[]>(DOC_PAGES_STORAGE_KEY);
+  if (Array.isArray(saved)) {
+    const filtered = saved.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
+    pagesCache = filtered;
+    return filtered;
+  }
+  return null;
+}
 
 export async function loadDocPages(): Promise<DocPage[]> {
   await purgeLegacyPlaceholders();
@@ -255,17 +383,20 @@ export async function loadDocPages(): Promise<DocPage[]> {
           createdAt: p.createdAt,
           updatedAt: p.updatedAt,
         }));
-      localStorage.setItem(DOC_PAGES_STORAGE_KEY, JSON.stringify(formatted));
+      pagesCache = formatted;
+      safeWriteLocalStorage(DOC_PAGES_STORAGE_KEY, JSON.stringify(formatted));
       return formatted;
     }
   } catch (err) {
     console.debug('[DocPages] Fallback to localStorage outside Tauri runtime', err);
   }
-  const saved = localStorage.getItem(DOC_PAGES_STORAGE_KEY);
-  if (saved) {
-    const parsed: DocPage[] = JSON.parse(saved);
-    return parsed.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
+  const saved = safeReadLocalStorageJson<DocPage[]>(DOC_PAGES_STORAGE_KEY);
+  if (Array.isArray(saved)) {
+    const filtered = saved.filter((p) => !LEGACY_PLACEHOLDER_PAGE_IDS.includes(p.id));
+    pagesCache = filtered;
+    return filtered;
   }
+  pagesCache = [];
   return [];
 }
 
@@ -291,67 +422,143 @@ export async function saveDocPage(page: DocPage): Promise<void> {
     console.warn('[DocPage] Tauri IPC save failed, using fallback', err);
   }
 
-  const pages = await loadDocPages();
-  const idx = pages.findIndex((p) => p.id === page.id);
+  const current = pagesCache ? [...pagesCache] : await loadDocPages();
+  const idx = current.findIndex((p) => p.id === page.id);
   if (idx >= 0) {
-    pages[idx] = page;
+    current[idx] = page;
   } else {
-    pages.unshift(page);
+    current.unshift(page);
   }
-  localStorage.setItem(DOC_PAGES_STORAGE_KEY, JSON.stringify(pages));
+  pagesCache = current;
+  safeWriteLocalStorage(DOC_PAGES_STORAGE_KEY, JSON.stringify(current));
 }
 
 export async function deleteDocPage(id: string): Promise<void> {
+  bumpBlocksMutationSeq(id);
+  blocksCache.delete(id);
+  serializedBlocksMap.delete(id);
   try {
     await tauriInvoke('db_delete_page', { id });
   } catch (err) {
     console.warn('[DocPage] Tauri IPC delete failed, using fallback', err);
   }
-  const pages = (await loadDocPages()).filter((p) => p.id !== id);
-  localStorage.setItem(DOC_PAGES_STORAGE_KEY, JSON.stringify(pages));
-  localStorage.removeItem(`${DOC_BLOCKS_PREFIX}${id}`);
+  const current = pagesCache ? [...pagesCache] : await loadDocPages();
+  const filtered = current.filter((p) => p.id !== id);
+  pagesCache = filtered;
+  safeWriteLocalStorage(DOC_PAGES_STORAGE_KEY, JSON.stringify(filtered));
+  if (typeof window !== 'undefined' && window.localStorage) {
+    localStorage.removeItem(`${DOC_BLOCKS_PREFIX}${id}`);
+  }
 }
 
 // ==================== 块级节点服务 (DocBlocks) ====================
 
-export async function loadDocBlocks(pageId: string): Promise<DocBlock[]> {
+/**
+ * 同步读取内存 LRU 缓存或本地镜像块流（零等待首帧水合，切页无闪烁）
+ */
+export function getCachedDocBlocks(pageId: string): DocBlock[] | null {
+  if (!pageId) return null;
+  const cached = blocksCache.get(pageId);
+  if (cached) return cached;
+
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  const raw = window.localStorage.getItem(`${DOC_BLOCKS_PREFIX}${pageId}`);
+  if (!raw) return null;
   try {
-    const rawBlocks = await tauriInvoke<any[]>('db_get_blocks_for_page', { pageId });
-    if (Array.isArray(rawBlocks)) {
-      const formatted: DocBlock[] = rawBlocks.map((b) => ({
-        id: b.id,
-        pageId: b.pageId,
-        parentId: b.parentId,
-        blockType: b.blockType,
-        content: b.content,
-        properties: b.propertiesJson ? JSON.parse(b.propertiesJson) : undefined,
-        format: b.formatJson ? JSON.parse(b.formatJson) : undefined,
-        sortOrder: b.sortOrder,
-        createdAt: b.createdAt,
-        updatedAt: b.updatedAt,
-      }));
-
-      // 挂载运行时深度自愈护盾：过滤残屑段落并修复破损表格
-      const { healedBlocks, hasChanged } = healDocumentBlocks(formatted);
-      if (hasChanged) {
-        saveDocBlocks(pageId, healedBlocks).catch((e) =>
-          console.warn('[docsDb] 自动保存自愈文档块失败', e)
-        );
-      }
-
-      localStorage.setItem(`${DOC_BLOCKS_PREFIX}${pageId}`, JSON.stringify(healedBlocks));
-      return healedBlocks;
-    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const sorted = [...parsed].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    blocksCache.set(pageId, sorted);
+    serializedBlocksMap.set(pageId, raw);
+    return sorted;
   } catch (err) {
-    console.debug('[DocBlocks] Fallback to localStorage outside Tauri runtime', err);
+    console.warn(`[docsDb] Failed to parse cached blocks JSON (${pageId}):`, err);
+    return null;
   }
-  const saved = localStorage.getItem(`${DOC_BLOCKS_PREFIX}${pageId}`);
-  if (saved) return JSON.parse(saved);
-  return [];
+}
+
+export async function loadDocBlocks(pageId: string): Promise<DocBlock[]> {
+  if (!pageId) return [];
+  const existingFlight = inFlightBlocksLoad.get(pageId);
+  if (existingFlight) return existingFlight;
+
+  const epochAtStart = blocksCache.getEpoch();
+  const seqAtStart = blocksMutationSeqMap.get(pageId) ?? 0;
+  const flight = (async () => {
+    try {
+      const rawBlocks = await tauriInvoke<any[]>('db_get_blocks_for_page', { pageId });
+      if (Array.isArray(rawBlocks)) {
+        const formatted: DocBlock[] = rawBlocks.map((b) => ({
+          id: b.id,
+          pageId: b.pageId,
+          parentId: b.parentId,
+          blockType: b.blockType,
+          content: b.content,
+          properties: b.propertiesJson ? JSON.parse(b.propertiesJson) : undefined,
+          format: b.formatJson ? JSON.parse(b.formatJson) : undefined,
+          sortOrder: b.sortOrder,
+          createdAt: b.createdAt,
+          updatedAt: b.updatedAt,
+        }));
+
+        const { healedBlocks, hasChanged } = healDocumentBlocks(formatted);
+        const sorted = healedBlocks.sort((a, b) => a.sortOrder - b.sortOrder);
+        const isCoherent =
+          blocksCache.getEpoch() === epochAtStart &&
+          (blocksMutationSeqMap.get(pageId) ?? 0) === seqAtStart;
+
+        if (!isCoherent) {
+          return blocksCache.get(pageId) ?? sorted;
+        }
+
+        if (hasChanged) {
+          saveDocBlocks(pageId, sorted).catch((e) =>
+            console.warn('[docsDb] 自动保存自愈文档块失败', e)
+          );
+        }
+
+        blocksCache.set(pageId, sorted);
+        persistBlocksLocalMirrorIfChanged(pageId, sorted);
+        blockChangeListeners.forEach((fn) => fn(pageId, sorted));
+        return sorted;
+      }
+    } catch (err) {
+      console.debug('[DocBlocks] Fallback to localStorage outside Tauri runtime', err);
+    }
+
+    const cached = getCachedDocBlocks(pageId);
+    if (cached) return cached;
+    return [];
+  })();
+
+  inFlightBlocksLoad.set(pageId, flight);
+  try {
+    return await flight;
+  } finally {
+    if (inFlightBlocksLoad.get(pageId) === flight) {
+      inFlightBlocksLoad.delete(pageId);
+    }
+  }
+}
+
+/**
+ * 轻量预热指定文档块流至内存 LRU 缓存（悬停/空闲调用，不阻塞交互帧）
+ */
+export function prefetchDocBlocks(pageId: string): void {
+  if (!pageId || blocksCache.has(pageId) || inFlightBlocksLoad.has(pageId)) return;
+  void loadDocBlocks(pageId).catch((err) => {
+    console.debug('[docsDb] prefetchDocBlocks skipped:', err);
+  });
 }
 
 export async function saveDocBlocks(pageId: string, blocks: DocBlock[]): Promise<void> {
-  const backendBlocks = blocks.map((b) => ({
+  bumpBlocksMutationSeq(pageId);
+  const sorted = [...blocks].sort((a, b) => a.sortOrder - b.sortOrder);
+  blocksCache.set(pageId, sorted);
+  persistBlocksLocalMirrorIfChanged(pageId, sorted);
+  blockChangeListeners.forEach((fn) => fn(pageId, sorted));
+
+  const backendBlocks = sorted.map((b) => ({
     id: b.id,
     pageId: b.pageId,
     parentId: b.parentId || null,
@@ -372,10 +579,20 @@ export async function saveDocBlocks(pageId: string, blocks: DocBlock[]): Promise
   } catch (err) {
     console.warn('[DocBlocks] Tauri IPC save failed, using fallback', err);
   }
-  localStorage.setItem(`${DOC_BLOCKS_PREFIX}${pageId}`, JSON.stringify(blocks));
 }
 
 // ==================== 多维表格服务 (Collections) ====================
+
+export function getCachedDbCollections(): DbCollection[] | null {
+  if (collectionsCache) return collectionsCache;
+  const saved = safeReadLocalStorageJson<DbCollection[]>(DB_COLLECTIONS_STORAGE_KEY);
+  if (Array.isArray(saved)) {
+    const filtered = saved.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
+    collectionsCache = filtered;
+    return filtered;
+  }
+  return null;
+}
 
 export async function loadDbCollections(): Promise<DbCollection[]> {
   await purgeLegacyPlaceholders();
@@ -396,17 +613,20 @@ export async function loadDbCollections(): Promise<DbCollection[]> {
           createdAt: c.createdAt,
           updatedAt: c.updatedAt,
         }));
-      localStorage.setItem(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(formatted));
+      collectionsCache = formatted;
+      safeWriteLocalStorage(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(formatted));
       return formatted;
     }
   } catch (err) {
     console.debug('[DbCollections] Fallback to localStorage outside Tauri runtime', err);
   }
-  const saved = localStorage.getItem(DB_COLLECTIONS_STORAGE_KEY);
-  if (saved) {
-    const parsed: DbCollection[] = JSON.parse(saved);
-    return parsed.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
+  const saved = safeReadLocalStorageJson<DbCollection[]>(DB_COLLECTIONS_STORAGE_KEY);
+  if (Array.isArray(saved)) {
+    const filtered = saved.filter((c) => !LEGACY_PLACEHOLDER_COL_IDS.includes(c.id));
+    collectionsCache = filtered;
+    return filtered;
   }
+  collectionsCache = [];
   return [];
 }
 
@@ -430,53 +650,113 @@ export async function saveDbCollection(col: DbCollection): Promise<void> {
     console.warn('[DbCollection] Tauri IPC save failed, using fallback', err);
   }
 
-  const collections = await loadDbCollections();
-  const idx = collections.findIndex((c) => c.id === col.id);
+  const current = collectionsCache ? [...collectionsCache] : await loadDbCollections();
+  const idx = current.findIndex((c) => c.id === col.id);
   if (idx >= 0) {
-    collections[idx] = col;
+    current[idx] = col;
   } else {
-    collections.unshift(col);
+    current.unshift(col);
   }
-  localStorage.setItem(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(collections));
+  collectionsCache = current;
+  safeWriteLocalStorage(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(current));
 }
 
 export async function deleteDbCollection(id: string): Promise<void> {
+  bumpRowsMutationSeq(id);
+  collectionRowsCache.delete(id);
   try {
     await tauriInvoke('db_delete_collection', { id });
   } catch (err) {
     console.warn('[DbCollection] Tauri IPC delete failed, using fallback', err);
   }
-  const collections = (await loadDbCollections()).filter((c) => c.id !== id);
-  localStorage.setItem(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(collections));
-  localStorage.removeItem(`${DB_ROWS_PREFIX}${id}`);
+  const current = collectionsCache ? [...collectionsCache] : await loadDbCollections();
+  const filtered = current.filter((c) => c.id !== id);
+  collectionsCache = filtered;
+  safeWriteLocalStorage(DB_COLLECTIONS_STORAGE_KEY, JSON.stringify(filtered));
+  if (typeof window !== 'undefined' && window.localStorage) {
+    localStorage.removeItem(`${DB_ROWS_PREFIX}${id}`);
+  }
 }
 
 // ==================== 多维表格记录行服务 (Collection Rows) ====================
 
-export async function loadDbCollectionRows(collectionId: string): Promise<DbCollectionRow[]> {
-  try {
-    const rawRows = await tauriInvoke<any[]>('db_get_collection_rows', { collectionId });
-    if (Array.isArray(rawRows)) {
-      const formatted: DbCollectionRow[] = rawRows.map((r) => ({
-        id: r.id,
-        collectionId: r.collectionId,
-        cells: typeof r.cellsJson === 'string' ? JSON.parse(r.cellsJson) : r.cellsJson,
-        sortOrder: r.sortOrder,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt,
-      }));
-      localStorage.setItem(`${DB_ROWS_PREFIX}${collectionId}`, JSON.stringify(formatted));
-      return formatted;
-    }
-  } catch (err) {
-    console.debug('[DbCollectionRows] Fallback to localStorage outside Tauri runtime', err);
+export function getCachedDbCollectionRows(collectionId: string): DbCollectionRow[] | null {
+  if (!collectionId) return null;
+  const cached = collectionRowsCache.get(collectionId);
+  if (cached) return cached;
+  const saved = safeReadLocalStorageJson<DbCollectionRow[]>(`${DB_ROWS_PREFIX}${collectionId}`);
+  if (Array.isArray(saved)) {
+    const sorted = [...saved].sort((a, b) => a.sortOrder - b.sortOrder);
+    collectionRowsCache.set(collectionId, sorted);
+    return sorted;
   }
-  const saved = localStorage.getItem(`${DB_ROWS_PREFIX}${collectionId}`);
-  if (saved) return JSON.parse(saved);
-  return [];
+  return null;
+}
+
+export async function loadDbCollectionRows(collectionId: string): Promise<DbCollectionRow[]> {
+  if (!collectionId) return [];
+  const existingFlight = inFlightRowsLoad.get(collectionId);
+  if (existingFlight) return existingFlight;
+
+  const epochAtStart = collectionRowsCache.getEpoch();
+  const seqAtStart = rowsMutationSeqMap.get(collectionId) ?? 0;
+  const flight = (async () => {
+    try {
+      const rawRows = await tauriInvoke<any[]>('db_get_collection_rows', { collectionId });
+      if (Array.isArray(rawRows)) {
+        const formatted: DbCollectionRow[] = rawRows
+          .map((r) => ({
+            id: r.id,
+            collectionId: r.collectionId,
+            cells: typeof r.cellsJson === 'string' ? JSON.parse(r.cellsJson) : r.cellsJson,
+            sortOrder: r.sortOrder,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+          }))
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        const isCoherent =
+          collectionRowsCache.getEpoch() === epochAtStart &&
+          (rowsMutationSeqMap.get(collectionId) ?? 0) === seqAtStart;
+        if (!isCoherent) {
+          return collectionRowsCache.get(collectionId) ?? formatted;
+        }
+        collectionRowsCache.set(collectionId, formatted);
+        safeWriteLocalStorage(`${DB_ROWS_PREFIX}${collectionId}`, JSON.stringify(formatted));
+        return formatted;
+      }
+    } catch (err) {
+      console.debug('[DbCollectionRows] Fallback to localStorage outside Tauri runtime', err);
+    }
+    const cached = getCachedDbCollectionRows(collectionId);
+    if (cached) return cached;
+    return [];
+  })();
+
+  inFlightRowsLoad.set(collectionId, flight);
+  try {
+    return await flight;
+  } finally {
+    if (inFlightRowsLoad.get(collectionId) === flight) {
+      inFlightRowsLoad.delete(collectionId);
+    }
+  }
 }
 
 export async function saveDbCollectionRow(row: DbCollectionRow): Promise<void> {
+  bumpRowsMutationSeq(row.collectionId);
+  const current =
+    collectionRowsCache.get(row.collectionId)?.slice() ??
+    getCachedDbCollectionRows(row.collectionId)?.slice() ??
+    (await loadDbCollectionRows(row.collectionId));
+  const idx = current.findIndex((r) => r.id === row.id);
+  if (idx >= 0) {
+    current[idx] = row;
+  } else {
+    current.push(row);
+  }
+  collectionRowsCache.set(row.collectionId, current);
+  safeWriteLocalStorage(`${DB_ROWS_PREFIX}${row.collectionId}`, JSON.stringify(current));
+
   const payload = {
     id: row.id,
     collectionId: row.collectionId,
@@ -491,24 +771,21 @@ export async function saveDbCollectionRow(row: DbCollectionRow): Promise<void> {
   } catch (err) {
     console.warn('[DbCollectionRow] Tauri IPC save failed, using fallback', err);
   }
-
-  const rows = await loadDbCollectionRows(row.collectionId);
-  const idx = rows.findIndex((r) => r.id === row.id);
-  if (idx >= 0) {
-    rows[idx] = row;
-  } else {
-    rows.push(row);
-  }
-  localStorage.setItem(`${DB_ROWS_PREFIX}${row.collectionId}`, JSON.stringify(rows));
 }
 
 export async function deleteDbCollectionRow(collectionId: string, id: string): Promise<void> {
+  bumpRowsMutationSeq(collectionId);
+  const current =
+    collectionRowsCache.get(collectionId)?.slice() ??
+    getCachedDbCollectionRows(collectionId)?.slice() ??
+    (await loadDbCollectionRows(collectionId));
+  const filtered = current.filter((r) => r.id !== id);
+  collectionRowsCache.set(collectionId, filtered);
+  safeWriteLocalStorage(`${DB_ROWS_PREFIX}${collectionId}`, JSON.stringify(filtered));
+
   try {
     await tauriInvoke('db_delete_collection_row', { id });
   } catch (err) {
     console.warn('[DbCollectionRow] Tauri IPC delete failed, using fallback', err);
   }
-
-  const rows = (await loadDbCollectionRows(collectionId)).filter((r) => r.id !== id);
-  localStorage.setItem(`${DB_ROWS_PREFIX}${collectionId}`, JSON.stringify(rows));
 }

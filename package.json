@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-ui-primitives.mjs && node scripts/test-settings-catalog.mjs && node scripts/test-portable-db.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs && node scripts/test-memo-rich-editor.mjs && node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs && node scripts/test-capability-graph-and-executor.mjs && node scripts/test-compare-engines.mjs",
+    "test:unit": "node scripts/test-toolbar-density.mjs && node scripts/test-launcher-grouping.mjs && node scripts/test-appearance-engine.mjs && node scripts/test-ui-primitives.mjs && node scripts/test-settings-catalog.mjs && node scripts/test-portable-db.mjs && node scripts/test-tasks-engine.mjs && node scripts/test-memo-markdown.mjs && node scripts/test-memo-rich-editor.mjs && node scripts/mindmap-treeOps.test.mjs && node scripts/test-mindmap-engines.mjs && node scripts/test-capability-graph-and-executor.mjs && node scripts/test-compare-engines.mjs && node scripts/test-doc-render-pipeline.mjs",
     "test:mcp": "node scripts/test-mcp-e2e.mjs",
     "check:graph": "node scripts/check-capability-graph-coverage.mjs",
     "check:layout": "node scripts/test-toolbar-density.mjs && node scripts/check-responsive-toolbar-contract.mjs",
@@ -16,6 +16,7 @@
     "verify:memo": "node scripts/verify-memo-editing.mjs",
     "verify:mindmap": "node scripts/verify-mindmap.mjs",
     "verify:compare": "node scripts/verify-compare.mjs",
+    "verify:docs": "node scripts/verify-docs-switching.mjs",
     "check:opacity": "node scripts/check-tailwind-opacity.mjs",
     "check": "tsc --noEmit && pnpm run test:unit && node scripts/check-capability-graph-coverage.mjs && node scripts/check-responsive-toolbar-contract.mjs && node scripts/check-tailwind-opacity.mjs"
   },

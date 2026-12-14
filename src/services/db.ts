@@ -3,6 +3,7 @@ import {
   AppearanceSettings,
   DEFAULT_APPEARANCE_SETTINGS,
 } from '../types/settings.ts';
+import { invalidateAllDocsCaches } from './docsDb.ts';
 import { normalizeAppearanceSettings } from '../utils/appearanceEngine.ts';
 import {
   createDefaultTasksStorage,
@@ -99,6 +100,7 @@ function syncActiveDbIdentityMarker(dbId: string | undefined): void {
  * so stale cached state from a previous database never bleeds into the newly mounted DB.
  */
 export function clearWorkbenchLocalStorageCache(): void {
+  invalidateAllDocsCaches();
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     const existingKeys: string[] = [];

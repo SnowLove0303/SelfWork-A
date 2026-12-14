@@ -1,7 +1,9 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -240,8 +242,38 @@ pub fn init_db_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     Ok(())
 }
 
-/// 打开指定物理路径的 SQLite 数据库，校验魔数并在需要时自动备份且执行版本迁移
+static INITIALIZED_DB_PATHS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn initialized_db_paths() -> &'static Mutex<HashSet<String>> {
+    INITIALIZED_DB_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 切换、导入或重置数据库后清除已初始化路径高速缓存
+pub fn invalidate_db_init_cache() {
+    if let Ok(mut set) = initialized_db_paths().lock() {
+        set.clear();
+    }
+}
+
+/// 打开指定物理路径的 SQLite 数据库，校验魔数并在需要时自动备份且执行版本迁移；
+/// 同一会话内已校验过且仍存在于磁盘的库走轻量重连快路径，避免每次查询重复文件头与 WAL 迁移锁检查
 pub fn open_and_init_db(path: &Path) -> Result<Connection, rusqlite::Error> {
+    let cache_key = crate::db_portable::normalize_path_compare(path);
+    if path.exists() {
+        let is_already_initialized = initialized_db_paths()
+            .lock()
+            .map(|set| set.contains(&cache_key))
+            .unwrap_or(false);
+        if is_already_initialized {
+            let conn = Connection::open(path)?;
+            conn.busy_timeout(Duration::from_millis(5000))?;
+            let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if ver == crate::db_migrations::CURRENT_DB_SCHEMA_VERSION {
+                return Ok(conn);
+            }
+        }
+    }
+
     if let Err(msg) = crate::db_migrations::validate_sqlite_header(path) {
         return Err(rusqlite::Error::FromSqlConversionFailure(
             0,
@@ -257,6 +289,11 @@ pub fn open_and_init_db(path: &Path) -> Result<Connection, rusqlite::Error> {
             Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, msg)),
         )
     })?;
+    if path.exists() {
+        if let Ok(mut set) = initialized_db_paths().lock() {
+            set.insert(cache_key);
+        }
+    }
     Ok(conn)
 }
 
@@ -1793,5 +1830,43 @@ mod tests {
 
         delete_mindmap_doc_link_by_id(&conn, "mdl-1").expect("delete link");
         assert_eq!(query_mindmap_doc_links(&conn, Some("mm-doc-1")).expect("query4").len(), 0);
+    }
+
+    #[test]
+    fn test_open_and_init_db_fast_path_and_invalidation() {
+        let mut temp_path = std::env::temp_dir();
+        let unique = format!(
+            "selfwork_init_cache_test_{}_{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        temp_path.push(unique);
+
+        let key = crate::db_portable::normalize_path_compare(&temp_path);
+        invalidate_db_init_cache();
+
+        {
+            let conn = open_and_init_db(&temp_path).expect("initial open and migrate");
+            let ver: i32 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .expect("user_version");
+            assert!(ver >= 2);
+        }
+        assert!(initialized_db_paths().lock().expect("lock").contains(&key));
+
+        {
+            // Second open hits fast-path without re-running migrations
+            let conn2 = open_and_init_db(&temp_path).expect("fast-path open");
+            assert_eq!(query_all_doc_pages(&conn2).expect("query").len(), 0);
+        }
+
+        invalidate_db_init_cache();
+        assert!(!initialized_db_paths().lock().expect("lock").contains(&key));
+
+        let _ = std::fs::remove_file(&temp_path);
+        crate::db_migrations::remove_sqlite_sidecars(&temp_path);
     }
 }

@@ -1,3 +1,5 @@
+import { DEFAULT_DOC_RENDER_POLICY, DocRecordCache } from '../../../utils/docRenderPipeline.ts';
+
 /**
  * SelfWork 文档中心代码块专业暗色语法着色与光标保护引擎
  * 参考 GitHub Dark 与 VS Code 工业级代码块高质感配色标准
@@ -163,15 +165,32 @@ LANGUAGE_RULES.py = LANGUAGE_RULES.python;
 LANGUAGE_RULES.rs = LANGUAGE_RULES.rust;
 LANGUAGE_RULES.cpp = LANGUAGE_RULES.c;
 
+const COMPILED_LANGUAGE_RULES: Record<string, TokenRule[]> = {};
+for (const [lang, rules] of Object.entries(LANGUAGE_RULES)) {
+  COMPILED_LANGUAGE_RULES[lang] = rules.map((r) => ({
+    type: r.type,
+    regex: new RegExp(r.regex.source, r.regex.flags.includes('m') ? 'gm' : 'g'),
+  }));
+}
+
+const HIGHLIGHT_CACHE = new DocRecordCache<string>(DEFAULT_DOC_RENDER_POLICY.highlightCacheCapacity);
+
 /**
- * 核心着色引擎：将纯文本代码转化为高保真彩色 HTML 字符串
+ * 核心着色引擎：将纯文本代码转化为高保真彩色 HTML 字符串（预编译正则 + 有界结果缓存）
  */
 export function highlightCode(text: string, language: string = 'plaintext'): string {
   if (!text) return '';
   const langKey = (language || 'plaintext').toLowerCase();
-  const rules = LANGUAGE_RULES[langKey];
+  const rules = COMPILED_LANGUAGE_RULES[langKey];
   if (!rules || rules.length === 0) {
     return escapeHtml(text);
+  }
+
+  const cacheable = text.length <= DEFAULT_DOC_RENDER_POLICY.highlightMaxChars;
+  const cacheKey = cacheable ? `${langKey}\0${text}` : '';
+  if (cacheable) {
+    const cached = HIGHLIGHT_CACHE.get(cacheKey);
+    if (cached !== undefined) return cached;
   }
 
   let html = '';
@@ -183,7 +202,7 @@ export function highlightCode(text: string, language: string = 'plaintext'): str
     let bestIndex = Infinity;
 
     for (const rule of rules) {
-      const rx = new RegExp(rule.regex.source, rule.regex.flags.includes('m') ? 'gm' : 'g');
+      const rx = rule.regex;
       rx.lastIndex = cursor;
       const m = rx.exec(text);
       if (m && m.index >= cursor && m.index < bestIndex) {
@@ -207,6 +226,9 @@ export function highlightCode(text: string, language: string = 'plaintext'): str
     }
   }
 
+  if (cacheable) {
+    HIGHLIGHT_CACHE.set(cacheKey, html);
+  }
   return html;
 }
 

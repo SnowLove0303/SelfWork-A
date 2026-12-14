@@ -543,6 +543,7 @@ pub fn switch_active_database_at(
             .incompatible_reason
             .unwrap_or_else(|| "DB_INCOMPATIBLE: invalid or unsupported SQLite file".to_string()));
     }
+    crate::db::invalidate_db_init_cache();
     let conn = crate::db::open_and_init_db(target_path)
         .map_err(|e| format!("切换并校验目标数据库失败: {}", e))?;
     drop(conn);
@@ -597,6 +598,7 @@ pub fn create_empty_database_at(
         let _ = std::fs::remove_file(&tmp_clean);
     }
 
+    crate::db::invalidate_db_init_cache();
     persist_active_db_config(config_file_path, default_db_path, Some(target_path))?;
     build_storage_overview(target_path, default_db_path, config_file_path)
 }
@@ -981,6 +983,7 @@ pub fn import_database_at(
             let _ = std::fs::remove_file(&tmp_swap);
         }
 
+        crate::db::invalidate_db_init_cache();
         let overview = build_storage_overview(active_db_path, default_db_path, config_file_path)?;
         return Ok(DatabaseImportResult {
             mode: mode.to_string(),
@@ -1426,6 +1429,7 @@ pub fn reset_active_database_at(
     archive_backup: bool,
 ) -> Result<(Option<String>, DatabaseStorageOverview), String> {
     let mut backup_path = None;
+    crate::db::invalidate_db_init_cache();
     let mut conn = crate::db::open_and_init_db(active_db_path)
         .map_err(|e| format!("打开数据库进行重置失败: {}", e))?;
     if archive_backup && active_db_path.exists() {
@@ -1515,6 +1519,7 @@ pub async fn db_switch_active_database(target_path: String) -> Result<DatabaseSt
         let default = get_default_db_path();
         let cfg = get_db_config_path();
         let overview = switch_active_database_at(Path::new(target_path.trim()), &default, &cfg)?;
+        crate::db::invalidate_db_init_cache();
         crate::local_api::refresh_runtime_descriptor();
         Ok(overview)
     })
@@ -1530,6 +1535,7 @@ pub async fn db_create_empty_database(target_path: String) -> Result<DatabaseSto
         let cfg = get_db_config_path();
         let overview =
             create_empty_database_at(Path::new(target_path.trim()), &active, &default, &cfg)?;
+        crate::db::invalidate_db_init_cache();
         crate::local_api::refresh_runtime_descriptor();
         Ok(overview)
     })
@@ -1553,6 +1559,7 @@ pub async fn db_import_database_file(
             &cfg,
             mode.trim(),
         )?;
+        crate::db::invalidate_db_init_cache();
         crate::local_api::refresh_runtime_descriptor();
         Ok(res)
     })
@@ -1569,6 +1576,7 @@ pub async fn db_reset_local_data(
         let default = get_default_db_path();
         let cfg = get_db_config_path();
         let res = reset_active_database_at(&active, &default, &cfg, archive_backup)?;
+        crate::db::invalidate_db_init_cache();
         crate::local_api::refresh_runtime_descriptor();
         Ok(res)
     })

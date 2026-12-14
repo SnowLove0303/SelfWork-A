@@ -10,6 +10,7 @@ import { TableRowCell } from './TableRowCell.tsx';
 import { AddColumnModal } from './AddColumnModal.tsx';
 import { SidePeekDrawer } from '../SidePeekDrawer.tsx';
 import {
+  getCachedDbCollectionRows,
   loadDbCollectionRows,
   saveDbCollectionRow,
   deleteDbCollectionRow,
@@ -38,8 +39,13 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
   collection,
   onUpdateCollection,
 }) => {
-  const [rows, setRows] = useState<DbCollectionRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [renderedCollectionId, setRenderedCollectionId] = useState<string>(collection.id);
+  const [rows, setRows] = useState<DbCollectionRow[]>(
+    () => getCachedDbCollectionRows(collection.id) ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => getCachedDbCollectionRows(collection.id) === null
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddColModalOpen, setIsAddColModalOpen] = useState(false);
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
@@ -47,6 +53,14 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
   const [activeViewId, setActiveViewId] = useState<string>(
     collection.views?.[0]?.id || 'v1'
   );
+  if (renderedCollectionId !== collection.id) {
+    setRenderedCollectionId(collection.id);
+    const cached = getCachedDbCollectionRows(collection.id);
+    setRows(cached ?? []);
+    setLoading(cached === null);
+    setActiveRowId(null);
+    setActiveViewId(collection.views?.[0]?.id || 'v1');
+  }
   const tableStageRef = useRef<HTMLDivElement>(null);
   const tableStageWidth = useElementWidth(tableStageRef);
   const searchSlotWidth = computeElasticSlotWidth(
@@ -56,11 +70,14 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
     TABLE_SEARCH_SLOT_POLICY.max
   );
 
-  // 加载数据行
+  // 加载数据行（已命中缓存时零闪烁首帧呈现并后台静默校对）
   useEffect(() => {
     let isMounted = true;
+    const hasWarm = getCachedDbCollectionRows(collection.id) !== null;
     const fetchRows = async () => {
-      setLoading(true);
+      if (!hasWarm) {
+        setLoading(true);
+      }
       try {
         const fetched = await loadDbCollectionRows(collection.id);
         if (isMounted) {
@@ -72,7 +89,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
         if (isMounted) setLoading(false);
       }
     };
-    fetchRows();
+    void fetchRows();
     return () => {
       isMounted = false;
     };

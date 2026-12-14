@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { DocBlock, BlockType, DocPage } from '../../../types/docs.ts';
 import { DocTemplateDefinition } from '../../../services/docTemplates.ts';
 import { SlashMenu, SLASH_MENU_ITEMS } from './SlashMenu.tsx';
@@ -64,17 +64,18 @@ export const SUPPORTED_CODE_LANGUAGES = [
 interface BlockItemProps {
   block: DocBlock;
   onUpdate: (
+    blockId: string,
     content: string,
     blockType?: BlockType,
     properties?: Record<string, any>,
     isStructural?: boolean
   ) => void;
-  onDelete: () => void;
-  onInsertBelow: (blockType?: BlockType) => void;
+  onDelete: (blockId: string) => void;
+  onInsertBelow: (blockId: string, blockType?: BlockType) => void;
   /** 批量注入新块回调（智能粘贴多行结构化块时使用） */
-  onInsertBlocks?: (newBlocks: DocBlock[]) => void;
-  onFocusPrev: () => void;
-  onFocusNext: () => void;
+  onInsertBlocks?: (blockId: string, newBlocks: DocBlock[]) => void;
+  onFocusPrev: (blockId: string) => void;
+  onFocusNext: (blockId: string) => void;
   autoFocus?: boolean;
   /** 有序列表块的序号（由 BlockEditor 计算后注入，仅 numbered 类型有效） */
   seqNumber?: number;
@@ -90,8 +91,8 @@ interface BlockItemProps {
   onDragOverBlock?: (blockId: string, position: 'top' | 'bottom') => void;
   onDropBlock?: (sourceBlockId: string, targetBlockId: string, position: 'top' | 'bottom') => void;
   /** 键盘快捷上下位移回调 (Alt + Up / Down) */
-  onSwapBlock?: (direction: 'up' | 'down') => void;
-  /** 全量块流（用于 /toc 动态大纲卡片提取） */
+  onSwapBlock?: (blockId: string, direction: 'up' | 'down') => void;
+  /** 全量块流（仅 toc 块传入，避免非大纲块因无关编辑重绘） */
   allBlocks?: DocBlock[];
   /** 点击大纲项滚动锚点定位回调 */
   onScrollToHeading?: (headingId: string) => void;
@@ -154,14 +155,14 @@ function markdownToHtml(raw: string): string {
   return html;
 }
 
-export const BlockItem: React.FC<BlockItemProps> = ({
+const BlockItemInner: React.FC<BlockItemProps> = ({
   block,
-  onUpdate,
-  onDelete,
-  onInsertBelow,
-  onInsertBlocks,
-  onFocusPrev,
-  onFocusNext,
+  onUpdate: onUpdateById,
+  onDelete: onDeleteById,
+  onInsertBelow: onInsertBelowById,
+  onInsertBlocks: onInsertBlocksById,
+  onFocusPrev: onFocusPrevById,
+  onFocusNext: onFocusNextById,
   autoFocus,
   seqNumber,
   pages,
@@ -172,13 +173,39 @@ export const BlockItem: React.FC<BlockItemProps> = ({
   onDragEndBlock,
   onDragOverBlock,
   onDropBlock,
-  onSwapBlock,
+  onSwapBlock: onSwapBlockById,
   allBlocks,
   onScrollToHeading,
   onAddComment,
   onSelectTemplate,
   isCrossSelected,
 }) => {
+  const blockId = block.id;
+  const onUpdate = useCallback(
+    (
+      content: string,
+      blockType?: BlockType,
+      properties?: Record<string, any>,
+      isStructural?: boolean
+    ) => onUpdateById(blockId, content, blockType, properties, isStructural),
+    [onUpdateById, blockId]
+  );
+  const onDelete = useCallback(() => onDeleteById(blockId), [onDeleteById, blockId]);
+  const onInsertBelow = useCallback(
+    (blockType?: BlockType) => onInsertBelowById(blockId, blockType),
+    [onInsertBelowById, blockId]
+  );
+  const onInsertBlocks = useCallback(
+    (newBlocks: DocBlock[]) => onInsertBlocksById?.(blockId, newBlocks),
+    [onInsertBlocksById, blockId]
+  );
+  const onFocusPrev = useCallback(() => onFocusPrevById(blockId), [onFocusPrevById, blockId]);
+  const onFocusNext = useCallback(() => onFocusNextById(blockId), [onFocusNextById, blockId]);
+  const onSwapBlock = useCallback(
+    (direction: 'up' | 'down') => onSwapBlockById?.(blockId, direction),
+    [onSwapBlockById, blockId]
+  );
+
   const editorRef = useRef<HTMLDivElement>(null);
   const isLocalInputRef = useRef(false);
   const isComposingRef = useRef(false);
@@ -2209,3 +2236,5 @@ export const BlockItem: React.FC<BlockItemProps> = ({
     </div>
   );
 };
+
+export const BlockItem = React.memo(BlockItemInner);

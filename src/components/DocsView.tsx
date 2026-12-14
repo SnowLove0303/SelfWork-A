@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
+﻿import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { DocPage, DbCollection, DocPartition } from '../types/docs.ts';
 import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
 import { useResizablePanel, useElementWidth } from '../hooks/useResizablePanel.ts';
@@ -11,15 +11,19 @@ const DOCS_HEADER_DENSITY_POLICY: readonly ToolbarDensityTier<'comfortable' | 'c
   { mode: 'comfortable', minWidth: 520 },
 ];
 import {
+  getCachedDocPartitions,
   loadDocPartitions,
   saveDocPartition,
   deleteDocPartition,
   createSubPartition,
+  getCachedDocPages,
   loadDocPages,
   saveDocPage,
+  getCachedDbCollections,
   loadDbCollections,
   saveDbCollection,
   deleteDbCollection,
+  prefetchDocBlocks,
   DEFAULT_BLANK_COLLECTION_SCHEMA,
 } from '../services/docsDb.ts';
 import { BlockEditor } from './docs/editor/BlockEditor.tsx';
@@ -57,15 +61,77 @@ import {
 
 const DOCS_EXPANDED_MINDMAP_GROUPS_KEY = 'sw_docs_expanded_mindmap_groups_v1';
 
+function resolveDefaultDocsSelection(
+  loadedPages: readonly DocPage[],
+  loadedCols: readonly DbCollection[]
+): { type: 'page' | 'collection'; id: string } {
+  const firstStandalonePage = loadedPages.find(
+    (p) =>
+      !p.isDeleted &&
+      p.partitionId !== MINDMAP_DOC_PARTITION_ID &&
+      !p.properties?.mindmapSource
+  );
+  if (firstStandalonePage) {
+    return { type: 'page', id: firstStandalonePage.id };
+  }
+  if (loadedCols.length > 0) {
+    return { type: 'collection', id: loadedCols[0].id };
+  }
+  const fallbackPage = loadedPages.find((p) => !p.isDeleted);
+  if (fallbackPage) {
+    return { type: 'page', id: fallbackPage.id };
+  }
+  return { type: 'page', id: '' };
+}
+
 export const DocsView: React.FC = () => {
-  const [partitions, setPartitions] = useState<DocPartition[]>([]);
-  const [pages, setPages] = useState<DocPage[]>([]);
-  const [collections, setCollections] = useState<DbCollection[]>([]);
-  const [activeType, setActiveType] = useState<'page' | 'collection'>('page');
-  const [activeId, setActiveId] = useState<string>('');
+  const initialCacheRef = useRef<{
+    partitions: DocPartition[] | null;
+    pages: DocPage[] | null;
+    collections: DbCollection[] | null;
+    selection: { type: 'page' | 'collection'; id: string };
+  } | null>(null);
+  if (!initialCacheRef.current) {
+    const cachedParts = getCachedDocPartitions();
+    const cachedPages = getCachedDocPages();
+    const cachedCols = getCachedDbCollections();
+    const selection =
+      cachedPages !== null || cachedCols !== null
+        ? resolveDefaultDocsSelection(cachedPages ?? [], cachedCols ?? [])
+        : { type: 'page' as const, id: '' };
+    initialCacheRef.current = {
+      partitions: cachedParts,
+      pages: cachedPages,
+      collections: cachedCols,
+      selection,
+    };
+  }
+  const hasWarmSnapshot =
+    initialCacheRef.current.pages !== null || initialCacheRef.current.collections !== null;
+
+  const [partitions, setPartitions] = useState<DocPartition[]>(
+    () => initialCacheRef.current?.partitions ?? []
+  );
+  const [pages, setPages] = useState<DocPage[]>(
+    () => initialCacheRef.current?.pages ?? []
+  );
+  const [collections, setCollections] = useState<DbCollection[]>(
+    () => initialCacheRef.current?.collections ?? []
+  );
+  const [activeType, setActiveType] = useState<'page' | 'collection'>(
+    () => initialCacheRef.current?.selection.type ?? 'page'
+  );
+  const [activeId, setActiveId] = useState<string>(
+    () => initialCacheRef.current?.selection.id ?? ''
+  );
+  const activeSelectionRef = useRef<{ type: 'page' | 'collection'; id: string }>({
+    type: activeType,
+    id: activeId,
+  });
+  activeSelectionRef.current = { type: activeType, id: activeId };
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasWarmSnapshot);
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [isTrashOpen, setIsTrashOpen] = useState(false);
   const [isBatchMode, setIsBatchMode] = useState(false);
@@ -75,6 +141,11 @@ export const DocsView: React.FC = () => {
   const docsStageWidth = useElementWidth(docsStageRef);
   const isCompactDocsHeader =
     resolveToolbarDensity(docsStageWidth, DOCS_HEADER_DENSITY_POLICY, 'compact') === 'compact';
+
+  const handleNavigatePage = useCallback((pId: string) => {
+    setActiveId(pId);
+    setActiveType('page');
+  }, []);
 
   // 批量导入完成回调
   const handleImportSuccess = (newPages: DocPage[]) => {
@@ -118,11 +189,13 @@ export const DocsView: React.FC = () => {
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
   const [editingPartName, setEditingPartName] = useState('');
 
-  // 初始化加载分区、文档与多维表数据
+  // 初始化加载与后台对齐分区、文档与多维表数据（已有缓存时首帧秒开，后台静默校准）
   useEffect(() => {
     let isMounted = true;
     const initData = async () => {
-      setLoading(true);
+      if (!hasWarmSnapshot) {
+        setLoading(true);
+      }
       try {
         const [loadedParts, loadedPages, loadedCols] = await Promise.all([
           loadDocPartitions(),
@@ -133,26 +206,16 @@ export const DocsView: React.FC = () => {
           setPartitions(loadedParts);
           setPages(loadedPages);
           setCollections(loadedCols);
-          const firstStandalonePage = loadedPages.find(
-            (p) =>
-              !p.isDeleted &&
-              p.partitionId !== MINDMAP_DOC_PARTITION_ID &&
-              !p.properties?.mindmapSource
-          );
-          if (firstStandalonePage) {
-            setActiveType('page');
-            setActiveId(firstStandalonePage.id);
-          } else if (loadedCols.length > 0) {
-            setActiveType('collection');
-            setActiveId(loadedCols[0].id);
-          } else {
-            const fallbackPage = loadedPages.find((p) => !p.isDeleted);
-            if (fallbackPage) {
-              setActiveType('page');
-              setActiveId(fallbackPage.id);
-            } else {
-              setActiveId('');
-            }
+          const currentSel = activeSelectionRef.current;
+          const stillValid =
+            currentSel.id !== '' &&
+            (currentSel.type === 'page'
+              ? loadedPages.some((p) => p.id === currentSel.id && !p.isDeleted)
+              : loadedCols.some((c) => c.id === currentSel.id));
+          if (!stillValid) {
+            const nextSel = resolveDefaultDocsSelection(loadedPages, loadedCols);
+            setActiveType(nextSel.type);
+            setActiveId(nextSel.id);
           }
         }
       } catch (err) {
@@ -161,11 +224,11 @@ export const DocsView: React.FC = () => {
         if (isMounted) setLoading(false);
       }
     };
-    initData();
+    void initData();
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [hasWarmSnapshot]);
 
   // 1. 折叠/展开分区
   const handleTogglePartition = async (partId: string) => {
@@ -938,6 +1001,7 @@ export const DocsView: React.FC = () => {
                                   key={p.id}
                                   role="button"
                                   tabIndex={0}
+                                  onMouseEnter={() => prefetchDocBlocks(p.id)}
                                   onClick={() => {
                                     setActiveType('page');
                                     setActiveId(p.id);
@@ -1081,6 +1145,7 @@ export const DocsView: React.FC = () => {
                           key={p.id}
                           role="button"
                           tabIndex={0}
+                          onMouseEnter={() => prefetchDocBlocks(p.id)}
                           onClick={() => {
                             setActiveType('page');
                             setActiveId(p.id);
@@ -1178,6 +1243,9 @@ export const DocsView: React.FC = () => {
                         key={item.id}
                         role="button"
                         tabIndex={0}
+                        onMouseEnter={() => {
+                          if (item.type === 'page') prefetchDocBlocks(item.id);
+                        }}
                         onClick={() => {
                           setActiveType(item.type);
                           setActiveId(item.id);
@@ -1239,6 +1307,9 @@ export const DocsView: React.FC = () => {
                         key={item.id}
                         role="button"
                         tabIndex={0}
+                        onMouseEnter={() => {
+                          if (item.type === 'page') prefetchDocBlocks(item.id);
+                        }}
                         onClick={() => {
                           setActiveType(item.type);
                           setActiveId(item.id);
@@ -1367,6 +1438,7 @@ export const DocsView: React.FC = () => {
                                     key={p.id}
                                     role="button"
                                     tabIndex={0}
+                                    onMouseEnter={() => prefetchDocBlocks(p.id)}
                                     onClick={() => {
                                       setActiveType('page');
                                       setActiveId(p.id);
@@ -1616,10 +1688,7 @@ export const DocsView: React.FC = () => {
               onUpdatePageIcon={handleUpdatePageIcon}
               onUpdatePageCover={handleUpdatePageCover}
               pages={pages}
-              onNavigatePage={(pId) => {
-                setActiveId(pId);
-                setActiveType('page');
-              }}
+              onNavigatePage={handleNavigatePage}
             />
           ) : activeType === 'collection' && selectedCollection ? (
             <TableDatabaseView

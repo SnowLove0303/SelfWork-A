@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { DocPage, DocBlock, BlockType, DocSnapshot } from '../../../types/docs.ts';
 import { BlockItem } from './BlockItem.tsx';
-import { loadDocBlocks, saveDocBlocks } from '../../../services/docsDb.ts';
+import { getCachedDocBlocks, loadDocBlocks, saveDocBlocks } from '../../../services/docsDb.ts';
+import {
+  DEFAULT_DOC_RENDER_POLICY,
+  computeInitialBlockRenderCount,
+  computeNextBlockRenderCount,
+  resolveExpandedBlockRenderCount,
+} from '../../../utils/docRenderPipeline.ts';
 import { exportBlocksToMarkdown } from '../../../services/markdownExport.ts';
 import { exportBlocksToHtml } from '../../../services/htmlExport.ts';
 import { DocEditorContextMenu } from './DocEditorContextMenu.tsx';
@@ -81,6 +87,42 @@ interface OutlineItem {
   text: string;
 }
 
+const EMPTY_DOC_BLOCKS: DocBlock[] = [];
+
+function createBlankDocBlock(pageId: string): DocBlock {
+  const now = Date.now();
+  return {
+    id: `b_blank_${pageId}`,
+    pageId,
+    blockType: 'p',
+    content: '',
+    sortOrder: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function areDocBlockStreamsEqual(a: readonly DocBlock[], b: readonly DocBlock[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.blockType !== y.blockType ||
+      x.content !== y.content ||
+      x.sortOrder !== y.sortOrder ||
+      x.updatedAt !== y.updatedAt ||
+      JSON.stringify(x.properties ?? null) !== JSON.stringify(y.properties ?? null) ||
+      JSON.stringify(x.format ?? null) !== JSON.stringify(y.format ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const BlockEditor: React.FC<BlockEditorProps> = ({
   page,
   onUpdatePageTitle,
@@ -95,8 +137,25 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   onBeforePersistBlocks,
   headerActions,
 }) => {
-  const [blocks, setBlocks] = useState<DocBlock[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [renderedPageId, setRenderedPageId] = useState<string>(page.id);
+  const [blocks, setBlocks] = useState<DocBlock[]>(() => {
+    if (isVirtualDraft) return [createBlankDocBlock(page.id)];
+    const cached = getCachedDocBlocks(page.id);
+    if (!cached) return [];
+    return cached.length > 0 ? cached : [createBlankDocBlock(page.id)];
+  });
+  const [renderLimit, setRenderLimit] = useState<number>(() => {
+    if (isVirtualDraft) return 1;
+    const cached = getCachedDocBlocks(page.id);
+    if (!cached) return 0;
+    const count = cached.length > 0 ? cached.length : 1;
+    return computeInitialBlockRenderCount(count, DEFAULT_DOC_RENDER_POLICY);
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    if (isVirtualDraft) return false;
+    return getCachedDocBlocks(page.id) === null;
+  });
+  const [showColdSkeleton, setShowColdSkeleton] = useState(false);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
@@ -183,23 +242,29 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     );
   }, [page.id, showCommentDrawer]);
 
-  const handleAddComment = (selectedText: string, blockId: string) => {
-    addComment(page.id, selectedText, '请在此输入批注思考...', '当前用户', blockId);
+  const handleAddComment = useCallback((selectedText: string, blockId: string) => {
+    addComment(pageIdRef.current, selectedText, '请在此输入批注思考...', '当前用户', blockId);
     setShowCommentDrawer(true);
     setUnresolvedCommentCount(
-      getCommentsForPage(page.id).filter((c) => !c.isResolved).length
+      getCommentsForPage(pageIdRef.current).filter((c) => !c.isResolved).length
     );
-  };
+  }, []);
 
   const isVirtualDraftRef = useRef(isVirtualDraft);
   isVirtualDraftRef.current = isVirtualDraft;
+  const pageIdRef = useRef(page.id);
+  pageIdRef.current = page.id;
   const onBeforePersistBlocksRef = useRef(onBeforePersistBlocks);
   onBeforePersistBlocksRef.current = onBeforePersistBlocks;
+  const pendingPersistRef = useRef<{ pageId: string; blocks: DocBlock[] } | null>(null);
 
   const persistDocBlocks = useCallback(async (targetPageId: string, nextBlocks: DocBlock[]) => {
-    if (saveTimerRef.current) {
+    if (saveTimerRef.current && pendingPersistRef.current?.pageId === targetPageId) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
+    }
+    if (pendingPersistRef.current?.pageId === targetPageId) {
+      pendingPersistRef.current = null;
     }
     hasPendingChangesRef.current = false;
     if (onBeforePersistBlocksRef.current) {
@@ -214,11 +279,13 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   // 全局折叠块统计与一键收展
   const toggleCount = blocks.filter((b) => b.blockType === 'toggle').length;
   const handleToggleFoldAll = (isOpen: boolean) => {
+    const now = Date.now();
     const nextBlocks = blocks.map((b) => {
       if (b.blockType === 'toggle') {
         return {
           ...b,
           properties: { ...(b.properties || {}), isOpen },
+          updatedAt: now,
         };
       }
       return b;
@@ -255,9 +322,40 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     }
   }, [showCoverPicker, page.cover]);
 
-  // 引用最新 blocks 状态，杜绝闭包陈旧问题
+  // 引用最新 blocks 状态，杜绝闭包陈旧问题（同步切页时优先基于缓存立即水合或清旧，绝不把旧文档块短暂挂在新标题下）
   const blocksRef = useRef<DocBlock[]>(blocks);
-  blocksRef.current = blocks;
+  if (renderedPageId !== page.id) {
+    setRenderedPageId(page.id);
+    setActiveHeadingId(null);
+    setPreviewSnapshot(null);
+    setFocusedBlockId(null);
+    setEditorContextMenu(null);
+    if (isVirtualDraft) {
+      const blank = [createBlankDocBlock(page.id)];
+      setBlocks(blank);
+      setRenderLimit(1);
+      setLoading(false);
+      setShowColdSkeleton(false);
+    } else {
+      const cached = getCachedDocBlocks(page.id);
+      if (cached) {
+        const nextBlocks = cached.length > 0 ? cached : [createBlankDocBlock(page.id)];
+        setBlocks(nextBlocks);
+        setRenderLimit(
+          computeInitialBlockRenderCount(nextBlocks.length, DEFAULT_DOC_RENDER_POLICY)
+        );
+        setLoading(false);
+        setShowColdSkeleton(false);
+      } else {
+        setBlocks([]);
+        setRenderLimit(0);
+        setLoading(true);
+        setShowColdSkeleton(false);
+      }
+    }
+  } else {
+    blocksRef.current = blocks;
+  }
 
   // 历史栈 (Undo / Redo)
   const undoStackRef = useRef<DocBlock[][]>([]);
@@ -396,19 +494,26 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   }, [compact, handleUndo, handleRedo]);
 
   // 暴露强制排空接口，供导图并排协同切节点前零丢字落盘（严禁在 loading 或无未保存改动时覆写空数组）
-  const loadingRef = useRef(true);
+  const loadingRef = useRef(loading);
   loadingRef.current = loading;
   const hasPendingChangesRef = useRef(false);
 
   useEffect(() => {
     if (!flushRef) return;
     flushRef.current = async () => {
-      if (loadingRef.current) return;
+      const pending = pendingPersistRef.current;
       const hadTimer = Boolean(saveTimerRef.current);
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
+      if (pending) {
+        pendingPersistRef.current = null;
+        hasPendingChangesRef.current = false;
+        await persistDocBlocks(pending.pageId, pending.blocks);
+        return;
+      }
+      if (loadingRef.current) return;
       if (!hadTimer && !hasPendingChangesRef.current) return;
       hasPendingChangesRef.current = false;
       await persistDocBlocks(page.id, blocksRef.current);
@@ -420,89 +525,132 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
   // 块流变化后回调宿主协同层更新徽标字数与摘要
   useEffect(() => {
-    if (loading) return;
+    if (loading || renderedPageId !== page.id) return;
     onBlocksChangeRef.current?.(page.id, blocks);
-  }, [loading, page.id, blocks]);
+  }, [loading, renderedPageId, page.id, blocks]);
 
-  // 1. 加载块流（虚拟草稿态直接内存初始化 1 个空白块，零 DB 读写、零闪烁）
+  // 1. 加载与后台对账块流（缓存命中时零等待即刻呈现并静默校验；冷读超时阈值后仅展示轻量骨架）
   useEffect(() => {
     let isMounted = true;
-    const initDefaultBlankBlock = (): DocBlock => ({
-      id: 'b_' + Date.now(),
-      pageId: page.id,
-      blockType: 'p',
-      content: '',
-      sortOrder: 1,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
+    const targetPageId = page.id;
 
     if (isVirtualDraftRef.current) {
       setEditorContextMenu(null);
       hasPendingChangesRef.current = false;
-      const defaultBlock = initDefaultBlankBlock();
+      const defaultBlock = createBlankDocBlock(targetPageId);
       setBlocks([defaultBlock]);
       blocksRef.current = [defaultBlock];
+      setRenderLimit(1);
       undoStackRef.current = [];
       redoStackRef.current = [];
       loadingRef.current = false;
       setLoading(false);
+      setShowColdSkeleton(false);
       return () => {
         isMounted = false;
         if (saveTimerRef.current) {
           clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
-          if (!loadingRef.current && hasPendingChangesRef.current) {
+          const pending = pendingPersistRef.current;
+          if (pending && pending.pageId === targetPageId) {
+            pendingPersistRef.current = null;
             hasPendingChangesRef.current = false;
-            void persistDocBlocks(page.id, blocksRef.current);
+            void persistDocBlocks(targetPageId, pending.blocks);
           }
         }
       };
     }
 
-    const fetchBlocks = async () => {
-      setEditorContextMenu(null);
+    const cachedSnapshot = getCachedDocBlocks(targetPageId);
+    const hasWarmHydration = cachedSnapshot !== null;
+    let skeletonTimer: ReturnType<typeof setTimeout> | null = null;
+
+    if (hasWarmHydration) {
+      const warmBlocks = cachedSnapshot.length > 0 ? cachedSnapshot : [createBlankDocBlock(targetPageId)];
+      blocksRef.current = warmBlocks;
+      loadingRef.current = false;
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+    } else {
       loadingRef.current = true;
-      hasPendingChangesRef.current = false;
       setLoading(true);
+      skeletonTimer = setTimeout(() => {
+        if (isMounted) setShowColdSkeleton(true);
+      }, DEFAULT_DOC_RENDER_POLICY.coldSkeletonDelayMs);
+    }
+
+    const fetchBlocks = async () => {
       try {
-        const fetched = await loadDocBlocks(page.id);
-        if (isMounted) {
-          if (fetched.length === 0) {
-            // 若完全为空，提供默认初始块
-            const defaultBlock = initDefaultBlankBlock();
-            setBlocks([defaultBlock]);
-            blocksRef.current = [defaultBlock];
-          } else {
-            const sorted = fetched.sort((a, b) => a.sortOrder - b.sortOrder);
-            setBlocks(sorted);
-            blocksRef.current = sorted;
-          }
+        const fetched = await loadDocBlocks(targetPageId);
+        if (!isMounted || pageIdRef.current !== targetPageId) return;
+        const resolved = fetched.length > 0 ? fetched : [createBlankDocBlock(targetPageId)];
+        if (hasPendingChangesRef.current && pendingPersistRef.current?.pageId === targetPageId) {
+          return;
+        }
+        if (!hasWarmHydration || !areDocBlockStreamsEqual(blocksRef.current, resolved)) {
+          setBlocks(resolved);
+          blocksRef.current = resolved;
+          setRenderLimit((prev) =>
+            hasWarmHydration
+              ? Math.max(prev, computeInitialBlockRenderCount(resolved.length, DEFAULT_DOC_RENDER_POLICY))
+              : computeInitialBlockRenderCount(resolved.length, DEFAULT_DOC_RENDER_POLICY)
+          );
           undoStackRef.current = [];
           redoStackRef.current = [];
         }
       } catch (err) {
         console.error('Failed to load blocks:', err);
       } finally {
+        if (skeletonTimer) {
+          clearTimeout(skeletonTimer);
+          skeletonTimer = null;
+        }
         if (isMounted) {
           loadingRef.current = false;
           setLoading(false);
+          setShowColdSkeleton(false);
         }
       }
     };
-    fetchBlocks();
+    void fetchBlocks();
     return () => {
       isMounted = false;
+      if (skeletonTimer) {
+        clearTimeout(skeletonTimer);
+        skeletonTimer = null;
+      }
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
-        if (!loadingRef.current && hasPendingChangesRef.current) {
+        const pending = pendingPersistRef.current;
+        if (pending && pending.pageId === targetPageId) {
+          pendingPersistRef.current = null;
           hasPendingChangesRef.current = false;
-          void persistDocBlocks(page.id, blocksRef.current);
+          void persistDocBlocks(targetPageId, pending.blocks);
         }
       }
     };
   }, [page.id, persistDocBlocks]);
+
+  // 1.1 长文档分片渐进挂载调度（保证首屏即时出图可滚动，后续块跨动画帧平滑补齐）
+  useEffect(() => {
+    if (loading || previewSnapshot || renderLimit >= blocks.length) return;
+    const rafId = requestAnimationFrame(() => {
+      setRenderLimit((prev) =>
+        computeNextBlockRenderCount(prev, blocks.length, DEFAULT_DOC_RENDER_POLICY)
+      );
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [loading, previewSnapshot, renderLimit, blocks.length]);
+
+  // 1.2 若焦点或跳转目标落在当前渐进分片之外，同步扩展挂载上限
+  useEffect(() => {
+    if (!focusedBlockId || blocks.length === 0) return;
+    const expanded = resolveExpandedBlockRenderCount(renderLimit, blocks, focusedBlockId);
+    if (expanded > renderLimit) {
+      setRenderLimit(expanded);
+    }
+  }, [focusedBlockId, blocks, renderLimit]);
 
   // 2. 动态自动提取文档标题大纲索引 (纯文本清洗，杜绝 Markdown 与 HTML 符号污染)
   const outlineHeadings = useMemo<OutlineItem[]>(() => {
@@ -802,44 +950,67 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [compact, blocks, crossSelectedBlockIds, page.id, clearWordSelection, persistDocBlocks]);
 
-  // 4. ScrollSpy: 监听正文滚动，计算视口内当前正在阅读的章节标题
-  const handleScrollContent = useCallback(() => {
-    if (!scrollContainerRef.current || outlineHeadings.length === 0) return;
-    const containerTop = scrollContainerRef.current.getBoundingClientRect().top;
+  // 4. ScrollSpy: 监听正文滚动，rAF 节流计算视口内当前正在阅读的章节标题
+  const scrollSpyRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (scrollSpyRafRef.current !== null) {
+        cancelAnimationFrame(scrollSpyRafRef.current);
+        scrollSpyRafRef.current = null;
+      }
+    };
+  }, []);
 
-    let currentActiveId = outlineHeadings[0]?.id || null;
-    for (const h of outlineHeadings) {
-      const el = document.getElementById(`block-${h.id}`);
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        if (rect.top - containerTop <= 120) {
-          currentActiveId = h.id;
-        } else {
-          break;
+  const handleScrollContent = useCallback(() => {
+    if (scrollSpyRafRef.current !== null) return;
+    scrollSpyRafRef.current = requestAnimationFrame(() => {
+      scrollSpyRafRef.current = null;
+      if (!scrollContainerRef.current || outlineHeadings.length === 0) return;
+      const containerTop = scrollContainerRef.current.getBoundingClientRect().top;
+
+      let currentActiveId = outlineHeadings[0]?.id || null;
+      for (const h of outlineHeadings) {
+        const el = document.getElementById(`block-${h.id}`);
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          if (rect.top - containerTop <= 120) {
+            currentActiveId = h.id;
+          } else {
+            break;
+          }
         }
       }
-    }
-    setActiveHeadingId(currentActiveId);
+      setActiveHeadingId((prev) => (prev === currentActiveId ? prev : currentActiveId));
+    });
   }, [outlineHeadings]);
 
-  // 5. 点击大纲平滑滚动至对应锚点
-  const handleScrollToHeading = (blockId: string) => {
+  // 5. 点击大纲平滑滚动至对应锚点（若目标块尚在渐进渲染分片之外，同步立即展开并定位）
+  const handleScrollToHeading = useCallback((blockId: string) => {
+    setRenderLimit((prev) => resolveExpandedBlockRenderCount(prev, blocksRef.current, blockId));
+    setFocusedBlockId(blockId);
+    setActiveHeadingId(blockId);
     const el = document.getElementById(`block-${blockId}`);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setFocusedBlockId(blockId);
-      setActiveHeadingId(blockId);
+    } else {
+      requestAnimationFrame(() => {
+        document.getElementById(`block-${blockId}`)?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      });
     }
-  };
+  }, []);
 
-  // 4. 更新块内容与属性 (支持防抖保存与结构变更入栈)
-  const handleUpdateBlock = (
+  // 4. 更新块内容与属性 (稳定回调 + 支持防抖保存与结构变更入栈)
+  const handleUpdateBlock = useCallback((
     blockId: string,
     content: string,
     blockType?: BlockType,
     properties?: Record<string, any>,
     isStructural?: boolean
   ) => {
+    const targetPageId = pageIdRef.current;
     const now = Date.now();
     const prevBlock = blocksRef.current.find((b) => b.id === blockId);
     const prevContent = prevBlock?.content || '';
@@ -874,24 +1045,26 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
     // 500ms 防抖保存至底层 SQLite 并更新版本快照
     hasPendingChangesRef.current = true;
+    pendingPersistRef.current = { pageId: targetPageId, blocks: nextBlocks };
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
       hasPendingChangesRef.current = false;
-      void persistDocBlocks(page.id, nextBlocks).then((saved) => {
-        if (saved) saveDocSnapshot(page.id, nextBlocks);
+      void persistDocBlocks(targetPageId, nextBlocks).then((saved) => {
+        if (saved) saveDocSnapshot(targetPageId, nextBlocks);
       });
     }, 500);
-  };
+  }, [pushUndo, persistDocBlocks]);
 
   // 5. 在指定块下方插入新块
-  const handleInsertBelow = async (currentBlockId: string, blockType: BlockType = 'p') => {
+  const handleInsertBelow = useCallback(async (currentBlockId: string, blockType: BlockType = 'p') => {
+    const targetPageId = pageIdRef.current;
     pushUndo(blocksRef.current);
     const idx = blocksRef.current.findIndex((b) => b.id === currentBlockId);
     const newBlockId = 'b_' + Date.now();
     const newBlock: DocBlock = {
       id: newBlockId,
-      pageId: page.id,
+      pageId: targetPageId,
       blockType,
       content: '',
       sortOrder: (blocksRef.current[idx]?.sortOrder || 0) + 1,
@@ -909,14 +1082,16 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
     setBlocks(nextBlocks);
     blocksRef.current = nextBlocks;
+    setRenderLimit((prev) => resolveExpandedBlockRenderCount(prev, nextBlocks, newBlockId));
     setFocusedBlockId(newBlockId);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await persistDocBlocks(page.id, nextBlocks);
-  };
+    await persistDocBlocks(targetPageId, nextBlocks);
+  }, [pushUndo, persistDocBlocks]);
 
   // 5.1 在指定块下方批量插入一组新块（智能粘贴或多块导入）
-  const handleInsertBlocks = async (currentBlockId: string, newBlocks: DocBlock[]) => {
+  const handleInsertBlocks = useCallback(async (currentBlockId: string, newBlocks: DocBlock[]) => {
     if (newBlocks.length === 0) return;
+    const targetPageId = pageIdRef.current;
     pushUndo(blocksRef.current);
     const idx = blocksRef.current.findIndex((b) => b.id === currentBlockId);
     const insertIdx = idx !== -1 ? idx + 1 : blocksRef.current.length;
@@ -933,20 +1108,22 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = nextBlocks;
     const lastInsertedId = newBlocks[newBlocks.length - 1]?.id;
     if (lastInsertedId) {
+      setRenderLimit((prev) => resolveExpandedBlockRenderCount(prev, nextBlocks, lastInsertedId));
       setFocusedBlockId(lastInsertedId);
     }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await persistDocBlocks(page.id, nextBlocks);
-  };
+    await persistDocBlocks(targetPageId, nextBlocks);
+  }, [pushUndo, persistDocBlocks]);
 
   // 6. 删除块
-  const handleDeleteBlock = async (blockId: string) => {
+  const handleDeleteBlock = useCallback(async (blockId: string) => {
+    const targetPageId = pageIdRef.current;
     pushUndo(blocksRef.current);
     if (blocksRef.current.length <= 1) {
       // 保持至少一个空块
       const resetBlock: DocBlock = {
         id: 'b_' + Date.now(),
-        pageId: page.id,
+        pageId: targetPageId,
         blockType: 'p',
         content: '',
         sortOrder: 1,
@@ -957,7 +1134,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       blocksRef.current = [resetBlock];
       setFocusedBlockId(resetBlock.id);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      await persistDocBlocks(page.id, [resetBlock]);
+      await persistDocBlocks(targetPageId, [resetBlock]);
       return;
     }
 
@@ -971,23 +1148,23 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       setFocusedBlockId(prevBlock.id);
     }
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    await persistDocBlocks(page.id, nextBlocks);
-  };
+    await persistDocBlocks(targetPageId, nextBlocks);
+  }, [pushUndo, persistDocBlocks]);
 
   // 7. 焦点移动
-  const handleFocusPrev = (currentBlockId: string) => {
+  const handleFocusPrev = useCallback((currentBlockId: string) => {
     const idx = blocksRef.current.findIndex((b) => b.id === currentBlockId);
     if (idx > 0 && blocksRef.current[idx - 1]) {
       setFocusedBlockId(blocksRef.current[idx - 1].id);
     }
-  };
+  }, []);
 
-  const handleFocusNext = (currentBlockId: string) => {
+  const handleFocusNext = useCallback((currentBlockId: string) => {
     const idx = blocksRef.current.findIndex((b) => b.id === currentBlockId);
     if (idx >= 0 && idx < blocksRef.current.length - 1 && blocksRef.current[idx + 1]) {
       setFocusedBlockId(blocksRef.current[idx + 1].id);
     }
-  };
+  }, []);
 
   // 8. 块原生拖拽重排处理 (HTML5 Drag & Drop)
   const handleDragStartBlock = useCallback((blockId: string) => {
@@ -1082,14 +1259,24 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     return list;
   }, [blocks, findQuery, caseSensitive]);
 
-  // 滚动聚焦当前匹配项
+  // 滚动聚焦当前匹配项（跨分片自动展全）
   const scrollToMatch = useCallback(
     (index: number) => {
       const match = findMatches[index];
       if (match) {
+        setRenderLimit((prev) =>
+          resolveExpandedBlockRenderCount(prev, blocksRef.current, match.blockId)
+        );
         const el = document.getElementById(`block-${match.blockId}`);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          requestAnimationFrame(() => {
+            document.getElementById(`block-${match.blockId}`)?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center',
+            });
+          });
         }
       }
     },
@@ -1446,7 +1633,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
           <div className={`px-8 lg:px-12 ${page.cover ? 'pb-48 pt-0' : 'pt-8 pb-48'}`}>
             <div
-              className={`space-y-4 transition-all duration-200 ${
+              className={`space-y-4 ${
                 showOutline ? 'max-w-3xl lg:max-w-4xl' : 'max-w-4xl xl:max-w-5xl'
               }`}
             >
@@ -1593,69 +1780,83 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 }
               }}
             >
-              {(previewSnapshot ? previewSnapshot.blocks : blocks).map((block, idx) => {
-                // 计算有序列表块的连续序号（遇到非 numbered 块重置计数）
-                let seqNumber: number | undefined;
-                if (block.blockType === 'numbered') {
-                  let count = 0;
-                  for (let i = idx; i >= 0; i--) {
-                    if (blocks[i].blockType === 'numbered') {
-                      count++;
-                    } else {
-                      break;
+              {loading && showColdSkeleton ? (
+                <div className="space-y-3 py-2" aria-busy="true" aria-label="文档加载中">
+                  <div className="h-5 w-1/3 rounded-md bg-canvas-elevated/70" />
+                  <div className="h-4 w-5/6 rounded-md bg-canvas-elevated/50" />
+                  <div className="h-4 w-2/3 rounded-md bg-canvas-elevated/40" />
+                </div>
+              ) : (
+                (previewSnapshot
+                  ? previewSnapshot.blocks
+                  : blocks.slice(0, renderLimit)
+                ).map((block, idx) => {
+                  // 计算有序列表块的连续序号（遇到非 numbered 块重置计数）
+                  let seqNumber: number | undefined;
+                  if (block.blockType === 'numbered') {
+                    let count = 0;
+                    const sourceList = previewSnapshot ? previewSnapshot.blocks : blocks;
+                    for (let i = idx; i >= 0; i--) {
+                      if (sourceList[i]?.blockType === 'numbered') {
+                        count++;
+                      } else {
+                        break;
+                      }
                     }
+                    seqNumber = count;
                   }
-                  seqNumber = count;
-                }
 
-                return (
-                  <BlockItem
-                    key={block.id}
-                    block={block}
-                    seqNumber={seqNumber}
-                    autoFocus={focusedBlockId === block.id}
-                    onUpdate={(content, blockType, properties, isStructural) =>
-                      handleUpdateBlock(block.id, content, blockType, properties, isStructural)
-                    }
-                    onDelete={() => handleDeleteBlock(block.id)}
-                    onInsertBelow={(bType) => handleInsertBelow(block.id, bType)}
-                    onInsertBlocks={(newBlocks) => handleInsertBlocks(block.id, newBlocks)}
-                    onFocusPrev={() => handleFocusPrev(block.id)}
-                    onFocusNext={() => handleFocusNext(block.id)}
-                    pages={pages}
-                    onNavigatePage={onNavigatePage}
-                    isDragging={draggingBlockId === block.id}
-                    dropIndicator={dropTarget?.blockId === block.id ? dropTarget.position : null}
-                    onDragStartBlock={handleDragStartBlock}
-                    onDragEndBlock={handleDragEndBlock}
-                    onDragOverBlock={handleDragOverBlock}
-                    onDropBlock={handleDropBlock}
-                    onSwapBlock={(dir) => handleSwapBlock(block.id, dir)}
-                    allBlocks={blocks}
-                    onScrollToHeading={handleScrollToHeading}
-                    onAddComment={handleAddComment}
-                    onSelectTemplate={previewSnapshot ? undefined : handleSelectTemplate}
-                    isCrossSelected={crossSelectedBlockIds.has(block.id)}
-                  />
-                );
-              })}
+                  return (
+                    <BlockItem
+                      key={block.id}
+                      block={block}
+                      seqNumber={seqNumber}
+                      autoFocus={focusedBlockId === block.id}
+                      onUpdate={handleUpdateBlock}
+                      onDelete={handleDeleteBlock}
+                      onInsertBelow={handleInsertBelow}
+                      onInsertBlocks={handleInsertBlocks}
+                      onFocusPrev={handleFocusPrev}
+                      onFocusNext={handleFocusNext}
+                      pages={pages}
+                      onNavigatePage={onNavigatePage}
+                      isDragging={draggingBlockId === block.id}
+                      dropIndicator={dropTarget?.blockId === block.id ? dropTarget.position : null}
+                      onDragStartBlock={handleDragStartBlock}
+                      onDragEndBlock={handleDragEndBlock}
+                      onDragOverBlock={handleDragOverBlock}
+                      onDropBlock={handleDropBlock}
+                      onSwapBlock={handleSwapBlock}
+                      allBlocks={block.blockType === 'toc' ? blocks : EMPTY_DOC_BLOCKS}
+                      onScrollToHeading={handleScrollToHeading}
+                      onAddComment={handleAddComment}
+                      onSelectTemplate={previewSnapshot ? undefined : handleSelectTemplate}
+                      isCrossSelected={crossSelectedBlockIds.has(block.id)}
+                    />
+                  );
+                })
+              )}
             </div>
 
-            {/* 双向反向链接底栏 (BacklinksPanel) */}
-            <BacklinksPanel
-              pageId={page.id}
-              allPages={pages}
-              onNavigatePage={onNavigatePage}
-            />
+            {/* 双向反向链接底栏与底部新增区（冷读期间隐藏防跳变） */}
+            {!loading && (
+              <>
+                <BacklinksPanel
+                  pageId={page.id}
+                  allPages={pages}
+                  onNavigatePage={onNavigatePage}
+                />
 
-            {/* 底部打字机留白与点击空白插入块 */}
-            <button
-              type="button"
-              onClick={() => handleInsertBelow(blocks[blocks.length - 1]?.id || '', 'p')}
-              className="w-full py-10 mt-6 cursor-text flex items-center justify-center text-xs font-mono text-fg-muted hover:text-fg-secondary transition-colors border border-dashed border-transparent hover:border-border-default rounded-xl select-none"
-            >
-              + 点击此处添加新段落，或按 '/' 唤出快捷菜单...
-            </button>
+                {/* 底部打字机留白与点击空白插入块 */}
+                <button
+                  type="button"
+                  onClick={() => handleInsertBelow(blocks[blocks.length - 1]?.id || '', 'p')}
+                  className="w-full py-10 mt-6 cursor-text flex items-center justify-center text-xs font-mono text-fg-muted hover:text-fg-secondary transition-colors border border-dashed border-transparent hover:border-border-default rounded-xl select-none"
+                >
+                  + 点击此处添加新段落，或按 '/' 唤出快捷菜单...
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
