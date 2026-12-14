@@ -20,8 +20,20 @@ import {
   type CompareFilterGroupPolicy,
 } from '../components/compare/formatRegistry.ts';
 
+export function stripOuterPathQuotes(rawPath: string): string {
+  const trimmed = String(rawPath || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function extractDirLabel(dirPath: string): string {
-  const trimmed = String(dirPath || '').trim().replace(/[\\/]+$/, '');
+  const trimmed = stripOuterPathQuotes(dirPath).replace(/[\\/]+$/, '');
   if (!trimmed) return '目录';
   const lastSep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   if (lastSep < 0) return trimmed;
@@ -105,6 +117,10 @@ export function buildBoundFolderQueue(params: BuildQueueParams): BoundFolderQueu
   const formatSpecs = params.formatSpecs ?? COMPARE_FORMAT_SPECS;
   const ignoredPrefixes = params.ignoredPrefixes ?? COMPARE_IGNORED_FILE_PREFIXES;
 
+  const subFolders = [...params.entries]
+    .filter((entry) => entry.isDir)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }));
+
   const filteredRefs = params.entries
     .filter((entry) => !entry.isDir)
     .filter((entry) => !isIgnoredTempFileName(entry.name, ignoredPrefixes))
@@ -135,6 +151,7 @@ export function buildBoundFolderQueue(params: BuildQueueParams): BoundFolderQueu
     sortOrder,
     includeSubdirs: Boolean(params.includeSubdirs),
     entries: sorted,
+    subFolders,
     currentIndex,
     lastError: null,
   };

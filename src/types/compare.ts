@@ -72,6 +72,7 @@ export interface BoundFolderQueue {
   sortOrder: QueueSortOrder;
   includeSubdirs: boolean;
   entries: CompareFileRef[];
+  subFolders?: DirectoryEntryItem[];
   currentIndex: number;
   lastError?: string | null;
 }

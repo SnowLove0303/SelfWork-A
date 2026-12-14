@@ -38,6 +38,7 @@ interface CompareExplorerSidebarProps {
   slots: ExplorerPaneSlotState[];
   paneTitles: string[];
   panesPinned: boolean[];
+  activePaneFilePaths: (string | null)[];
   activeSlotIdx: number;
   dualMode: boolean;
   pinnedDirs: PinnedDirectoryItem[];
@@ -61,6 +62,7 @@ interface ExplorerSlotPanelProps {
   paneIndex: number;
   paneTitle: string;
   panePinned: boolean;
+  activeFilePath: string | null;
   slot: ExplorerPaneSlotState;
   visiblePaneCount: number;
   isPrimaryPanel: boolean;
@@ -81,6 +83,7 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
   paneIndex,
   paneTitle,
   panePinned,
+  activeFilePath,
   slot,
   visiblePaneCount,
   isPrimaryPanel,
@@ -350,7 +353,8 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
         {!slot.currentDir && !slot.error && slot.entries.length === 0 && (
           <div className="p-3 text-ui-xs text-fg-muted leading-relaxed">
             为 <span className="text-fg-secondary font-medium">{paneTitle}</span>{' '}
-            打开本地文件夹或输入路径，即可按当前栏位独立浏览目录并快速切换对照文件。
+            选择文件夹或输入路径，进入含文档目录后将自动联动绑定右侧{' '}
+            <span className="text-fg-secondary font-medium">{paneTitle}</span>。
           </div>
         )}
 
@@ -365,7 +369,7 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
               className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
               title={`进入 ${folder.path}`}
             >
-              <Folder className="w-3.5 h-3.5 text-brand-amber shrink-0" />
+              <Folder className="w-3.5 h-3.5 text-intent-amber shrink-0" />
               <span className="truncate">{folder.name}</span>
             </button>
             <button
@@ -381,6 +385,7 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
 
         {visibleFiles.map((file) => {
           const spec = resolveFormatSpec(file.ext || file.name);
+          const isCurrentlyOpen = Boolean(activeFilePath && activeFilePath === file.path);
           return (
             <div
               key={file.id}
@@ -389,7 +394,11 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
                 e.dataTransfer.setData('application/x-selfwork-compare-file', JSON.stringify(file));
                 e.dataTransfer.effectAllowed = 'copy';
               }}
-              className="group flex items-center justify-between gap-1 px-1.5 py-1 rounded-item hover:bg-mist-hover text-ui-xs text-fg-secondary transition-colors"
+              className={`group flex items-center justify-between gap-1 px-1.5 py-1 rounded-item text-ui-xs transition-colors ${
+                isCurrentlyOpen
+                  ? 'vk-seg-active text-fg-primary font-medium'
+                  : 'hover:bg-mist-hover text-fg-secondary'
+              }`}
             >
               <button
                 type="button"
@@ -460,6 +469,7 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
   slots,
   paneTitles,
   panesPinned,
+  activePaneFilePaths,
   activeSlotIdx,
   dualMode,
   pinnedDirs,
@@ -656,6 +666,7 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
               paneIndex={slotIdx}
               paneTitle={paneTitles[slotIdx] || `栏 ${slotIdx + 1}`}
               panePinned={Boolean(panesPinned[slotIdx])}
+              activeFilePath={activePaneFilePaths[slotIdx] ?? null}
               slot={slot}
               visiblePaneCount={visiblePaneCount}
               isPrimaryPanel={slotIdx === safeActiveIdx}

@@ -1861,6 +1861,7 @@ pub fn run() {
             local_api::local_api_get_status,
             local_api::local_api_set_read_only,
             compare_fs::compare_list_directory,
+            compare_fs::compare_resolve_path_target,
             compare_fs::compare_read_local_file,
             compare_fs::compare_stat_files,
             compare_fs::compare_convert_doc_to_docx,

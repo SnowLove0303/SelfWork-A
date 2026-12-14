@@ -370,16 +370,17 @@ async function run() {
     })()`);
     await cdp.waitLayoutSettle(200);
 
-    // 7. Test legacy .doc fallback card via Pane 2 visible inline address bar & verify P2 session persistence
+    // 7. Test quoted path entry, empty-dir in-pane fallback card, nonexistent error card, and Explorer auto-bind
     await cdp.evalJson(`(async () => {
       const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const hooks = window.__SELFWORK_COMPARE_TEST_HOOKS__;
       hooks.registerVirtualDirectory('browser://legacy_doc_dir', [
         { name: 'old_spec.doc', bytes: b64ToBytes(${JSON.stringify(fixtures.doc)}), modifiedMs: 1000 },
       ]);
+      hooks.registerVirtualDirectory('browser://empty_dir', []);
       const inp = document.querySelector('[data-testid="pane-inline-path-input-pane-2"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(inp, 'browser://legacy_doc_dir');
+      setter.call(inp, '"browser://legacy_doc_dir"');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`);
@@ -388,13 +389,47 @@ async function run() {
     await cdp.waitLayoutSettle(350);
     const docNotice = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-pane-2"]')?.textContent || ''`);
     assert.ok(docNotice.includes('old_spec.doc') && docNotice.includes('不支持'));
+
+    // Empty folder must clear stale content and display in-pane recovery card
+    await cdp.evalJson(`window.__SELFWORK_COMPARE_TEST_HOOKS__.bindDirectoryToPane('browser://empty_dir', 1)`);
+    await cdp.waitLayoutSettle(250);
+    const hasEmptyQueueCard = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="pane-empty-queue-pane-2"]'))`);
+    assert.equal(hasEmptyQueueCard, true, 'Empty bound dir must display in-pane recovery card rather than leaving stale old doc');
+
+    // Nonexistent path must surface clear in-pane error card cleanly
+    await cdp.evalJson(`(() => {
+      const inp = document.querySelector('[data-testid="pane-inline-path-input-pane-2"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(inp, 'browser://nonexistent_dir_999');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await cdp.waitLayoutSettle(80);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-inline-path-go-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(200);
+    const hasErrCard = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="pane-error-card-pane-2"]'))`);
+    assert.equal(hasErrCard, true, 'Invalid path must display inline error card inside target pane');
+
+    // Verify Explorer 栏 2 interactive navigation auto-binds Pane 2 immediately ("所选即所绑")
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-tab-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.evalJson(`(() => {
+      const inp = document.querySelector('[data-testid="compare-explorer-path-input"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(inp, 'browser://review_folder');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    })()`);
+    await cdp.waitLayoutSettle(450);
+    const autoBoundP2 = await cdp.evalJson(`document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || ''`);
+    assert.ok(autoBoundP2.includes('review_folder') && autoBoundP2.includes('1/4'), `Explorer nav should auto-bind Pane 2, got ${autoBoundP2}`);
+
     await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-tab-pane-1"]').click()`);
     await cdp.waitLayoutSettle(150);
     const tab1StillIntact = await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-panel-pane-1"]')?.textContent || ''`);
-    assert.ok(tab1StillIntact.includes('00_baseline.docx'), 'Pane 1 Explorer slot must remain untouched after Pane 2 inline address switch');
-    console.log('PASS: Legacy .doc degrades gracefully via Pane 2 inline address bar while Pane 1 slot remains intact');
+    assert.ok(tab1StillIntact.includes('00_baseline.docx'), 'Pane 1 Explorer slot must remain untouched after Pane 2 auto-bind');
+    console.log('PASS: Quoted paths, empty/error in-pane cards, and Explorer 栏 2 auto-bind verified while Pane 1 slot remains intact');
 
-    // Re-bind review_folder at index 2 (.xlsx) so screenshots capture rich side-by-side comparison
+    // Re-bind review_folder cleanly for P2 persistence & Light theme capture
     await cdp.evalJson(`window.__SELFWORK_COMPARE_TEST_HOOKS__.bindDirectoryToPane('browser://review_folder', 1)`);
     await cdp.waitLayoutSettle(350);
     await cdp.evalJson(`document.querySelector('[data-testid="compare-layout-3-cols"]').click()`);

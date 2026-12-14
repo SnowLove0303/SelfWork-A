@@ -4,6 +4,7 @@ import type {
   DocConversionInfo,
 } from '../types/compare.ts';
 import { normalizeFileExtension } from '../components/compare/formatRegistry.ts';
+import { stripOuterPathQuotes } from '../utils/folderQueueEngine.ts';
 import type { FileStatFingerprint } from '../utils/compareSessionEngine.ts';
 
 interface TauriDirEntryDto {
@@ -208,7 +209,7 @@ export async function listCompareDirectory(
   dirPath: string,
   includeSubdirs = false
 ): Promise<CompareDirectoryResult> {
-  const clean = String(dirPath || '').trim();
+  const clean = stripOuterPathQuotes(dirPath);
   if (!clean) {
     throw new Error('目录路径不能为空');
   }
@@ -247,10 +248,72 @@ export async function listCompareDirectory(
   };
 }
 
-export async function pickCompareDirectory(): Promise<string | null> {
+type TauriPathResolveDto =
+  | { kind: 'dir'; listing: TauriDirListingDto }
+  | { kind: 'file'; listing: TauriDirListingDto; selectedFilePath: string };
+
+function mapDirListingDto(dto: TauriDirListingDto): CompareDirectoryResult {
+  return {
+    dirPath: dto.dirPath,
+    parentPath: dto.parentPath,
+    entries: dto.entries.map((e) => ({
+      ...e,
+      sourceKind: 'local_file',
+    })),
+    truncated: dto.truncated,
+  };
+}
+
+export async function resolveComparePathTarget(
+  rawPath: string,
+  includeSubdirs = false
+): Promise<{
+  kind: 'dir' | 'file';
+  listing: CompareDirectoryResult;
+  selectedFilePath?: string;
+}> {
+  const clean = stripOuterPathQuotes(rawPath);
+  if (!clean) {
+    throw new Error('路径不能为空');
+  }
+
+  const normalizedVirtualKey = clean.replace(/[\\/]+$/, '');
+  if (clean.startsWith('browser://') || browserDirectoryStore.has(normalizedVirtualKey)) {
+    const fileHit = browserFileStore.get(clean);
+    if (fileHit) {
+      const listing = await listCompareDirectory(fileHit.ref.parentDir, includeSubdirs);
+      return { kind: 'file', listing, selectedFilePath: fileHit.ref.path };
+    }
+    const listing = await listCompareDirectory(clean, includeSubdirs);
+    return { kind: 'dir', listing };
+  }
+
+  if (!isDesktopTauriRuntime()) {
+    throw new Error('当前为 Web 预览模式，请使用“导入文件夹 / 选择文件”加载本地文档');
+  }
+
+  const dto = await tauriInvoke<TauriPathResolveDto>('compare_resolve_path_target', {
+    rawPath: clean,
+    includeSubdirs,
+  });
+  if (dto.kind === 'file') {
+    return {
+      kind: 'file',
+      listing: mapDirListingDto(dto.listing),
+      selectedFilePath: dto.selectedFilePath,
+    };
+  }
+  return {
+    kind: 'dir',
+    listing: mapDirListingDto(dto.listing),
+  };
+}
+
+export async function pickCompareDirectory(initialDir?: string): Promise<string | null> {
   if (!isDesktopTauriRuntime()) return null;
   return await tauriInvoke<string | null>('compare_pick_directory', {
     title: '选择多栏对比文件夹',
+    initialDir: initialDir ? stripOuterPathQuotes(initialDir) : undefined,
   });
 }
 

@@ -33,6 +33,19 @@ pub struct CompareDirListingDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ComparePathResolveDto {
+    Dir {
+        listing: CompareDirListingDto,
+    },
+    #[serde(rename_all = "camelCase")]
+    File {
+        listing: CompareDirListingDto,
+        selected_file_path: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompareFilePayloadDto {
     pub path: String,
@@ -271,6 +284,38 @@ pub fn list_directory_sync(
         entries,
         truncated,
     })
+}
+
+pub fn resolve_path_target_sync(
+    raw_path: &str,
+    include_subdirs: bool,
+    ignored_prefixes: &[String],
+) -> Result<ComparePathResolveDto, String> {
+    let trimmed = crate::strip_outer_quotes(raw_path);
+    if trimmed.is_empty() {
+        return Err("路径不能为空".to_string());
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.exists() {
+        return Err(format!("路径不存在: {}", trimmed));
+    }
+    if candidate.is_file() {
+        let canonical_file = fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+        let parent_dir = canonical_file
+            .parent()
+            .ok_or_else(|| format!("无法解析文件所在目录: {}", trimmed))?;
+        let listing = list_directory_sync(
+            &path_to_display(parent_dir),
+            include_subdirs,
+            ignored_prefixes,
+        )?;
+        return Ok(ComparePathResolveDto::File {
+            listing,
+            selected_file_path: path_to_display(&canonical_file),
+        });
+    }
+    let listing = list_directory_sync(trimmed, include_subdirs, ignored_prefixes)?;
+    Ok(ComparePathResolveDto::Dir { listing })
 }
 
 pub fn read_local_file_sync(file_path: &str) -> Result<CompareFilePayloadDto, String> {
@@ -708,6 +753,21 @@ pub async fn compare_list_directory(
 }
 
 #[tauri::command]
+pub async fn compare_resolve_path_target(
+    raw_path: String,
+    include_subdirs: Option<bool>,
+    ignored_prefixes: Option<Vec<String>>,
+) -> Result<ComparePathResolveDto, String> {
+    let subdirs = include_subdirs.unwrap_or(false);
+    let prefixes = ignored_prefixes.unwrap_or_else(|| vec!["~$".to_string(), ".~".to_string()]);
+    tauri::async_runtime::spawn_blocking(move || {
+        resolve_path_target_sync(&raw_path, subdirs, &prefixes)
+    })
+    .await
+    .map_err(|e| format!("解析路径目标异常: {}", e))?
+}
+
+#[tauri::command]
 pub async fn compare_read_local_file(file_path: String) -> Result<CompareFilePayloadDto, String> {
     tauri::async_runtime::spawn_blocking(move || read_local_file_sync(&file_path))
         .await
@@ -821,12 +881,256 @@ pub async fn compare_prewarm_office_pdfs(paths: Vec<String>) -> Result<usize, St
         .map_err(|e| format!("后台预热办公文档缓存异常: {}", e))
 }
 
+#[cfg(windows)]
+mod win32_dir_picker {
+    use std::ffi::{c_void, OsStr};
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    const CLSID_FILE_OPEN_DIALOG: Guid = Guid {
+        data1: 0xDC1C_5A9C,
+        data2: 0xE88A,
+        data3: 0x4dde,
+        data4: [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7],
+    };
+
+    const IID_I_FILE_OPEN_DIALOG: Guid = Guid {
+        data1: 0xd57c_7288,
+        data2: 0xd4ad,
+        data3: 0x4768,
+        data4: [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60],
+    };
+
+    const IID_I_SHELL_ITEM: Guid = Guid {
+        data1: 0x4382_6d1e,
+        data2: 0xe718,
+        data3: 0x42ee,
+        data4: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe],
+    };
+
+    const CLSCTX_INPROC_SERVER: u32 = 0x1;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const FOS_PICKFOLDERS: u32 = 0x0000_0020;
+    const FOS_FORCEFILESYSTEM: u32 = 0x0000_0040;
+    const FOS_NOCHANGEDIR: u32 = 0x0000_0008;
+    const FOS_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
+    const HRESULT_ERROR_CANCELLED: i32 = 0x8007_04C7u32 as i32;
+
+    #[repr(C)]
+    struct IUnknownVtbl {
+        query_interface: usize,
+        add_ref: usize,
+        release: unsafe extern "system" fn(this: *mut c_void) -> u32,
+    }
+
+    #[repr(C)]
+    struct IFileDialogVtbl {
+        base: IUnknownVtbl,
+        show: unsafe extern "system" fn(this: *mut c_void, hwnd_owner: isize) -> i32,
+        set_file_types: usize,
+        set_file_type_index: usize,
+        get_file_type_index: usize,
+        advise: usize,
+        unadvise: usize,
+        set_options: unsafe extern "system" fn(this: *mut c_void, fos: u32) -> i32,
+        get_options: unsafe extern "system" fn(this: *mut c_void, pfos: *mut u32) -> i32,
+        set_default_folder: usize,
+        set_folder: unsafe extern "system" fn(this: *mut c_void, psi: *mut c_void) -> i32,
+        get_folder: usize,
+        get_current_selection: usize,
+        set_file_name: usize,
+        get_file_name: usize,
+        set_title: unsafe extern "system" fn(this: *mut c_void, psz_title: *const u16) -> i32,
+        set_ok_button_label: usize,
+        set_file_name_label: usize,
+        get_result: unsafe extern "system" fn(this: *mut c_void, ppsi: *mut *mut c_void) -> i32,
+    }
+
+    #[repr(C)]
+    struct IShellItemVtbl {
+        base: IUnknownVtbl,
+        bind_to_handler: usize,
+        get_parent: usize,
+        get_display_name: unsafe extern "system" fn(
+            this: *mut c_void,
+            sigdn_name: u32,
+            ppsz_name: *mut *mut u16,
+        ) -> i32,
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            rclsid: *const Guid,
+            p_unk_outer: *mut c_void,
+            dw_cls_context: u32,
+            riid: *const Guid,
+            ppv: *mut *mut c_void,
+        ) -> i32;
+        fn CoTaskMemFree(pv: *mut c_void);
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHCreateItemFromParsingName(
+            psz_path: *const u16,
+            pbc: *mut c_void,
+            riid: *const Guid,
+            ppv: *mut *mut c_void,
+        ) -> i32;
+    }
+
+    fn to_wide_null(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn pick_directory_com(
+        owner_hwnd: isize,
+        title: &str,
+        initial_dir: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        unsafe {
+            let hr_init = CoInitializeEx(
+                std::ptr::null_mut(),
+                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+            );
+            let should_uninit = hr_init >= 0;
+
+            let mut dialog_ptr: *mut c_void = std::ptr::null_mut();
+            let hr_create = CoCreateInstance(
+                &CLSID_FILE_OPEN_DIALOG,
+                std::ptr::null_mut(),
+                CLSCTX_INPROC_SERVER,
+                &IID_I_FILE_OPEN_DIALOG,
+                &mut dialog_ptr,
+            );
+            if hr_create < 0 || dialog_ptr.is_null() {
+                if should_uninit {
+                    CoUninitialize();
+                }
+                return Err(format!("CoCreateInstance(IFileOpenDialog) failed: 0x{:08X}", hr_create as u32));
+            }
+
+            let vtbl = *(dialog_ptr as *const *const IFileDialogVtbl);
+            let mut opts: u32 = 0;
+            if ((*vtbl).get_options)(dialog_ptr, &mut opts) >= 0 {
+                let _ = ((*vtbl).set_options)(
+                    dialog_ptr,
+                    opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST,
+                );
+            }
+
+            let title_w = to_wide_null(title);
+            let _ = ((*vtbl).set_title)(dialog_ptr, title_w.as_ptr());
+
+            if let Some(dir) = initial_dir.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                let dir_path = std::path::Path::new(dir);
+                if dir_path.exists() && dir_path.is_dir() {
+                    let dir_w = to_wide_null(dir);
+                    let mut folder_item: *mut c_void = std::ptr::null_mut();
+                    if SHCreateItemFromParsingName(
+                        dir_w.as_ptr(),
+                        std::ptr::null_mut(),
+                        &IID_I_SHELL_ITEM,
+                        &mut folder_item,
+                    ) >= 0
+                        && !folder_item.is_null()
+                    {
+                        let _ = ((*vtbl).set_folder)(dialog_ptr, folder_item);
+                        let item_vtbl = *(folder_item as *const *const IUnknownVtbl);
+                        let _ = ((*item_vtbl).release)(folder_item);
+                    }
+                }
+            }
+
+            let hr_show = ((*vtbl).show)(dialog_ptr, owner_hwnd);
+            let result = if hr_show >= 0 {
+                let mut shell_item: *mut c_void = std::ptr::null_mut();
+                if ((*vtbl).get_result)(dialog_ptr, &mut shell_item) >= 0 && !shell_item.is_null() {
+                    let item_vtbl = *(shell_item as *const *const IShellItemVtbl);
+                    let mut path_ptr: *mut u16 = std::ptr::null_mut();
+                    let picked = if ((*item_vtbl).get_display_name)(
+                        shell_item,
+                        SIGDN_FILESYSPATH,
+                        &mut path_ptr,
+                    ) >= 0
+                        && !path_ptr.is_null()
+                    {
+                        let mut len = 0usize;
+                        while *path_ptr.add(len) != 0 {
+                            len += 1;
+                        }
+                        let s = String::from_utf16_lossy(std::slice::from_raw_parts(path_ptr, len))
+                            .trim()
+                            .to_string();
+                        CoTaskMemFree(path_ptr as *mut c_void);
+                        if s.is_empty() { None } else { Some(s) }
+                    } else {
+                        None
+                    };
+                    let _ = ((*item_vtbl).base.release)(shell_item);
+                    Ok(picked)
+                } else {
+                    Ok(None)
+                }
+            } else if hr_show == HRESULT_ERROR_CANCELLED {
+                Ok(None)
+            } else {
+                Err(format!("IFileOpenDialog::Show failed: 0x{:08X}", hr_show as u32))
+            };
+
+            let _ = ((*vtbl).base.release)(dialog_ptr);
+            if should_uninit {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn compare_pick_directory(title: Option<String>) -> Result<Option<String>, String> {
+pub async fn compare_pick_directory(
+    window: tauri::Window,
+    title: Option<String>,
+    initial_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let _ = window;
+
     let dialog_title = title.unwrap_or_else(|| "选择比对文件夹".to_string());
+    let initial_clean = initial_dir.map(|s| crate::strip_outer_quotes(&s).to_string());
+
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
         {
+            // Run modern Explorer IFileOpenDialog (FOS_PICKFOLDERS) on a clean STA thread
+            let title_com = dialog_title.clone();
+            let init_com = initial_clean.clone();
+            let com_result = std::thread::spawn(move || {
+                win32_dir_picker::pick_directory_com(owner_hwnd, &title_com, init_com.as_deref())
+            })
+            .join()
+            .unwrap_or_else(|_| Err("目录选择线程异常中止".to_string()));
+
+            if let Ok(picked) = com_result {
+                return Ok(picked);
+            }
+
+            // Fallback to WinForms FolderBrowserDialog if Shell COM is unavailable
             use std::os::windows::process::CommandExt;
             use std::process::Command;
 
@@ -863,7 +1167,7 @@ pub async fn compare_pick_directory(title: Option<String>) -> Result<Option<Stri
         }
         #[cfg(not(windows))]
         {
-            let _ = dialog_title;
+            let _ = (dialog_title, initial_clean);
             Ok(None)
         }
     })
@@ -925,6 +1229,14 @@ mod tests {
         let recursive = list_directory_sync(&dir.display().to_string(), true, &prefixes).unwrap();
         let rec_names: Vec<String> = recursive.entries.iter().map(|e| e.name.clone()).collect();
         assert!(rec_names.contains(&"nested.pdf".to_string()));
+
+        match resolve_path_target_sync(&dir.join("alpha.docx").display().to_string(), false, &prefixes).unwrap() {
+            ComparePathResolveDto::File { listing, selected_file_path } => {
+                assert!(selected_file_path.ends_with("alpha.docx"));
+                assert!(listing.entries.iter().any(|e| e.name == "beta.md"));
+            }
+            ComparePathResolveDto::Dir { .. } => panic!("expected File variant for alpha.docx"),
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

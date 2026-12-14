@@ -42,6 +42,7 @@ import {
   prewarmOfficePdfsInDirectory,
   registerBrowserFiles,
   registerSyntheticVirtualDirectory,
+  resolveComparePathTarget,
   revealOrLaunchExternalFile,
   setNativePreviewsSuspended,
   statCompareLocalFiles,
@@ -130,6 +131,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [toastNotice, setToastNotice] = useState<string | null>(null);
   const [internalModalPaneId, setInternalModalPaneId] = useState<string | null>(null);
   const [hasDomOverlay, setHasDomOverlay] = useState(false);
+  const [nativePickerOpen, setNativePickerOpen] = useState(false);
   const [paneWidthRatios, setPaneWidthRatios] = useState<number[]>([0.5, 0.5, 0.333, 0.25]);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -233,8 +235,130 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   }, []);
 
+  const runWithSuspendedNative = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    setNativePickerOpen(true);
+    try {
+      return await fn();
+    } finally {
+      setNativePickerOpen(false);
+    }
+  }, []);
+
+  const applyResolvedDirectoryToPane = useCallback(
+    async (
+      paneIdx: number,
+      res: Awaited<ReturnType<typeof listCompareDirectory>>,
+      options?: {
+        preferredFilePath?: string | null;
+        includeSubdirs?: boolean;
+        filterGroupOverride?: ComparePaneState['boundFolder'] extends infer Q
+          ? Q extends { filterGroup: infer F }
+            ? F
+            : never
+          : never;
+        syncExplorerSlotIdx?: boolean;
+      }
+    ) => {
+      const targetPane = panes[paneIdx];
+      if (!targetPane) return;
+      const slotFilterGroup =
+        options?.filterGroupOverride ??
+        explorerSlotsByPaneId[targetPane.id]?.filterGroup ??
+        'supported';
+      const includeSubdirs =
+        options?.includeSubdirs ?? targetPane.boundFolder?.includeSubdirs ?? false;
+
+      prewarmOfficePdfsInDirectory(res.dirPath, res.entries);
+      explorerNavSeqRef.current[targetPane.id] =
+        (explorerNavSeqRef.current[targetPane.id] ?? 0) + 1;
+
+      setExplorerSlotsByPaneId((prev) =>
+        patchExplorerSlot(prev, targetPane.id, {
+          currentDir: res.dirPath,
+          parentDir: res.parentPath,
+          entries: res.entries,
+          filterGroup: slotFilterGroup,
+          loading: false,
+          error: null,
+        })
+      );
+      setPersisted((prev) => ({
+        ...prev,
+        lastDirectory: res.dirPath,
+        recentDirectories: pushRecentDirectory(prev.recentDirectories, res.dirPath),
+        paneExplorerDirs: {
+          ...(prev.paneExplorerDirs ?? {}),
+          [targetPane.id]: res.dirPath,
+        },
+      }));
+
+      let queue = buildBoundFolderQueue({
+        dirPath: res.dirPath,
+        entries: res.entries,
+        filterGroup: slotFilterGroup,
+        sortOrder: 'name_asc',
+        includeSubdirs,
+        selectedFilePath: options?.preferredFilePath,
+      });
+
+      if (
+        options?.preferredFilePath &&
+        slotFilterGroup !== 'all' &&
+        !queue.entries.some((e) => e.path === options.preferredFilePath)
+      ) {
+        const widened = buildBoundFolderQueue({
+          dirPath: res.dirPath,
+          entries: res.entries,
+          filterGroup: 'all',
+          sortOrder: 'name_asc',
+          includeSubdirs,
+          selectedFilePath: options.preferredFilePath,
+        });
+        if (widened.entries.some((e) => e.path === options.preferredFilePath)) {
+          queue = widened;
+          setExplorerSlotsByPaneId((prev) =>
+            patchExplorerSlot(prev, targetPane.id, { filterGroup: 'all' })
+          );
+        }
+      }
+
+      const chosenFile =
+        queue.currentIndex >= 0 ? queue.entries[queue.currentIndex] : null;
+      setPanes((prev) =>
+        prev.map((p, idx) =>
+          idx === paneIdx
+            ? {
+                ...p,
+                boundFolder: queue,
+                activeFile: chosenFile ?? null,
+                externallyModified: false,
+                loadStatus: chosenFile ? 'loading' : 'idle',
+                loadError: null,
+              }
+            : p
+        )
+      );
+      setActivePaneId(targetPane.id);
+      if (options?.syncExplorerSlotIdx) {
+        setExplorerActiveSlotIdx(paneIdx);
+      }
+
+      if (chosenFile) {
+        await loadFileIntoPane(targetPane.id, chosenFile);
+      } else {
+        setDocsByPaneId((prev) => {
+          if (!prev[targetPane.id]) return prev;
+          const next = { ...prev };
+          delete next[targetPane.id];
+          return next;
+        });
+      }
+    },
+    [explorerSlotsByPaneId, loadFileIntoPane, panes]
+  );
+
   const navigateExplorerDirForPane = useCallback(
-    async (paneIdx: number, dirPath: string) => {
+    async (paneIdx: number, dirPath: string, options?: { autoBind?: boolean }) => {
       const targetPane = panes[paneIdx];
       if (!targetPane) return;
       const seq = (explorerNavSeqRef.current[targetPane.id] ?? 0) + 1;
@@ -243,8 +367,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
         patchExplorerSlot(prev, targetPane.id, { loading: true, error: null })
       );
       try {
-        const res = await listCompareDirectory(dirPath, false);
+        const resolved = await resolveComparePathTarget(dirPath, false);
         if (explorerNavSeqRef.current[targetPane.id] !== seq) return;
+        const res = resolved.listing;
         setExplorerSlotsByPaneId((prev) =>
           patchExplorerSlot(prev, targetPane.id, {
             currentDir: res.dirPath,
@@ -264,6 +389,28 @@ export const CompareView: React.FC<CompareViewProps> = ({
             [targetPane.id]: res.dirPath,
           },
         }));
+
+        if (options?.autoBind) {
+          if (targetPane.isPinned) {
+            showToast(`栏 ${paneIdx + 1} 已锁定基准文档，左侧仅切换预览目录`);
+            return;
+          }
+          const slotFilterGroup = explorerSlotsByPaneId[targetPane.id]?.filterGroup ?? 'supported';
+          const probeQueue = buildBoundFolderQueue({
+            dirPath: res.dirPath,
+            entries: res.entries,
+            filterGroup: slotFilterGroup,
+            sortOrder: 'name_asc',
+            selectedFilePath: resolved.selectedFilePath,
+          });
+          if (probeQueue.entries.length > 0 || resolved.kind === 'file' || !targetPane.activeFile) {
+            await applyResolvedDirectoryToPane(paneIdx, res, {
+              preferredFilePath: resolved.selectedFilePath,
+              includeSubdirs: false,
+              syncExplorerSlotIdx: false,
+            });
+          }
+        }
       } catch (err) {
         if (explorerNavSeqRef.current[targetPane.id] !== seq) return;
         setExplorerSlotsByPaneId((prev) =>
@@ -274,7 +421,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         );
       }
     },
-    [panes]
+    [applyResolvedDirectoryToPane, explorerSlotsByPaneId, panes, showToast]
   );
 
   const navigateExplorerDir = useCallback(
@@ -285,68 +432,48 @@ export const CompareView: React.FC<CompareViewProps> = ({
   );
 
   const bindDirectoryToPane = useCallback(
-    async (dirPath: string, paneIdx: number, preferredFilePath?: string | null) => {
+    async (
+      dirPath: string,
+      paneIdx: number,
+      preferredFilePath?: string | null,
+      includeSubdirsOverride?: boolean,
+      filterGroupOverride?: ComparePaneState['boundFolder'] extends infer Q
+        ? Q extends { filterGroup: infer F }
+          ? F
+          : never
+        : never
+    ) => {
+      const targetPane = panes[paneIdx];
+      if (!targetPane) return;
       try {
-        const targetPane = panes[paneIdx];
-        if (!targetPane) return;
-        const slotFilterGroup = explorerSlotsByPaneId[targetPane.id]?.filterGroup ?? 'supported';
-        const res = await listCompareDirectory(dirPath, false);
-        prewarmOfficePdfsInDirectory(res.dirPath, res.entries);
-        explorerNavSeqRef.current[targetPane.id] =
-          (explorerNavSeqRef.current[targetPane.id] ?? 0) + 1;
-        setExplorerSlotsByPaneId((prev) =>
-          patchExplorerSlot(prev, targetPane.id, {
-            currentDir: res.dirPath,
-            parentDir: res.parentPath,
-            entries: res.entries,
-            loading: false,
-            error: null,
-          })
-        );
-        setPersisted((prev) => ({
-          ...prev,
-          lastDirectory: res.dirPath,
-          recentDirectories: pushRecentDirectory(prev.recentDirectories, res.dirPath),
-          paneExplorerDirs: {
-            ...(prev.paneExplorerDirs ?? {}),
-            [targetPane.id]: res.dirPath,
-          },
-        }));
-
-        const queue = buildBoundFolderQueue({
-          dirPath: res.dirPath,
-          entries: res.entries,
-          filterGroup: slotFilterGroup,
-          sortOrder: 'name_asc',
-          selectedFilePath: preferredFilePath,
+        const includeSubdirs =
+          includeSubdirsOverride ?? targetPane.boundFolder?.includeSubdirs ?? false;
+        const resolved = await resolveComparePathTarget(dirPath, includeSubdirs);
+        await applyResolvedDirectoryToPane(paneIdx, resolved.listing, {
+          preferredFilePath: preferredFilePath ?? resolved.selectedFilePath,
+          includeSubdirs,
+          filterGroupOverride,
+          syncExplorerSlotIdx: false,
         });
-
-        const chosenFile =
-          queue.currentIndex >= 0 ? queue.entries[queue.currentIndex] : null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
         setPanes((prev) =>
           prev.map((p, idx) =>
             idx === paneIdx
-              ? {
-                  ...p,
-                  boundFolder: queue,
-                  activeFile: chosenFile ?? p.activeFile,
-                }
+              ? { ...p, loadStatus: 'error', loadError: msg }
               : p
           )
         );
-        setActivePaneId(targetPane.id);
-        setExplorerActiveSlotIdx(paneIdx);
-
-        if (chosenFile) {
-          await loadFileIntoPane(targetPane.id, chosenFile);
-        } else {
-          showToast(`目录「${queue.dirLabel}」下暂无匹配文档，已保留引导态`);
-        }
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
+        setDocsByPaneId((prev) => {
+          if (!prev[targetPane.id]) return prev;
+          const next = { ...prev };
+          delete next[targetPane.id];
+          return next;
+        });
+        showToast(msg);
       }
     },
-    [explorerSlotsByPaneId, loadFileIntoPane, panes, showToast]
+    [applyResolvedDirectoryToPane, panes, showToast]
   );
 
   const syncExplorerDirToAllPanes = useCallback(
@@ -356,7 +483,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
         showToast('当前可见栏位均已锁定，请先解锁再同步目录');
         return;
       }
-      await Promise.all(targetIndices.map((idx) => navigateExplorerDirForPane(idx, dirPath)));
+      await Promise.all(
+        targetIndices.map((idx) =>
+          bindDirectoryToPane(dirPath, idx)
+        )
+      );
       const skippedCount = visiblePaneCount - targetIndices.length;
       showToast(
         skippedCount > 0
@@ -364,7 +495,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           : `已将目录同步至全部 ${targetIndices.length} 栏`
       );
     },
-    [navigateExplorerDirForPane, panes, showToast, visiblePaneCount]
+    [bindDirectoryToPane, panes, showToast, visiblePaneCount]
   );
 
   // 初始水合持久化状态（P2）
@@ -575,7 +706,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
     };
   }, []);
 
-  const nativeSuspended = hasDomOverlay || diffMode !== 'off' || Boolean(internalModalPaneId);
+  const nativeSuspended =
+    hasDomOverlay ||
+    nativePickerOpen ||
+    diffMode !== 'off' ||
+    Boolean(internalModalPaneId);
 
   useEffect(() => {
     if (!isDesktopTauriRuntime()) return;
@@ -758,7 +893,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const handleOpenLocalFileForPane = useCallback(
     async (paneId: string) => {
       if (isDesktopTauriRuntime()) {
-        const picked = await pickCompareFile();
+        const picked = await runWithSuspendedNative(() => pickCompareFile());
         if (picked) {
           await loadFileIntoPane(paneId, picked);
         }
@@ -767,7 +902,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         browserPickerInputRef.current?.click();
       }
     },
-    [loadFileIntoPane]
+    [loadFileIntoPane, runWithSuspendedNative]
   );
 
   const handleBindFolderForPane = useCallback(
@@ -775,7 +910,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
       const paneIdx = panes.findIndex((p) => p.id === paneId);
       if (paneIdx < 0) return;
       if (isDesktopTauriRuntime()) {
-        const dir = await pickCompareDirectory();
+        const currentDir =
+          panes[paneIdx]?.boundFolder?.dirPath ||
+          panes[paneIdx]?.activeFile?.parentDir ||
+          explorerSlotsByPaneId[paneId]?.currentDir;
+        const dir = await runWithSuspendedNative(() => pickCompareDirectory(currentDir));
         if (dir) {
           await bindDirectoryToPane(dir, paneIdx);
         }
@@ -784,16 +923,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         browserDirPickerInputRef.current?.click();
       }
     },
-    [panes, bindDirectoryToPane]
-  );
-
-  const handleBindFolderPathForPane = useCallback(
-    async (paneId: string, dirPath: string) => {
-      const paneIdx = panes.findIndex((p) => p.id === paneId);
-      if (paneIdx < 0) return;
-      await bindDirectoryToPane(dirPath, paneIdx);
-    },
-    [panes, bindDirectoryToPane]
+    [panes, explorerSlotsByPaneId, runWithSuspendedNative, bindDirectoryToPane]
   );
 
   const registerScrollContainer = useCallback((paneId: string, el: HTMLDivElement | null) => {
@@ -949,6 +1079,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
               .map((p) => explorerSlotsByPaneId[p.id] ?? createEmptyExplorerSlot(p.id))}
             paneTitles={panes.slice(0, visiblePaneCount).map((p) => p.title)}
             panesPinned={panes.slice(0, visiblePaneCount).map((p) => p.isPinned)}
+            activePaneFilePaths={panes
+              .slice(0, visiblePaneCount)
+              .map((p) => p.activeFile?.path ?? null)}
             activeSlotIdx={clampedExplorerSlotIdx}
             dualMode={explorerDualMode}
             pinnedDirs={persisted.pinnedDirectories}
@@ -966,17 +1099,31 @@ export const CompareView: React.FC<CompareViewProps> = ({
               setExplorerSlotsByPaneId((prev) =>
                 patchExplorerSlot(prev, target.id, { filterGroup: group })
               );
+              const boundDir = target.boundFolder?.dirPath;
+              if (boundDir && !target.isPinned) {
+                void bindDirectoryToPane(
+                  boundDir,
+                  paneIdx,
+                  target.activeFile?.path,
+                  target.boundFolder?.includeSubdirs,
+                  group
+                );
+              }
             }}
             onNavigateDirForPane={(paneIdx, dir) =>
-              void navigateExplorerDirForPane(paneIdx, dir)
+              void navigateExplorerDirForPane(paneIdx, dir, { autoBind: true })
             }
             onPickDirectoryNativeForPane={async (paneIdx) => {
-              const dir = await pickCompareDirectory();
-              if (dir) await navigateExplorerDirForPane(paneIdx, dir);
+              const target = panes[paneIdx];
+              const initDir = target
+                ? explorerSlotsByPaneId[target.id]?.currentDir || target.boundFolder?.dirPath
+                : undefined;
+              const dir = await runWithSuspendedNative(() => pickCompareDirectory(initDir));
+              if (dir) await navigateExplorerDirForPane(paneIdx, dir, { autoBind: true });
             }}
             onImportBrowserDirectoryForPane={async (paneIdx, files) => {
               const { dirPath } = await registerBrowserFiles(files);
-              await navigateExplorerDirForPane(paneIdx, dirPath);
+              await navigateExplorerDirForPane(paneIdx, dirPath, { autoBind: true });
             }}
             onImportBrowserFilesForPane={async (paneIdx, files) => {
               const { dirPath, fileRefs } = await registerBrowserFiles(files);
@@ -1150,6 +1297,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       decodedDoc={docsByPaneId[pane.id]}
                       searchQuery={searchQuery}
                       searchResult={paneSearchResult}
+                      pinnedDirs={persisted.pinnedDirectories}
+                      recentDirs={persisted.recentDirectories}
+                      filterGroup={explorerSlotsByPaneId[pane.id]?.filterGroup ?? 'supported'}
                       onFocusPane={(id) => {
                         setActivePaneId(id);
                         const focusedIdx = panes.findIndex((p) => p.id === id);
@@ -1164,7 +1314,51 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       onSelectFolderIndex={handleSelectFolderIndex}
                       onOpenLocalFile={(id) => void handleOpenLocalFileForPane(id)}
                       onBindFolderToPane={(id) => void handleBindFolderForPane(id)}
-                      onBindFolderPathToPane={(id, dirPath) => void handleBindFolderPathForPane(id, dirPath)}
+                      onBindFolderPathToPane={(id, dirPath, includeSubdirs) => {
+                        const targetIdx = panes.findIndex((p) => p.id === id);
+                        if (targetIdx >= 0) {
+                          void bindDirectoryToPane(dirPath, targetIdx, null, includeSubdirs);
+                        }
+                      }}
+                      onToggleIncludeSubdirs={(id, nextInclude) => {
+                        const targetIdx = panes.findIndex((p) => p.id === id);
+                        const targetPane = panes[targetIdx];
+                        const targetDir =
+                          targetPane?.boundFolder?.dirPath || targetPane?.activeFile?.parentDir;
+                        if (targetIdx >= 0 && targetDir) {
+                          void bindDirectoryToPane(
+                            targetDir,
+                            targetIdx,
+                            targetPane.activeFile?.path,
+                            nextInclude
+                          );
+                        }
+                      }}
+                      onChangeFilterGroup={(id, nextGroup) => {
+                        setExplorerSlotsByPaneId((prev) =>
+                          patchExplorerSlot(prev, id, { filterGroup: nextGroup })
+                        );
+                        const targetIdx = panes.findIndex((p) => p.id === id);
+                        const targetPane = panes[targetIdx];
+                        if (targetIdx >= 0 && targetPane?.boundFolder?.dirPath) {
+                          void bindDirectoryToPane(
+                            targetPane.boundFolder.dirPath,
+                            targetIdx,
+                            targetPane.activeFile?.path,
+                            targetPane.boundFolder.includeSubdirs,
+                            nextGroup
+                          );
+                        }
+                      }}
+                      onClearPaneError={(id) =>
+                        setPanes((prev) =>
+                          prev.map((p) =>
+                            p.id === id
+                              ? { ...p, loadStatus: p.activeFile ? 'ready' : 'idle', loadError: null }
+                              : p
+                          )
+                        )
+                      }
                       onOpenInternalDocModal={setInternalModalPaneId}
                       onDropFilesOnPane={async (id, files) => {
                         const { fileRefs } = await registerBrowserFiles(files);

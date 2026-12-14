@@ -3,6 +3,7 @@ import {
   buildBoundFolderQueue,
   stepFolderQueue,
   selectFolderQueueIndex,
+  stripOuterPathQuotes,
 } from '../src/utils/folderQueueEngine.ts';
 import {
   collectSyncTargetPaneIndices,
@@ -41,6 +42,10 @@ function runTests() {
   });
   assert.equal(queue.dirLabel, 'docs');
   assert.equal(queue.entries.length, 3);
+  assert.equal(queue.subFolders?.length, 1);
+  assert.equal(queue.subFolders?.[0].name, '子文件夹');
+  assert.equal(stripOuterPathQuotes('  "F:\\Guanzhi\\PU-1001"  '), 'F:\\Guanzhi\\PU-1001');
+  assert.equal(stripOuterPathQuotes(" 'F:\\Guocai\\EC-1802' "), 'F:\\Guocai\\EC-1802');
   assert.equal(queue.currentIndex, 0);
   assert.equal(queue.entries[0].name, '01_协议.docx');
 
