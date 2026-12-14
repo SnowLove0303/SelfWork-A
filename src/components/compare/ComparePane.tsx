@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   FilePlus,
   FileSpreadsheet,
   FileText,
@@ -13,6 +14,7 @@ import {
   History,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Pin,
   PinOff,
   RefreshCw,
@@ -29,7 +31,6 @@ import type {
   PaneSearchResult,
   PinnedDirectoryItem,
 } from '../../types/compare.ts';
-import { resolveFormatSpec } from './formatRegistry.ts';
 import { extractDirLabel, stripOuterPathQuotes } from '../../utils/folderQueueEngine.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
 import { CompareDocumentBody } from './CompareDocumentBody.tsx';
@@ -45,6 +46,10 @@ interface ComparePaneProps {
   pinnedDirs: PinnedDirectoryItem[];
   recentDirs: string[];
   filterGroup: CompareFilterGroupId;
+  nativeEngineOff?: boolean;
+  nativeFailedReason?: string | null;
+  onToggleNativeEngine?: (paneId: string) => void;
+  onNativeAttachFailed?: (paneId: string, reason: string) => void;
   onFocusPane: (paneId: string) => void;
   onTogglePin: (paneId: string) => void;
   onStepFolder: (paneId: string, delta: number) => void;
@@ -87,6 +92,10 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   pinnedDirs,
   recentDirs,
   filterGroup,
+  nativeEngineOff = false,
+  nativeFailedReason = null,
+  onToggleNativeEngine,
+  onNativeAttachFailed,
   onFocusPane,
   onTogglePin,
   onStepFolder,
@@ -120,6 +129,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [queuePopoverOpen, setQueuePopoverOpen] = useState(false);
   const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
+  const [morePopoverOpen, setMorePopoverOpen] = useState(false);
   const [paneFolderDraft, setPaneFolderDraft] = useState('');
   const filePickerRef = useRef<HTMLInputElement>(null);
 
@@ -127,33 +137,26 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
     setPaneFolderDraft(pane.boundFolder?.dirPath || pane.activeFile?.parentDir || '');
   }, [pane.boundFolder?.dirPath, pane.activeFile?.parentDir]);
 
-  const fileSpec = pane.activeFile
-    ? resolveFormatSpec(
-        pane.activeFile.sourceKind === 'internal_doc'
-          ? 'swdoc'
-          : pane.activeFile.ext || pane.activeFile.name
-      )
-    : null;
-
   const queue = pane.boundFolder;
   const queueTotal = queue?.entries.length ?? 0;
   const queuePos = queue && queue.currentIndex >= 0 ? queue.currentIndex + 1 : 0;
   const subFolders = queue?.subFolders ?? [];
+  const showViewToggle = Boolean(decodedDoc?.nativePreviewAvailable && !nativeFailedReason);
 
   const quickDirCandidates = React.useMemo(() => {
     const seen = new Set<string>();
-    const items: Array<{ path: string; label: string; pinned: boolean }> = [];
+    const items: Array<{ path: string; label: string }> = [];
     for (const pin of pinnedDirs) {
       const key = pin.path.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      items.push({ path: pin.path, label: pin.label, pinned: true });
+      items.push({ path: pin.path, label: pin.label });
     }
     for (const dir of recentDirs) {
       const key = dir.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      items.push({ path: dir, label: extractDirLabel(dir), pinned: false });
+      items.push({ path: dir, label: extractDirLabel(dir) });
     }
     return items.slice(0, 10);
   }, [pinnedDirs, recentDirs]);
@@ -211,7 +214,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
         isDragOver
           ? 'ring-2 ring-inset ring-brand-primary bg-brand-primary/5'
           : isActive
-          ? 'bg-canvas-elevated/20'
+          ? 'bg-canvas-elevated/15'
           : 'bg-transparent'
       }`}
     >
@@ -229,14 +232,14 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
         }}
       />
 
-      {/* 精简双层栏头：第1行（文件名 + 队列轮播 + 窗体动作）；第2行（完整独立路径栏 + 常用目录 + 视图工具） */}
-      <div className="border-b border-border-subtle vk-panel-header shrink-0 min-w-0">
-        {/* 第 1 行：身份标识 + 文件名 + 绑定队列左右轮播 + 操作 */}
-        <div className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 min-w-0">
+      {/* 极简双层栏头：仅 2 行，无多余子条 */}
+      <div className="border-b border-border-subtle vk-header-bar shrink-0 min-w-0">
+        {/* 第 1 行：栏位 + Pin + 文件名 + 队列轮播 + 原生/内置切换 + 更多 */}
+        <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
             <span
               className={`px-1.5 py-0.5 rounded text-ui-2xs font-mono shrink-0 ${
-                isActive ? 'vk-seg-active text-brand-sky' : 'bg-mist text-fg-muted'
+                isActive ? 'vk-seg-active text-brand-sky' : 'vk-pill-soft text-fg-muted'
               }`}
             >
               栏{paneIndex + 1}
@@ -247,7 +250,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               data-testid={`pane-pin-${pane.id}`}
               aria-pressed={pane.isPinned}
               onClick={() => onTogglePin(pane.id)}
-              title={pane.isPinned ? '取消锁定基准栏' : '锁定为基准参考栏（防止自动/误操作替换）'}
+              title={pane.isPinned ? '取消锁定基准栏' : '锁定此栏（防止自动/同步替换）'}
               className={`h-6 w-6 shrink-0 flex items-center justify-center rounded-control transition-colors ${
                 pane.isPinned
                   ? 'vk-seg-active text-brand-sky'
@@ -257,12 +260,6 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               {pane.isPinned ? <Pin className="w-3 h-3" /> : <PinOff className="w-3 h-3" />}
             </button>
 
-            {fileSpec && (
-              <span className="px-1.5 py-0.5 rounded bg-mist-active text-ui-2xs font-mono text-brand-sky shrink-0">
-                {fileSpec.badgeText}
-              </span>
-            )}
-
             <span
               className="text-xs font-medium text-fg-primary truncate flex-1 min-w-0"
               title={pane.activeFile?.path || queue?.dirPath || '空栏位'}
@@ -270,7 +267,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               {pane.activeFile
                 ? pane.activeFile.name
                 : queue
-                ? `${queue.dirLabel}（${queueTotal} 份匹配）`
+                ? `${queue.dirLabel}（${queueTotal} 份）`
                 : '未打开文档'}
             </span>
 
@@ -288,14 +285,14 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             {queue && (
               <div
                 data-testid={`pane-folder-carousel-${pane.id}`}
-                className="inline-flex items-center gap-0.5 rounded-control vk-seg-track px-1 h-6 max-w-full"
+                className="inline-flex items-center gap-0.5 rounded-control vk-track px-1 h-6 max-w-full"
               >
                 <button
                   type="button"
                   data-testid={`pane-prev-${pane.id}`}
                   disabled={queueTotal <= 1}
                   onClick={() => onStepFolder(pane.id, -1)}
-                  title="切换同文件夹上一份文档 (Alt+←)"
+                  title="上一份文档 (Alt+←)"
                   className="h-5 w-5 shrink-0 flex items-center justify-center rounded hover:bg-mist-hover text-fg-primary disabled:opacity-35"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -306,8 +303,8 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                     <button
                       type="button"
                       data-testid={`pane-queue-trigger-${pane.id}`}
-                      className="h-5 px-1.5 rounded hover:bg-mist-hover text-ui-2xs font-mono text-fg-primary flex items-center gap-1 tabular-nums min-w-0 max-w-pill-max"
-                      title={`当前绑定目录：${queue.dirPath}`}
+                      className="h-5 px-1.5 rounded hover:bg-mist-hover text-ui-2xs font-mono text-fg-primary flex items-center gap-1 tabular-nums min-w-0 max-w-28"
+                      title={`当前队列：${queue.dirPath}`}
                     >
                       <span className="truncate">{queue.dirLabel}</span>
                       <span className="text-brand-sky shrink-0">
@@ -359,7 +356,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                   data-testid={`pane-next-${pane.id}`}
                   disabled={queueTotal <= 1}
                   onClick={() => onStepFolder(pane.id, 1)}
-                  title="切换同文件夹下一份文档 (Alt+→)"
+                  title="下一份文档 (Alt+→)"
                   className="h-5 w-5 shrink-0 flex items-center justify-center rounded hover:bg-mist-hover text-fg-primary disabled:opacity-35"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -367,26 +364,158 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               </div>
             )}
 
+            {showViewToggle && (
+              <button
+                type="button"
+                data-testid={`compare-switch-oss-view-${pane.id}`}
+                onClick={() => onToggleNativeEngine?.(pane.id)}
+                title={
+                  nativeEngineOff
+                    ? `切回原生预览 (${decodedDoc?.nativeHandlerName || 'Office/WPS'})`
+                    : '若原生预览空白或需搜索高亮，可切到内置视图'
+                }
+                className="h-6 px-2 rounded-control vk-btn-ghost text-ui-2xs text-fg-secondary hover:text-brand-sky shrink-0"
+              >
+                {nativeEngineOff ? '原生' : '内置'}
+              </button>
+            )}
+
             {pane.externallyModified && (
               <button
                 type="button"
                 onClick={() => onReloadPaneFile(pane.id)}
-                title="检测到磁盘文件已更新，点击重新加载并刷新对比"
+                title="文件已变更，点击重新加载"
                 className="h-6 px-1.5 rounded-control bg-intent-warning/20 text-intent-warning-fg text-ui-2xs flex items-center gap-1"
               >
                 <RefreshCw className="w-3 h-3" />
-                <span>已更新</span>
+                <span>更新</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => onOpenInternalDocModal(pane.id)}
-              title="打开玄枢文档表格中的笔记"
-              className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted"
-            >
-              <FilePlus className="w-3 h-3" />
-            </button>
+            <Popover open={morePopoverOpen} onOpenChange={setMorePopoverOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  data-testid={`pane-more-btn-${pane.id}`}
+                  title="更多视图与工具"
+                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-fg-primary"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-56 p-1.5 space-y-1">
+                {pane.activeFile && (
+                  <div className="px-2 py-1 flex items-center justify-between border-b border-border-subtle">
+                    <span className="text-ui-xs text-fg-muted">视图缩放</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onChangeZoom(pane.id, -10)}
+                        className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost"
+                      >
+                        <ZoomOut className="w-3 h-3" />
+                      </button>
+                      <span className="text-ui-xs font-mono tabular-nums w-9 text-center">
+                        {pane.zoomPercent}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onChangeZoom(pane.id, 10)}
+                        className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost"
+                      >
+                        <ZoomIn className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {queue && (
+                  <button
+                    type="button"
+                    data-testid={`pane-subdirs-toggle-${pane.id}`}
+                    aria-pressed={queue.includeSubdirs}
+                    onClick={() => {
+                      onToggleIncludeSubdirs(pane.id, !queue.includeSubdirs);
+                      setMorePopoverOpen(false);
+                    }}
+                    className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center justify-between text-ui-xs text-fg-secondary hover:text-fg-primary"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <FolderTree className="w-3.5 h-3.5" />
+                      <span>扫描含子目录</span>
+                    </span>
+                    <span className="text-ui-2xs text-brand-sky">
+                      {queue.includeSubdirs ? '已开启' : '关闭'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenLocalFile(pane.id);
+                    setMorePopoverOpen(false);
+                  }}
+                  className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center gap-1.5 text-ui-xs text-fg-secondary hover:text-fg-primary"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>打开单个本地文件</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenInternalDocModal(pane.id);
+                    setMorePopoverOpen(false);
+                  }}
+                  className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center gap-1.5 text-ui-xs text-fg-secondary hover:text-fg-primary"
+                >
+                  <FilePlus className="w-3.5 h-3.5" />
+                  <span>打开玄枢文档笔记</span>
+                </button>
+
+                {pane.activeFile?.sourceKind === 'local_file' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRevealExternal(pane.activeFile!.path, true);
+                      setMorePopoverOpen(false);
+                    }}
+                    className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center gap-1.5 text-ui-xs text-fg-secondary hover:text-fg-primary"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>独立窗口打开</span>
+                  </button>
+                )}
+
+                {pane.activeFile && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPushToTask(pane.id, getSelectionOrPreview());
+                        setMorePopoverOpen(false);
+                      }}
+                      className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center gap-1.5 text-ui-xs text-fg-secondary hover:text-fg-primary"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      <span>摘录发送到待办</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPushToDoc(pane.id, getSelectionOrPreview());
+                        setMorePopoverOpen(false);
+                      }}
+                      className="w-full h-7 px-2 rounded-control vk-btn-ghost flex items-center gap-1.5 text-ui-xs text-fg-secondary hover:text-fg-primary"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>摘录生成玄枢文档</span>
+                    </button>
+                  </>
+                )}
+              </PopoverContent>
+            </Popover>
 
             <button
               type="button"
@@ -410,8 +539,8 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
           </div>
         </div>
 
-        {/* 第 2 行：统一独立地址栏（选文件夹 / 粘贴路径或文件回车即绑 / 历史目录快选 / 子目录扫描 / 缩放摘录） */}
-        <div className="px-2.5 py-1 border-t border-border-subtle flex items-center justify-between gap-1.5 min-w-0">
+        {/* 第 2 行：干净的独立目录条（仅 选文件夹 + 路径输入 + 确认 + 历史快选） */}
+        <div className="px-2.5 py-1 border-t border-border-subtle flex items-center gap-1 min-w-0">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -424,17 +553,16 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               type="button"
               data-testid={`pane-bind-folder-btn-${pane.id}`}
               onClick={() => onBindFolderToPane(pane.id)}
-              title={`为第 ${paneIndex + 1} 栏打开系统文件夹选择器（实时绑定并左右切换）`}
-              className="h-6 px-1.5 shrink-0 flex items-center gap-1 rounded-control vk-btn-ghost text-fg-secondary hover:text-brand-sky text-ui-xs"
+              title={`为第 ${paneIndex + 1} 栏选择文件夹`}
+              className="h-6 w-6 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost text-brand-sky hover:bg-mist-hover"
             >
-              <FolderOpen className="w-3 h-3 text-brand-sky" />
-              <span>选文件夹</span>
+              <FolderOpen className="w-3.5 h-3.5" />
             </button>
             <input
               type="text"
               value={paneFolderDraft}
               onChange={(e) => setPaneFolderDraft(e.target.value)}
-              placeholder={`粘贴或输入栏 ${paneIndex + 1} 文件夹 / 文档路径，回车即绑...`}
+              placeholder={`输入或粘贴栏 ${paneIndex + 1} 路径，回车直达...`}
               data-testid={`pane-inline-path-input-${pane.id}`}
               aria-label={`栏 ${paneIndex + 1} 独立目录路径`}
               className="flex-1 min-w-0 h-6 px-2 rounded-control vk-input text-ui-xs font-mono text-fg-secondary focus:text-fg-primary"
@@ -443,114 +571,51 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               type="submit"
               data-testid={`pane-inline-path-go-${pane.id}`}
               disabled={!stripOuterPathQuotes(paneFolderDraft)}
-              title="绑定并加载该路径"
+              title="前往并绑定"
               className="h-6 w-6 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-fg-primary disabled:opacity-35 disabled:pointer-events-none"
             >
-              <ChevronRight className="w-3 h-3" />
+              <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </form>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            {quickDirCandidates.length > 0 && (
-              <Popover open={historyPopoverOpen} onOpenChange={setHistoryPopoverOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    data-testid={`pane-history-dir-btn-${pane.id}`}
-                    title={`从最近/置顶目录一键绑定至栏 ${paneIndex + 1}`}
-                    className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-fg-primary"
-                  >
-                    <History className="w-3 h-3" />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-80 p-2 space-y-1">
-                  <div className="px-2 py-1 text-ui-2xs text-fg-muted border-b border-border-subtle">
-                    一键绑定至第 {paneIndex + 1} 栏
-                  </div>
-                  <div className="max-h-56 overflow-y-auto space-y-0.5">
-                    {quickDirCandidates.map((item) => (
-                      <button
-                        key={item.path}
-                        type="button"
-                        onClick={() => {
-                          onBindFolderPathToPane(pane.id, item.path);
-                          setHistoryPopoverOpen(false);
-                        }}
-                        title={item.path}
-                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-control text-left text-ui-xs hover:bg-mist-hover text-fg-secondary hover:text-fg-primary"
-                      >
-                        <span className="truncate font-medium shrink-0 max-w-28">{item.label}</span>
-                        <span className="truncate font-mono text-ui-2xs text-fg-muted flex-1 text-right">
-                          {item.path}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </PopoverContent>
-              </Popover>
-            )}
-
-            {queue && (
-              <button
-                type="button"
-                data-testid={`pane-subdirs-toggle-${pane.id}`}
-                aria-pressed={queue.includeSubdirs}
-                onClick={() => onToggleIncludeSubdirs(pane.id, !queue.includeSubdirs)}
-                title={
-                  queue.includeSubdirs
-                    ? '已开启含子目录文档扫描（点击恢复仅当前目录）'
-                    : '扫描该文件夹下所有子目录中的文档'
-                }
-                className={`h-6 w-6 flex items-center justify-center rounded-control transition-colors ${
-                  queue.includeSubdirs
-                    ? 'vk-seg-active text-brand-sky'
-                    : 'vk-btn-ghost text-fg-muted hover:text-fg-primary'
-                }`}
-              >
-                <FolderTree className="w-3 h-3" />
-              </button>
-            )}
-
-            {pane.activeFile && (
-              <>
+          {quickDirCandidates.length > 0 && (
+            <Popover open={historyPopoverOpen} onOpenChange={setHistoryPopoverOpen}>
+              <PopoverTrigger asChild>
                 <button
                   type="button"
-                  onClick={() => onChangeZoom(pane.id, -10)}
-                  title="缩小显示"
-                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted"
+                  data-testid={`pane-history-dir-btn-${pane.id}`}
+                  title={`从最近/置顶目录快选至栏 ${paneIndex + 1}`}
+                  className="h-6 w-6 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-fg-primary"
                 >
-                  <ZoomOut className="w-3 h-3" />
+                  <History className="w-3.5 h-3.5" />
                 </button>
-                <span className="text-ui-2xs font-mono text-fg-muted tabular-nums px-0.5">
-                  {pane.zoomPercent}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onChangeZoom(pane.id, 10)}
-                  title="放大显示"
-                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted"
-                >
-                  <ZoomIn className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onPushToTask(pane.id, getSelectionOrPreview())}
-                  title="把选中/当前摘要发送到待办清单"
-                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-brand-sky"
-                >
-                  <CheckSquare className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onPushToDoc(pane.id, getSelectionOrPreview())}
-                  title="摘录生成玄枢文档"
-                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-brand-sky"
-                >
-                  <FileText className="w-3 h-3" />
-                </button>
-              </>
-            )}
-          </div>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 p-2 space-y-1">
+                <div className="px-2 py-1 text-ui-2xs text-fg-muted border-b border-border-subtle">
+                  最近 / 置顶目录 → 栏 {paneIndex + 1}
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  {quickDirCandidates.map((item) => (
+                    <button
+                      key={item.path}
+                      type="button"
+                      onClick={() => {
+                        onBindFolderPathToPane(pane.id, item.path);
+                        setHistoryPopoverOpen(false);
+                      }}
+                      title={item.path}
+                      className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-control text-left text-ui-xs hover:bg-mist-hover text-fg-secondary hover:text-fg-primary"
+                    >
+                      <span className="truncate font-medium shrink-0 max-w-28">{item.label}</span>
+                      <span className="truncate font-mono text-ui-2xs text-fg-muted flex-1 text-right">
+                        {item.path}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
         </div>
       </div>
 
@@ -607,6 +672,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             searchMatches={searchResult?.matches || []}
             convertingToPdf={convertingToPdf}
             nativeSuspended={nativeSuspended}
+            nativeEngineOff={nativeEngineOff}
+            nativeFailedReason={nativeFailedReason}
+            onNativeAttachFailed={(reason) => onNativeAttachFailed?.(pane.id, reason)}
             onEnsureFallbackView={onEnsureFallbackView ? () => onEnsureFallbackView(pane.id) : undefined}
             onRequestIndex={onRequestIndex ? () => onRequestIndex(pane.id) : undefined}
             onConvertDocxToPdf={onConvertDocxToPdf ? () => onConvertDocxToPdf(pane.id) : undefined}
@@ -633,7 +701,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
 
               {subFolders.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-ui-xs text-fg-secondary">点击子文件夹直接进入并绑定：</div>
+                  <div className="text-ui-xs text-fg-secondary">点击子文件夹直接进入：</div>
                   <div className="max-h-52 overflow-y-auto grid grid-cols-2 gap-1.5">
                     {subFolders.slice(0, 40).map((sub, sIdx) => (
                       <button
@@ -670,7 +738,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                     onClick={() => onChangeFilterGroup(pane.id, 'all')}
                     className="h-7 px-3 rounded-control vk-btn-ghost text-ui-xs text-brand-sky"
                   >
-                    切换显示全部文件
+                    显示全部格式
                   </button>
                 )}
                 <button
@@ -680,7 +748,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                   className="h-7 px-3 rounded-control vk-btn-ghost text-ui-xs flex items-center gap-1"
                 >
                   <FolderOpen className="w-3 h-3" />
-                  <span>换一个文件夹</span>
+                  <span>重选文件夹</span>
                 </button>
                 <button
                   type="button"
@@ -688,7 +756,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                   className="h-7 px-3 rounded-control vk-btn-ghost text-ui-xs flex items-center gap-1"
                 >
                   <Upload className="w-3 h-3" />
-                  <span>打开单个文件</span>
+                  <span>打开文件</span>
                 </button>
               </div>
             </div>
@@ -697,7 +765,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
           <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
             <FileSpreadsheet className="w-8 h-8 text-fg-muted/50" />
             <div className="text-xs text-fg-muted">
-              选择或粘贴文件夹直接左右切换文档，也可拖入 `.docx` / `.doc` / `.md` / `.pdf` / `.xlsx`
+              点击上方文件夹或粘贴路径即可左右切换对比文档
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
@@ -707,7 +775,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                 className="h-7 px-3 rounded-control vk-btn-primary text-ui-xs flex items-center gap-1.5"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                <span>绑定文件夹切换</span>
+                <span>选择文件夹</span>
               </button>
               <button
                 type="button"
@@ -715,7 +783,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                 className="h-7 px-2.5 rounded-control vk-btn-ghost text-ui-xs flex items-center gap-1"
               >
                 <Upload className="w-3 h-3" />
-                <span>打开单个文件</span>
+                <span>打开文件</span>
               </button>
               <button
                 type="button"

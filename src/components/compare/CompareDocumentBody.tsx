@@ -27,6 +27,9 @@ interface CompareDocumentBodyProps {
   searchMatches: SearchMatchItem[];
   convertingToPdf?: boolean;
   nativeSuspended?: boolean;
+  nativeEngineOff?: boolean;
+  nativeFailedReason?: string | null;
+  onNativeAttachFailed?: (reason: string) => void;
   onEnsureFallbackView?: () => void;
   onRequestIndex?: () => void;
   onConvertDocxToPdf?: () => void;
@@ -80,6 +83,9 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   searchMatches,
   convertingToPdf = false,
   nativeSuspended = false,
+  nativeEngineOff: controlledNativeOff,
+  nativeFailedReason: controlledFailedReason,
+  onNativeAttachFailed,
   onEnsureFallbackView,
   onRequestIndex,
   onConvertDocxToPdf,
@@ -88,13 +94,17 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   registerScrollContainer,
 }) => {
   const [showOutline, setShowOutline] = useState(false);
-  const [nativeEngineOff, setNativeEngineOff] = useState(false);
-  const [nativeFailedReason, setNativeFailedReason] = useState<string | null>(null);
+  const [internalNativeOff, setInternalNativeOff] = useState(false);
+  const [internalFailedReason, setInternalFailedReason] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const nativeEngineOff = controlledNativeOff ?? internalNativeOff;
+  const nativeFailedReason =
+    controlledFailedReason !== undefined ? controlledFailedReason : internalFailedReason;
+
   useEffect(() => {
-    setNativeEngineOff(false);
-    setNativeFailedReason(null);
+    setInternalNativeOff(false);
+    setInternalFailedReason(null);
   }, [doc.fileRef.path, doc.loadedAtMs]);
 
   useEffect(() => {
@@ -117,40 +127,6 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   if (doc.nativePreviewAvailable && !nativeEngineOff && !nativeFailedReason) {
     return (
       <div className="flex flex-col h-full min-h-0">
-        <div className="px-3 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-brand-sky font-medium truncate">
-              原生预览 · {doc.nativeHandlerName || '系统预览器'}
-            </span>
-            {searchQuery.trim() && searchMatches.length > 0 && (
-              <span className="text-ui-2xs text-fg-muted truncate">
-                （命中 {searchMatches.length} 处 · 切「内置检索」可高亮）
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              data-testid={`compare-switch-oss-view-${paneId}`}
-              onClick={() => {
-                setNativeEngineOff(true);
-                onEnsureFallbackView?.();
-              }}
-              className="h-5 px-2 rounded-control vk-btn-ghost text-ui-2xs text-fg-secondary hover:text-fg-primary"
-              title="切换至内置跨格式定位视图（支持全文搜索高亮）"
-            >
-              内置定位视图
-            </button>
-            <button
-              type="button"
-              onClick={() => onRevealExternal(doc.fileRef.path, true)}
-              className="h-5 px-2 rounded-control vk-btn-ghost text-ui-2xs text-brand-sky flex items-center gap-1"
-            >
-              <ExternalLink className="w-3 h-3" />
-              <span>独立窗口打开</span>
-            </button>
-          </div>
-        </div>
         <div className="flex-1 min-h-0">
           <CompareNativePreviewSlot
             paneId={paneId}
@@ -158,7 +134,8 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
             handlerName={doc.nativeHandlerName}
             suspended={nativeSuspended}
             onAttachFailed={(reason) => {
-              setNativeFailedReason(reason);
+              if (onNativeAttachFailed) onNativeAttachFailed(reason);
+              else setInternalFailedReason(reason);
               onEnsureFallbackView?.();
             }}
           />
@@ -178,38 +155,14 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   ) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-fg-muted">
-        <span>正在加载内置定位视图...</span>
-        {doc.nativePreviewAvailable && !nativeFailedReason && (
-          <button
-            type="button"
-            onClick={() => setNativeEngineOff(false)}
-            className="h-6 px-2.5 rounded-control vk-btn-ghost text-ui-xs text-brand-sky"
-          >
-            切回原生预览
-          </button>
-        )}
+        <span>正在加载内置视图...</span>
       </div>
     );
   }
 
-  const restoreNativeBar =
-    doc.nativePreviewAvailable && !nativeFailedReason ? (
-      <div className="px-3 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
-        <span className="text-fg-muted">当前为内置定位视图</span>
-        <button
-          type="button"
-          onClick={() => setNativeEngineOff(false)}
-          className="h-5 px-2 rounded-control vk-seg-active text-ui-2xs text-brand-sky"
-        >
-          切回 {doc.nativeHandlerName || '原生 WPS/Office 预览'}
-        </button>
-      </div>
-    ) : null;
-
   if (doc.decoderKind === 'pdf' && (doc.streamUrl || doc.binaryData)) {
     return (
       <div className="flex flex-col h-full min-h-0">
-        {restoreNativeBar}
         {doc.warnings.length > 0 && (
           <div className="px-3 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
             <span className="text-brand-sky truncate">{doc.warnings[0]}</span>
@@ -230,6 +183,7 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
         <div className="flex-1 min-h-0">
           <ComparePdfView
             paneId={paneId}
+            fileRef={doc.fileRef}
             title={doc.title}
             streamUrl={doc.streamUrl}
             binaryData={doc.binaryData}
@@ -253,7 +207,6 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   if (doc.decoderKind === 'tabular') {
     return (
       <div className="flex flex-col h-full min-h-0">
-        {restoreNativeBar}
         <div className="flex-1 min-h-0">
           <CompareExcelView
             paneId={paneId}
@@ -275,7 +228,6 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
     const canConvertOfficePdf = doc.fileRef.sourceKind === 'local_file' && Boolean(onConvertDocxToPdf);
     return (
       <div className="flex flex-col h-full min-h-0 relative">
-        {restoreNativeBar}
         {(doc.warnings.length > 0 || doc.outline.length > 0 || canConvertOfficePdf) && (
           <div className="px-3 py-1 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">

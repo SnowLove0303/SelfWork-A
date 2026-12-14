@@ -806,8 +806,7 @@ export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<
     fileRef.sourceKind === 'local_file' &&
     (spec.decoderKind === 'doc' ||
       spec.decoderKind === 'docx' ||
-      spec.decoderKind === 'tabular' ||
-      spec.decoderKind === 'pdf')
+      spec.decoderKind === 'tabular')
   ) {
     const cap = await getNativePreviewCapability(fileRef.ext || fileRef.name);
     if (cap.supported) {

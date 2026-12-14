@@ -51,36 +51,49 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
     const el = slotRef.current;
     if (!el) return;
     let active = true;
+    let mountRafId = 0;
+    let resizeRafId = 0;
     attachedRef.current = false;
     setAttaching(true);
 
-    const rect = measurePhysicalRect(el);
-    void attachNativePreviewSlot(paneId, filePath, rect, !suspendedRef.current)
-      .then((res) => {
-        if (!active) return;
-        setAttaching(false);
-        if (!res.attached) {
-          onAttachFailedRef.current(res.reason || '原生预览器挂载失败');
-          return;
-        }
-        attachedRef.current = true;
-        // Re-sync final layout bounds right after attach settles
-        if (slotRef.current) {
-          const latest = measurePhysicalRect(slotRef.current);
-          void resizeNativePreviewSlot(paneId, latest, !suspendedRef.current);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setAttaching(false);
-        onAttachFailedRef.current(err instanceof Error ? err.message : String(err));
-      });
+    const startAttach = () => {
+      if (!active || !slotRef.current) return;
+      const rect = measurePhysicalRect(slotRef.current);
+      if (rect.width < 16 || rect.height < 16) {
+        mountRafId = requestAnimationFrame(startAttach);
+        return;
+      }
 
-    let rafId = 0;
+      void attachNativePreviewSlot(paneId, filePath, rect, !suspendedRef.current)
+        .then((res) => {
+          if (!active) {
+            if (res.attached) void detachNativePreviewSlot(paneId);
+            return;
+          }
+          setAttaching(false);
+          if (!res.attached) {
+            onAttachFailedRef.current(res.reason || '原生预览器挂载失败');
+            return;
+          }
+          attachedRef.current = true;
+          if (slotRef.current) {
+            const latest = measurePhysicalRect(slotRef.current);
+            void resizeNativePreviewSlot(paneId, latest, !suspendedRef.current);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setAttaching(false);
+          onAttachFailedRef.current(err instanceof Error ? err.message : String(err));
+        });
+    };
+
+    startAttach();
+
     const syncRect = () => {
       if (!active || !attachedRef.current || !slotRef.current) return;
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
         if (!active || !slotRef.current) return;
         const nextRect = measurePhysicalRect(slotRef.current);
         void resizeNativePreviewSlot(paneId, nextRect, !suspendedRef.current);
@@ -94,7 +107,8 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
     return () => {
       active = false;
       attachedRef.current = false;
-      if (rafId) cancelAnimationFrame(rafId);
+      if (mountRafId) cancelAnimationFrame(mountRafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
       window.removeEventListener('resize', syncRect);
     };

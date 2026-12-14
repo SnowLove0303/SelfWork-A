@@ -9,7 +9,9 @@ All notable changes and architectural invariants for SelfWork will be documented
 - **Windows 原生壳层预览嵌入（`IPreviewHandler`）与极速多栏比对阅览（`compare` / 第 5 一级工作区模块）**：
   - **真机 WPS / Office 原生内嵌预览**：桌面端经注册表 `HKCR` 动态解析本地已安装预览器（如 `WPS文字 预览器` / `WPS表格 预览器` / `KWPS PDF` 或 Microsoft Office），通过 Win32 `IPreviewHandler` 将原生预览窗体直接嵌入多栏子窗口视口，同栏切换复用句柄低至 ~15ms，弹窗/找差/切模块自动避让（支持一键切 `内置定位视图`）；
   - **非阻塞内置渲染 + 零拷贝 HTTP 流 + 后台按需懒索引**：内置定位视图下 `.pdf` 采用 **Mozilla 官方 `pdfjs-dist/web/pdf_viewer.mjs`（`PDFViewer` + `PDFFindController`）** 配合 `127.0.0.1` HTTP `Range` 分片流；`.docx` 采用 **`docx-preview`**（支持一键转 Office 印刷 PDF）；`.xlsx`/`.xls`/`.csv` 采用 **`@js-preview/excel`**；Markdown 采用 **`markdown-it` + `highlight.js` + `DOMPurify`**；全格式搜索与 Diff 索引均按需后台懒提取；
-  - 支持 **所选即所绑的极简多栏独立路径操作与现代原生选目录**：
+  - 支持 **零空白/黑屏渲染保障与极简双行多栏控制台**：
+    - `.pdf` 文档默认直连 **Mozilla 官方 `PDFViewer`**（`127.0.0.1` HTTP 分片流 + IPC 字节自动兜底），彻底根除 Windows `Preview Handler Class` 空白屏问题；`.doc`/`.docx`/`.xlsx`/`.xls` 切档时完整释放重建原生 COM 句柄并在 `DoPreview` 后强制重设 `SetRect`，防切档黑屏与 `1×1` 未测量挂载；
+    - 精简界面布局：移除正文中第 4 条原生预览横向子栏，将 `原生/内置` 切换与 `···` 扩展工具收入栏头；各栏精简为「文档切换行 + 独立路径行」2 行结构，左侧资源管理器精简为 2 段合并条（消除冗余 `绑至 栏1 栏2` 行），修复 `vk-track`、`vk-header-bar` 与 `vk-pill-soft` 语义令牌；
     - 升级为父窗体模态对齐的现代 Windows `IFileOpenDialog`（`FOS_PICKFOLDERS` 带地址栏/快速访问，弹出前自动避让 Win32 `IPreviewHandler` 预览窗，消除旧弹窗卡慢或被遮挡感）；
     - 左侧资源管理器选定 `栏 i` 页签后点开有文档的目录即自动绑定并加载到对应栏；右侧栏头精简为 2 行控制台（第 1 行文件名与 `< dir 1/N ▾ >` 轮播；第 2 行全宽 `[选文件夹] [独立路径输入] [历史快选▾] [子目录扫描] + 缩放/摘录`）；
     - 栏头支持直接粘贴带引号路径或具体单个文件路径（自动打开该文件并绑定其同级队列），绑定仅含子文件夹的大类目录时在栏内就地展示子文件夹入口与「扫描全部子目录文档」按钮；

@@ -76,7 +76,7 @@ export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
   return (
     <div className="flex flex-col h-full min-h-0" data-testid={`compare-excel-viewer-${paneId}`}>
       <div className="px-2.5 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
-        <div className="flex items-center gap-1 rounded-control vk-seg-track p-0.5">
+        <div className="flex items-center gap-1 rounded-control vk-track p-0.5">
           <button
             type="button"
             onClick={() => setViewMode('native')}

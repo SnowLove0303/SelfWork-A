@@ -132,7 +132,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [internalModalPaneId, setInternalModalPaneId] = useState<string | null>(null);
   const [hasDomOverlay, setHasDomOverlay] = useState(false);
   const [nativePickerOpen, setNativePickerOpen] = useState(false);
+  const [nativeEngineOffByPaneId, setNativeEngineOffByPaneId] = useState<Record<string, boolean>>({});
+  const [nativeFailedByPaneId, setNativeFailedByPaneId] = useState<Record<string, string | null>>({});
   const [paneWidthRatios, setPaneWidthRatios] = useState<number[]>([0.5, 0.5, 0.333, 0.25]);
+  const loadSeqRef = useRef<Record<string, number>>({});
 
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -170,6 +173,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
   }, [toastNotice]);
 
   const loadFileIntoPane = useCallback(async (paneId: string, fileRef: CompareFileRef) => {
+    const seq = (loadSeqRef.current[paneId] ?? 0) + 1;
+    loadSeqRef.current[paneId] = seq;
+    setNativeEngineOffByPaneId((prev) =>
+      prev[paneId] ? { ...prev, [paneId]: false } : prev
+    );
+    setNativeFailedByPaneId((prev) =>
+      prev[paneId] ? { ...prev, [paneId]: null } : prev
+    );
     setPanes((prev) =>
       prev.map((p) =>
         p.id === paneId
@@ -185,6 +196,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     );
     try {
       const opened = await openCompareDocumentFast(fileRef);
+      if (loadSeqRef.current[paneId] !== seq) return;
       setDocsByPaneId((prev) => ({ ...prev, [paneId]: opened }));
       setPanes((prev) =>
         prev.map((p) =>
@@ -209,7 +221,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         isDesktopTauriRuntime()
       ) {
         void upgradeLegacyDocToPdfAsync(opened).then((upgraded) => {
-          if (!upgraded) return;
+          if (!upgraded || loadSeqRef.current[paneId] !== seq) return;
           setDocsByPaneId((prev) => {
             const cur = prev[paneId];
             if (
@@ -224,6 +236,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         });
       }
     } catch (err) {
+      if (loadSeqRef.current[paneId] !== seq) return;
       const msg = err instanceof Error ? err.message : String(err);
       setPanes((prev) =>
         prev.map((p) =>
@@ -346,6 +359,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       if (chosenFile) {
         await loadFileIntoPane(targetPane.id, chosenFile);
       } else {
+        loadSeqRef.current[targetPane.id] = (loadSeqRef.current[targetPane.id] ?? 0) + 1;
         setDocsByPaneId((prev) => {
           if (!prev[targetPane.id]) return prev;
           const next = { ...prev };
@@ -456,6 +470,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           syncExplorerSlotIdx: false,
         });
       } catch (err) {
+        loadSeqRef.current[targetPane.id] = (loadSeqRef.current[targetPane.id] ?? 0) + 1;
         const msg = err instanceof Error ? err.message : String(err);
         setPanes((prev) =>
           prev.map((p, idx) =>
@@ -1125,11 +1140,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
               const { dirPath } = await registerBrowserFiles(files);
               await navigateExplorerDirForPane(paneIdx, dirPath, { autoBind: true });
             }}
-            onImportBrowserFilesForPane={async (paneIdx, files) => {
-              const { dirPath, fileRefs } = await registerBrowserFiles(files);
-              await navigateExplorerDirForPane(paneIdx, dirPath);
-              if (fileRefs[0]) handleOpenFileAutoOrTarget(fileRefs[0], paneIdx);
-            }}
             onTogglePinDir={(dirPath) => {
               setPersisted((prev) => {
                 const exists = prev.pinnedDirectories.some(
@@ -1224,7 +1234,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 return (
                   <div
                     key={pane.id}
-                    className="px-3 py-1.5 flex items-center justify-between gap-2 text-ui-xs vk-panel-header min-w-0"
+                    className="px-3 py-1.5 flex items-center justify-between gap-2 text-ui-xs vk-header-bar min-w-0"
                   >
                     <span className="truncate text-fg-primary font-medium">
                       栏{(pIdx >= 0 ? pIdx : pairIdx) + 1}：{pane.activeFile?.name || '未选文档'}
@@ -1300,6 +1310,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       pinnedDirs={persisted.pinnedDirectories}
                       recentDirs={persisted.recentDirectories}
                       filterGroup={explorerSlotsByPaneId[pane.id]?.filterGroup ?? 'supported'}
+                      nativeEngineOff={Boolean(nativeEngineOffByPaneId[pane.id])}
+                      nativeFailedReason={nativeFailedByPaneId[pane.id] ?? null}
+                      onToggleNativeEngine={(id) => {
+                        const nextOff = !nativeEngineOffByPaneId[id];
+                        setNativeEngineOffByPaneId((prev) => ({ ...prev, [id]: nextOff }));
+                        if (nextOff) void handleEnsureFallbackView(id);
+                      }}
+                      onNativeAttachFailed={(id, reason) => {
+                        setNativeFailedByPaneId((prev) => ({ ...prev, [id]: reason }));
+                      }}
                       onFocusPane={(id) => {
                         setActivePaneId(id);
                         const focusedIdx = panes.findIndex((p) => p.id === id);
@@ -1372,6 +1392,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         if (target?.activeFile) void loadFileIntoPane(id, target.activeFile);
                       }}
                       onClearPane={(id) => {
+                        loadSeqRef.current[id] = (loadSeqRef.current[id] ?? 0) + 1;
                         setPanes((prev) =>
                           prev.map((p) =>
                             p.id === id

@@ -104,7 +104,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
           </button>
         )}
 
-        <div className="flex items-center gap-0.5 rounded-control p-0.5 vk-seg-track shrink-0">
+        <div className="flex items-center gap-0.5 rounded-control p-0.5 vk-track shrink-0">
           {COMPARE_LAYOUT_MODES.map((m) => (
             <button
               key={m.id}
@@ -170,7 +170,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
             </div>
 
             {diffMode === 'text' && (
-              <div className="flex items-center gap-0.5 rounded-control vk-seg-track px-1 h-7 shrink-0">
+              <div className="flex items-center gap-0.5 rounded-control vk-track px-1 h-7 shrink-0">
                 <span className="text-ui-2xs font-mono text-fg-secondary tabular-nums px-1">
                   {diffChangeCount > 0 ? `${activeDiffCursor + 1}/${diffChangeCount}` : '0 差异'}
                 </span>

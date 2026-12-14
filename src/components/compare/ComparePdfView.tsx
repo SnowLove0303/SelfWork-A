@@ -8,10 +8,12 @@ import {
 } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import { ChevronLeft, ChevronRight, FileWarning } from 'lucide-react';
-import type { ComparePdfPageText, SearchMatchItem } from '../../types/compare.ts';
+import type { CompareFileRef, ComparePdfPageText, SearchMatchItem } from '../../types/compare.ts';
+import { readCompareFileBytes } from '../../services/compareBridge.ts';
 
 interface ComparePdfViewProps {
   paneId: string;
+  fileRef?: CompareFileRef;
   title?: string;
   streamUrl?: string;
   binaryData?: Uint8Array;
@@ -37,6 +39,7 @@ function supportsNativePdfPlugin(): boolean {
 
 export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
   paneId,
+  fileRef,
   title = 'PDF 预览',
   streamUrl,
   binaryData,
@@ -160,10 +163,32 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
         if (binaryData && binaryData.byteLength > 0) {
           loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(binaryData) });
         } else if (streamUrl) {
-          loadingTask = pdfjsLib.getDocument({
-            url: streamUrl,
-            rangeChunkSize: 65536,
-          });
+          try {
+            loadingTask = pdfjsLib.getDocument({
+              url: streamUrl,
+              rangeChunkSize: 65536,
+            });
+            const pdfDoc = await loadingTask.promise;
+            if (!active) {
+              await loadingTask.destroy();
+              return;
+            }
+            setError(null);
+            setNumPages(pdfDoc.numPages);
+            linkService.setDocument(pdfDoc);
+            pdfViewer.setDocument(pdfDoc);
+            return;
+          } catch (streamErr) {
+            void loadingTask?.destroy();
+            if (!fileRef) throw streamErr;
+            const { bytes } = await readCompareFileBytes(fileRef);
+            if (!active) return;
+            loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(bytes) });
+          }
+        } else if (fileRef) {
+          const { bytes } = await readCompareFileBytes(fileRef);
+          if (!active) return;
+          loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(bytes) });
         } else {
           return;
         }
@@ -266,7 +291,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1 rounded-control vk-seg-track p-0.5 shrink-0">
+        <div className="flex items-center gap-1 rounded-control vk-track p-0.5 shrink-0">
           {nativeSupported && (
             <button
               type="button"

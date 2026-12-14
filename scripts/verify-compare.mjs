@@ -239,14 +239,14 @@ async function run() {
       pane2Carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
       pane2Text: document.querySelector('[data-testid="compare-pane-pane-2"]')?.textContent || '',
       hasDocxSection: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .docx-wrapper section.docx')),
-      hasExplorerBindPane2: Boolean(document.querySelector('[data-testid="compare-bind-pane-2-btn"]')),
+      hasExplorerTab2: Boolean(document.querySelector('[data-testid="compare-explorer-tab-pane-2"]')),
       hasPane2BindTrigger: Boolean(document.querySelector('[data-testid="pane-bind-folder-btn-pane-2"]'))
     })`);
     assert.ok(step1State.pane1Text.includes('00_baseline.docx'));
     assert.ok(step1State.pane1Carousel.includes('baseline_dir') && step1State.pane1Carousel.includes('1/2'));
     assert.ok(step1State.pane2Carousel.includes('review_folder') && step1State.pane2Carousel.includes('1/4'), `Expected review_folder 1/4, got ${step1State.pane2Carousel}`);
     assert.equal(step1State.hasDocxSection, true);
-    assert.equal(step1State.hasExplorerBindPane2, true);
+    assert.equal(step1State.hasExplorerTab2, true);
     assert.equal(step1State.hasPane2BindTrigger, true);
     assert.ok(step1State.pane2Text.includes('45 天'));
     console.log('PASS: Pane 1 (baseline_dir) & Pane 2 (review_folder) bound independently; docx-preview rendered native Word paper section');

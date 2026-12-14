@@ -577,71 +577,36 @@ mod win32_impl {
             NATIVE_SLOTS.with(|cell| {
                 let mut slots = cell.borrow_mut();
 
-                // Reuse existing slot when CLSID matches
+                // Reuse existing slot only for identical file resize/show transitions;
+                // always recreate single-use COM proxies and host HWNDs on file switches.
                 if let Some(existing) = slots.get_mut(&pane_id) {
-                    if existing.clsid == clsid_clone {
-                        if existing.current_file == trimmed {
-                            existing.rect = rect.clone();
-                            existing.visible = visible;
-                            let _ = SetWindowPos(
-                                existing.host_hwnd,
-                                HWND_TOP,
-                                rect.x,
-                                rect.y,
-                                rect.width.max(1),
-                                rect.height.max(1),
-                                SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
-                            );
-                            let _ = ShowWindow(
-                                existing.host_hwnd,
-                                if visible { SW_SHOWNA } else { SW_HIDE },
-                            );
-                            let _ = preview_handler_set_rect(existing.handler_ptr, &local_rect);
-                            return Ok(NativePreviewAttachResult {
-                                attached: true,
-                                handler_name: existing.handler_name.clone(),
-                                clsid: Some(clsid_clone),
-                                reason: None,
-                            });
-                        }
-
-                        // Attempt hot re-init on existing COM proxy
-                        preview_handler_unload(existing.handler_ptr);
-                        if init_handler_for_file(existing.handler_ptr, &trimmed).is_ok()
-                            && preview_handler_set_window(
-                                existing.handler_ptr,
-                                existing.host_hwnd,
-                                &local_rect,
-                            ) >= 0
-                            && preview_handler_do_preview(existing.handler_ptr) >= 0
-                        {
-                            existing.current_file = trimmed;
-                            existing.rect = rect.clone();
-                            existing.visible = visible;
-                            let _ = SetWindowPos(
-                                existing.host_hwnd,
-                                HWND_TOP,
-                                rect.x,
-                                rect.y,
-                                rect.width.max(1),
-                                rect.height.max(1),
-                                SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
-                            );
-                            let _ = ShowWindow(
-                                existing.host_hwnd,
-                                if visible { SW_SHOWNA } else { SW_HIDE },
-                            );
-                            let _ = InvalidateRect(existing.host_hwnd, std::ptr::null(), 1);
-                            return Ok(NativePreviewAttachResult {
-                                attached: true,
-                                handler_name: existing.handler_name.clone(),
-                                clsid: Some(clsid_clone),
-                                reason: None,
-                            });
-                        }
+                    if existing.clsid == clsid_clone && existing.current_file == trimmed {
+                        existing.rect = rect.clone();
+                        existing.visible = visible;
+                        let _ = SetWindowPos(
+                            existing.host_hwnd,
+                            HWND_TOP,
+                            rect.x,
+                            rect.y,
+                            rect.width.max(1),
+                            rect.height.max(1),
+                            SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
+                        );
+                        let _ = ShowWindow(
+                            existing.host_hwnd,
+                            if visible { SW_SHOWNA } else { SW_HIDE },
+                        );
+                        let _ = preview_handler_set_rect(existing.handler_ptr, &local_rect);
+                        let _ = InvalidateRect(existing.host_hwnd, std::ptr::null(), 1);
+                        return Ok(NativePreviewAttachResult {
+                            attached: true,
+                            handler_name: existing.handler_name.clone(),
+                            clsid: Some(clsid_clone),
+                            reason: None,
+                        });
                     }
 
-                    // Different CLSID or single-use handler refused re-init: tear down cleanly
+                    // Different file or handler: dispose cleanly before mounting fresh host/COM
                     if let Some(old) = slots.remove(&pane_id) {
                         old.dispose();
                     }
@@ -710,6 +675,7 @@ mod win32_impl {
                     SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
                 );
                 let _ = ShowWindow(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+                let _ = preview_handler_set_rect(handler_ptr, &local_rect);
                 let _ = InvalidateRect(host_hwnd, std::ptr::null(), 1);
 
                 slots.insert(
