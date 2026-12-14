@@ -331,6 +331,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       let queue = buildBoundFolderQueue({
         dirPath: res.dirPath,
+        parentDir: res.parentPath,
         entries: res.entries,
         filterGroup: slotFilterGroup,
         sortOrder: 'name_asc',
@@ -345,6 +346,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       ) {
         const widened = buildBoundFolderQueue({
           dirPath: res.dirPath,
+          parentDir: res.parentPath,
           entries: res.entries,
           filterGroup: 'all',
           sortOrder: 'name_asc',

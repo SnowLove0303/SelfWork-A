@@ -41,6 +41,100 @@ export function extractDirLabel(dirPath: string): string {
   return segment || trimmed;
 }
 
+export interface DirectoryBreadcrumbItem {
+  label: string;
+  path: string;
+}
+
+/**
+ * Pure cross-platform path breadcrumb tokenizer supporting Windows drive, UNC, POSIX, and URI scheme paths.
+ */
+export function parseDirectoryBreadcrumbs(dirPath: string): DirectoryBreadcrumbItem[] {
+  const clean = stripOuterPathQuotes(dirPath);
+  if (!clean) return [];
+
+  // 1. URI scheme (e.g. browser://root/sub/leaf; require >=2 chars so Windows drive C:// falls through)
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]+:\/\/)(.*)$/.exec(clean);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1];
+    const rest = schemeMatch[2].replace(/\\+/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!rest) return [];
+    const segs = rest.split('/').filter(Boolean);
+    const crumbs: DirectoryBreadcrumbItem[] = [];
+    let acc = scheme + segs[0];
+    crumbs.push({ label: segs[0], path: acc });
+    for (let i = 1; i < segs.length; i += 1) {
+      acc = `${acc}/${segs[i]}`;
+      crumbs.push({ label: segs[i], path: acc });
+    }
+    return crumbs;
+  }
+
+  // 2. Windows UNC share (e.g. \\server\share\dir\sub)
+  const uncMatch = /^(?:\\\\|\/\/)([^\\/]+)[\\/]([^\\/]+)(?:[\\/](.*))?$/.exec(clean);
+  if (uncMatch) {
+    const shareRoot = `\\\\${uncMatch[1]}\\${uncMatch[2]}`;
+    const crumbs: DirectoryBreadcrumbItem[] = [{ label: shareRoot, path: shareRoot }];
+    const tail = (uncMatch[3] || '').replace(/^[\\/]+|[\\/]+$/g, '');
+    if (tail) {
+      let acc = shareRoot;
+      for (const seg of tail.split(/[\\/]+/).filter(Boolean)) {
+        acc = `${acc}\\${seg}`;
+        crumbs.push({ label: seg, path: acc });
+      }
+    }
+    return crumbs;
+  }
+
+  // 3. Windows drive root (e.g. F:\App Location\PU-202B or F:/)
+  const driveMatch = /^([a-zA-Z]:)(?:[\\/](.*))?$/.exec(clean);
+  if (driveMatch) {
+    const drive = driveMatch[1];
+    const rootPath = `${drive}\\`;
+    const crumbs: DirectoryBreadcrumbItem[] = [{ label: drive, path: rootPath }];
+    const tail = (driveMatch[2] || '').replace(/^[\\/]+|[\\/]+$/g, '');
+    if (tail) {
+      let acc = drive;
+      for (const seg of tail.split(/[\\/]+/).filter(Boolean)) {
+        acc = `${acc}\\${seg}`;
+        crumbs.push({ label: seg, path: acc });
+      }
+    }
+    return crumbs;
+  }
+
+  // 4. POSIX absolute path (e.g. /Users/demo/docs or /)
+  if (clean.startsWith('/')) {
+    const crumbs: DirectoryBreadcrumbItem[] = [{ label: '/', path: '/' }];
+    const tail = clean.replace(/^\/+|\/+$/g, '');
+    if (tail) {
+      let acc = '';
+      for (const seg of tail.split(/\/+/).filter(Boolean)) {
+        acc = `${acc}/${seg}`;
+        crumbs.push({ label: seg, path: acc });
+      }
+    }
+    return crumbs;
+  }
+
+  // 5. Relative path fallback
+  const sep = clean.includes('\\') && !clean.includes('/') ? '\\' : '/';
+  const segs = clean.replace(/^[\\/]+|[\\/]+$/g, '').split(/[\\/]+/).filter(Boolean);
+  const crumbs: DirectoryBreadcrumbItem[] = [];
+  let acc = '';
+  for (const seg of segs) {
+    acc = acc ? `${acc}${sep}${seg}` : seg;
+    crumbs.push({ label: seg, path: acc });
+  }
+  return crumbs;
+}
+
+export function resolveParentDirectoryPath(dirPath: string): string | null {
+  const crumbs = parseDirectoryBreadcrumbs(dirPath);
+  if (crumbs.length <= 1) return null;
+  return crumbs[crumbs.length - 2].path;
+}
+
 export function isIgnoredTempFileName(
   fileName: string,
   ignoredPrefixes: readonly string[] = COMPARE_IGNORED_FILE_PREFIXES
@@ -97,6 +191,7 @@ export function directoryEntryToFileRef(entry: DirectoryEntryItem): CompareFileR
 
 export interface BuildQueueParams {
   dirPath: string;
+  parentDir?: string | null;
   entries: readonly DirectoryEntryItem[];
   filterGroup?: CompareFilterGroupId;
   sortOrder?: QueueSortOrder;
@@ -147,6 +242,10 @@ export function buildBoundFolderQueue(params: BuildQueueParams): BoundFolderQueu
   return {
     dirPath: params.dirPath,
     dirLabel: extractDirLabel(params.dirPath),
+    parentDir:
+      params.parentDir !== undefined
+        ? params.parentDir
+        : resolveParentDirectoryPath(params.dirPath),
     filterGroup,
     sortOrder,
     includeSubdirs: Boolean(params.includeSubdirs),

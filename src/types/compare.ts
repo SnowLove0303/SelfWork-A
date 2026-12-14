@@ -68,6 +68,7 @@ export type QueueSortOrder = 'name_asc' | 'name_desc' | 'mtime_desc' | 'type_asc
 export interface BoundFolderQueue {
   dirPath: string;
   dirLabel: string;
+  parentDir?: string | null;
   filterGroup: CompareFilterGroupId;
   sortOrder: QueueSortOrder;
   includeSubdirs: boolean;

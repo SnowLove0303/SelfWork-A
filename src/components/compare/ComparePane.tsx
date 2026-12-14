@@ -33,6 +33,7 @@ import type {
 } from '../../types/compare.ts';
 import { extractDirLabel, stripOuterPathQuotes } from '../../utils/folderQueueEngine.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
+import { CompareDirectoryBreadcrumbs } from './CompareDirectoryBreadcrumbs.tsx';
 import { CompareDocumentBody } from './CompareDocumentBody.tsx';
 import { supportsNativePdfPlugin, type PdfViewEngineMode } from './ComparePdfView.tsx';
 import type { ExcelViewMode } from './CompareExcelView.tsx';
@@ -342,41 +343,55 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                     <ChevronDown className="w-2.5 h-2.5 shrink-0 text-fg-muted" />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-72 p-2 space-y-1">
-                  <div className="px-2 py-1 text-ui-2xs font-mono text-fg-muted truncate border-b border-border-subtle">
-                    {queue.dirPath}
+                <PopoverContent align="end" className="w-80 p-2.5 space-y-2">
+                  <CompareDirectoryBreadcrumbs
+                    dirPath={queue.dirPath}
+                    parentDir={queue.parentDir}
+                    subFolders={subFolders}
+                    onNavigateDir={(targetDir) => {
+                      onBindFolderPathToPane(pane.id, targetDir);
+                      setQueuePopoverOpen(false);
+                    }}
+                    testIdPrefix={`pane-queue-nav-${pane.id}`}
+                  />
+
+                  <div className="pt-1 border-t border-border-subtle">
+                    <div className="px-1 pb-1 text-ui-2xs text-fg-muted flex items-center justify-between">
+                      <span>当前目录文档</span>
+                      <span className="font-mono tabular-nums">{queue.entries.length}</span>
+                    </div>
+                    {queue.entries.length === 0 ? (
+                      <div className="py-3 text-center text-ui-xs text-fg-muted">
+                        {subFolders.length > 0 ? '请选择上方下级目录或返回上级' : '目录下暂无匹配文档'}
+                      </div>
+                    ) : (
+                      <div className="max-h-52 overflow-y-auto vk-compare-scroll space-y-0.5">
+                        {queue.entries.map((entry, idx) => {
+                          const active = idx === queue.currentIndex;
+                          return (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectFolderIndex(pane.id, idx);
+                                setQueuePopoverOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-control text-left text-ui-xs ${
+                                active
+                                  ? 'vk-seg-active text-fg-primary font-medium'
+                                  : 'hover:bg-mist-hover text-fg-secondary'
+                              }`}
+                            >
+                              <span className="truncate flex-1">{entry.name}</span>
+                              <span className="text-ui-2xs font-mono text-fg-muted uppercase shrink-0">
+                                {entry.ext}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  {queue.entries.length === 0 ? (
-                    <div className="py-4 text-center text-ui-xs text-fg-muted">
-                      目录下暂无直属匹配文档
-                    </div>
-                  ) : (
-                    <div className="max-h-56 overflow-y-auto vk-compare-scroll space-y-0.5">
-                      {queue.entries.map((entry, idx) => {
-                        const active = idx === queue.currentIndex;
-                        return (
-                          <button
-                            key={entry.id}
-                            type="button"
-                            onClick={() => {
-                              onSelectFolderIndex(pane.id, idx);
-                              setQueuePopoverOpen(false);
-                            }}
-                            className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-control text-left text-ui-xs ${
-                              active
-                                ? 'vk-seg-active text-fg-primary font-medium'
-                                : 'hover:bg-mist-hover text-fg-secondary'
-                            }`}
-                          >
-                            <span className="truncate flex-1">{entry.name}</span>
-                            <span className="text-ui-2xs font-mono text-fg-muted uppercase shrink-0">
-                              {entry.ext}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </PopoverContent>
               </Popover>
 
@@ -470,6 +485,21 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                   前往
                 </button>
               </form>
+
+              {currentDirDisplay && (
+                <div className="pt-1 border-t border-border-subtle">
+                  <CompareDirectoryBreadcrumbs
+                    dirPath={currentDirDisplay}
+                    parentDir={queue?.parentDir}
+                    subFolders={subFolders}
+                    onNavigateDir={(targetDir) => {
+                      onBindFolderPathToPane(pane.id, targetDir);
+                      setPathPopoverOpen(false);
+                    }}
+                    testIdPrefix={`pane-path-nav-${pane.id}`}
+                  />
+                </div>
+              )}
 
               {quickDirCandidates.length > 0 && (
                 <div className="space-y-1 pt-1 border-t border-border-subtle">
@@ -867,6 +897,13 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                 <div className="text-ui-xs font-mono text-fg-muted break-all">
                   {queue.dirPath}
                 </div>
+                <CompareDirectoryBreadcrumbs
+                  dirPath={queue.dirPath}
+                  parentDir={queue.parentDir}
+                  hideSubFolders
+                  onNavigateDir={(targetDir) => onBindFolderPathToPane(pane.id, targetDir)}
+                  testIdPrefix={`pane-empty-nav-${pane.id}`}
+                />
               </div>
 
               {subFolders.length > 0 && (

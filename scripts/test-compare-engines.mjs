@@ -4,6 +4,8 @@ import {
   stepFolderQueue,
   selectFolderQueueIndex,
   stripOuterPathQuotes,
+  parseDirectoryBreadcrumbs,
+  resolveParentDirectoryPath,
 } from '../src/utils/folderQueueEngine.ts';
 import {
   collectSyncTargetPaneIndices,
@@ -249,7 +251,56 @@ function runTests() {
   });
   assert.equal(legacy4Cols.activeSession.layoutMode, '2x2-grid');
   console.log('PASS: split layout ratio conservation, min clamp, L3 4-cols->2x2 migration & 5-slot blind test pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (7 suites)');
+
+  // 8. Directory Breadcrumbs & Parent Directory Resolution (Windows, UNC, POSIX, browser://, roots & empty)
+  assert.deepEqual(parseDirectoryBreadcrumbs('F:\\App Location\\Guanzhi\\PU-202B'), [
+    { label: 'F:', path: 'F:\\' },
+    { label: 'App Location', path: 'F:\\App Location' },
+    { label: 'Guanzhi', path: 'F:\\App Location\\Guanzhi' },
+    { label: 'PU-202B', path: 'F:\\App Location\\Guanzhi\\PU-202B' },
+  ]);
+  assert.equal(resolveParentDirectoryPath('F:\\App Location\\Guanzhi\\PU-202B'), 'F:\\App Location\\Guanzhi');
+  assert.equal(resolveParentDirectoryPath('F:\\'), null);
+  assert.equal(resolveParentDirectoryPath('F:'), null);
+  // Regression: double-slash Windows drive paths must NOT be misclassified as URI scheme (C://)
+  assert.deepEqual(parseDirectoryBreadcrumbs('C://Users/docs'), [
+    { label: 'C:', path: 'C:\\' },
+    { label: 'Users', path: 'C:\\Users' },
+    { label: 'docs', path: 'C:\\Users\\docs' },
+  ]);
+  assert.equal(resolveParentDirectoryPath('C://Users'), 'C:\\');
+  assert.deepEqual(parseDirectoryBreadcrumbs('C://'), [{ label: 'C:', path: 'C:\\' }]);
+  assert.equal(resolveParentDirectoryPath('C://'), null);
+
+  assert.deepEqual(parseDirectoryBreadcrumbs('\\\\filesrv\\docs\\brand\\model'), [
+    { label: '\\\\filesrv\\docs', path: '\\\\filesrv\\docs' },
+    { label: 'brand', path: '\\\\filesrv\\docs\\brand' },
+    { label: 'model', path: '\\\\filesrv\\docs\\brand\\model' },
+  ]);
+  assert.equal(resolveParentDirectoryPath('\\\\filesrv\\docs'), null);
+
+  assert.deepEqual(parseDirectoryBreadcrumbs('/Users/test/sub'), [
+    { label: '/', path: '/' },
+    { label: 'Users', path: '/Users' },
+    { label: 'test', path: '/Users/test' },
+    { label: 'sub', path: '/Users/test/sub' },
+  ]);
+  assert.equal(resolveParentDirectoryPath('/'), null);
+
+  assert.deepEqual(parseDirectoryBreadcrumbs('browser://root/brand/PU-202B'), [
+    { label: 'root', path: 'browser://root' },
+    { label: 'brand', path: 'browser://root/brand' },
+    { label: 'PU-202B', path: 'browser://root/brand/PU-202B' },
+  ]);
+  assert.equal(resolveParentDirectoryPath('browser://root/brand/PU-202B'), 'browser://root/brand');
+  assert.equal(resolveParentDirectoryPath('browser://root'), null);
+  assert.equal(resolveParentDirectoryPath(''), null);
+  assert.equal(
+    buildBoundFolderQueue({ dirPath: 'F:\\Docs\\PU-202B', entries: [] }).parentDir,
+    'F:\\Docs'
+  );
+  console.log('PASS: directory breadcrumbs & root-guarded parent path resolution pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (8 suites)');
 }
 
 runTests();

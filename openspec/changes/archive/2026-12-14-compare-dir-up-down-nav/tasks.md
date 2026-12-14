@@ -1,0 +1,6 @@
+# Tasks: Parent & Subfolder Navigation Inside Compare Panes and Explorer Breadcrumbs
+
+- [x] 1.1 Add `parentDir?: string | null` to `BoundFolderQueue` (`src/types/compare.ts`) and pure cross-platform `parseDirectoryBreadcrumbs` & `resolveParentDirectoryPath` in `src/utils/folderQueueEngine.ts`, with positive/negative unit tests in `scripts/test-compare-engines.mjs`.
+- [x] 1.2 Upgrade `src/services/compareBridge.ts` virtual directory indexing so `browser://` directories populate `parentPath` and direct child `isDir` subfolder entries symmetrically with desktop Tauri `compare_list_directory`.
+- [x] 1.3 Create reusable `src/components/compare/CompareDirectoryBreadcrumbs.tsx` (`↑` parent button + clickable ancestor breadcrumbs) and integrate parent/breadcrumb/subfolder navigation into `ComparePane.tsx` (both `< dirLabel pos/total >` queue popover and `📁` path popover, updating `parentDir` in `CompareView.tsx`) and `CompareExplorerSidebar.tsx`.
+- [x] 1.4 Add real-browser CDP assertions in `scripts/verify-compare.mjs` covering pane-header parent step, subfolder entry, empty-container fallback, Explorer multi-level breadcrumb jump, and per-pane isolation; run `pnpm run check`, `pnpm build`, `pnpm run verify:compare`, `pnpm run verify:geometry`, `UI-Slop`, and independent `/ortho-audit`.

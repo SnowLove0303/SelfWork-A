@@ -4,7 +4,12 @@ import type {
   DocConversionInfo,
 } from '../types/compare.ts';
 import { normalizeFileExtension } from '../components/compare/formatRegistry.ts';
-import { stripOuterPathQuotes } from '../utils/folderQueueEngine.ts';
+import {
+  extractDirLabel,
+  parseDirectoryBreadcrumbs,
+  resolveParentDirectoryPath,
+  stripOuterPathQuotes,
+} from '../utils/folderQueueEngine.ts';
 import type { FileStatFingerprint } from '../utils/compareSessionEngine.ts';
 
 interface TauriDirEntryDto {
@@ -82,6 +87,44 @@ export interface CompareDirectoryResult {
 const browserFileStore = new Map<string, { ref: CompareFileRef; bytes: Uint8Array }>();
 const browserDirectoryStore = new Map<string, DirectoryEntryItem[]>();
 
+function normalizeVirtualDirectoryKey(dirPath: string): string {
+  const clean = stripOuterPathQuotes(dirPath);
+  const crumbs = parseDirectoryBreadcrumbs(clean);
+  if (crumbs.length > 0) {
+    return crumbs[crumbs.length - 1].path;
+  }
+  return clean.replace(/[\\/]+$/, '');
+}
+
+function ensureBrowserDirectoryHierarchy(dirPath: string): void {
+  const crumbs = parseDirectoryBreadcrumbs(dirPath);
+  for (let i = 0; i < crumbs.length; i += 1) {
+    const curPath = crumbs[i].path;
+    if (!browserDirectoryStore.has(curPath)) {
+      browserDirectoryStore.set(curPath, []);
+    }
+    if (i > 0) {
+      const parentPath = crumbs[i - 1].path;
+      const parentEntries = browserDirectoryStore.get(parentPath) ?? [];
+      if (!parentEntries.some((e) => e.isDir && e.path === curPath)) {
+        browserDirectoryStore.set(parentPath, [
+          ...parentEntries,
+          {
+            name: extractDirLabel(curPath),
+            path: curPath,
+            parentDir: parentPath,
+            ext: '',
+            isDir: true,
+            sizeBytes: 0,
+            modifiedMs: Date.now(),
+            sourceKind: 'browser_file',
+          },
+        ]);
+      }
+    }
+  }
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
   return await invoke<T>(cmd, args);
@@ -152,6 +195,7 @@ export async function registerBrowserFiles(
   }
 
   for (const [dir, entries] of grouped.entries()) {
+    ensureBrowserDirectoryHierarchy(dir);
     const existing = browserDirectoryStore.get(dir) ?? [];
     const mergedMap = new Map(existing.map((e) => [e.path, e]));
     for (const entry of entries) {
@@ -167,11 +211,17 @@ export function registerSyntheticVirtualDirectory(
   dirPath: string,
   items: Array<{ name: string; bytes: Uint8Array; modifiedMs?: number }>
 ): CompareFileRef[] {
+  const cleanDir = normalizeVirtualDirectoryKey(dirPath);
+  const sep =
+    cleanDir.endsWith('/') || cleanDir.endsWith('\\')
+      ? ''
+      : cleanDir.includes('\\') && !cleanDir.includes('://')
+        ? '\\'
+        : '/';
   const entries: DirectoryEntryItem[] = [];
   const refs: CompareFileRef[] = [];
   for (const item of items) {
-    const cleanDir = dirPath.replace(/[\\/]+$/, '');
-    const fullPath = `${cleanDir}/${item.name}`;
+    const fullPath = `${cleanDir}${sep}${item.name}`;
     const ext = normalizeFileExtension(item.name);
     const modifiedMs = item.modifiedMs ?? Date.now();
     const ref: CompareFileRef = {
@@ -197,7 +247,13 @@ export function registerSyntheticVirtualDirectory(
       sourceKind: 'browser_file',
     });
   }
-  browserDirectoryStore.set(dirPath.replace(/[\\/]+$/, ''), entries);
+  ensureBrowserDirectoryHierarchy(cleanDir);
+  const existing = browserDirectoryStore.get(cleanDir) ?? [];
+  const mergedMap = new Map(existing.map((e) => [e.path, e]));
+  for (const entry of entries) {
+    mergedMap.set(entry.path, entry);
+  }
+  browserDirectoryStore.set(cleanDir, Array.from(mergedMap.values()));
   return refs;
 }
 
@@ -214,16 +270,34 @@ export async function listCompareDirectory(
     throw new Error('目录路径不能为空');
   }
 
-  const normalizedVirtualKey = clean.replace(/[\\/]+$/, '');
+  const normalizedVirtualKey = normalizeVirtualDirectoryKey(clean);
   if (clean.startsWith('browser://') || browserDirectoryStore.has(normalizedVirtualKey)) {
     const entries = browserDirectoryStore.get(normalizedVirtualKey);
     if (!entries) {
       throw new Error(`虚拟目录不存在或尚未加载: ${clean}`);
     }
+    const collected: DirectoryEntryItem[] = [...entries];
+    if (includeSubdirs) {
+      const visited = new Set<string>([normalizedVirtualKey]);
+      const queue = entries.filter((e) => e.isDir).map((e) => e.path);
+      while (queue.length > 0) {
+        const subPath = queue.shift()!;
+        if (visited.has(subPath)) continue;
+        visited.add(subPath);
+        const subEntries = browserDirectoryStore.get(subPath) ?? [];
+        for (const subEntry of subEntries) {
+          if (!subEntry.isDir) {
+            collected.push(subEntry);
+          } else if (!visited.has(subEntry.path)) {
+            queue.push(subEntry.path);
+          }
+        }
+      }
+    }
     return {
       dirPath: normalizedVirtualKey,
-      parentPath: null,
-      entries: [...entries],
+      parentPath: resolveParentDirectoryPath(normalizedVirtualKey),
+      entries: collected,
       truncated: false,
     };
   }
@@ -277,7 +351,7 @@ export async function resolveComparePathTarget(
     throw new Error('路径不能为空');
   }
 
-  const normalizedVirtualKey = clean.replace(/[\\/]+$/, '');
+  const normalizedVirtualKey = normalizeVirtualDirectoryKey(clean);
   if (clean.startsWith('browser://') || browserDirectoryStore.has(normalizedVirtualKey)) {
     const fileHit = browserFileStore.get(clean);
     if (fileHit) {

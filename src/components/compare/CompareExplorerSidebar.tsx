@@ -33,6 +33,7 @@ import {
 import { isDesktopTauriRuntime } from '../../services/compareBridge.ts';
 import { Select } from '../ui/Select.tsx';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
+import { CompareDirectoryBreadcrumbs } from './CompareDirectoryBreadcrumbs.tsx';
 
 interface CompareExplorerSidebarProps {
   width: number;
@@ -394,6 +395,19 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
             />
           </div>
         </div>
+
+        {slot.currentDir && (
+          <CompareDirectoryBreadcrumbs
+            dirPath={slot.currentDir}
+            parentDir={slot.parentDir}
+            showUpButton={false}
+            hideSubFolders
+            onNavigateDir={onNavigateDir}
+            testIdPrefix={
+              isPrimaryPanel ? 'compare-explorer-nav' : `compare-explorer-nav-${slot.paneId}`
+            }
+          />
+        )}
       </div>
 
       {/* 目录树与文档列表 */}

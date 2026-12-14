@@ -551,6 +551,109 @@ async function run() {
     await sleep(450);
     console.log('PASS: Fixed-width boundary splitters (2-cols, 3-cols, 2x2-grid col+row), 4-pane 2x2 default & P2 persistence verified');
 
+    // 7. Multi-level directory up/down navigation (queue popover, path popover, empty overview, Explorer breadcrumbs, per-pane isolation)
+    await cdp.evalJson(`(async () => {
+      const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const hooks = window.__SELFWORK_COMPARE_TEST_HOOKS__;
+      const mdA = btoa(unescape(encodeURIComponent('# PU-1001 Spec\\n\\nSolvent base A.')));
+      const mdB1 = btoa(unescape(encodeURIComponent('# PU-202B MSDS\\n\\nSection 1-16.')));
+      const mdB2 = btoa(unescape(encodeURIComponent('# PU-202B TDS\\n\\nViscosity & pH.')));
+      hooks.registerVirtualDirectory('browser://nav_root/series_a/PU-1001', [
+        { name: 'pu1001_spec.md', bytes: b64ToBytes(mdA), modifiedMs: 2100 },
+      ]);
+      hooks.registerVirtualDirectory('browser://nav_root/series_a/PU-202B', [
+        { name: 'pu202b_msds.md', bytes: b64ToBytes(mdB1), modifiedMs: 2200 },
+        { name: 'pu202b_tds.md', bytes: b64ToBytes(mdB2), modifiedMs: 2300 },
+      ]);
+      await hooks.bindDirectoryToPane('browser://nav_root/series_a/PU-202B', 1);
+      return true;
+    })()`);
+    await cdp.waitLayoutSettle(400);
+
+    // 7a. Pane 2 queue popover -> click Up (↑) to container folder series_a (0 direct docs, shows empty overview + subfolders)
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-queue-trigger-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const queueUpEnabled = await cdp.evalJson(`!document.querySelector('[data-testid="pane-queue-nav-pane-2-up"]').disabled`);
+    assert.equal(queueUpEnabled, true);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-queue-nav-pane-2-up"]').click()`);
+    await cdp.waitLayoutSettle(350);
+
+    const afterUpState = await cdp.evalJson(`({
+      pane1Dir: JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-1'],
+      pane2Dir: JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2'],
+      emptyUpBtn: Boolean(document.querySelector('[data-testid="pane-empty-nav-pane-2-up"]')),
+      hasPu1001Btn: Boolean(Array.from(document.querySelectorAll('[data-testid="compare-pane-pane-2"] button')).find((b) => (b.textContent || '').includes('PU-1001'))),
+    })`);
+    assert.equal(afterUpState.pane1Dir, 'browser://baseline_dir');
+    assert.equal(afterUpState.pane2Dir, 'browser://nav_root/series_a');
+    assert.equal(afterUpState.emptyUpBtn, true);
+    assert.equal(afterUpState.hasPu1001Btn, true);
+
+    // 7b. From series_a overview, drill down into child folder PU-1001 -> auto-loads 1st doc
+    await cdp.evalJson(`Array.from(document.querySelectorAll('[data-testid="compare-pane-pane-2"] button')).find((b) => (b.textContent || '').includes('PU-1001')).click()`);
+    await cdp.waitLayoutSettle(350);
+    const afterDownState = await cdp.evalJson(`({
+      pane2Dir: JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2'],
+      queueLabel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
+      pane1Dir: JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-1'],
+    })`);
+    assert.equal(afterDownState.pane2Dir, 'browser://nav_root/series_a/PU-1001');
+    assert.equal(afterDownState.queueLabel.includes('PU-1001'), true);
+    assert.equal(afterDownState.pane1Dir, 'browser://baseline_dir');
+
+    // 7c. Pane 2 path popover (📁) -> click ancestor breadcrumb -> series_a -> drill into PU-202B
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-path-popover-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const pathPopoverNavOk = await cdp.evalJson(`({
+      hasUp: Boolean(document.querySelector('[data-testid="pane-path-nav-pane-2-up"]')),
+      crumb1Text: document.querySelector('[data-testid="pane-path-nav-pane-2-crumb-1"]')?.textContent?.trim() || '',
+    })`);
+    assert.equal(pathPopoverNavOk.hasUp, true);
+    assert.equal(pathPopoverNavOk.crumb1Text, 'series_a');
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-path-nav-pane-2-crumb-1"]').click()`);
+    await cdp.waitLayoutSettle(350);
+    const seriesADir = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2']`);
+    assert.equal(seriesADir, 'browser://nav_root/series_a');
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-path-popover-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const targetSubClicked = await cdp.evalJson(`(() => {
+      const subs = Array.from(document.querySelectorAll('[data-testid^="pane-path-nav-pane-2-sub-"]'));
+      const pu202 = subs.find((el) => (el.textContent || '').includes('PU-202B'));
+      if (!pu202) return { ok: false, labels: subs.map((el) => el.textContent?.trim()) };
+      pu202.click();
+      return { ok: true, labels: subs.map((el) => el.textContent?.trim()) };
+    })()`);
+    assert.equal(targetSubClicked.ok, true, `Expected PU-202B in path popover subfolders, got: ${JSON.stringify(targetSubClicked.labels)}`);
+    await cdp.waitLayoutSettle(350);
+    const afterSub2State = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2']`);
+    assert.equal(afterSub2State, 'browser://nav_root/series_a/PU-202B');
+
+    // 7d. Explorer breadcrumb jump -> nav_root (select 栏 2 if single-slot Explorer mode is active)
+    const explorerSwitchedToPane2 = await cdp.evalJson(`(() => {
+      if (document.querySelector('[data-testid="compare-explorer-nav-pane-2-crumb-0"]')) return true;
+      const tab2 = document.querySelector('[data-testid="compare-explorer-tab-pane-2"]');
+      if (!tab2) return false;
+      tab2.click();
+      return true;
+    })()`);
+    assert.equal(explorerSwitchedToPane2, true);
+    await cdp.waitLayoutSettle(150);
+    const explorerCrumbReady = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-testid="compare-explorer-nav-pane-2-crumb-0"]') || document.querySelector('[data-testid="compare-explorer-nav-crumb-0"]');
+      if (!el || el.disabled) return { ok: false, text: el?.textContent || '', disabled: Boolean(el?.disabled) };
+      el.click();
+      return { ok: true, text: el.textContent?.trim() || '' };
+    })()`);
+    assert.equal(explorerCrumbReady.ok, true, `Expected enabled Explorer crumb-0, got: ${JSON.stringify(explorerCrumbReady)}`);
+    await cdp.waitLayoutSettle(350);
+    const explorerRootCheck = await cdp.evalJson(`({
+      pane2Dir: JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2'],
+      pane1Dir: JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-1'],
+    })`);
+    assert.equal(explorerRootCheck.pane2Dir, 'browser://nav_root');
+    assert.equal(explorerRootCheck.pane1Dir, 'browser://baseline_dir');
+    console.log('PASS: Multi-level directory up/down & breadcrumb navigation + per-pane isolation verified');
+
     // Switch theme to Light briefly for visual capture & 1280x800 check
     await cdp.evalJson(`document.querySelector('[data-testid="sidebar-settings-btn"]').click()`);
     await cdp.waitLayoutSettle(180);
