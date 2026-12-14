@@ -72,6 +72,31 @@ pub(crate) fn strip_outer_quotes(s: &str) -> &str {
     }
 }
 
+const ALLOWED_URI_SCHEMES: &[&str] = &["http://", "https://", "ftp://", "mailto:"];
+
+fn is_uri_scheme_target(trimmed_target: &str) -> bool {
+    let lower = trimmed_target.to_ascii_lowercase();
+    ALLOWED_URI_SCHEMES.iter().any(|scheme| lower.starts_with(scheme))
+}
+
+fn is_local_disk_absolute_path(trimmed_target: &str) -> bool {
+    let bytes = trimmed_target.as_bytes();
+    (bytes.len() >= 3 && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/'))
+        || trimmed_target.starts_with("\\\\")
+}
+
+fn validate_launch_target_before_shell(trimmed_target: &str) -> Result<(), String> {
+    if is_uri_scheme_target(trimmed_target) {
+        return Ok(());
+    }
+    if is_local_disk_absolute_path(trimmed_target)
+        && !std::path::Path::new(trimmed_target).exists()
+    {
+        return Err(format!("目标路径不存在或无法访问: {}", trimmed_target));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn launch_custom_target(
     target: String,
@@ -157,22 +182,7 @@ async fn launch_custom_target(
             } else {
                 // 3. 快捷方式 (.lnk)、网页 URL 或脚本指令：优先通过 ShellExecuteW 委托原生通道秒级直达
                 // 若包含本地磁盘绝对路径但物理不存在，返回明确的错误提示 (REQ-LAUNCHER-FOLDER-06)
-                let is_url = trimmed_target.starts_with("http://")
-                    || trimmed_target.starts_with("https://")
-                    || trimmed_target.starts_with("ftp://")
-                    || trimmed_target.starts_with("mailto:");
-
-                let is_local_disk_path = !is_url
-                    && (
-                        (trimmed_target.len() >= 3
-                            && trimmed_target.as_bytes()[1] == b':'
-                            && (trimmed_target.as_bytes()[2] == b'\\' || trimmed_target.as_bytes()[2] == b'/'))
-                        || trimmed_target.starts_with("\\\\")
-                    );
-
-                if is_local_disk_path && !target_path.exists() {
-                    return Err(format!("目标路径不存在或无法访问: {}", trimmed_target));
-                }
+                validate_launch_target_before_shell(trimmed_target)?;
 
                 // 优先通过 ShellExecuteW 唤起快捷方式与网页 URL，消除 powershell 启动开销与黑框闪烁
                 let effective_dir = working_dir.as_deref().or_else(|| {
@@ -2036,17 +2046,29 @@ mod tests {
 
     #[test]
     fn test_launch_custom_target_url_bypass_disk_check() {
-        #[cfg(windows)]
-        {
-            // 验证带 ":/" 的标准网络链接不会被误判为本地物理磁盘路径而抛出 "不存在或无法访问" 错误
-            let res = tauri::async_runtime::block_on(launch_custom_target(
-                "https://chatgpt.com/c/6af57c45-9840-83ea-84c2-1018ec7ed633".to_string(),
-                None,
-                None,
-            ));
-            if let Err(ref e) = res {
-                assert!(!e.contains("目标路径不存在或无法访问"), "URL 链接绝不能触发本地磁盘不存在拦截: {}", e);
-            }
+        // 验证纯函数判定：标准 URI 协议（含大小写变体）与相对指令放行，不存在的盘符/UNC 路径拦截；
+        // 绝不在单元测试中调用 ShellExecuteW 拉起真实浏览器。
+        for uri in [
+            "https://example.com/docs/spec",
+            "HTTP://127.0.0.1:8080/health",
+            "ftp://files.example.org/pub",
+            "mailto:support@example.com",
+            "notepad.exe",
+        ] {
+            assert!(
+                validate_launch_target_before_shell(uri).is_ok(),
+                "URI / 命令不应触发本地磁盘不存在拦截: {}",
+                uri
+            );
+        }
+
+        for missing in [
+            "Z:\\NonExistentMockFolder_123456",
+            "\\\\NonExistentHost\\MissingShare\\doc.txt",
+        ] {
+            let err = validate_launch_target_before_shell(missing)
+                .expect_err("不存在的绝对磁盘或 UNC 路径应当拦截");
+            assert!(err.contains("目标路径不存在或无法访问"), "错误提示需明确: {}", err);
         }
     }
 }
