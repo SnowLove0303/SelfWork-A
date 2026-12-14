@@ -9,6 +9,7 @@ All notable changes and architectural invariants for SelfWork will be documented
 - **Windows 原生壳层预览嵌入（`IPreviewHandler`）与极速多栏比对阅览（`compare` / 第 5 一级工作区模块）**：
   - **真机 WPS / Office 原生内嵌预览**：桌面端经注册表 `HKCR` 动态解析本地已安装预览器（如 `WPS文字 预览器` / `WPS表格 预览器` / `KWPS PDF` 或 Microsoft Office），通过 Win32 `IPreviewHandler` 将原生预览窗体直接嵌入多栏子窗口视口，同栏切换复用句柄低至 ~15ms，弹窗/找差/切模块自动避让（支持一键切 `内置定位视图`）；
   - **非阻塞内置渲染 + 零拷贝 HTTP 流 + 后台按需懒索引**：内置定位视图下 `.pdf` 采用 **Mozilla 官方 `pdfjs-dist/web/pdf_viewer.mjs`（`PDFViewer` + `PDFFindController`）** 配合 `127.0.0.1` HTTP `Range` 分片流；`.docx` 采用 **`docx-preview`**（支持一键转 Office 印刷 PDF）；`.xlsx`/`.xls`/`.csv` 采用 **`@js-preview/excel`**；Markdown 采用 **`markdown-it` + `highlight.js` + `DOMPurify`**；全格式搜索与 Diff 索引均按需后台懒提取；
+  - 支持 **每栏独立目录记忆页签、`拆分双树`、一键同步与栏内直连地址栏**：左侧资源管理器为 `栏 1..栏 N` 各自记忆目录树与筛选状态，支持一键 `双树` 上下分栏同时预览不同目录、`同步` 一键广播至所有未锁定栏，且每一对比栏头部常驻独立路径输入框（粘贴回车即绑），彻底消除跨文件夹对比时反复切路径的痛点；
   - 支持 **每栏独立绑定不同文件夹与栏内左右切换**：空栏 `"绑定文件夹切换"` 直达目录选择，栏头独立路径绑定弹窗、`"绑同级目录"` 与资源管理器 `绑至 [栏 1] [栏 2] ...` 实现不同目录跨栏对照与 `< 上一份 / 下一份 >`（`Alt + ← / →`）切换；
   - 支持 `2 / 3 / 4 / 2×2` 多栏并排、基准栏 Pin 锁定、全栏联合查找、按比例同步滚动、跨格式文本 Diff（切文档自动重算 **P1**）、Excel 主键列逐格对比（`新增 / 删除 / 变更 / 一致`）、SQLite 工作集记忆（**P2**）、外部磁盘改动提醒（**P3**）及玄枢内部文档一键 `多栏对比`。
 - **UI 设计系统化、无障碍原语与深/浅双主题引擎**：

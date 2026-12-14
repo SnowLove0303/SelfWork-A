@@ -256,10 +256,22 @@ export interface PinnedDirectoryItem {
   pinnedAtMs: number;
 }
 
+export interface ExplorerPaneSlotState {
+  paneId: string;
+  currentDir: string;
+  parentDir: string | null;
+  entries: DirectoryEntryItem[];
+  loading: boolean;
+  error: string | null;
+  filterGroup: CompareFilterGroupId;
+}
+
 export interface PersistedCompareStorage {
   version: number;
   explorerCollapsed: boolean;
+  explorerDualMode?: boolean;
   lastDirectory: string;
+  paneExplorerDirs?: Record<string, string>;
   pinnedDirectories: PinnedDirectoryItem[];
   recentDirectories: string[];
   explorerFilterGroup: CompareFilterGroupId;

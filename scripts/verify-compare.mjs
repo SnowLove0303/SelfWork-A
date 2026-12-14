@@ -251,6 +251,37 @@ async function run() {
     assert.ok(step1State.pane2Text.includes('45 天'));
     console.log('PASS: Pane 1 (baseline_dir) & Pane 2 (review_folder) bound independently; docx-preview rendered native Word paper section');
 
+    // 2b. Verify per-pane Explorer directory memory tabs + Dual-Split Tree (拆分双树) + Pane Inline Address Bar
+    const dualBtnCheck = await cdp.evalJson(`(() => {
+      document.querySelector('[data-testid="compare-explorer-tab-pane-1"]').click();
+      return true;
+    })()`);
+    assert.equal(dualBtnCheck, true);
+    await cdp.waitLayoutSettle(150);
+    const tab1Remembered = await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-panel-pane-1"]')?.textContent || ''`);
+    assert.ok(tab1Remembered.includes('00_baseline.docx'), 'Pane 1 tab must retain baseline_dir after Pane 2 bound review_folder');
+
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-tab-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const tab2Remembered = await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-panel-pane-2"]')?.textContent || ''`);
+    assert.ok(tab2Remembered.includes('01_contract_v2.docx'), 'Pane 2 tab must retain review_folder cleanly');
+
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-dual-toggle-btn"]').click()`);
+    await cdp.waitLayoutSettle(200);
+    const dualPanelsState = await cdp.evalJson(`({
+      p1: document.querySelector('[data-testid="compare-explorer-panel-pane-1"]')?.textContent || '',
+      p2: document.querySelector('[data-testid="compare-explorer-panel-pane-2"]')?.textContent || '',
+      inlineP1: document.querySelector('[data-testid="pane-inline-path-input-pane-1"]')?.value || '',
+      inlineP2: document.querySelector('[data-testid="pane-inline-path-input-pane-2"]')?.value || ''
+    })`);
+    assert.ok(dualPanelsState.p1.includes('00_baseline.docx'));
+    assert.ok(dualPanelsState.p2.includes('01_contract_v2.docx'));
+    assert.equal(dualPanelsState.inlineP1, 'browser://baseline_dir');
+    assert.equal(dualPanelsState.inlineP2, 'browser://review_folder');
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-dual-toggle-btn"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    console.log('PASS: Per-pane Explorer tabs (栏 1 vs 栏 2), 拆分双树 dual-split mode, and Pane inline address bars verified');
+
     // 3. Click Next > to 2/4 (.pdf) and verify Official Mozilla PDF.js TextLayer default + Native PDFium option + Cross-Pane Lazy Search (64-17-5)
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
     await cdp.waitLayoutSettle(700);
@@ -339,20 +370,29 @@ async function run() {
     })()`);
     await cdp.waitLayoutSettle(200);
 
-    // 7. Test legacy .doc fallback card & P2 session persistence
+    // 7. Test legacy .doc fallback card via Pane 2 visible inline address bar & verify P2 session persistence
     await cdp.evalJson(`(async () => {
       const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const hooks = window.__SELFWORK_COMPARE_TEST_HOOKS__;
       hooks.registerVirtualDirectory('browser://legacy_doc_dir', [
         { name: 'old_spec.doc', bytes: b64ToBytes(${JSON.stringify(fixtures.doc)}), modifiedMs: 1000 },
       ]);
-      await hooks.bindDirectoryToPane('browser://legacy_doc_dir', 1);
+      const inp = document.querySelector('[data-testid="pane-inline-path-input-pane-2"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(inp, 'browser://legacy_doc_dir');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`);
+    await cdp.waitLayoutSettle(100);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-inline-path-go-pane-2"]').click()`);
     await cdp.waitLayoutSettle(350);
     const docNotice = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-pane-2"]')?.textContent || ''`);
     assert.ok(docNotice.includes('old_spec.doc') && docNotice.includes('不支持'));
-    console.log('PASS: Legacy .doc degrades gracefully with diagnostic banner');
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-tab-pane-1"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const tab1StillIntact = await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-panel-pane-1"]')?.textContent || ''`);
+    assert.ok(tab1StillIntact.includes('00_baseline.docx'), 'Pane 1 Explorer slot must remain untouched after Pane 2 inline address switch');
+    console.log('PASS: Legacy .doc degrades gracefully via Pane 2 inline address bar while Pane 1 slot remains intact');
 
     // Re-bind review_folder at index 2 (.xlsx) so screenshots capture rich side-by-side comparison
     await cdp.evalJson(`window.__SELFWORK_COMPARE_TEST_HOOKS__.bindDirectoryToPane('browser://review_folder', 1)`);
@@ -360,8 +400,10 @@ async function run() {
     await cdp.evalJson(`document.querySelector('[data-testid="compare-layout-3-cols"]').click()`);
     await cdp.evalJson(`document.querySelector('[data-testid="compare-sync-scroll-btn"]').click()`);
     await sleep(500);
-    const savedLayoutCheck = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.activeSession?.layoutMode`);
-    assert.equal(savedLayoutCheck, '3-cols');
+    const savedStorageCheck = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')`);
+    assert.equal(savedStorageCheck?.activeSession?.layoutMode, '3-cols');
+    assert.equal(savedStorageCheck?.paneExplorerDirs?.['pane-1'], 'browser://baseline_dir');
+    assert.equal(savedStorageCheck?.paneExplorerDirs?.['pane-2'], 'browser://review_folder');
     await cdp.evalJson(`document.querySelector('[data-testid="compare-layout-2-cols"]').click()`);
     await cdp.evalJson(`document.querySelector('[data-testid="compare-sync-scroll-btn"]').click()`);
     await sleep(450);

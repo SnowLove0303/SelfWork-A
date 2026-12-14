@@ -479,6 +479,44 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             )}
           </div>
         )}
+
+        {/* 独立分栏内联地址栏：无需依赖左侧唯一路径，直接在任意栏头粘贴/回车或选取目录 */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = paneFolderDraft.trim();
+            if (trimmed) onBindFolderPathToPane(pane.id, trimmed);
+          }}
+          className="px-2.5 py-1 border-t border-border-subtle flex items-center gap-1 min-w-0"
+        >
+          <button
+            type="button"
+            data-testid={`pane-inline-pick-folder-${pane.id}`}
+            onClick={() => onBindFolderToPane(pane.id)}
+            title={`为第 ${paneIndex + 1} 栏浏览选择本地文件夹`}
+            className="h-6 w-6 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-brand-sky"
+          >
+            <FolderOpen className="w-3 h-3" />
+          </button>
+          <input
+            type="text"
+            value={paneFolderDraft}
+            onChange={(e) => setPaneFolderDraft(e.target.value)}
+            placeholder={`栏 ${paneIndex + 1} 独立目录路径（回车绑定并左右切换）...`}
+            data-testid={`pane-inline-path-input-${pane.id}`}
+            aria-label={`栏 ${paneIndex + 1} 独立目录路径`}
+            className="flex-1 min-w-0 h-6 px-2 rounded-control vk-input text-ui-xs font-mono text-fg-secondary focus:text-fg-primary"
+          />
+          <button
+            type="submit"
+            data-testid={`pane-inline-path-go-${pane.id}`}
+            disabled={!paneFolderDraft.trim()}
+            title="绑定并加载该目录队列"
+            className="h-6 w-6 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost text-fg-muted hover:text-fg-primary disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        </form>
       </div>
 
       {/* 栏主体内容区 */}

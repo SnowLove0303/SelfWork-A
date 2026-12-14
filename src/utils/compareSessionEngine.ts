@@ -5,9 +5,11 @@
 
 import type {
   CompareFileRef,
+  CompareFilterGroupId,
   CompareLayoutMode,
   ComparePaneState,
   CompareWorkspaceSnapshot,
+  ExplorerPaneSlotState,
   PersistedCompareStorage,
   PinnedDirectoryItem,
 } from '../types/compare.ts';
@@ -179,12 +181,97 @@ export function serializeCompareSnapshot(params: {
   };
 }
 
+export function createEmptyExplorerSlot(
+  paneId: string,
+  initialDir = '',
+  filterGroup: CompareFilterGroupId = 'supported'
+): ExplorerPaneSlotState {
+  return {
+    paneId,
+    currentDir: initialDir,
+    parentDir: null,
+    entries: [],
+    loading: false,
+    error: null,
+    filterGroup,
+  };
+}
+
+/**
+ * Builds independent per-pane Explorer state slots so navigating one pane never overwrites another's path.
+ */
+export function createInitialExplorerSlots(
+  panes: readonly ComparePaneState[],
+  persistedDirs?: Readonly<Record<string, string>> | null,
+  fallbackDir = '',
+  fallbackFilter: CompareFilterGroupId = 'supported'
+): Record<string, ExplorerPaneSlotState> {
+  const slots: Record<string, ExplorerPaneSlotState> = {};
+  for (const pane of panes) {
+    const remembered =
+      (persistedDirs?.[pane.id] || '').trim() ||
+      (pane.boundFolder?.dirPath || '').trim() ||
+      fallbackDir.trim();
+    slots[pane.id] = createEmptyExplorerSlot(
+      pane.id,
+      remembered,
+      pane.boundFolder?.filterGroup ?? fallbackFilter
+    );
+  }
+  return slots;
+}
+
+export function patchExplorerSlot(
+  slots: Readonly<Record<string, ExplorerPaneSlotState>>,
+  paneId: string,
+  patch: Partial<ExplorerPaneSlotState>
+): Record<string, ExplorerPaneSlotState> {
+  const prev = slots[paneId] ?? createEmptyExplorerSlot(paneId);
+  return {
+    ...slots,
+    [paneId]: {
+      ...prev,
+      ...patch,
+      paneId,
+    },
+  };
+}
+
+export function collectSyncTargetPaneIndices(
+  panes: readonly ComparePaneState[],
+  visibleCount: number
+): number[] {
+  const limit = Math.max(0, Math.min(panes.length, visibleCount));
+  const indices: number[] = [];
+  for (let i = 0; i < limit; i++) {
+    if (!panes[i].isPinned) {
+      indices.push(i);
+    }
+  }
+  return indices;
+}
+
+export function serializePaneExplorerDirs(
+  slots: Readonly<Record<string, ExplorerPaneSlotState>>
+): Record<string, string> {
+  const dirs: Record<string, string> = {};
+  for (const [paneId, slot] of Object.entries(slots)) {
+    const trimmed = slot.currentDir.trim();
+    if (trimmed) {
+      dirs[paneId] = trimmed;
+    }
+  }
+  return dirs;
+}
+
 export function createDefaultPersistedCompareStorage(): PersistedCompareStorage {
   const defaultPanes = createInitialComparePanes(COMPARE_MAX_PANES);
   return {
     version: 1,
     explorerCollapsed: false,
+    explorerDualMode: false,
     lastDirectory: '',
+    paneExplorerDirs: {},
     pinnedDirectories: [],
     recentDirectories: [],
     explorerFilterGroup: 'supported',
@@ -305,10 +392,25 @@ export function normalizePersistedCompareStorage(raw: unknown): PersistedCompare
       })
     );
 
+  const rawDirs =
+    obj.paneExplorerDirs &&
+    typeof obj.paneExplorerDirs === 'object' &&
+    !Array.isArray(obj.paneExplorerDirs)
+      ? (obj.paneExplorerDirs as Record<string, unknown>)
+      : {};
+  const paneExplorerDirs: Record<string, string> = {};
+  for (const [key, val] of Object.entries(rawDirs)) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      paneExplorerDirs[key] = val.trim();
+    }
+  }
+
   return {
     version: 1,
     explorerCollapsed: Boolean(obj.explorerCollapsed),
+    explorerDualMode: Boolean(obj.explorerDualMode),
     lastDirectory: typeof obj.lastDirectory === 'string' ? obj.lastDirectory : '',
+    paneExplorerDirs,
     pinnedDirectories,
     recentDirectories,
     explorerFilterGroup:

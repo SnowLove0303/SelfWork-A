@@ -5,11 +5,15 @@ import {
   selectFolderQueueIndex,
 } from '../src/utils/folderQueueEngine.ts';
 import {
+  collectSyncTargetPaneIndices,
   createInitialComparePanes,
+  createInitialExplorerSlots,
   normalizePersistedCompareStorage,
+  patchExplorerSlot,
   reconcileExternalFileStats,
   resolveAutoRoutePaneIndex,
   serializeCompareSnapshot,
+  serializePaneExplorerDirs,
 } from '../src/utils/compareSessionEngine.ts';
 import {
   computeInlineWordDiff,
@@ -172,7 +176,40 @@ function runTests() {
   assert.equal(badRegex.compiled.ok, false);
   assert.equal(badRegex.totalHits, 0);
   console.log('PASS: cross-pane multi-format search & malformed regex guard pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (5 suites)');
+
+  // 6. Per-pane independent Explorer directory slots, Pin-respecting sync targets & P2 paneExplorerDirs persistence
+  const slotPanes = createInitialComparePanes(3);
+  slotPanes[0].isPinned = true;
+  let slots = createInitialExplorerSlots(slotPanes, { 'pane-1': 'F:\\Guanzhi\\PU-1001', 'pane-2': 'F:\\Guocai\\PU-1001' }, 'F:\\Fallback', 'supported');
+  assert.equal(slots['pane-1'].currentDir, 'F:\\Guanzhi\\PU-1001');
+  assert.equal(slots['pane-2'].currentDir, 'F:\\Guocai\\PU-1001');
+  assert.equal(slots['pane-3'].currentDir, 'F:\\Fallback');
+
+  slots = patchExplorerSlot(slots, 'pane-2', { currentDir: 'F:\\Guocai\\EC-1802', filterGroup: 'word' });
+  assert.equal(slots['pane-1'].currentDir, 'F:\\Guanzhi\\PU-1001');
+  assert.equal(slots['pane-2'].currentDir, 'F:\\Guocai\\EC-1802');
+  assert.equal(slots['pane-2'].filterGroup, 'word');
+
+  assert.deepEqual(collectSyncTargetPaneIndices(slotPanes, 2), [1]);
+  assert.deepEqual(collectSyncTargetPaneIndices([], 2), []);
+  assert.deepEqual(collectSyncTargetPaneIndices(slotPanes, 0), []);
+  const dirsMap = serializePaneExplorerDirs(slots);
+  assert.equal(dirsMap['pane-2'], 'F:\\Guocai\\EC-1802');
+
+  const persistedWithSlots = normalizePersistedCompareStorage({
+    explorerDualMode: true,
+    paneExplorerDirs: dirsMap,
+    activeSession: snap,
+  });
+  assert.equal(persistedWithSlots.explorerDualMode, true);
+  assert.equal(persistedWithSlots.paneExplorerDirs?.['pane-1'], 'F:\\Guanzhi\\PU-1001');
+  assert.equal(persistedWithSlots.paneExplorerDirs?.['pane-2'], 'F:\\Guocai\\EC-1802');
+  assert.deepEqual(
+    normalizePersistedCompareStorage({ paneExplorerDirs: ['malformed_array'] }).paneExplorerDirs,
+    {}
+  );
+  console.log('PASS: per-pane independent Explorer slots, Pin-safe sync targets & P2 persistence pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (6 suites)');
 }
 
 runTests();
