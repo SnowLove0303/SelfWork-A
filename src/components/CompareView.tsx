@@ -4,6 +4,7 @@ import type {
   CompareFileRef,
   CompareLayoutMode,
   ComparePaneState,
+  CompareSplitRatioState,
   CompareWorkspaceSnapshot,
   DecodedCompareDocument,
   ExplorerPaneSlotState,
@@ -18,6 +19,7 @@ import {
   createInitialComparePanes,
   createInitialExplorerSlots,
   getVisiblePaneCount,
+  normalizeCompareLayoutMode,
   patchExplorerSlot,
   pushRecentDirectory,
   reconcileExternalFileStats,
@@ -27,6 +29,12 @@ import {
   serializePaneExplorerDirs,
   upsertPinnedDirectory,
 } from '../utils/compareSessionEngine.ts';
+import {
+  computeEqualWeights,
+  dragSplitBoundary,
+  normalizeSplitWeights,
+} from '../utils/splitLayoutEngine.ts';
+import { COMPARE_SPLIT_POLICY } from './compare/formatRegistry.ts';
 import {
   buildBoundFolderQueue,
   selectFolderQueueIndex,
@@ -134,11 +142,25 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [nativePickerOpen, setNativePickerOpen] = useState(false);
   const [nativeEngineOffByPaneId, setNativeEngineOffByPaneId] = useState<Record<string, boolean>>({});
   const [nativeFailedByPaneId, setNativeFailedByPaneId] = useState<Record<string, string | null>>({});
-  const [paneWidthRatios, setPaneWidthRatios] = useState<number[]>([0.5, 0.5, 0.333, 0.25]);
+  const [splitRatios, setSplitRatios] = useState<Required<CompareSplitRatioState>>({
+    cols2: [0.5, 0.5],
+    cols3: [1 / 3, 1 / 3, 1 / 3],
+    gridCols: [0.5, 0.5],
+    gridRows: [0.5, 0.5],
+  });
+  const [activeSplitterKey, setActiveSplitterKey] = useState<string | null>(null);
   const loadSeqRef = useRef<Record<string, number>>({});
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const paneGridRef = useRef<HTMLDivElement>(null);
   const stageWidth = useElementWidth(stageRef);
   const isCompactToolbar =
     resolveToolbarDensity(stageWidth, COMPARE_HEADER_DENSITY_POLICY, 'compact') === 'compact';
@@ -187,6 +209,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
           ? {
               ...p,
               activeFile: fileRef,
+              activePageNumber: 1,
+              activeSheetIndex: 0,
               externallyModified: false,
               loadStatus: 'loading',
               loadError: null,
@@ -522,7 +546,15 @@ export const CompareView: React.FC<CompareViewProps> = ({
         setPersisted(loaded);
         setExplorerCollapsed(loaded.explorerCollapsed);
         setExplorerDualMode(Boolean(loaded.explorerDualMode));
-        setLayoutMode(loaded.activeSession.layoutMode);
+        setLayoutMode(normalizeCompareLayoutMode(loaded.activeSession.layoutMode));
+        if (loaded.layoutRatios) {
+          setSplitRatios({
+            cols2: normalizeSplitWeights(loaded.layoutRatios.cols2, 2, COMPARE_SPLIT_POLICY.minColFraction),
+            cols3: normalizeSplitWeights(loaded.layoutRatios.cols3, 3, COMPARE_SPLIT_POLICY.minColFraction),
+            gridCols: normalizeSplitWeights(loaded.layoutRatios.gridCols, 2, COMPARE_SPLIT_POLICY.minColFraction),
+            gridRows: normalizeSplitWeights(loaded.layoutRatios.gridRows, 2, COMPARE_SPLIT_POLICY.minRowFraction),
+          });
+        }
         setSyncScroll(loaded.activeSession.syncScroll);
         setDiffMode(loaded.activeSession.diffMode);
         setDiffLeftPaneId(loaded.activeSession.diffLeftPaneId);
@@ -601,6 +633,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       explorerDualMode,
       lastDirectory: activeExplorerSlot.currentDir || persisted.lastDirectory,
       paneExplorerDirs: serializePaneExplorerDirs(explorerSlotsByPaneId),
+      layoutRatios: splitRatios,
       explorerFilterGroup: activeExplorerSlot.filterGroup,
       activeSession: snap,
     };
@@ -622,6 +655,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     activeExplorerSlot.currentDir,
     activeExplorerSlot.filterGroup,
     explorerSlotsByPaneId,
+    splitRatios,
     persisted,
   ]);
 
@@ -725,7 +759,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
     hasDomOverlay ||
     nativePickerOpen ||
     diffMode !== 'off' ||
-    Boolean(internalModalPaneId);
+    Boolean(internalModalPaneId) ||
+    explorerResize.isDragging ||
+    Boolean(activeSplitterKey);
 
   useEffect(() => {
     if (!isDesktopTauriRuntime()) return;
@@ -1009,7 +1045,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   };
 
   const handleLoadSession = (snap: CompareWorkspaceSnapshot) => {
-    setLayoutMode(snap.layoutMode);
+    setLayoutMode(normalizeCompareLayoutMode(snap.layoutMode));
     setSyncScroll(snap.syncScroll);
     setDiffMode(snap.diffMode);
     setDiffLeftPaneId(snap.diffLeftPaneId);
@@ -1040,6 +1076,118 @@ export const CompareView: React.FC<CompareViewProps> = ({
       savedSessions: prev.savedSessions.filter((s) => s.id !== id),
     }));
   };
+
+  const beginPointerDragSession = useCallback(
+    (
+      splitterKey: string,
+      ev: React.PointerEvent<HTMLElement>,
+      onDeltaPx: (dx: number, dy: number, rect: DOMRect) => void
+    ) => {
+      if (ev.button !== 0) return;
+      const gridEl = paneGridRef.current;
+      if (!gridEl) return;
+      const rect = gridEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      ev.preventDefault();
+      dragCleanupRef.current?.();
+
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      setActiveSplitterKey(splitterKey);
+
+      const onMove = (mv: PointerEvent) => {
+        onDeltaPx(mv.clientX - startX, mv.clientY - startY, rect);
+      };
+
+      const finishDrag = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finishDrag);
+        window.removeEventListener('pointercancel', finishDrag);
+        window.removeEventListener('blur', finishDrag);
+        if (dragCleanupRef.current === finishDrag) {
+          dragCleanupRef.current = null;
+        }
+        setActiveSplitterKey(null);
+      };
+
+      dragCleanupRef.current = finishDrag;
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finishDrag);
+      window.addEventListener('pointercancel', finishDrag);
+      window.addEventListener('blur', finishDrag);
+    },
+    []
+  );
+
+  const startAxisDrag = useCallback(
+    (
+      splitterKey: string,
+      axis: 'x' | 'y',
+      ratioKey: keyof CompareSplitRatioState,
+      boundaryIndex: number,
+      minFraction: number,
+      ev: React.PointerEvent<HTMLDivElement>
+    ) => {
+      const startWeights = [...splitRatios[ratioKey]];
+      beginPointerDragSession(splitterKey, ev, (dx, dy, rect) => {
+        const span = axis === 'x' ? rect.width : rect.height;
+        const deltaFraction = span > 0 ? (axis === 'x' ? dx : dy) / span : 0;
+        setSplitRatios((prev) => ({
+          ...prev,
+          [ratioKey]: dragSplitBoundary(startWeights, boundaryIndex, deltaFraction, minFraction),
+        }));
+      });
+    },
+    [beginPointerDragSession, splitRatios]
+  );
+
+  const startCrossDrag = useCallback(
+    (ev: React.PointerEvent<HTMLDivElement>) => {
+      const startCols = [...splitRatios.gridCols];
+      const startRows = [...splitRatios.gridRows];
+      beginPointerDragSession('grid-cross', ev, (dx, dy, rect) => {
+        setSplitRatios((prev) => ({
+          ...prev,
+          gridCols: dragSplitBoundary(
+            startCols,
+            0,
+            dx / rect.width,
+            COMPARE_SPLIT_POLICY.minColFraction
+          ),
+          gridRows: dragSplitBoundary(
+            startRows,
+            0,
+            dy / rect.height,
+            COMPARE_SPLIT_POLICY.minRowFraction
+          ),
+        }));
+      });
+    },
+    [beginPointerDragSession, splitRatios]
+  );
+
+  const nudgeAxisRatio = useCallback(
+    (
+      ratioKey: keyof CompareSplitRatioState,
+      boundaryIndex: number,
+      deltaFraction: number,
+      minFraction: number
+    ) => {
+      setSplitRatios((prev) => ({
+        ...prev,
+        [ratioKey]: dragSplitBoundary(prev[ratioKey], boundaryIndex, deltaFraction, minFraction),
+      }));
+    },
+    []
+  );
+
+  const resetAxisRatio = useCallback((ratioKey: keyof CompareSplitRatioState, count: number) => {
+    setSplitRatios((prev) => ({
+      ...prev,
+      [ratioKey]: computeEqualWeights(count),
+    }));
+  }, []);
 
   const displayedPanes = maximizedPaneId
     ? panes.filter((p) => p.id === maximizedPaneId)
@@ -1182,7 +1330,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           layoutMode={layoutMode}
           onChangeLayoutMode={(m) => {
             setMaximizedPaneId(null);
-            setLayoutMode(m);
+            setLayoutMode(normalizeCompareLayoutMode(m));
           }}
           syncScroll={syncScroll}
           onToggleSyncScroll={() => setSyncScroll((v) => !v)}
@@ -1281,24 +1429,50 @@ export const CompareView: React.FC<CompareViewProps> = ({
           </div>
         ) : (
           <div
-            className={`flex-1 min-h-0 overflow-hidden ${
+            ref={paneGridRef}
+            style={
               layoutMode === '2x2-grid' && !maximizedPaneId
-                ? 'grid grid-cols-2 grid-rows-2 divide-x divide-y divide-border-subtle'
-                : 'flex flex-row divide-x divide-border-subtle'
+                ? {
+                    gridTemplateColumns: `${(splitRatios.gridCols[0] ?? 0.5) * 100}% ${(splitRatios.gridCols[1] ?? 0.5) * 100}%`,
+                    gridTemplateRows: `${(splitRatios.gridRows[0] ?? 0.5) * 100}% ${(splitRatios.gridRows[1] ?? 0.5) * 100}%`,
+                  }
+                : undefined
+            }
+            className={`flex-1 min-h-0 overflow-hidden relative ${
+              layoutMode === '2x2-grid' && !maximizedPaneId ? 'grid' : 'flex flex-row'
             }`}
           >
             {displayedPanes.map((pane, idx) => {
               const realIdx = panes.findIndex((p) => p.id === pane.id);
               const paneSearchResult = searchSummary.results.find((r) => r.paneId === pane.id);
-              const useCustomRatio =
-                layoutMode === '2-cols' && !maximizedPaneId && displayedPanes.length === 2;
-              const styleObj = useCustomRatio
-                ? { flexBasis: `${Math.round((paneWidthRatios[idx] ?? 0.5) * 100)}%`, flexGrow: 1, flexShrink: 1 }
+              const isRowLayout = layoutMode !== '2x2-grid' && !maximizedPaneId;
+              const activeRatioKey: keyof CompareSplitRatioState =
+                layoutMode === '3-cols' ? 'cols3' : 'cols2';
+              const activeWeights = splitRatios[activeRatioKey];
+              const styleObj = isRowLayout
+                ? {
+                    flexGrow: activeWeights[idx] ?? 1 / Math.max(1, displayedPanes.length),
+                    flexShrink: 1,
+                    flexBasis: 0,
+                  }
+                : maximizedPaneId
+                ? { flex: '1 1 0%' }
                 : undefined;
+              const borderClass =
+                layoutMode === '2x2-grid' && !maximizedPaneId
+                  ? `${idx % 2 === 1 ? 'border-l border-border-subtle ' : ''}${
+                      idx >= 2 ? 'border-t border-border-subtle' : ''
+                    }`
+                  : isRowLayout && idx > 0
+                  ? 'border-l border-border-subtle'
+                  : '';
 
               return (
                 <React.Fragment key={pane.id}>
-                  <div style={styleObj} className="flex flex-col min-w-0 min-h-0 flex-1 overflow-hidden">
+                  <div
+                    style={styleObj}
+                    className={`flex flex-col min-w-0 min-h-0 overflow-hidden ${borderClass}`}
+                  >
                     <ComparePane
                       pane={pane}
                       paneIndex={realIdx >= 0 ? realIdx : idx}
@@ -1457,35 +1631,149 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       registerScrollContainer={registerScrollContainer}
                     />
                   </div>
-                  {layoutMode === '2-cols' && !maximizedPaneId && idx === 0 && (
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      title="拖拽调整左右栏宽，双击恢复等宽"
-                      onPointerDown={(ev) => {
-                        const stageEl = stageRef.current;
-                        if (!stageEl) return;
-                        const rect = stageEl.getBoundingClientRect();
-                        if (rect.width <= 0) return;
-                        const onMove = (mv: PointerEvent) => {
-                          const rel = Math.max(0.24, Math.min(0.76, (mv.clientX - rect.left) / rect.width));
-                          setPaneWidthRatios([rel, 1 - rel, 0.333, 0.25]);
-                        };
-                        const onUp = () => {
-                          window.removeEventListener('pointermove', onMove);
-                          window.removeEventListener('pointerup', onUp);
-                        };
-                        ev.preventDefault();
-                        window.addEventListener('pointermove', onMove);
-                        window.addEventListener('pointerup', onUp);
+                  {isRowLayout && idx < displayedPanes.length - 1 && (
+                    <PanelResizeHandle
+                      testId={`compare-col-resizer-${idx}`}
+                      orientation="vertical"
+                      isDragging={activeSplitterKey === `col-${idx}`}
+                      ariaLabel={`调整栏 ${idx + 1} 与栏 ${idx + 2} 宽度`}
+                      onPointerDown={(ev) =>
+                        startAxisDrag(
+                          `col-${idx}`,
+                          'x',
+                          activeRatioKey,
+                          idx,
+                          COMPARE_SPLIT_POLICY.minColFraction,
+                          ev
+                        )
+                      }
+                      onDoubleClick={() => resetAxisRatio(activeRatioKey, displayedPanes.length)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'ArrowLeft') {
+                          ev.preventDefault();
+                          nudgeAxisRatio(
+                            activeRatioKey,
+                            idx,
+                            -COMPARE_SPLIT_POLICY.keyboardStepFraction,
+                            COMPARE_SPLIT_POLICY.minColFraction
+                          );
+                        } else if (ev.key === 'ArrowRight') {
+                          ev.preventDefault();
+                          nudgeAxisRatio(
+                            activeRatioKey,
+                            idx,
+                            COMPARE_SPLIT_POLICY.keyboardStepFraction,
+                            COMPARE_SPLIT_POLICY.minColFraction
+                          );
+                        }
                       }}
-                      onDoubleClick={() => setPaneWidthRatios([0.5, 0.5, 0.333, 0.25])}
-                      className="w-1 bg-border-subtle hover:bg-brand-primary cursor-col-resize shrink-0 transition-colors"
                     />
                   )}
                 </React.Fragment>
               );
             })}
+
+            {layoutMode === '2x2-grid' && !maximizedPaneId && (
+              <>
+                <PanelResizeHandle
+                  testId="compare-grid-col-resizer"
+                  orientation="vertical"
+                  positionMode="overlay"
+                  isDragging={
+                    activeSplitterKey === 'grid-col' || activeSplitterKey === 'grid-cross'
+                  }
+                  ariaLabel="调整四宫格左右栏宽"
+                  className="top-0 bottom-0"
+                  style={{ left: `${(splitRatios.gridCols[0] ?? 0.5) * 100}%` }}
+                  onPointerDown={(ev) =>
+                    startAxisDrag(
+                      'grid-col',
+                      'x',
+                      'gridCols',
+                      0,
+                      COMPARE_SPLIT_POLICY.minColFraction,
+                      ev
+                    )
+                  }
+                  onDoubleClick={() => resetAxisRatio('gridCols', 2)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === 'ArrowLeft') {
+                      ev.preventDefault();
+                      nudgeAxisRatio(
+                        'gridCols',
+                        0,
+                        -COMPARE_SPLIT_POLICY.keyboardStepFraction,
+                        COMPARE_SPLIT_POLICY.minColFraction
+                      );
+                    } else if (ev.key === 'ArrowRight') {
+                      ev.preventDefault();
+                      nudgeAxisRatio(
+                        'gridCols',
+                        0,
+                        COMPARE_SPLIT_POLICY.keyboardStepFraction,
+                        COMPARE_SPLIT_POLICY.minColFraction
+                      );
+                    }
+                  }}
+                />
+                <PanelResizeHandle
+                  testId="compare-grid-row-resizer"
+                  orientation="horizontal"
+                  positionMode="overlay"
+                  isDragging={
+                    activeSplitterKey === 'grid-row' || activeSplitterKey === 'grid-cross'
+                  }
+                  ariaLabel="调整四宫格上下行高"
+                  className="left-0 right-0"
+                  style={{ top: `${(splitRatios.gridRows[0] ?? 0.5) * 100}%` }}
+                  onPointerDown={(ev) =>
+                    startAxisDrag(
+                      'grid-row',
+                      'y',
+                      'gridRows',
+                      0,
+                      COMPARE_SPLIT_POLICY.minRowFraction,
+                      ev
+                    )
+                  }
+                  onDoubleClick={() => resetAxisRatio('gridRows', 2)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === 'ArrowUp') {
+                      ev.preventDefault();
+                      nudgeAxisRatio(
+                        'gridRows',
+                        0,
+                        -COMPARE_SPLIT_POLICY.keyboardStepFraction,
+                        COMPARE_SPLIT_POLICY.minRowFraction
+                      );
+                    } else if (ev.key === 'ArrowDown') {
+                      ev.preventDefault();
+                      nudgeAxisRatio(
+                        'gridRows',
+                        0,
+                        COMPARE_SPLIT_POLICY.keyboardStepFraction,
+                        COMPARE_SPLIT_POLICY.minRowFraction
+                      );
+                    }
+                  }}
+                />
+                <div
+                  role="button"
+                  tabIndex={-1}
+                  title="四向拖拽交点同时调整宽高 · 双击恢复四等分"
+                  onPointerDown={startCrossDrag}
+                  onDoubleClick={() => {
+                    resetAxisRatio('gridCols', 2);
+                    resetAxisRatio('gridRows', 2);
+                  }}
+                  style={{
+                    left: `${(splitRatios.gridCols[0] ?? 0.5) * 100}%`,
+                    top: `${(splitRatios.gridRows[0] ?? 0.5) * 100}%`,
+                  }}
+                  className="absolute z-40 w-3 h-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-border-emphasis bg-canvas-card hover:bg-brand-primary cursor-move transition-colors"
+                />
+              </>
+            )}
           </div>
         )}
       </div>

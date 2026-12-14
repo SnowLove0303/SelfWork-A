@@ -291,7 +291,7 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
       )}
 
       {/* 目录树与文档列表 */}
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5 min-h-0">
+      <div className="flex-1 overflow-y-auto vk-compare-scroll p-1.5 space-y-0.5 min-h-0">
         {slot.error && (
           <div className="p-2 rounded-control border border-intent-danger/30 bg-intent-danger/10 text-ui-xs text-intent-danger-fg break-all">
             {slot.error}

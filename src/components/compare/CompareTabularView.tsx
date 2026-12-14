@@ -66,7 +66,7 @@ export const CompareTabularView: React.FC<CompareTabularViewProps> = ({
       </div>
 
       {/* 表格滚动视图 */}
-      <div className="flex-1 overflow-auto min-h-0">
+      <div className="flex-1 overflow-auto vk-compare-scroll min-h-0">
         <table className="w-full border-collapse text-xs">
           <thead className="sticky top-0 z-10 vk-table-head">
             <tr>

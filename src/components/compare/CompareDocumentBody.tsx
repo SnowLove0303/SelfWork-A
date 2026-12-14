@@ -4,15 +4,14 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
-  ListTree,
 } from 'lucide-react';
 import type {
   DecodedCompareDocument,
   SearchMatchItem,
 } from '../../types/compare.ts';
-import { ComparePdfView } from './ComparePdfView.tsx';
+import { ComparePdfView, type PdfViewEngineMode } from './ComparePdfView.tsx';
 import { CompareDocxView } from './CompareDocxView.tsx';
-import { CompareExcelView } from './CompareExcelView.tsx';
+import { CompareExcelView, type ExcelViewMode } from './CompareExcelView.tsx';
 import { CompareNativePreviewSlot } from './CompareNativePreviewSlot.tsx';
 
 interface CompareDocumentBodyProps {
@@ -23,16 +22,18 @@ interface CompareDocumentBodyProps {
   onChangeSheetIndex: (idx: number) => void;
   activePageNumber: number;
   onChangePageNumber: (page: number) => void;
+  pdfViewMode?: PdfViewEngineMode;
+  onPdfTotalPagesChange?: (totalPages: number) => void;
+  tabularViewMode?: ExcelViewMode;
+  showOutline?: boolean;
   searchQuery: string;
   searchMatches: SearchMatchItem[];
-  convertingToPdf?: boolean;
   nativeSuspended?: boolean;
   nativeEngineOff?: boolean;
   nativeFailedReason?: string | null;
   onNativeAttachFailed?: (reason: string) => void;
   onEnsureFallbackView?: () => void;
   onRequestIndex?: () => void;
-  onConvertDocxToPdf?: () => void;
   onRevealExternal: (path: string, openDirect: boolean) => void;
   onScrollRatioChange?: (paneId: string, ratio: number) => void;
   registerScrollContainer?: (paneId: string, el: HTMLDivElement | null) => void;
@@ -79,21 +80,22 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   onChangeSheetIndex,
   activePageNumber,
   onChangePageNumber,
+  pdfViewMode = 'pdfjs',
+  onPdfTotalPagesChange,
+  tabularViewMode = 'native',
+  showOutline = false,
   searchQuery,
   searchMatches,
-  convertingToPdf = false,
   nativeSuspended = false,
   nativeEngineOff: controlledNativeOff,
   nativeFailedReason: controlledFailedReason,
   onNativeAttachFailed,
   onEnsureFallbackView,
   onRequestIndex,
-  onConvertDocxToPdf,
   onRevealExternal,
   onScrollRatioChange,
   registerScrollContainer,
 }) => {
-  const [showOutline, setShowOutline] = useState(false);
   const [internalNativeOff, setInternalNativeOff] = useState(false);
   const [internalFailedReason, setInternalFailedReason] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -110,7 +112,7 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   useEffect(() => {
     registerScrollContainer?.(paneId, scrollRef.current);
     return () => registerScrollContainer?.(paneId, null);
-  }, [paneId, registerScrollContainer]);
+  }, [paneId, registerScrollContainer, doc.decoderKind, doc.fileRef.path, doc.loadedAtMs]);
 
   const highlightedHtml = useMemo(() => {
     if (!doc.htmlContent) return '';
@@ -193,6 +195,8 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
             zoomPercent={zoomPercent}
             activePageNumber={activePageNumber}
             onChangePageNumber={onChangePageNumber}
+            viewMode={pdfViewMode}
+            onTotalPagesChange={onPdfTotalPagesChange}
             searchMatches={searchMatches}
             activeSearchQuery={searchQuery}
             onRequestIndex={onRequestIndex}
@@ -213,11 +217,11 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
             xlsxBytes={doc.binaryData ?? doc.normalizedXlsxBytes}
             sheets={doc.sheets || []}
             isIndexed={doc.indexed}
+            viewMode={tabularViewMode}
             activeSheetIndex={activeSheetIndex}
             onSelectSheet={onChangeSheetIndex}
             searchMatches={searchMatches}
             activeSearchQuery={searchQuery}
-            onRequestIndex={onRequestIndex}
           />
         </div>
       </div>
@@ -225,50 +229,17 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   }
 
   if (doc.decoderKind === 'docx' && doc.binaryData) {
-    const canConvertOfficePdf = doc.fileRef.sourceKind === 'local_file' && Boolean(onConvertDocxToPdf);
     return (
       <div className="flex flex-col h-full min-h-0 relative">
-        {(doc.warnings.length > 0 || doc.outline.length > 0 || canConvertOfficePdf) && (
-          <div className="px-3 py-1 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showOutline;
-                  setShowOutline(next);
-                  if (next && !doc.indexed) onRequestIndex?.();
-                }}
-                className={`h-6 px-2 rounded-control flex items-center gap-1 shrink-0 ${
-                  showOutline ? 'vk-seg-active text-brand-sky' : 'vk-btn-ghost text-fg-secondary'
-                }`}
-              >
-                <ListTree className="w-3 h-3" />
-                <span>大纲{doc.outline.length > 0 ? ` (${doc.outline.length})` : ''}</span>
-              </button>
-              {doc.warnings.length > 0 && (
-                <span className="text-brand-sky truncate">{doc.warnings[0]}</span>
-              )}
-            </div>
-
-            {canConvertOfficePdf && (
-              <button
-                type="button"
-                disabled={convertingToPdf}
-                data-testid={`compare-docx-to-pdf-${paneId}`}
-                onClick={onConvertDocxToPdf}
-                className="h-6 px-2 rounded-control vk-btn-ghost text-brand-sky flex items-center gap-1 shrink-0 disabled:opacity-50"
-                title="调用本机 LibreOffice/Office 转为印刷级 PDF（复杂中文表格不跑版且缓存秒开）"
-              >
-                <FileText className="w-3 h-3" />
-                <span>{convertingToPdf ? '正在生成 PDF...' : 'Office 印刷 PDF'}</span>
-              </button>
-            )}
+        {doc.warnings.length > 0 && (
+          <div className="px-3 py-1 border-b border-border-subtle flex items-center gap-2 text-ui-xs shrink-0">
+            <span className="text-brand-sky truncate">{doc.warnings[0]}</span>
           </div>
         )}
 
         <div className="flex flex-1 min-h-0 overflow-hidden">
           {showOutline && (
-            <div className="w-44 border-r border-border-subtle overflow-y-auto p-2 space-y-0.5 shrink-0">
+            <div className="w-44 border-r border-border-subtle overflow-y-auto vk-compare-scroll p-2 space-y-0.5 shrink-0">
               {!doc.indexed ? (
                 <div className="px-2 py-2 text-ui-2xs text-fg-muted">正在提取大纲...</div>
               ) : doc.outline.length === 0 ? (
@@ -313,22 +284,10 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 relative">
-      {/* 警告 / .doc 转换提示横幅 / 大纲开关 */}
-      {(doc.warnings.length > 0 || doc.outline.length > 0 || doc.docConversion) && (
-        <div className="px-3 py-1.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
+      {/* 仅在存在真实异常/遗留转换警告时显示极薄提示条，不占据正常文档顶部 */}
+      {(doc.warnings.length > 0 || doc.docConversion) && (
+        <div className="px-3 py-1 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 text-ui-xs shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            {doc.outline.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowOutline((v) => !v)}
-                className={`h-6 px-2 rounded-control flex items-center gap-1 shrink-0 ${
-                  showOutline ? 'vk-seg-active text-brand-sky' : 'vk-btn-ghost text-fg-secondary'
-                }`}
-              >
-                <ListTree className="w-3 h-3" />
-                <span>大纲 ({doc.outline.length})</span>
-              </button>
-            )}
             {doc.warnings.length > 0 && (
               <span className="text-intent-warning-fg truncate flex items-center gap-1" title={doc.warnings.join('；')}>
                 <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -362,7 +321,7 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {showOutline && doc.outline.length > 0 && (
-          <div className="w-48 border-r border-border-subtle overflow-y-auto p-2 space-y-0.5 shrink-0">
+          <div className="w-48 border-r border-border-subtle overflow-y-auto vk-compare-scroll p-2 space-y-0.5 shrink-0">
             {doc.outline.map((item) => (
               <button
                 key={item.id}
@@ -381,7 +340,7 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="flex-1 overflow-y-auto p-4 min-h-0 select-text"
+          className="flex-1 overflow-auto vk-compare-scroll p-4 min-h-0 select-text"
           style={{ fontSize: `${Math.round(14 * (zoomPercent / 100))}px` }}
         >
           {highlightedHtml ? (

@@ -267,12 +267,20 @@ export interface ExplorerPaneSlotState {
   filterGroup: CompareFilterGroupId;
 }
 
+export interface CompareSplitRatioState {
+  cols2?: number[];
+  cols3?: number[];
+  gridCols?: number[];
+  gridRows?: number[];
+}
+
 export interface PersistedCompareStorage {
   version: number;
   explorerCollapsed: boolean;
   explorerDualMode?: boolean;
   lastDirectory: string;
   paneExplorerDirs?: Record<string, string>;
+  layoutRatios?: CompareSplitRatioState;
   pinnedDirectories: PinnedDirectoryItem[];
   recentDirectories: string[];
   explorerFilterGroup: CompareFilterGroupId;

@@ -250,9 +250,14 @@ export const COMPARE_LAYOUT_MODES: readonly {
 }[] = [
   { id: '2-cols', label: '双栏', paneCount: 2 },
   { id: '3-cols', label: '三栏', paneCount: 3 },
-  { id: '4-cols', label: '四栏', paneCount: 4 },
-  { id: '2x2-grid', label: '2×2', paneCount: 4 },
+  { id: '2x2-grid', label: '四栏', paneCount: 4 },
 ];
+
+export const COMPARE_SPLIT_POLICY = {
+  minColFraction: 0.16,
+  minRowFraction: 0.2,
+  keyboardStepFraction: 0.03,
+} as const;
 
 export const COMPARE_DECODER_ORDER: readonly CompareDecoderKind[] = [
   'swdoc',

@@ -22,6 +22,11 @@ import {
   diffTabularSheetsByKey,
 } from '../src/utils/compareDiffEngine.ts';
 import { searchAcrossComparePanes } from '../src/utils/compareSearchEngine.ts';
+import {
+  computeEqualWeights,
+  dragSplitBoundary,
+  normalizeSplitWeights,
+} from '../src/utils/splitLayoutEngine.ts';
 
 function runTests() {
   // 1. Folder Queue filtering, Office temp lock exclusion & < > carousel stepping (3 files)
@@ -214,7 +219,37 @@ function runTests() {
     {}
   );
   console.log('PASS: per-pane independent Explorer slots, Pin-safe sync targets & P2 persistence pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (6 suites)');
+
+  // 7. Split Layout Engine conservation, min clamping, L3 legacy 4-cols migration & blind 5-pane test
+  const eq3 = computeEqualWeights(3);
+  assert.equal(eq3.length, 3);
+  assert.ok(Math.abs(eq3.reduce((s, v) => s + v, 0) - 1) < 1e-9);
+
+  const dragged = dragSplitBoundary([0.34, 0.33, 0.33], 0, 0.12, 0.16);
+  assert.ok(Math.abs(dragged[0] - 0.46) < 1e-6);
+  assert.ok(Math.abs(dragged[1] - 0.21) < 1e-6);
+  assert.ok(Math.abs(dragged[2] - 0.33) < 1e-6); // untouched non-adjacent col
+  assert.ok(Math.abs(dragged.reduce((s, v) => s + v, 0) - 1) < 1e-9);
+
+  const clampedMax = dragSplitBoundary([0.5, 0.5], 0, 0.9, 0.16);
+  assert.ok(Math.abs(clampedMax[0] - 0.84) < 1e-6);
+  assert.ok(Math.abs(clampedMax[1] - 0.16) < 1e-6);
+
+  const healedWeights = normalizeSplitWeights([-1, NaN, 0.5, 99, 2], 5, 0.08);
+  assert.equal(healedWeights.length, 5);
+  assert.ok(healedWeights.every((w) => w >= 0.08 - 1e-9));
+  assert.ok(Math.abs(healedWeights.reduce((s, v) => s + v, 0) - 1) < 1e-9);
+
+  const blind5 = dragSplitBoundary(healedWeights, 3, -0.5, 0.08);
+  assert.equal(blind5.length, 5);
+  assert.ok(Math.abs(blind5.reduce((s, v) => s + v, 0) - 1) < 1e-9);
+
+  const legacy4Cols = normalizePersistedCompareStorage({
+    activeSession: { ...snap, layoutMode: '4-cols' },
+  });
+  assert.equal(legacy4Cols.activeSession.layoutMode, '2x2-grid');
+  console.log('PASS: split layout ratio conservation, min clamp, L3 4-cols->2x2 migration & 5-slot blind test pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (7 suites)');
 }
 
 runTests();

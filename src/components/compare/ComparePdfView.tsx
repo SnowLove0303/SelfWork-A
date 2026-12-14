@@ -7,9 +7,16 @@ import {
   PDFViewer,
 } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
-import { ChevronLeft, ChevronRight, FileWarning } from 'lucide-react';
+import { FileWarning } from 'lucide-react';
 import type { CompareFileRef, ComparePdfPageText, SearchMatchItem } from '../../types/compare.ts';
 import { readCompareFileBytes } from '../../services/compareBridge.ts';
+
+export type PdfViewEngineMode = 'native' | 'pdfjs' | 'text';
+
+export function supportsNativePdfPlugin(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return navigator.pdfViewerEnabled !== false;
+}
 
 interface ComparePdfViewProps {
   paneId: string;
@@ -23,18 +30,13 @@ interface ComparePdfViewProps {
   zoomPercent: number;
   activePageNumber: number;
   onChangePageNumber: (page: number) => void;
+  viewMode?: PdfViewEngineMode;
+  onTotalPagesChange?: (totalPages: number) => void;
   searchMatches: SearchMatchItem[];
   activeSearchQuery: string;
   onRequestIndex?: () => void;
   onScrollRatioChange?: (paneId: string, ratio: number) => void;
   registerScrollContainer?: (paneId: string, el: HTMLDivElement | null) => void;
-}
-
-type PdfViewEngineMode = 'native' | 'pdfjs' | 'text';
-
-function supportsNativePdfPlugin(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return navigator.pdfViewerEnabled !== false;
 }
 
 export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
@@ -49,6 +51,8 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
   zoomPercent,
   activePageNumber,
   onChangePageNumber,
+  viewMode = 'pdfjs',
+  onTotalPagesChange,
   searchMatches,
   activeSearchQuery,
   onRequestIndex,
@@ -56,24 +60,26 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
   registerScrollContainer,
 }) => {
   const nativeSupported = supportsNativePdfPlugin();
-  const [userMode, setUserMode] = useState<PdfViewEngineMode>('pdfjs');
-  const [numPages, setNumPages] = useState<number>(pdfPages.length);
   const [error, setError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerElRef = useRef<HTMLDivElement>(null);
   const eventBusRef = useRef<EventBus | null>(null);
   const pdfViewerRef = useRef<PDFViewer | null>(null);
+  const activePageNumberRef = useRef(activePageNumber);
+  activePageNumberRef.current = activePageNumber;
+  const onChangePageNumberRef = useRef(onChangePageNumber);
+  onChangePageNumberRef.current = onChangePageNumber;
 
   // Switch automatically to Mozilla official PDFViewer when cross-pane global search highlights are needed
   const effectiveMode: PdfViewEngineMode =
-    userMode === 'text'
+    viewMode === 'text'
       ? 'text'
       : activeSearchQuery.trim().length > 0
       ? 'pdfjs'
-      : userMode === 'native' && !nativeSupported
+      : viewMode === 'native' && !nativeSupported
       ? 'pdfjs'
-      : userMode;
+      : viewMode;
 
   const blobUrl = useMemo(() => {
     if (streamUrl || !binaryData || effectiveMode !== 'native') return '';
@@ -132,9 +138,11 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
     pdfViewerRef.current = pdfViewer;
 
     const onPagesInit = () => {
+      if (!active) return;
       pdfViewer.currentScaleValue = String(zoomPercent / 100);
-      if (activePageNumber > 1 && activePageNumber <= (pdfViewer.pagesCount || 1)) {
-        pdfViewer.currentPageNumber = activePageNumber;
+      const curPage = activePageNumberRef.current;
+      if (curPage > 1 && curPage <= (pdfViewer.pagesCount || 1)) {
+        pdfViewer.currentPageNumber = curPage;
       }
       if (activeSearchQuery.trim()) {
         eventBus.dispatch('find', {
@@ -150,8 +158,9 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
     };
 
     const onPageChanging = (evt: { pageNumber?: number }) => {
-      if (evt.pageNumber && evt.pageNumber !== activePageNumber) {
-        onChangePageNumber(evt.pageNumber);
+      if (!active) return;
+      if (evt.pageNumber && evt.pageNumber !== activePageNumberRef.current) {
+        onChangePageNumberRef.current(evt.pageNumber);
       }
     };
 
@@ -174,7 +183,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
               return;
             }
             setError(null);
-            setNumPages(pdfDoc.numPages);
+            onTotalPagesChange?.(pdfDoc.numPages);
             linkService.setDocument(pdfDoc);
             pdfViewer.setDocument(pdfDoc);
             return;
@@ -198,7 +207,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
           return;
         }
         setError(null);
-        setNumPages(pdfDoc.numPages);
+        onTotalPagesChange?.(pdfDoc.numPages);
         linkService.setDocument(pdfDoc);
         pdfViewer.setDocument(pdfDoc);
       } catch (err) {
@@ -212,6 +221,8 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
 
     return () => {
       active = false;
+      eventBus.off('pagesinit', onPagesInit);
+      eventBus.off('pagechanging', onPageChanging);
       registerScrollContainer?.(paneId, null);
       eventBusRef.current = null;
       pdfViewerRef.current = null;
@@ -244,91 +255,22 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
     });
   }, [effectiveMode, activeSearchQuery]);
 
-  const totalPages = numPages || pdfPages.length || 0;
+  // Live sync page navigation triggered from parent header
+  useEffect(() => {
+    const viewer = pdfViewerRef.current;
+    if (effectiveMode !== 'pdfjs' || !viewer || viewer.pagesCount <= 0) return;
+    const clamped = Math.max(1, Math.min(viewer.pagesCount, activePageNumber));
+    if (viewer.currentPageNumber !== clamped) {
+      viewer.currentPageNumber = clamped;
+    }
+  }, [effectiveMode, activePageNumber]);
+
   const highlightedPages = new Set(
     searchMatches.map((m) => m.pageNumber).filter((p): p is number => typeof p === 'number')
   );
 
-  const stepPage = (targetPage: number) => {
-    onChangePageNumber(targetPage);
-    if (effectiveMode === 'pdfjs' && pdfViewerRef.current) {
-      pdfViewerRef.current.currentPageNumber = targetPage;
-    }
-  };
-
   return (
     <div className="flex flex-col h-full min-h-0" data-testid={`compare-pdf-viewer-${paneId}`}>
-      <div className="px-3 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
-        <div className="flex items-center gap-1.5">
-          {effectiveMode !== 'native' && totalPages > 0 ? (
-            <>
-              <button
-                type="button"
-                disabled={activePageNumber <= 1}
-                onClick={() => stepPage(Math.max(1, activePageNumber - 1))}
-                className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35"
-                aria-label="上一页"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <span className="font-mono text-fg-secondary tabular-nums">
-                {Math.min(activePageNumber, totalPages)} / {totalPages} 页
-              </span>
-              <button
-                type="button"
-                disabled={activePageNumber >= totalPages}
-                onClick={() => stepPage(Math.min(totalPages, activePageNumber + 1))}
-                className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35"
-                aria-label="下一页"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </>
-          ) : (
-            <span className="text-ui-2xs text-fg-muted">
-              {effectiveMode === 'native' ? '原生 PDFium 硬件直出（内置缩放/目录/Ctrl+F）' : '开源 PDF.js'}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1 rounded-control vk-track p-0.5 shrink-0">
-          {nativeSupported && (
-            <button
-              type="button"
-              data-testid={`compare-pdf-mode-native-${paneId}`}
-              onClick={() => setUserMode('native')}
-              className={`h-5 px-2 rounded text-ui-2xs ${
-                effectiveMode === 'native' ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
-              }`}
-            >
-              原生极速
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid={`compare-pdf-mode-pdfjs-${paneId}`}
-            onClick={() => setUserMode('pdfjs')}
-            className={`h-5 px-2 rounded text-ui-2xs ${
-              effectiveMode === 'pdfjs' ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
-            }`}
-          >
-            开源 PDF.js
-          </button>
-          <button
-            type="button"
-            data-testid={`compare-pdf-mode-text-${paneId}`}
-            onClick={() => {
-              setUserMode('text');
-              if (!isIndexed) onRequestIndex?.();
-            }}
-            className={`h-5 px-2 rounded text-ui-2xs ${
-              effectiveMode === 'text' ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
-            }`}
-          >
-            抽取文本
-          </button>
-        </div>
-      </div>
 
       {isScannedPdf && (
         <div className="mx-3 mt-2 px-2.5 py-1.5 rounded-control border border-intent-warning/30 bg-intent-warning/10 text-ui-xs text-intent-warning-fg flex items-center gap-2 shrink-0">
@@ -362,13 +304,13 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
               const max = Math.max(1, el.scrollHeight - el.clientHeight);
               onScrollRatioChange(paneId, el.scrollTop / max);
             }}
-            className="absolute inset-0 overflow-auto"
+            className="absolute inset-0 overflow-auto vk-compare-scroll"
           >
             <div ref={viewerElRef} className="pdfViewer" />
           </div>
         </div>
       ) : (
-        <div ref={containerRef} className="flex-1 overflow-y-auto p-3 space-y-2 min-h-0">
+        <div ref={containerRef} className="flex-1 overflow-auto vk-compare-scroll p-3 space-y-2 min-h-0">
           {!isIndexed ? (
             <div className="py-10 text-center text-xs text-fg-muted">
               正在按需提取 PDF 文本层...

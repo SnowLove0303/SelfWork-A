@@ -110,6 +110,10 @@
   --vk-seam-color: rgba(0, 0, 0, 0.38);
   --vk-scroll-thumb: rgba(235, 244, 252, 0.12);
   --vk-scroll-thumb-hover: rgba(235, 244, 252, 0.24);
+  --vk-compare-scroll-track: rgba(255, 255, 255, 0.035);
+  --vk-compare-scroll-thumb: rgba(226, 238, 252, 0.32);
+  --vk-compare-scroll-thumb-hover: rgba(108, 186, 255, 0.58);
+  --vk-compare-scroll-thumb-active: rgba(82, 166, 245, 0.82);
   --vk-slider-track: rgba(235, 244, 252, 0.12);
   --vk-slider-track-hover: rgba(235, 244, 252, 0.18);
   --vk-slider-thumb: #e4e7eb;
@@ -288,6 +292,10 @@
   --vk-seam-color: rgba(15, 23, 42, 0.10);
   --vk-scroll-thumb: rgba(15, 23, 42, 0.16);
   --vk-scroll-thumb-hover: rgba(15, 23, 42, 0.30);
+  --vk-compare-scroll-track: rgba(15, 23, 42, 0.045);
+  --vk-compare-scroll-thumb: rgba(15, 23, 42, 0.28);
+  --vk-compare-scroll-thumb-hover: rgba(37, 120, 212, 0.56);
+  --vk-compare-scroll-thumb-active: rgba(37, 120, 212, 0.80);
   --vk-slider-track: rgba(15, 23, 42, 0.14);
   --vk-slider-track-hover: rgba(15, 23, 42, 0.22);
   --vk-slider-thumb: #ffffff;
@@ -1223,7 +1231,7 @@ a:focus-visible {
   margin: 0.6em 0;
   padding: 0.4em 0.8em;
   border-left: 3px solid var(--color-brand-primary);
-  background: var(--vk-tint-mist);
+  background: var(--vk-pill-soft-bg);
   border-radius: 4px;
 }
 .vk-compare-prose pre {
@@ -1239,7 +1247,7 @@ a:focus-visible {
 .vk-compare-prose .vk-inline-code {
   padding: 0.1em 0.35em;
   border-radius: 4px;
-  background: var(--vk-tint-mist-hover);
+  background: var(--color-hover);
   font-family: 'JetBrains Mono Variable', Consolas, ui-monospace, monospace;
   font-size: 0.9em;
 }
@@ -1256,7 +1264,7 @@ a:focus-visible {
   vertical-align: top;
 }
 .vk-compare-prose th {
-  background: var(--vk-tint-mist);
+  background: var(--vk-pill-soft-bg);
   font-weight: 600;
   color: var(--color-fg-primary);
 }
@@ -1328,10 +1336,50 @@ a:focus-visible {
   background: var(--color-canvas-inset);
 }
 
+.vk-pdf-stage-bg .pdfViewer {
+  width: max-content;
+  min-width: 100%;
+}
+
 .vk-pdf-stage-bg .pdfViewer .page {
   border-color: var(--color-border-subtle);
   box-shadow: var(--shadow-l2);
   margin: 12px auto;
+}
+
+/* High-visibility bi-directional Compare Reader scrollbars ("滑动框") */
+.vk-compare-scroll {
+  scrollbar-gutter: stable;
+}
+.vk-compare-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.vk-compare-scroll::-webkit-scrollbar-track {
+  background: var(--vk-compare-scroll-track);
+  border-left: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.vk-compare-scroll::-webkit-scrollbar-thumb {
+  background: var(--vk-compare-scroll-thumb);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  min-height: 36px;
+  min-width: 36px;
+}
+.vk-compare-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--vk-compare-scroll-thumb-hover);
+  border: 1.5px solid transparent;
+  background-clip: content-box;
+}
+.vk-compare-scroll::-webkit-scrollbar-thumb:active {
+  background: var(--vk-compare-scroll-thumb-active);
+  border: 1.5px solid transparent;
+  background-clip: content-box;
+}
+.vk-compare-scroll::-webkit-scrollbar-corner {
+  background: var(--vk-compare-scroll-track);
 }
 
 .vk-pdf-stage-bg .textLayer .highlight {

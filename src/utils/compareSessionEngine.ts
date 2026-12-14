@@ -13,8 +13,9 @@ import type {
   PersistedCompareStorage,
   PinnedDirectoryItem,
 } from '../types/compare.ts';
-import { COMPARE_LAYOUT_MODES } from '../components/compare/formatRegistry.ts';
+import { COMPARE_LAYOUT_MODES, COMPARE_SPLIT_POLICY } from '../components/compare/formatRegistry.ts';
 import { extractDirLabel } from './folderQueueEngine.ts';
+import { normalizeSplitWeights } from './splitLayoutEngine.ts';
 
 export const COMPARE_MAX_PANES = 4;
 
@@ -43,7 +44,8 @@ export function getVisiblePaneCount(
   layoutMode: CompareLayoutMode,
   modes: readonly { id: CompareLayoutMode; paneCount: number }[] = COMPARE_LAYOUT_MODES
 ): number {
-  const found = modes.find((m) => m.id === layoutMode);
+  const normalized = normalizeCompareLayoutMode(layoutMode);
+  const found = modes.find((m) => m.id === normalized);
   return found ? found.paneCount : 2;
 }
 
@@ -272,6 +274,12 @@ export function createDefaultPersistedCompareStorage(): PersistedCompareStorage 
     explorerDualMode: false,
     lastDirectory: '',
     paneExplorerDirs: {},
+    layoutRatios: {
+      cols2: [0.5, 0.5],
+      cols3: [1 / 3, 1 / 3, 1 / 3],
+      gridCols: [0.5, 0.5],
+      gridRows: [0.5, 0.5],
+    },
     pinnedDirectories: [],
     recentDirectories: [],
     explorerFilterGroup: 'supported',
@@ -291,15 +299,24 @@ export function createDefaultPersistedCompareStorage(): PersistedCompareStorage 
   };
 }
 
-const VALID_LAYOUT_MODES = new Set<CompareLayoutMode>(['2-cols', '3-cols', '4-cols', '2x2-grid']);
+const VALID_LAYOUT_MODES = new Set<CompareLayoutMode>(['2-cols', '3-cols', '2x2-grid']);
 const VALID_DIFF_MODES = new Set(['off', 'text', 'tabular']);
+
+/**
+ * L3 ACL: Migrates legacy `'4-cols'` to `'2x2-grid'` so 4-pane setups always open in 2×2 top-bottom/left-right grid.
+ */
+export function normalizeCompareLayoutMode(
+  raw: unknown,
+  fallback: CompareLayoutMode = '2-cols'
+): CompareLayoutMode {
+  if (raw === '4-cols') return '2x2-grid';
+  return VALID_LAYOUT_MODES.has(raw as CompareLayoutMode) ? (raw as CompareLayoutMode) : fallback;
+}
 
 function normalizeSnapshot(raw: unknown, fallback: CompareWorkspaceSnapshot): CompareWorkspaceSnapshot {
   if (!raw || typeof raw !== 'object') return fallback;
   const obj = raw as Record<string, unknown>;
-  const layoutMode = VALID_LAYOUT_MODES.has(obj.layoutMode as CompareLayoutMode)
-    ? (obj.layoutMode as CompareLayoutMode)
-    : fallback.layoutMode;
+  const layoutMode = normalizeCompareLayoutMode(obj.layoutMode, fallback.layoutMode);
   const diffMode = VALID_DIFF_MODES.has(String(obj.diffMode))
     ? (obj.diffMode as 'off' | 'text' | 'tabular')
     : fallback.diffMode;
@@ -405,12 +422,23 @@ export function normalizePersistedCompareStorage(raw: unknown): PersistedCompare
     }
   }
 
+  const rawRatios =
+    obj.layoutRatios && typeof obj.layoutRatios === 'object' && !Array.isArray(obj.layoutRatios)
+      ? (obj.layoutRatios as Record<string, unknown>)
+      : {};
+
   return {
     version: 1,
     explorerCollapsed: Boolean(obj.explorerCollapsed),
     explorerDualMode: Boolean(obj.explorerDualMode),
     lastDirectory: typeof obj.lastDirectory === 'string' ? obj.lastDirectory : '',
     paneExplorerDirs,
+    layoutRatios: {
+      cols2: normalizeSplitWeights(rawRatios.cols2 as number[] | undefined, 2, COMPARE_SPLIT_POLICY.minColFraction),
+      cols3: normalizeSplitWeights(rawRatios.cols3 as number[] | undefined, 3, COMPARE_SPLIT_POLICY.minColFraction),
+      gridCols: normalizeSplitWeights(rawRatios.gridCols as number[] | undefined, 2, COMPARE_SPLIT_POLICY.minColFraction),
+      gridRows: normalizeSplitWeights(rawRatios.gridRows as number[] | undefined, 2, COMPARE_SPLIT_POLICY.minRowFraction),
+    },
     pinnedDirectories,
     recentDirectories,
     explorerFilterGroup:

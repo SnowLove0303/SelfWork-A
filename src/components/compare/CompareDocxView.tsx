@@ -125,7 +125,7 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
     return (
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto p-4 min-h-0 select-text"
+        className="flex-1 overflow-auto vk-compare-scroll p-4 min-h-0 select-text"
       >
         <div className="mb-3 px-2.5 py-1.5 rounded-control border border-intent-warning/30 bg-intent-warning/10 text-ui-xs text-intent-warning-fg">
           原貌渲染回退为兼容视图：{renderError}
@@ -148,7 +148,7 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
         onScrollRatioChange(paneId, el.scrollTop / max);
       }}
       data-testid={`compare-docx-viewer-${paneId}`}
-      className="flex-1 overflow-auto min-h-0 vk-docx-preview-scroll select-text"
+      className="flex-1 overflow-auto min-h-0 vk-docx-preview-scroll vk-compare-scroll select-text"
     >
       <div
         ref={stageRef}

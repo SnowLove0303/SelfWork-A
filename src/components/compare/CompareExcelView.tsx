@@ -4,16 +4,18 @@ import '@js-preview/excel/lib/index.css';
 import type { CompareTabularSheet, SearchMatchItem } from '../../types/compare.ts';
 import { CompareTabularView } from './CompareTabularView.tsx';
 
+export type ExcelViewMode = 'native' | 'search_grid';
+
 interface CompareExcelViewProps {
   paneId: string;
   xlsxBytes?: Uint8Array;
   sheets: CompareTabularSheet[];
   isIndexed?: boolean;
+  viewMode?: ExcelViewMode;
   activeSheetIndex: number;
   onSelectSheet: (idx: number) => void;
   searchMatches: SearchMatchItem[];
   activeSearchQuery: string;
-  onRequestIndex?: () => void;
 }
 
 export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
@@ -21,21 +23,25 @@ export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
   xlsxBytes,
   sheets,
   isIndexed = true,
+  viewMode = 'native',
   activeSheetIndex,
   onSelectSheet,
   searchMatches,
   activeSearchQuery,
-  onRequestIndex,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<JsExcelPreview | null>(null);
-  const [viewMode, setViewMode] = useState<'native' | 'search_grid'>('native');
   const [nativeError, setNativeError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (viewMode !== 'native' || !xlsxBytes || !hostRef.current) return;
-    let active = true;
     setNativeError(null);
+  }, [viewMode, xlsxBytes]);
+
+  const effectiveFallback = !xlsxBytes || Boolean(nativeError) || viewMode === 'search_grid';
+
+  useEffect(() => {
+    if (effectiveFallback || !xlsxBytes || !hostRef.current) return;
+    let active = true;
 
     const container = hostRef.current;
     container.innerHTML = '';
@@ -69,47 +75,10 @@ export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
       instanceRef.current = null;
       container.innerHTML = '';
     };
-  }, [viewMode, xlsxBytes]);
-
-  const effectiveFallback = !xlsxBytes || Boolean(nativeError) || viewMode === 'search_grid';
+  }, [viewMode, xlsxBytes, effectiveFallback]);
 
   return (
     <div className="flex flex-col h-full min-h-0" data-testid={`compare-excel-viewer-${paneId}`}>
-      <div className="px-2.5 py-1 border-b border-border-subtle flex items-center justify-between gap-2 text-ui-xs shrink-0">
-        <div className="flex items-center gap-1 rounded-control vk-track p-0.5">
-          <button
-            type="button"
-            onClick={() => setViewMode('native')}
-            disabled={!xlsxBytes}
-            className={`h-5 px-2 rounded text-ui-2xs ${
-              viewMode === 'native' && xlsxBytes && !nativeError
-                ? 'vk-seg-active text-fg-primary font-medium'
-                : 'text-fg-muted'
-            }`}
-          >
-            原生工作簿
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('search_grid');
-              if (!isIndexed) onRequestIndex?.();
-            }}
-            className={`h-5 px-2 rounded text-ui-2xs ${
-              effectiveFallback ? 'vk-seg-active text-fg-primary font-medium' : 'text-fg-muted'
-            }`}
-          >
-            检索定位表
-          </button>
-        </div>
-
-        {activeSearchQuery.trim() && (
-          <span className="text-ui-2xs font-mono text-brand-sky tabular-nums">
-            命中 {searchMatches.length} 处{viewMode === 'native' && searchMatches.length > 0 ? ' · 可切「检索定位表」查看高亮单元格' : ''}
-          </span>
-        )}
-      </div>
-
       {effectiveFallback ? (
         <div className="flex-1 min-h-0 overflow-hidden">
           {!isIndexed && sheets.length === 0 ? (

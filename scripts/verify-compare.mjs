@@ -240,18 +240,18 @@ async function run() {
       pane2Text: document.querySelector('[data-testid="compare-pane-pane-2"]')?.textContent || '',
       hasDocxSection: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .docx-wrapper section.docx')),
       hasExplorerTab2: Boolean(document.querySelector('[data-testid="compare-explorer-tab-pane-2"]')),
-      hasPane2BindTrigger: Boolean(document.querySelector('[data-testid="pane-bind-folder-btn-pane-2"]'))
+      hasPane2PathBtn: Boolean(document.querySelector('[data-testid="pane-path-popover-btn-pane-2"]'))
     })`);
     assert.ok(step1State.pane1Text.includes('00_baseline.docx'));
     assert.ok(step1State.pane1Carousel.includes('baseline_dir') && step1State.pane1Carousel.includes('1/2'));
     assert.ok(step1State.pane2Carousel.includes('review_folder') && step1State.pane2Carousel.includes('1/4'), `Expected review_folder 1/4, got ${step1State.pane2Carousel}`);
     assert.equal(step1State.hasDocxSection, true);
     assert.equal(step1State.hasExplorerTab2, true);
-    assert.equal(step1State.hasPane2BindTrigger, true);
+    assert.equal(step1State.hasPane2PathBtn, true);
     assert.ok(step1State.pane2Text.includes('45 天'));
     console.log('PASS: Pane 1 (baseline_dir) & Pane 2 (review_folder) bound independently; docx-preview rendered native Word paper section');
 
-    // 2b. Verify per-pane Explorer directory memory tabs + Dual-Split Tree (拆分双树) + Pane Inline Address Bar
+    // 2b. Verify per-pane Explorer directory memory tabs + Dual-Split Tree (拆分双树) + Pane Path Popover
     const dualBtnCheck = await cdp.evalJson(`(() => {
       document.querySelector('[data-testid="compare-explorer-tab-pane-1"]').click();
       return true;
@@ -270,34 +270,50 @@ async function run() {
     await cdp.waitLayoutSettle(200);
     const dualPanelsState = await cdp.evalJson(`({
       p1: document.querySelector('[data-testid="compare-explorer-panel-pane-1"]')?.textContent || '',
-      p2: document.querySelector('[data-testid="compare-explorer-panel-pane-2"]')?.textContent || '',
-      inlineP1: document.querySelector('[data-testid="pane-inline-path-input-pane-1"]')?.value || '',
-      inlineP2: document.querySelector('[data-testid="pane-inline-path-input-pane-2"]')?.value || ''
+      p2: document.querySelector('[data-testid="compare-explorer-panel-pane-2"]')?.textContent || ''
     })`);
     assert.ok(dualPanelsState.p1.includes('00_baseline.docx'));
     assert.ok(dualPanelsState.p2.includes('01_contract_v2.docx'));
-    assert.equal(dualPanelsState.inlineP1, 'browser://baseline_dir');
-    assert.equal(dualPanelsState.inlineP2, 'browser://review_folder');
+
+    // Open Pane 2 Path Popover & verify bound path input works on demand
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-path-popover-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const popoverPathP2 = await cdp.evalJson(`document.querySelector('[data-testid="pane-inline-path-input-pane-2"]')?.value || ''`);
+    assert.equal(popoverPathP2, 'browser://review_folder');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+
     await cdp.evalJson(`document.querySelector('[data-testid="compare-explorer-dual-toggle-btn"]').click()`);
     await cdp.waitLayoutSettle(150);
-    console.log('PASS: Per-pane Explorer tabs (栏 1 vs 栏 2), 拆分双树 dual-split mode, and Pane inline address bars verified');
+    console.log('PASS: Per-pane Explorer tabs (栏 1 vs 栏 2), 拆分双树 dual-split mode, and Pane single-row Path Popover verified');
 
-    // 3. Click Next > to 2/4 (.pdf) and verify Official Mozilla PDF.js TextLayer default + Native PDFium option + Cross-Pane Lazy Search (64-17-5)
+    // 3. Click Next > to 2/4 (.pdf) and verify Official Mozilla PDF.js TextLayer default + aligned 1-row headers + visible scrollbars + PDF mode popover
     await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
     await cdp.waitLayoutSettle(700);
     const step2Pdfjs = await cdp.evalJson(`({
       carousel: document.querySelector('[data-testid="pane-queue-trigger-pane-2"]')?.textContent || '',
       hasPdfjsPage: Boolean(document.querySelector('[data-testid="compare-pane-pane-2"] .pdfViewer [data-page-number="1"]')),
       textLayerCount: document.querySelectorAll('[data-testid="compare-pane-pane-2"] .textLayer span').length,
-      hasNativeToggle: Boolean(document.querySelector('[data-testid="compare-pdf-mode-native-pane-2"]')),
+      hasPdfModeTrigger: Boolean(document.querySelector('[data-testid="compare-pdf-mode-trigger-pane-2"]')),
+      hasVisibleScrollbarClass: Boolean(document.querySelector('[data-testid="compare-pdf-viewer-pane-2"] .vk-compare-scroll')),
+      pane1BodyTop: Math.round(document.querySelector('[data-testid="compare-docx-viewer-pane-1"]')?.getBoundingClientRect().top || 0),
+      pane2BodyTop: Math.round(document.querySelector('[data-testid="compare-pdf-viewer-pane-2"]')?.getBoundingClientRect().top || 0),
       pane1StillBase: (document.querySelector('[data-testid="compare-pane-pane-1"]')?.textContent || '').includes('00_baseline.docx')
     })`);
     assert.ok(step2Pdfjs.carousel.includes('2/4'));
     assert.equal(step2Pdfjs.hasPdfjsPage, true);
     assert.ok(step2Pdfjs.textLayerCount > 0, `Expected official PDF.js TextLayer spans > 0, got ${step2Pdfjs.textLayerCount}`);
-    assert.equal(step2Pdfjs.hasNativeToggle, true);
+    assert.equal(step2Pdfjs.hasPdfModeTrigger, true);
+    assert.equal(step2Pdfjs.hasVisibleScrollbarClass, true);
+    assert.equal(step2Pdfjs.pane1BodyTop, step2Pdfjs.pane2BodyTop, `Mixed DOCX/PDF headers must align cleanly (${step2Pdfjs.pane1BodyTop} vs ${step2Pdfjs.pane2BodyTop})`);
     assert.equal(step2Pdfjs.pane1StillBase, true);
-    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf) with Official PDF.js TextLayer & Native PDFium toggle');
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-pdf-mode-trigger-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(120);
+    const hasNativeOption = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="compare-pdf-mode-native-pane-2"]'))`);
+    assert.equal(hasNativeOption, true);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+    console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf), aligned 1-row headers across DOCX/PDF & verified high-contrast scrollbars');
 
     // Cross-pane lazy search across unindexed .docx + .pdf
     await cdp.evalJson(`(() => {
@@ -370,7 +386,7 @@ async function run() {
     })()`);
     await cdp.waitLayoutSettle(200);
 
-    // 7. Test quoted path entry, empty-dir in-pane fallback card, nonexistent error card, and Explorer auto-bind
+    // 7. Test quoted path entry via popover, empty-dir in-pane fallback card, nonexistent error card, and Explorer auto-bind
     await cdp.evalJson(`(async () => {
       const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const hooks = window.__SELFWORK_COMPARE_TEST_HOOKS__;
@@ -378,13 +394,17 @@ async function run() {
         { name: 'old_spec.doc', bytes: b64ToBytes(${JSON.stringify(fixtures.doc)}), modifiedMs: 1000 },
       ]);
       hooks.registerVirtualDirectory('browser://empty_dir', []);
+      document.querySelector('[data-testid="pane-path-popover-btn-pane-2"]').click();
+      return true;
+    })()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.evalJson(`(() => {
       const inp = document.querySelector('[data-testid="pane-inline-path-input-pane-2"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(inp, '"browser://legacy_doc_dir"');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
     })()`);
-    await cdp.waitLayoutSettle(100);
+    await cdp.waitLayoutSettle(80);
     await cdp.evalJson(`document.querySelector('[data-testid="pane-inline-path-go-pane-2"]').click()`);
     await cdp.waitLayoutSettle(350);
     const docNotice = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-pane-2"]')?.textContent || ''`);
@@ -397,6 +417,8 @@ async function run() {
     assert.equal(hasEmptyQueueCard, true, 'Empty bound dir must display in-pane recovery card rather than leaving stale old doc');
 
     // Nonexistent path must surface clear in-pane error card cleanly
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-path-popover-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(120);
     await cdp.evalJson(`(() => {
       const inp = document.querySelector('[data-testid="pane-inline-path-input-pane-2"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -429,20 +451,102 @@ async function run() {
     assert.ok(tab1StillIntact.includes('00_baseline.docx'), 'Pane 1 Explorer slot must remain untouched after Pane 2 auto-bind');
     console.log('PASS: Quoted paths, empty/error in-pane cards, and Explorer 栏 2 auto-bind verified while Pane 1 slot remains intact');
 
-    // Re-bind review_folder cleanly for P2 persistence & Light theme capture
+    // 8. Verify Boundary Splitters across 2-cols, 3-cols, and 4-pane 2x2 default grid + P2 persistence
     await cdp.evalJson(`window.__SELFWORK_COMPARE_TEST_HOOKS__.bindDirectoryToPane('browser://review_folder', 1)`);
     await cdp.waitLayoutSettle(350);
+
+    // 8a. 2-cols draggable boundary preserving total width strictly
+    const before2Col = await cdp.evalJson(`({
+      w1: document.querySelector('[data-testid="compare-pane-pane-1"]').getBoundingClientRect().width,
+      w2: document.querySelector('[data-testid="compare-pane-pane-2"]').getBoundingClientRect().width,
+      handle: document.querySelector('[data-testid="compare-col-resizer-0"]').getBoundingClientRect()
+    })`);
+    await cdp.evalJson(`(() => {
+      const h = document.querySelector('[data-testid="compare-col-resizer-0"]');
+      const r = h.getBoundingClientRect();
+      h.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left, clientY: r.top + 40 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 90, clientY: r.top + 40 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 90, clientY: r.top + 40 }));
+    })()`);
+    await cdp.waitLayoutSettle(120);
+    const after2Col = await cdp.evalJson(`({
+      w1: document.querySelector('[data-testid="compare-pane-pane-1"]').getBoundingClientRect().width,
+      w2: document.querySelector('[data-testid="compare-pane-pane-2"]').getBoundingClientRect().width
+    })`);
+    assert.ok(after2Col.w1 > before2Col.w1 + 60, `2-cols splitter must widen pane 1 (${before2Col.w1} -> ${after2Col.w1})`);
+    assert.ok(Math.abs((after2Col.w1 + after2Col.w2) - (before2Col.w1 + before2Col.w2)) <= 2, 'Total width must stay fixed');
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-col-resizer-0"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    await cdp.waitLayoutSettle(100);
+
+    // 8b. 3-cols two boundary splitters
     await cdp.evalJson(`document.querySelector('[data-testid="compare-layout-3-cols"]').click()`);
+    await cdp.waitLayoutSettle(180);
+    const threeColsResizers = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="compare-col-resizer-0"]') && document.querySelector('[data-testid="compare-col-resizer-1"]'))`);
+    assert.equal(threeColsResizers, true, '3-cols must expose both adjacent column splitters');
+
+    // 8c. 4-pane button (四栏) defaults directly to 2x2 top-bottom/left-right grid with dual-axis resizers
+    const hasLegacy4ColBtn = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="compare-layout-4-cols"]'))`);
+    assert.equal(hasLegacy4ColBtn, false, 'Skinny 1x4 layout button should be removed');
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-layout-2x2-grid"]').click()`);
+    await cdp.waitLayoutSettle(200);
+    const grid2x2 = await cdp.evalJson(`(() => {
+      const box = (sel) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
+      };
+      return {
+        r1: box('[data-testid="compare-pane-pane-1"]'),
+        r2: box('[data-testid="compare-pane-pane-2"]'),
+        r3: box('[data-testid="compare-pane-pane-3"]'),
+        r4: box('[data-testid="compare-pane-pane-4"]'),
+        hasColResizer: Boolean(document.querySelector('[data-testid="compare-grid-col-resizer"]')),
+        hasRowResizer: Boolean(document.querySelector('[data-testid="compare-grid-row-resizer"]'))
+      };
+    })()`);
+    assert.ok(Math.abs(grid2x2.r1.top - grid2x2.r2.top) < 4, `Expected top row aligned: ${JSON.stringify(grid2x2)}`);
+    assert.ok(grid2x2.r3.top >= grid2x2.r1.bottom - 2, `Expected bottom row below top row: ${JSON.stringify(grid2x2)}`);
+    assert.ok(Math.abs(grid2x2.r1.left - grid2x2.r3.left) < 4, `Expected left column aligned: ${JSON.stringify(grid2x2)}`);
+    assert.equal(grid2x2.hasColResizer, true);
+    assert.equal(grid2x2.hasRowResizer, true);
+
+    // Drag both 2x2 vertical & horizontal boundaries and assert conservation
+    await cdp.evalJson(`(() => {
+      const ch = document.querySelector('[data-testid="compare-grid-col-resizer"]');
+      const cr = ch.getBoundingClientRect();
+      ch.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cr.left, clientY: cr.top + 40 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cr.left + 80, clientY: cr.top + 40 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cr.left + 80, clientY: cr.top + 40 }));
+      const rh = document.querySelector('[data-testid="compare-grid-row-resizer"]');
+      const rr = rh.getBoundingClientRect();
+      rh.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: rr.left + 40, clientY: rr.top }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rr.left + 40, clientY: rr.top + 60 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: rr.left + 40, clientY: rr.top + 60 }));
+    })()`);
+    await cdp.waitLayoutSettle(150);
+    const gridAfterDrag = await cdp.evalJson(`(() => {
+      const box = (sel) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { width: r.width, height: r.height };
+      };
+      return { r1: box('[data-testid="compare-pane-pane-1"]'), r2: box('[data-testid="compare-pane-pane-2"]'), r3: box('[data-testid="compare-pane-pane-3"]') };
+    })()`);
+    assert.ok(gridAfterDrag.r1.width > grid2x2.r1.width + 50, '2x2 vertical resizer must widen left column');
+    assert.ok(gridAfterDrag.r1.height > grid2x2.r1.height + 40, '2x2 horizontal resizer must heighten top row');
+    assert.ok(Math.abs((gridAfterDrag.r1.width + gridAfterDrag.r2.width) - (grid2x2.r1.width + grid2x2.r2.width)) <= 2);
+    assert.ok(Math.abs((gridAfterDrag.r1.height + gridAfterDrag.r3.height) - (grid2x2.r1.height + grid2x2.r3.height)) <= 2);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-grid-col-resizer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); document.querySelector('[data-testid="compare-grid-row-resizer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    await cdp.waitLayoutSettle(120);
+
     await cdp.evalJson(`document.querySelector('[data-testid="compare-sync-scroll-btn"]').click()`);
     await sleep(500);
     const savedStorageCheck = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')`);
-    assert.equal(savedStorageCheck?.activeSession?.layoutMode, '3-cols');
+    assert.equal(savedStorageCheck?.activeSession?.layoutMode, '2x2-grid');
     assert.equal(savedStorageCheck?.paneExplorerDirs?.['pane-1'], 'browser://baseline_dir');
     assert.equal(savedStorageCheck?.paneExplorerDirs?.['pane-2'], 'browser://review_folder');
     await cdp.evalJson(`document.querySelector('[data-testid="compare-layout-2-cols"]').click()`);
     await cdp.evalJson(`document.querySelector('[data-testid="compare-sync-scroll-btn"]').click()`);
     await sleep(450);
-    console.log('PASS: P2 session snapshot & layout mode persist cleanly');
+    console.log('PASS: Fixed-width boundary splitters (2-cols, 3-cols, 2x2-grid col+row), 4-pane 2x2 default & P2 persistence verified');
 
     // Switch theme to Light briefly for visual capture & 1280x800 check
     await cdp.evalJson(`document.querySelector('[data-testid="sidebar-settings-btn"]').click()`);
