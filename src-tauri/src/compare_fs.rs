@@ -3,13 +3,20 @@ use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 const MAX_READABLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DIRECTORY_SCAN_ENTRIES: usize = 4000;
 const MAX_DIRECTORY_SCAN_DEPTH: usize = 5;
 static LIBREOFFICE_CONVERT_LOCK: Mutex<()> = Mutex::new(());
+static OFFICE_COM_CONVERT_LOCK: Mutex<()> = Mutex::new(());
+static NATIVE_OFFICE_COM_AVAILABLE: OnceLock<bool> = OnceLock::new();
+const WINDOWS_OFFICE_COM_PROGIDS: &[&str] = &[
+    "KWPS.Application",
+    "WPS.Application",
+    "Word.Application",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -472,21 +479,178 @@ pub fn extract_doc_fallback_text(bytes: &[u8]) -> String {
     chunks.join("\n").chars().take(16000).collect()
 }
 
-fn cache_artifact_path_for(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OfficeCacheTier {
+    NativeCom,
+    FallbackConverter,
+}
+
+impl OfficeCacheTier {
+    fn cache_prefix(self) -> &'static str {
+        match self {
+            Self::NativeCom => "v2com",
+            Self::FallbackConverter => "v2fb",
+        }
+    }
+
+    fn converter_label(self) -> &'static str {
+        match self {
+            Self::NativeCom => "Cache",
+            Self::FallbackConverter => "LibreOffice-Cache",
+        }
+    }
+}
+
+fn expected_artifact_signature(target_ext: &str) -> Option<(&'static [u8], usize)> {
+    match target_ext {
+        "pdf" => Some((b"%PDF-", 256)),
+        "docx" => Some((b"PK\x03\x04", 128)),
+        _ => None,
+    }
+}
+
+/// L2 Pure Artifact Validator: verifies magic prefix and minimum payload length against
+/// caller-injected signature bounds (zero L1 coupling).
+fn validate_artifact_bytes(
+    head: &[u8],
+    total_len: usize,
+    signature: Option<(&[u8], usize)>,
+) -> bool {
+    match signature {
+        Some((magic, min_len)) => total_len >= min_len && head.starts_with(magic),
+        None => total_len > 0,
+    }
+}
+
+fn is_valid_cached_artifact(path: &Path, target_ext: &str) -> bool {
+    use std::io::Read;
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let total_len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 16];
+    let Ok(n) = file.read(&mut head) else {
+        return false;
+    };
+    validate_artifact_bytes(&head[..n], total_len, expected_artifact_signature(target_ext))
+}
+
+fn tiered_cache_paths(source: &Path, meta: &fs::Metadata, target_ext: &str) -> (PathBuf, PathBuf) {
+    let mod_ms = metadata_modified_ms(meta);
+    let com_path = cache_artifact_path_for_tier(
+        source,
+        mod_ms,
+        meta.len(),
+        target_ext,
+        OfficeCacheTier::NativeCom,
+    );
+    let fb_path = cache_artifact_path_for_tier(
+        source,
+        mod_ms,
+        meta.len(),
+        target_ext,
+        OfficeCacheTier::FallbackConverter,
+    );
+    (com_path, fb_path)
+}
+
+fn resolve_cached_tier_hit(
+    com_path: &Path,
+    fb_path: &Path,
+    target_ext: &str,
+) -> Option<(OfficeCacheTier, PathBuf)> {
+    let tier = resolve_preferred_office_cache(
+        is_valid_cached_artifact(com_path, target_ext),
+        is_valid_cached_artifact(fb_path, target_ext),
+        has_native_office_com(),
+    )?;
+    let path = match tier {
+        OfficeCacheTier::NativeCom => com_path.to_path_buf(),
+        OfficeCacheTier::FallbackConverter => fb_path.to_path_buf(),
+    };
+    Some((tier, path))
+}
+
+fn staging_temp_path(dst: &Path, pid: u32, idx: usize, target_ext: &str) -> PathBuf {
+    let tmp_name = format!(
+        "{}.tmp_{}_{}.{}",
+        dst.file_stem().and_then(|s| s.to_str()).unwrap_or("doc"),
+        pid,
+        idx,
+        target_ext
+    );
+    dst.with_file_name(tmp_name)
+}
+
+fn purge_invalid_target_files(pairs: &[(PathBuf, PathBuf)], target_ext: &str) {
+    for (_, dst) in pairs {
+        if dst.exists() && !is_valid_cached_artifact(dst, target_ext) {
+            let _ = fs::remove_file(dst);
+        }
+    }
+}
+
+/// L2 Pure Tier Resolution: returns Primary cache whenever valid, allows Fallback
+/// cache ONLY when Primary engine is unavailable on the host, and returns None
+/// when only Fallback exists on a Primary-capable host so callers upgrade cleanly.
+fn resolve_preferred_office_cache(
+    primary_valid: bool,
+    fallback_valid: bool,
+    primary_engine_available: bool,
+) -> Option<OfficeCacheTier> {
+    if primary_valid {
+        Some(OfficeCacheTier::NativeCom)
+    } else if fallback_valid && !primary_engine_available {
+        Some(OfficeCacheTier::FallbackConverter)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn has_native_office_com() -> bool {
+    *NATIVE_OFFICE_COM_AVAILABLE.get_or_init(|| {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        for progid in WINDOWS_OFFICE_COM_PROGIDS {
+            let mut cmd = Command::new("reg.exe");
+            cmd.creation_flags(0x08000000);
+            cmd.args(["query", &format!("HKCR\\{}\\CLSID", progid)]);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
+#[cfg(not(windows))]
+fn has_native_office_com() -> bool {
+    false
+}
+
+fn cache_artifact_path_for_tier(
     source: &Path,
     modified_ms: u64,
     size_bytes: u64,
     target_ext: &str,
+    tier: OfficeCacheTier,
 ) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     path_to_display(source).hash(&mut hasher);
     modified_ms.hash(&mut hasher);
     size_bytes.hash(&mut hasher);
     target_ext.hash(&mut hasher);
+    tier.cache_prefix().hash(&mut hasher);
     let key = hasher.finish();
     std::env::temp_dir()
         .join("selfwork-compare-cache")
-        .join(format!("doc_{:016x}.{}", key, target_ext))
+        .join(format!("doc_{}_{:016x}.{}", tier.cache_prefix(), key, target_ext))
 }
 
 #[cfg(windows)]
@@ -509,6 +673,9 @@ fn run_libreoffice_convert(src: &Path, target_ext: &str, out_file: &Path) -> Opt
 
     let soffice = find_soffice_executable()?;
     let _guard = LIBREOFFICE_CONVERT_LOCK.lock().ok()?;
+    if is_valid_cached_artifact(out_file, target_ext) {
+        return Some("LibreOffice-Cache".to_string());
+    }
     let out_dir = out_file.parent()?;
     let lo_profile = out_dir.join("lo-profile");
     let job_dir = out_dir.join(format!("_lo_job_{}", std::process::id()));
@@ -554,8 +721,10 @@ fn run_libreoffice_convert(src: &Path, target_ext: &str, out_file: &Path) -> Opt
                 if fs::rename(&generated, out_file).is_err() {
                     let _ = fs::copy(&generated, out_file);
                 }
-                if out_file.exists() {
+                if is_valid_cached_artifact(out_file, target_ext) {
                     result = Some("LibreOffice".to_string());
+                } else {
+                    let _ = fs::remove_file(out_file);
                 }
             }
         }
@@ -565,39 +734,78 @@ fn run_libreoffice_convert(src: &Path, target_ext: &str, out_file: &Path) -> Opt
 }
 
 #[cfg(windows)]
-fn try_windows_com_word_convert(src: &Path, com_format_id: u32, out_file: &Path) -> Option<String> {
-    try_windows_com_batch_convert(&[(src.to_path_buf(), out_file.to_path_buf())], com_format_id)
+fn try_windows_com_word_convert(
+    src: &Path,
+    com_format_id: u32,
+    out_file: &Path,
+    target_ext: &str,
+) -> Option<String> {
+    try_windows_com_batch_convert(
+        &[(src.to_path_buf(), out_file.to_path_buf())],
+        com_format_id,
+        target_ext,
+    )
 }
 
 #[cfg(windows)]
-fn try_windows_com_batch_convert(pairs: &[(PathBuf, PathBuf)], com_format_id: u32) -> Option<String> {
+fn try_windows_com_batch_convert(
+    pairs: &[(PathBuf, PathBuf)],
+    com_format_id: u32,
+    target_ext: &str,
+) -> Option<String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
     if pairs.is_empty() {
         return None;
     }
-    for (_, dst) in pairs {
+
+    let _com_guard = OFFICE_COM_CONVERT_LOCK.lock().ok()?;
+    let pending: Vec<(PathBuf, PathBuf)> = pairs
+        .iter()
+        .filter(|(_, dst)| !is_valid_cached_artifact(dst, target_ext))
+        .cloned()
+        .collect();
+    if pending.is_empty() {
+        return Some("Cache".to_string());
+    }
+
+    purge_invalid_target_files(&pending, target_ext);
+    for (_, dst) in &pending {
         if let Some(parent) = dst.parent() {
             let _ = fs::create_dir_all(parent);
         }
     }
 
-    let pairs_ps: Vec<String> = pairs
+    let pid = std::process::id();
+    let pairs_ps: Vec<String> = pending
         .iter()
-        .map(|(src, dst)| {
+        .enumerate()
+        .map(|(idx, (src, dst))| {
+            let tmp_path = staging_temp_path(dst, pid, idx, target_ext);
             format!(
-                "@('{}','{}')",
+                "@('{}','{}','{}')",
                 path_to_display(src).replace('\'', "''"),
-                path_to_display(dst).replace('\'', "''")
+                path_to_display(dst).replace('\'', "''"),
+                path_to_display(&tmp_path).replace('\'', "''")
             )
         })
         .collect();
 
+    let progs_ps: Vec<String> = WINDOWS_OFFICE_COM_PROGIDS
+        .iter()
+        .map(|p| format!("'{}'", p))
+        .collect();
+    let min_bytes = expected_artifact_signature(target_ext)
+        .map(|(_, m)| m)
+        .unwrap_or(1);
+
     let script = format!(
-        "$items=@({items}); $progs=@('KWPS.Application','WPS.Application','Word.Application'); foreach($p in $progs){{ $app=$null; $initCnt=0; try{{ $app=New-Object -ComObject $p; try{{ $initCnt=$app.Documents.Count }}catch{{}}; $app.Visible=$false; try{{ $app.DisplayAlerts=0 }}catch{{}}; foreach($pair in $items){{ $s=$pair[0]; $d=$pair[1]; if(-not (Test-Path $d)){{ $doc=$app.Documents.Open($s,$false,$true); $doc.SaveAs([ref]$d,[ref]{fmt}); $doc.Close($false) }} }}; Write-Output $p; break }} catch {{ }} finally {{ if($app -ne $null){{ try{{ $cur=0; try{{ $cur=$app.Documents.Count }}catch{{}}; if($initCnt -eq 0 -and $cur -eq 0){{ $app.Quit() }} }}catch{{}} }} }} }}",
+        "$items=@({items}); $progs=@({progs}); foreach($p in $progs){{ $app=$null; $initCnt=0; try{{ $app=New-Object -ComObject $p; try{{ $initCnt=$app.Documents.Count }}catch{{}}; $app.Visible=$false; try{{ $app.DisplayAlerts=0 }}catch{{}}; $anyOk=$false; foreach($pair in $items){{ $s=$pair[0]; $d=$pair[1]; $tmp=$pair[2]; for($attempt=0; $attempt -lt 2; $attempt++){{ $doc=$null; try{{ if(Test-Path -LiteralPath $tmp){{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }}; $doc=$app.Documents.Open($s,$false,$true); $doc.SaveAs([ref]$tmp,[ref]{fmt}); $doc.Close($false); [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc); $doc=$null; if((Test-Path -LiteralPath $tmp) -and ((Get-Item -LiteralPath $tmp).Length -ge {min_bytes})){{ Move-Item -LiteralPath $tmp -Destination $d -Force; $anyOk=$true; break }} }} catch {{ if($doc -ne $null){{ try{{ $doc.Close($false) }}catch{{}}; try{{ [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) }}catch{{}} }}; Start-Sleep -Milliseconds 350 }} }} }}; if($anyOk){{ Write-Output $p; break }} }} catch {{ }} finally {{ if($app -ne $null){{ try{{ $cur=0; try{{ $cur=$app.Documents.Count }}catch{{}}; if($initCnt -eq 0 -and $cur -eq 0){{ $app.Quit() }} }}catch{{}} }} }} }}",
         items = pairs_ps.join(","),
-        fmt = com_format_id
+        progs = progs_ps.join(","),
+        fmt = com_format_id,
+        min_bytes = min_bytes
     );
 
     let mut cmd = Command::new("powershell.exe");
@@ -605,7 +813,13 @@ fn try_windows_com_batch_convert(pairs: &[(PathBuf, PathBuf)], com_format_id: u3
     cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script]);
     if let Ok(output) = cmd.output() {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !stdout.is_empty() && pairs.iter().any(|(_, dst)| dst.exists()) {
+        for (idx, (_, dst)) in pending.iter().enumerate() {
+            let _ = fs::remove_file(staging_temp_path(dst, pid, idx, target_ext));
+            if dst.exists() && !is_valid_cached_artifact(dst, target_ext) {
+                let _ = fs::remove_file(dst);
+            }
+        }
+        if !stdout.is_empty() && pending.iter().any(|(_, dst)| is_valid_cached_artifact(dst, target_ext)) {
             return Some(stdout);
         }
     }
@@ -618,13 +832,13 @@ pub fn convert_doc_to_docx_sync(doc_path: &str) -> Result<CompareDocConvertDto, 
         return Err("仅支持将 .doc 二进制文档桥接转换".to_string());
     }
 
-    let mod_ms = metadata_modified_ms(&meta);
-    let cached_docx = cache_artifact_path_for(&canonical, mod_ms, meta.len(), "docx");
-    if cached_docx.exists() {
-        if let Ok(bytes) = fs::read(&cached_docx) {
+    let (com_docx, fb_docx) = tiered_cache_paths(&canonical, &meta, "docx");
+
+    if let Some((tier, hit_path)) = resolve_cached_tier_hit(&com_docx, &fb_docx, "docx") {
+        if let Ok(bytes) = fs::read(&hit_path) {
             return Ok(CompareDocConvertDto {
                 status: "converted".to_string(),
-                converter_name: Some("Cache".to_string()),
+                converter_name: Some(tier.converter_label().to_string()),
                 reason: None,
                 base64_docx: Some(crate::encode_base64_bytes(&bytes)),
                 fallback_text: None,
@@ -634,10 +848,32 @@ pub fn convert_doc_to_docx_sync(doc_path: &str) -> Result<CompareDocConvertDto, 
 
     #[cfg(windows)]
     {
-        if let Some(conv) = run_libreoffice_convert(&canonical, "docx", &cached_docx)
-            .or_else(|| try_windows_com_word_convert(&canonical, 16, &cached_docx))
-        {
-            if let Ok(bytes) = fs::read(&cached_docx) {
+        if let Some(conv) = try_windows_com_word_convert(&canonical, 16, &com_docx, "docx") {
+            if is_valid_cached_artifact(&com_docx, "docx") {
+                if let Ok(bytes) = fs::read(&com_docx) {
+                    return Ok(CompareDocConvertDto {
+                        status: "converted".to_string(),
+                        converter_name: Some(conv),
+                        reason: None,
+                        base64_docx: Some(crate::encode_base64_bytes(&bytes)),
+                        fallback_text: None,
+                    });
+                }
+            }
+        }
+        if is_valid_cached_artifact(&fb_docx, "docx") {
+            if let Ok(bytes) = fs::read(&fb_docx) {
+                return Ok(CompareDocConvertDto {
+                    status: "converted".to_string(),
+                    converter_name: Some(OfficeCacheTier::FallbackConverter.converter_label().to_string()),
+                    reason: None,
+                    base64_docx: Some(crate::encode_base64_bytes(&bytes)),
+                    fallback_text: None,
+                });
+            }
+        }
+        if let Some(conv) = run_libreoffice_convert(&canonical, "docx", &fb_docx) {
+            if let Ok(bytes) = fs::read(&fb_docx) {
                 return Ok(CompareDocConvertDto {
                     status: "converted".to_string(),
                     converter_name: Some(conv),
@@ -681,29 +917,47 @@ pub fn convert_office_to_pdf_sync(doc_path: &str) -> Result<ComparePdfConvertDto
         return Err(format!("不支持将 .{} 文件转换为 PDF 预览", ext));
     }
 
-    let mod_ms = metadata_modified_ms(&meta);
-    let cached_pdf = cache_artifact_path_for(&canonical, mod_ms, meta.len(), "pdf");
-    if cached_pdf.exists() {
+    let (com_pdf, fb_pdf) = tiered_cache_paths(&canonical, &meta, "pdf");
+
+    if let Some((tier, hit_path)) = resolve_cached_tier_hit(&com_pdf, &fb_pdf, "pdf") {
         return Ok(ComparePdfConvertDto {
             status: "converted".to_string(),
-            converter_name: Some("Cache".to_string()),
+            converter_name: Some(tier.converter_label().to_string()),
             reason: None,
-            pdf_path: Some(path_to_display(&cached_pdf)),
+            pdf_path: Some(path_to_display(&hit_path)),
             fallback_text: None,
         });
     }
 
     #[cfg(windows)]
     {
-        if let Some(conv) = try_windows_com_word_convert(&canonical, 17, &cached_pdf)
-            .or_else(|| run_libreoffice_convert(&canonical, "pdf", &cached_pdf))
-        {
-            if cached_pdf.exists() {
+        if let Some(conv) = try_windows_com_word_convert(&canonical, 17, &com_pdf, "pdf") {
+            if is_valid_cached_artifact(&com_pdf, "pdf") {
                 return Ok(ComparePdfConvertDto {
                     status: "converted".to_string(),
                     converter_name: Some(conv),
                     reason: None,
-                    pdf_path: Some(path_to_display(&cached_pdf)),
+                    pdf_path: Some(path_to_display(&com_pdf)),
+                    fallback_text: None,
+                });
+            }
+        }
+        if is_valid_cached_artifact(&fb_pdf, "pdf") {
+            return Ok(ComparePdfConvertDto {
+                status: "converted".to_string(),
+                converter_name: Some(OfficeCacheTier::FallbackConverter.converter_label().to_string()),
+                reason: None,
+                pdf_path: Some(path_to_display(&fb_pdf)),
+                fallback_text: None,
+            });
+        }
+        if let Some(conv) = run_libreoffice_convert(&canonical, "pdf", &fb_pdf) {
+            if is_valid_cached_artifact(&fb_pdf, "pdf") {
+                return Ok(ComparePdfConvertDto {
+                    status: "converted".to_string(),
+                    converter_name: Some(conv),
+                    reason: None,
+                    pdf_path: Some(path_to_display(&fb_pdf)),
                     fallback_text: None,
                 });
             }
@@ -795,14 +1049,14 @@ pub fn probe_cached_office_pdf_sync(doc_path: &str) -> Result<ComparePdfConvertD
         return Err(format!("不支持探测 .{} 的 PDF 缓存", ext));
     }
 
-    let mod_ms = metadata_modified_ms(&meta);
-    let cached_pdf = cache_artifact_path_for(&canonical, mod_ms, meta.len(), "pdf");
-    if cached_pdf.exists() {
+    let (com_pdf, fb_pdf) = tiered_cache_paths(&canonical, &meta, "pdf");
+
+    if let Some((tier, hit_path)) = resolve_cached_tier_hit(&com_pdf, &fb_pdf, "pdf") {
         return Ok(ComparePdfConvertDto {
             status: "converted".to_string(),
-            converter_name: Some("Cache".to_string()),
+            converter_name: Some(tier.converter_label().to_string()),
             reason: None,
-            pdf_path: Some(path_to_display(&cached_pdf)),
+            pdf_path: Some(path_to_display(&hit_path)),
             fallback_text: None,
         });
     }
@@ -830,34 +1084,48 @@ pub fn probe_cached_office_pdf_sync(doc_path: &str) -> Result<ComparePdfConvertD
 }
 
 pub fn prewarm_office_pdfs_sync(paths: &[String]) -> usize {
-    let mut pending: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut pending: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
+    let native_available = has_native_office_com();
     for raw in paths.iter().take(12) {
         let Ok((canonical, meta)) = validate_readable_local_file(raw) else {
             continue;
         };
-        let ext = normalized_ext(&canonical);
-        if ext != "doc" {
+        if normalized_ext(&canonical) != "doc" {
             continue;
         }
-        let cached_pdf = cache_artifact_path_for(&canonical, metadata_modified_ms(&meta), meta.len(), "pdf");
-        if !cached_pdf.exists() {
-            pending.push((canonical, cached_pdf));
+        let (com_pdf, fb_pdf) = tiered_cache_paths(&canonical, &meta, "pdf");
+        if is_valid_cached_artifact(&com_pdf, "pdf") {
+            continue;
         }
+        if !native_available && is_valid_cached_artifact(&fb_pdf, "pdf") {
+            continue;
+        }
+        pending.push((canonical, com_pdf, fb_pdf));
     }
     if pending.is_empty() {
         return 0;
     }
     #[cfg(windows)]
     {
-        if try_windows_com_batch_convert(&pending, 17).is_none() {
-            for (src, dst) in &pending {
-                if !dst.exists() {
-                    let _ = run_libreoffice_convert(src, "pdf", dst);
-                }
+        if native_available {
+            let com_pairs: Vec<(PathBuf, PathBuf)> = pending
+                .iter()
+                .map(|(src, com_dst, _)| (src.clone(), com_dst.clone()))
+                .collect();
+            let _ = try_windows_com_batch_convert(&com_pairs, 17, "pdf");
+        }
+        for (src, com_dst, fb_dst) in &pending {
+            if !is_valid_cached_artifact(com_dst, "pdf") && !is_valid_cached_artifact(fb_dst, "pdf") {
+                let _ = run_libreoffice_convert(src, "pdf", fb_dst);
             }
         }
     }
-    pending.iter().filter(|(_, dst)| dst.exists()).count()
+    pending
+        .iter()
+        .filter(|(_, com_dst, fb_dst)| {
+            is_valid_cached_artifact(com_dst, "pdf") || is_valid_cached_artifact(fb_dst, "pdf")
+        })
+        .count()
 }
 
 #[tauri::command]
@@ -1293,5 +1561,104 @@ mod tests {
             compare_mime_for_path(Path::new("spec.xlsx")),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         );
+    }
+
+    #[test]
+    fn test_office_cache_tier_resolution_truth_table() {
+        assert_eq!(
+            resolve_preferred_office_cache(true, false, false),
+            Some(OfficeCacheTier::NativeCom)
+        );
+        assert_eq!(
+            resolve_preferred_office_cache(true, true, true),
+            Some(OfficeCacheTier::NativeCom)
+        );
+        // Fallback cache is rejected when primary native engine is available (forces upgrade)
+        assert_eq!(resolve_preferred_office_cache(false, true, true), None);
+        // Fallback cache is reused ONLY when primary engine is absent
+        assert_eq!(
+            resolve_preferred_office_cache(false, true, false),
+            Some(OfficeCacheTier::FallbackConverter)
+        );
+        assert_eq!(resolve_preferred_office_cache(false, false, true), None);
+        assert_eq!(resolve_preferred_office_cache(false, false, false), None);
+    }
+
+    #[test]
+    fn test_validate_artifact_bytes_magic_and_size() {
+        assert!(validate_artifact_bytes(
+            b"%PDF-1.7",
+            256,
+            expected_artifact_signature("pdf")
+        ));
+        assert!(!validate_artifact_bytes(
+            b"%PDF-1.7",
+            120,
+            expected_artifact_signature("pdf")
+        ));
+        assert!(!validate_artifact_bytes(
+            b"NOT_A_PDF",
+            4096,
+            expected_artifact_signature("pdf")
+        ));
+        assert!(validate_artifact_bytes(
+            b"PK\x03\x04\x14\x00",
+            128,
+            expected_artifact_signature("docx")
+        ));
+        assert!(!validate_artifact_bytes(
+            b"%PDF-1.7",
+            4096,
+            expected_artifact_signature("docx")
+        ));
+        assert!(!validate_artifact_bytes(
+            b"PK\x03\x04",
+            32,
+            expected_artifact_signature("docx")
+        ));
+        // Blind Schema-Swap test: synthetic container magic & size threshold with zero L2 changes
+        assert!(validate_artifact_bytes(b"SYNTH01", 64, Some((b"SYNTH", 64))));
+        assert!(!validate_artifact_bytes(b"SYNTH01", 32, Some((b"SYNTH", 64))));
+        assert!(!validate_artifact_bytes(b"OTHER01", 128, Some((b"SYNTH", 64))));
+    }
+
+    #[test]
+    fn test_purge_invalid_target_files_cleans_corrupt_artifacts() {
+        let dir = std::env::temp_dir().join(format!("sw_purge_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let corrupt = dir.join("corrupt.pdf");
+        let valid = dir.join("valid.pdf");
+        fs::write(&corrupt, vec![b'%'; 150]).unwrap();
+        let mut good_bytes = b"%PDF-1.7\n".to_vec();
+        good_bytes.resize(300, b'0');
+        fs::write(&valid, &good_bytes).unwrap();
+
+        let src = dir.join("src.doc");
+        purge_invalid_target_files(
+            &[(src.clone(), corrupt.clone()), (src, valid.clone())],
+            "pdf",
+        );
+        assert!(!corrupt.exists(), "Corrupt pre-existing artifact must be removed");
+        assert!(valid.exists(), "Valid artifact must be preserved");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_tiered_cache_paths_isolate_legacy_and_tiers() {
+        let src = Path::new("F:\\docs\\sample.doc");
+        let com_path = cache_artifact_path_for_tier(src, 100, 200, "pdf", OfficeCacheTier::NativeCom);
+        let fb_path = cache_artifact_path_for_tier(
+            src,
+            100,
+            200,
+            "pdf",
+            OfficeCacheTier::FallbackConverter,
+        );
+        assert_ne!(com_path, fb_path);
+        let com_name = com_path.file_name().unwrap().to_string_lossy();
+        let fb_name = fb_path.file_name().unwrap().to_string_lossy();
+        assert!(com_name.starts_with("doc_v2com_"));
+        assert!(fb_name.starts_with("doc_v2fb_"));
     }
 }

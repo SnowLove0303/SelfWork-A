@@ -1,0 +1,5 @@
+# Tasks: Tiered Office PDF Cache & Serialized COM Conversion (`[ISSUE-04]`)
+
+- [x] 1.1 Refactor `src-tauri/src/compare_fs.rs` to add versioned `OfficeCacheTier` (`v2com` / `v2fb`), pure `resolve_preferred_office_cache` and `validate_artifact_bytes` helpers, `has_native_office_com()` registry probe (`OnceLock<bool>`), `OFFICE_COM_CONVERT_LOCK` serialization with double-checked lookup, COM transient retry + `ReleaseComObject` + `.tmp` atomic staging, and Rust `cargo test` unit coverage.
+- [x] 1.2 Update `src/services/compareDecoders.ts` provenance warnings (`LibreOffice` / `LibreOffice-Cache` vs native `Cache`) and extract shared `scheduleLegacyDocUpgrade` in `src/components/CompareView.tsx` covering both `loadFileIntoPane` and `handleEnsureFallbackView`.
+- [x] 1.3 Run `cargo test`, `pnpm run check`, `pnpm run build`, `pnpm run verify:compare`, `pnpm run verify:compare:stress`, `pnpm run verify:geometry`, and independent `/ortho-audit`, then archive OpenSpec, commit on `main`, and build/sync desktop `.exe` artifacts after verifying no running `玄枢.exe` lock.

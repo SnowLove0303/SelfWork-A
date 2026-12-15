@@ -383,6 +383,34 @@ async function openDocxFast(fileRef: CompareFileRef, signal?: AbortSignal): Prom
   };
 }
 
+const OFFICE_CONVERTER_NOTICE_POLICY: Readonly<
+  Record<string, { immediate: string; upgraded: string }>
+> = {
+  'LibreOffice': {
+    immediate: '当前由本地 LibreOffice 回退转换渲染（如排版偏差请确认本机 WPS / Word 可用后重试）',
+    upgraded: '当前由本地 LibreOffice 回退转换渲染（如排版偏差请确认本机 WPS / Word 可用后重试）',
+  },
+  'LibreOffice-Cache': {
+    immediate: '当前由本地 LibreOffice 回退转换渲染（如排版偏差请确认本机 WPS / Word 可用后重试）',
+    upgraded: '当前由本地 LibreOffice 回退转换渲染（如排版偏差请确认本机 WPS / Word 可用后重试）',
+  },
+  'Cache': {
+    immediate: '已命中本地印刷级 PDF 缓存（秒开）',
+    upgraded: '已切换为本地印刷级 PDF 缓存',
+  },
+};
+
+function formatOfficePdfNotice(
+  converterName?: string | null,
+  isImmediateCacheHit = false
+): string {
+  const entry = converterName ? OFFICE_CONVERTER_NOTICE_POLICY[converterName] : undefined;
+  if (entry) {
+    return isImmediateCacheHit ? entry.immediate : entry.upgraded;
+  }
+  return `已通过 ${converterName || 'Office'} 直转为印刷级 PDF 视图`;
+}
+
 /**
  * Direct Office `.doc` open: converts `.doc -> .pdf` (cached) and streams directly to native PDFium
  * to guarantee print-exact layout with zero `.doc -> .docx -> docx-preview` margin drift.
@@ -406,7 +434,7 @@ async function openLegacyDocFast(fileRef: CompareFileRef, signal?: AbortSignal):
       streamUrl: probed.streamUrl,
       convertedPdfPath: probed.pdfPath,
       docConversion: probed.info,
-      warnings: ['已命中本地印刷级 PDF 缓存（秒开）'],
+      warnings: [formatOfficePdfNotice(probed.info.converterName, true)],
       loadedAtMs: Date.now(),
     };
   }
@@ -445,11 +473,7 @@ export async function upgradeLegacyDocToPdfAsync(
       streamUrl: converted.streamUrl,
       convertedPdfPath: converted.pdfPath,
       docConversion: converted.info,
-      warnings: [
-        converted.info.converterName === 'Cache'
-          ? '已命中本地印刷级 PDF 缓存'
-          : `已通过 ${converted.info.converterName || 'Office'} 直转为印刷级 PDF 视图`,
-      ],
+      warnings: [formatOfficePdfNotice(converted.info.converterName, false)],
     };
     setCachedDecodedDoc(upgraded);
     return upgraded;
@@ -758,11 +782,7 @@ export async function convertDocxDocToPrintPdf(
       streamUrl: converted.streamUrl,
       convertedPdfPath: converted.pdfPath,
       docConversion: converted.info,
-      warnings: [
-        converted.info.converterName === 'Cache'
-          ? '已切换为本地印刷级 PDF 缓存'
-          : `已通过 ${converted.info.converterName || 'Office'} 转为印刷级 PDF`,
-      ],
+      warnings: [formatOfficePdfNotice(converted.info.converterName, false)],
     };
   }
   throw new Error(converted.info.reason || '本机未检测到 LibreOffice / Word / WPS 排版引擎');

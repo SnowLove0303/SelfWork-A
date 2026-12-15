@@ -241,6 +241,59 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   }, []);
 
+  const scheduleLegacyDocUpgrade = useCallback(
+    (
+      paneId: string,
+      targetDoc: DecodedCompareDocument,
+      expectedSeq?: number,
+      signal?: AbortSignal
+    ) => {
+      if (
+        targetDoc.fileRef.ext !== 'doc' ||
+        targetDoc.decoderKind !== 'doc' ||
+        targetDoc.fileRef.sourceKind !== 'local_file' ||
+        !isDesktopTauriRuntime()
+      ) {
+        return;
+      }
+      void upgradeLegacyDocToPdfAsync(targetDoc)
+        .then((upgraded) => {
+          if (
+            !upgraded ||
+            signal?.aborted ||
+            (typeof expectedSeq === 'number' && loadSeqRef.current[paneId] !== expectedSeq)
+          ) {
+            return;
+          }
+          setDocsByPaneId((prev) => {
+            const cur = prev[paneId];
+            if (
+              !cur ||
+              cur.decoderKind !== 'doc' ||
+              cur.fileRef.id !== targetDoc.fileRef.id ||
+              cur.loadedAtMs !== targetDoc.loadedAtMs
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [paneId]: {
+                ...upgraded,
+                nativePreviewAvailable: cur.nativePreviewAvailable,
+                nativeHandlerName: cur.nativeHandlerName,
+                nativeClsid: cur.nativeClsid,
+                loadedAtMs: cur.loadedAtMs,
+              },
+            };
+          });
+        })
+        .catch((err) => {
+          console.warn('[CompareView] background .doc PDF upgrade skipped:', err);
+        });
+    },
+    []
+  );
+
   const loadFileIntoPane = useCallback((paneId: string, fileRef: CompareFileRef): Promise<void> => {
     const prevResolve = pendingLoadResolveRef.current[paneId];
     if (prevResolve) {
@@ -329,35 +382,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
               )
             );
 
-            // Progressive `.doc` upgrade when native Shell handler is unavailable
-            if (
-              opened.fileRef.ext === 'doc' &&
-              opened.decoderKind === 'doc' &&
-              !opened.nativePreviewAvailable &&
-              opened.fileRef.sourceKind === 'local_file' &&
-              isDesktopTauriRuntime()
-            ) {
-              void upgradeLegacyDocToPdfAsync(opened).then((upgraded) => {
-                if (
-                  !upgraded ||
-                  ticket.signal.aborted ||
-                  !coalescer.isCurrent(paneId, ticket.seq) ||
-                  loadSeqRef.current[paneId] !== seq
-                ) {
-                  return;
-                }
-                setDocsByPaneId((prev) => {
-                  const cur = prev[paneId];
-                  if (
-                    !cur ||
-                    cur.fileRef.id !== opened.fileRef.id ||
-                    cur.loadedAtMs !== opened.loadedAtMs
-                  ) {
-                    return prev;
-                  }
-                  return { ...prev, [paneId]: upgraded };
-                });
-              });
+            // Progressive `.doc` upgrade when native Shell handler is unavailable or bypassed
+            if (!opened.nativePreviewAvailable || breakerOpen) {
+              scheduleLegacyDocUpgrade(paneId, opened, seq, ticket.signal);
             }
           } catch (err) {
             if (
@@ -383,7 +410,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         COMPARE_SWITCH_POLICY
       );
     });
-  }, []);
+  }, [scheduleLegacyDocUpgrade]);
 
   const runWithSuspendedNative = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     setNativePickerOpen(true);
@@ -839,8 +866,19 @@ export const CompareView: React.FC<CompareViewProps> = ({
       if (doc.binaryData || doc.streamUrl || doc.normalizedXlsxBytes || doc.htmlContent || doc.plainText) {
         return;
       }
+      const expectedSeq = loadSeqRef.current[paneId];
       try {
         const hydrated = await decodeDocumentWithoutNative(doc.fileRef);
+        if (loadSeqRef.current[paneId] !== expectedSeq) {
+          return;
+        }
+        const mergedDoc: DecodedCompareDocument = {
+          ...hydrated,
+          nativePreviewAvailable: doc.nativePreviewAvailable,
+          nativeHandlerName: doc.nativeHandlerName,
+          nativeClsid: doc.nativeClsid,
+          loadedAtMs: doc.loadedAtMs,
+        };
         setDocsByPaneId((prev) => {
           const cur = prev[paneId];
           if (!cur || cur.fileRef.id !== doc.fileRef.id || cur.loadedAtMs !== doc.loadedAtMs) {
@@ -848,20 +886,15 @@ export const CompareView: React.FC<CompareViewProps> = ({
           }
           return {
             ...prev,
-            [paneId]: {
-              ...hydrated,
-              nativePreviewAvailable: doc.nativePreviewAvailable,
-              nativeHandlerName: doc.nativeHandlerName,
-              nativeClsid: doc.nativeClsid,
-              loadedAtMs: doc.loadedAtMs,
-            },
+            [paneId]: mergedDoc,
           };
         });
+        scheduleLegacyDocUpgrade(paneId, mergedDoc, expectedSeq);
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err));
       }
     },
-    [docsByPaneId, showToast]
+    [docsByPaneId, scheduleLegacyDocUpgrade, showToast]
   );
 
   // Detect any Radix modal/popover/listbox portal in DOM and suspend Win32 native HWNDs cleanly
