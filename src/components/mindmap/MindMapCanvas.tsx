@@ -33,7 +33,15 @@ import {
   MindMapZone,
   NodeLayout,
 } from '../../types/mindmap.ts';
-import { MARKER_BY_ID } from './catalogs.ts';
+import {
+  DEFAULT_MINDMAP_TRANSFORM_POLICY,
+  MARKER_BY_ID,
+} from './catalogs.ts';
+import {
+  formatCrispGroupTransform,
+  formatCrispViewportTransform,
+  snapViewportOffset,
+} from './canvasViewportMath.ts';
 import {
   DEFAULT_NUMBERING_GAP,
   resolveRainbowPalette,
@@ -635,10 +643,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       if (nextZoom === curZoom) return;
 
       const scaleRatio = nextZoom / curZoom;
-      onZoomChange(nextZoom, {
-        x: mx - (mx - curPan.x) * scaleRatio,
-        y: my - (my - curPan.y) * scaleRatio,
-      });
+      onZoomChange(
+        nextZoom,
+        snapViewportOffset(
+          {
+            x: mx - (mx - curPan.x) * scaleRatio,
+            y: my - (my - curPan.y) * scaleRatio,
+          },
+          DEFAULT_MINDMAP_TRANSFORM_POLICY
+        )
+      );
     };
 
     el.addEventListener('wheel', handleWheel, { passive: false });
@@ -867,12 +881,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     pendingCommitTransformRef.current = null;
     if (pending.kind === 'main' && mainRigidGroupRef.current) {
       mainRigidGroupRef.current.style.transform = '';
-      mainRigidGroupRef.current.style.willChange = '';
     } else if (pending.kind === 'floating' && pending.floatingId) {
       const el = floatingRigidGroupRefs.current.get(pending.floatingId);
       if (el) {
         el.style.transform = '';
-        el.style.willChange = '';
       }
     }
     setMainDragDelta(null);
@@ -1029,14 +1041,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const nextY = Math.round(cand.origRootOffset.y + delta.dy);
         if (nextX !== cand.origRootOffset.x || nextY !== cand.origRootOffset.y) {
           if (mainRigidGroupRef.current) {
-            mainRigidGroupRef.current.style.transform = `translate3d(${nextX - cand.origRootOffset.x}px, ${nextY - cand.origRootOffset.y}px, 0)`;
+            mainRigidGroupRef.current.style.transform = formatCrispGroupTransform(
+              { dx: nextX - cand.origRootOffset.x, dy: nextY - cand.origRootOffset.y },
+              DEFAULT_MINDMAP_TRANSFORM_POLICY
+            );
           }
           pendingCommitTransformRef.current = { kind: 'main' };
           deferredTransformHandoff = true;
           onMoveMainTreeRef.current?.({ x: nextX, y: nextY }, cand.origRootOffset);
         } else if (mainRigidGroupRef.current) {
           mainRigidGroupRef.current.style.transform = '';
-          mainRigidGroupRef.current.style.willChange = '';
         }
         onSelectNodeRef.current(cand.nodeId);
       } else if (
@@ -1051,7 +1065,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const floatEl = floatingRigidGroupRefs.current.get(cand.floatingId);
         if (nextX !== cand.origFloatX || nextY !== cand.origFloatY) {
           if (floatEl) {
-            floatEl.style.transform = `translate3d(${nextX - cand.origFloatX}px, ${nextY - cand.origFloatY}px, 0)`;
+            floatEl.style.transform = formatCrispGroupTransform(
+              { dx: nextX - cand.origFloatX, dy: nextY - cand.origFloatY },
+              DEFAULT_MINDMAP_TRANSFORM_POLICY
+            );
           }
           pendingCommitTransformRef.current = {
             kind: 'floating',
@@ -1064,7 +1081,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           });
         } else if (floatEl) {
           floatEl.style.transform = '';
-          floatEl.style.willChange = '';
         }
         onSelectNodeRef.current(cand.nodeId);
       } else if (
@@ -1088,14 +1104,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const finalPan = pDrag.lastPan;
         panDragRef.current = null;
         setIsPanning(false);
-        if (viewportTransformRef.current) {
-          viewportTransformRef.current.style.willChange = '';
-        }
         if (finalPan) {
-          onPanChange({
-            x: Math.round(finalPan.x),
-            y: Math.round(finalPan.y),
-          });
+          onPanChange(snapViewportOffset(finalPan, DEFAULT_MINDMAP_TRANSFORM_POLICY));
         }
         if (wasRightPan) {
           setTimeout(() => {
@@ -1322,15 +1332,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         didNodeDragRef.current = true;
 
         if (cand.isMainRootDrag && cand.origRootOffset) {
-          const dx = deltaRes.dx;
-          const dy = deltaRes.dy;
+          const snappedDelta = snapViewportOffset(
+            { x: deltaRes.dx, y: deltaRes.dy },
+            DEFAULT_MINDMAP_TRANSFORM_POLICY
+          );
+          const dx = snappedDelta.x;
+          const dy = snappedDelta.y;
           cand.lastDelta = { dx, dy };
           setGrabbingBodyCursor(true);
           const hasCrossLinks = (relationshipsRef.current?.length ?? 0) > 0;
           scheduleRaf(() => {
             if (mainRigidGroupRef.current) {
-              mainRigidGroupRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-              mainRigidGroupRef.current.style.willChange = 'transform';
+              mainRigidGroupRef.current.style.transform = formatCrispGroupTransform(
+                { dx, dy },
+                DEFAULT_MINDMAP_TRANSFORM_POLICY
+              );
             }
             if (hasCrossLinks) {
               setMainDragDelta({ dx, dy });
@@ -1374,6 +1390,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             guides = snapped.guides;
           }
 
+          const snappedDelta = snapViewportOffset({ x: dx, y: dy }, DEFAULT_MINDMAP_TRANSFORM_POLICY);
+          dx = snappedDelta.x;
+          dy = snappedDelta.y;
           cand.lastDelta = { dx, dy };
           setGrabbingBodyCursor(true);
           const fid = cand.floatingId;
@@ -1382,8 +1401,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           scheduleRaf(() => {
             const floatEl = floatingRigidGroupRefs.current.get(fid);
             if (floatEl) {
-              floatEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-              floatEl.style.willChange = 'transform';
+              floatEl.style.transform = formatCrispGroupTransform(
+                { dx, dy },
+                DEFAULT_MINDMAP_TRANSFORM_POLICY
+              );
             }
             if (snapGuidesKeyRef.current !== guidesKey) {
               snapGuidesKeyRef.current = guidesKey;
@@ -1472,17 +1493,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           onCanvasPanActivityRef.current?.();
         }
 
-        const nx = pDrag.origPanX + panRes.dx;
-        const ny = pDrag.origPanY + panRes.dy;
-        pDrag.lastPan = { x: nx, y: ny };
-        panRef.current = { x: nx, y: ny };
+        const snappedPan = snapViewportOffset(
+          { x: pDrag.origPanX + panRes.dx, y: pDrag.origPanY + panRes.dy },
+          DEFAULT_MINDMAP_TRANSFORM_POLICY
+        );
+        pDrag.lastPan = snappedPan;
+        panRef.current = snappedPan;
         scheduleRaf(() => {
           if (viewportTransformRef.current) {
-            viewportTransformRef.current.style.transform = `translate3d(${nx}px, ${ny}px, 0) scale(${zoomRef.current})`;
-            viewportTransformRef.current.style.willChange = 'transform';
+            viewportTransformRef.current.style.transform = formatCrispViewportTransform(
+              snappedPan,
+              zoomRef.current,
+              DEFAULT_MINDMAP_TRANSFORM_POLICY
+            );
           }
           if (bgTextureRef.current) {
-            bgTextureRef.current.style.backgroundPosition = `${nx}px ${ny}px`;
+            bgTextureRef.current.style.backgroundPosition = `${snappedPan.x}px ${snappedPan.y}px`;
           }
         });
       }
@@ -1617,6 +1643,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   }, [autoEditBoundaryKey]);
 
   const bgStep = Math.max(10, Math.round(24 * zoom));
+  const snappedPan = snapViewportOffset(pan, DEFAULT_MINDMAP_TRANSFORM_POLICY);
   const gridLineRgba = isLightSurface ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)';
   const dotInkRgba = isLightSurface ? 'rgba(15, 23, 42, 0.30)' : 'rgba(255, 255, 255, 0.4)';
   const bgStyle: React.CSSProperties =
@@ -1626,12 +1653,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       ? {
           backgroundImage: `linear-gradient(to right, ${gridLineRgba} 1px, transparent 1px), linear-gradient(to bottom, ${gridLineRgba} 1px, transparent 1px)`,
           backgroundSize: `${bgStep}px ${bgStep}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          backgroundPosition: `${snappedPan.x}px ${snappedPan.y}px`,
         }
       : {
           backgroundImage: `radial-gradient(${dotInkRgba} 1px, transparent 1px)`,
           backgroundSize: `${bgStep}px ${bgStep}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          backgroundPosition: `${snappedPan.x}px ${snappedPan.y}px`,
         };
 
   const incomingConnColorMap = useMemo(() => {
@@ -1855,12 +1882,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   ) => (
     <div
       key={groupKey}
+      data-rigid-group={groupKey}
       ref={groupRef}
       style={
         delta
           ? {
-              transform: `translate3d(${delta.dx}px, ${delta.dy}px, 0)`,
-              willChange: 'transform',
+              transform: formatCrispGroupTransform(delta, DEFAULT_MINDMAP_TRANSFORM_POLICY),
             }
           : undefined
       }
@@ -2800,8 +2827,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       {/* 视口变换主容器 */}
       <div
         ref={viewportTransformRef}
+        data-testid="mindmap-viewport-transform"
         style={{
-          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+          transform: formatCrispViewportTransform(pan, zoom, DEFAULT_MINDMAP_TRANSFORM_POLICY),
           transformOrigin: '0 0',
         }}
         className="absolute inset-0 pointer-events-none"

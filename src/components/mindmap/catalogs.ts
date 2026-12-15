@@ -6,6 +6,7 @@ import type {
   MindMapSheet,
   MindMapStructureType,
 } from '../../types/mindmap.ts';
+import type { CrispTransformPolicy } from './canvasViewportMath.ts';
 
 /**
  * L1 Pluggable Structure Catalog (15 Xmind-parity structures).
@@ -574,3 +575,13 @@ export function createDefaultMindMapSheet(
     canvasBg: 'dots',
   };
 }
+
+/**
+ * L1 Declarative Crisp Viewport & Drag Transform Policy:
+ * Keeps active canvas pan and rigid-group drag crisp via 2D integer-pixel alignment
+ * without promoting frozen low-DPI `will-change: transform` GPU textures.
+ */
+export const DEFAULT_MINDMAP_TRANSFORM_POLICY: CrispTransformPolicy = {
+  snapToIntegerPx: true,
+  use2dTransform: true,
+} as const;

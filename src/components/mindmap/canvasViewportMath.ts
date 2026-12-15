@@ -158,3 +158,46 @@ export function clampPanForScrollSpan(params: {
   const maxPanPx = -scrollMin * zoom;
   return Math.max(minPanPx, Math.min(maxPanPx, panPx));
 }
+
+export interface CrispTransformPolicy {
+  readonly snapToIntegerPx: boolean;
+  readonly use2dTransform: boolean;
+}
+
+function normalizeAxisCoordinate(value: number, snapToIntegerPx: boolean): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  const normalized = snapToIntegerPx ? Math.round(value) : value;
+  return Object.is(normalized, -0) ? 0 : normalized;
+}
+
+export function snapViewportOffset(
+  offset: { x: number; y: number },
+  policy: CrispTransformPolicy
+): { x: number; y: number } {
+  return {
+    x: normalizeAxisCoordinate(offset.x, policy.snapToIntegerPx),
+    y: normalizeAxisCoordinate(offset.y, policy.snapToIntegerPx),
+  };
+}
+
+export function formatCrispViewportTransform(
+  pan: { x: number; y: number },
+  zoom: number,
+  policy: CrispTransformPolicy
+): string {
+  const snapped = snapViewportOffset(pan, policy);
+  const safeZoom = typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return policy.use2dTransform
+    ? `translate(${snapped.x}px, ${snapped.y}px) scale(${safeZoom})`
+    : `translate3d(${snapped.x}px, ${snapped.y}px, 0) scale(${safeZoom})`;
+}
+
+export function formatCrispGroupTransform(
+  delta: { dx: number; dy: number },
+  policy: CrispTransformPolicy
+): string {
+  const snapped = snapViewportOffset({ x: delta.dx, y: delta.dy }, policy);
+  return policy.use2dTransform
+    ? `translate(${snapped.x}px, ${snapped.y}px)`
+    : `translate3d(${snapped.x}px, ${snapped.y}px, 0)`;
+}

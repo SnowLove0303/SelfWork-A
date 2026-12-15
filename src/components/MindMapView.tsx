@@ -133,7 +133,11 @@ import {
   isRectInsideZone,
   type CanvasAlignment,
 } from './mindmap/canvasTools.ts';
-import type { MindMapTemplateSpec } from './mindmap/catalogs.ts';
+import {
+  DEFAULT_MINDMAP_TRANSFORM_POLICY,
+  type MindMapTemplateSpec,
+} from './mindmap/catalogs.ts';
+import { snapViewportOffset } from './mindmap/canvasViewportMath.ts';
 import { buildHighFidelitySvg } from './mindmap/xmindCodec.ts';
 import {
   applyOutlinerAddNext,
@@ -2399,7 +2403,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   const handleZoomChange = useCallback((newZoom: number, newPan?: { x: number; y: number }) => {
     setZoom(Number(Math.min(2.0, Math.max(0.35, newZoom)).toFixed(2)));
-    if (newPan) setPan(newPan);
+    if (newPan) setPan(snapViewportOffset(newPan, DEFAULT_MINDMAP_TRANSFORM_POLICY));
   }, []);
 
   // ==================== 多画布 (Multi-Sheet) 与 导入/导出 ====================

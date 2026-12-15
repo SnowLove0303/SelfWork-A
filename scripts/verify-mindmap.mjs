@@ -747,6 +747,15 @@ async function runProbes() {
       });
       await sleep(20);
     }
+    const handPanStyle = await cdp.evalJson(`(() => {
+      const vp = document.querySelector('[data-testid="mindmap-viewport-transform"]');
+      return { transform: vp?.style.transform || '', willChange: vp?.style.willChange || '' };
+    })()`);
+    assert(
+      handPanStyle.willChange !== 'transform' &&
+        /^translate\(-?\d+px,\s*-?\d+px\)\s*scale\([^)]+\)$/.test(handPanStyle.transform),
+      `Active hand-tool pan must use crisp integer 2D translate without will-change:transform (${JSON.stringify(handPanStyle)})`
+    );
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseReleased',
       x: beforePanNode.cx + dragDx,
@@ -1135,6 +1144,15 @@ async function runProbes() {
         Math.abs(beforeDropRect.top - rootDragMeta.top - bodyDragDy) <= 4,
       `Live body drag must track cursor 1:1 (${JSON.stringify({ start: rootDragMeta, beforeDropRect })})`
     );
+    const mainGroupDragStyle = await cdp.evalJson(`(() => {
+      const g = document.querySelector('[data-rigid-group="main-tree-rigid"]');
+      return { transform: g?.style.transform || '', willChange: g?.style.willChange || '' };
+    })()`);
+    assert(
+      mainGroupDragStyle.willChange !== 'transform' &&
+        /^translate\(-?\d+px,\s*-?\d+px\)$/.test(mainGroupDragStyle.transform),
+      `Active main tree drag must emit crisp 2D integer translate without will-change:transform (${JSON.stringify(mainGroupDragStyle)})`
+    );
 
     // Release and sample immediately (0ms), mid-window (45ms), and post-150ms (180ms) -> ZERO reverse bounce!
     await cdp.send('Input.dispatchMouseEvent', {
@@ -1224,6 +1242,16 @@ async function runProbes() {
     await sleep(50);
     const snapGuideCount = await cdp.evalJson(`document.querySelectorAll('[data-snap-guide-axis]').length`);
     assert(snapGuideCount >= 1, `Floating topic dragged near main root Y must show snap guide line, got count=${snapGuideCount}`);
+    const crispFloatDragStyle = await cdp.evalJson(`(() => {
+      const nodeEl = document.querySelector('[data-node-id="${sidebarFloatCheck.fltRoot.id}"]');
+      const groupEl = nodeEl?.closest('[data-rigid-group]');
+      return { transform: groupEl?.style.transform || '', willChange: groupEl?.style.willChange || '' };
+    })()`);
+    assert(
+      crispFloatDragStyle.willChange !== 'transform' &&
+        /^translate\(-?\d+px,\s*-?\d+px\)$/.test(crispFloatDragStyle.transform),
+      `Active rigid node drag must stay crisp 2D integer-snapped without will-change:transform (${JSON.stringify(crispFloatDragStyle)})`
+    );
     await saveShot(cdp, '19-drag-snap-guides');
 
     // Holding Alt (modifiers=1) bypasses snap and hides guides
@@ -1267,6 +1295,15 @@ async function runProbes() {
       });
       await sleep(20);
     }
+    const crispPanDragStyle = await cdp.evalJson(`(() => {
+      const vp = document.querySelector('[data-testid="mindmap-viewport-transform"]');
+      return { transform: vp?.style.transform || '', willChange: vp?.style.willChange || '' };
+    })()`);
+    assert(
+      crispPanDragStyle.willChange !== 'transform' &&
+        /^translate\(-?\d+px,\s*-?\d+px\)\s*scale\([^)]+\)$/.test(crispPanDragStyle.transform),
+      `Active canvas pan must use crisp integer 2D translate without will-change:transform (${JSON.stringify(crispPanDragStyle)})`
+    );
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseReleased',
       x: beforeSpacePan.bx + 90,

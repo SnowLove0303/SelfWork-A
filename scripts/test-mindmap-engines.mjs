@@ -18,6 +18,7 @@ import {
 import {
   getActiveSheet,
   MINDMAP_STRUCTURE_SPECS,
+  DEFAULT_MINDMAP_TRANSFORM_POLICY,
   normalizeDocumentSheets,
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
@@ -38,6 +39,9 @@ import {
   computeAxisScrollbar,
   computePanDeltaFromThumbDelta,
   computePanFromTrackClick,
+  formatCrispGroupTransform,
+  formatCrispViewportTransform,
+  snapViewportOffset,
 } from '../src/components/mindmap/canvasViewportMath.ts';
 import {
   clampNumberingGap,
@@ -3250,6 +3254,42 @@ await test('mindmapDocSynergyEngine: content summary, subtree delete confirmatio
   assert.equal(grouped[1].groupKey, 'doc:mm-2');
   assert.equal(grouped[2].groupKey, '__unassigned__');
   assert.equal(grouped[2].mindmapTitle, '');
+});
+
+await test('Crisp pixel-aligned viewport & rigid-group transform engine + Schema-Swap blind test', () => {
+  // Positive: integer pixel alignment & 2D crisp transforms under default L1 policy
+  assert.deepEqual(
+    snapViewportOffset({ x: 94.37, y: 110.62 }, DEFAULT_MINDMAP_TRANSFORM_POLICY),
+    { x: 94, y: 111 }
+  );
+  assert.equal(
+    formatCrispViewportTransform({ x: 94.37, y: 110.38 }, 0.85, DEFAULT_MINDMAP_TRANSFORM_POLICY),
+    'translate(94px, 110px) scale(0.85)'
+  );
+  assert.equal(
+    formatCrispGroupTransform({ dx: 23.48, dy: 11.79 }, DEFAULT_MINDMAP_TRANSFORM_POLICY),
+    'translate(23px, 12px)'
+  );
+
+  // Negative/boundary: -0, NaN, Infinity, non-positive zoom sanitized safely
+  const zeroSnap = snapViewportOffset({ x: -0.2, y: Number.NaN }, DEFAULT_MINDMAP_TRANSFORM_POLICY);
+  assert.equal(Object.is(zeroSnap.x, -0), false);
+  assert.deepEqual(zeroSnap, { x: 0, y: 0 });
+  assert.equal(
+    formatCrispViewportTransform({ x: Number.POSITIVE_INFINITY, y: -0.1 }, 0, DEFAULT_MINDMAP_TRANSFORM_POLICY),
+    'translate(0px, 0px) scale(1)'
+  );
+
+  // Blind Schema-Swap test: sub-pixel 3D compositing policy with zero L2 edits
+  const blindSubpixel3dPolicy = { snapToIntegerPx: false, use2dTransform: false };
+  assert.equal(
+    formatCrispViewportTransform({ x: 12.5, y: 4.25 }, 1.2, blindSubpixel3dPolicy),
+    'translate3d(12.5px, 4.25px, 0) scale(1.2)'
+  );
+  assert.equal(
+    formatCrispGroupTransform({ dx: -3.5, dy: 7.25 }, blindSubpixel3dPolicy),
+    'translate3d(-3.5px, 7.25px, 0)'
+  );
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);
