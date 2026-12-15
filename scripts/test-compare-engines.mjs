@@ -29,7 +29,7 @@ import {
   dragSplitBoundary,
   normalizeSplitWeights,
 } from '../src/utils/splitLayoutEngine.ts';
-import { createChannelCoalescer } from '../src/utils/switchCoalesceEngine.ts';
+import { createChannelCoalescer, createKeyedCircuitBreaker } from '../src/utils/switchCoalesceEngine.ts';
 
 async function runTests() {
   // 1. Folder Queue filtering, Office temp lock exclusion & < > carousel stepping (3 files)
@@ -361,7 +361,40 @@ async function runTests() {
   await new Promise((r) => setTimeout(r, 35));
   assert.deepEqual(blindRuns, ['b:2']);
   console.log('PASS: per-channel switch coalescing, AbortSignal supersession & Schema-Swap blind test pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (9 suites)');
+
+  // 10. Keyed cooldown circuit breaker (trip, isolation, expiry, reset & Schema-Swap blind test)
+  let breakerNow = 50_000;
+  const breaker = createKeyedCircuitBreaker(() => breakerNow);
+  breaker.trip('clsid-alpha', 60_000);
+  breaker.trip('', 60_000);
+  breaker.trip('clsid-zero', 0);
+  breaker.trip('clsid-nan', Number.NaN);
+  assert.equal(breaker.isOpen('clsid-alpha'), true);
+  assert.equal(breaker.isOpen('clsid-beta'), false);
+  assert.equal(breaker.isOpen('clsid-zero'), false);
+  assert.equal(breaker.isOpen('clsid-nan'), false);
+  assert.deepEqual(breaker.listTrippedKeys(), ['clsid-alpha']);
+
+  // Orthogonal key reset leaves sibling keys intact
+  breaker.trip('clsid-beta', 10_000);
+  breaker.reset('clsid-alpha');
+  assert.equal(breaker.isOpen('clsid-alpha'), false);
+  assert.equal(breaker.isOpen('clsid-beta'), true);
+
+  // Cooldown expiry closes automatically
+  breakerNow += 10_000;
+  assert.equal(breaker.isOpen('clsid-beta'), false);
+  assert.deepEqual(breaker.listTrippedKeys(), []);
+
+  // Schema-Swap Blind Test: custom orthogonal RPC gateway cooldown (30ms) with zero engine edits
+  breaker.trip('rpc-gateway-east', 30);
+  assert.equal(breaker.isOpen('rpc-gateway-east'), true);
+  breakerNow += 29;
+  assert.equal(breaker.isOpen('rpc-gateway-east'), true);
+  breakerNow += 1;
+  assert.equal(breaker.isOpen('rpc-gateway-east'), false);
+  console.log('PASS: keyed cooldown circuit breaker & Schema-Swap blind test pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (10 suites)');
 }
 
 runTests().catch((err) => {

@@ -3,13 +3,17 @@ import type {
   DirectoryEntryItem,
   DocConversionInfo,
 } from '../types/compare.ts';
-import { normalizeFileExtension } from '../components/compare/formatRegistry.ts';
+import {
+  COMPARE_SWITCH_POLICY,
+  normalizeFileExtension,
+} from '../components/compare/formatRegistry.ts';
 import {
   extractDirLabel,
   parseDirectoryBreadcrumbs,
   resolveParentDirectoryPath,
   stripOuterPathQuotes,
 } from '../utils/folderQueueEngine.ts';
+import { createKeyedCircuitBreaker } from '../utils/switchCoalesceEngine.ts';
 import type { FileStatFingerprint } from '../utils/compareSessionEngine.ts';
 
 interface TauriDirEntryDto {
@@ -647,19 +651,72 @@ export interface NativePreviewCapability {
 
 export interface NativePreviewAttachResult {
   attached: boolean;
+  timedOut?: boolean;
   handlerName?: string | null;
   clsid?: string | null;
   reason?: string | null;
 }
 
+export interface NativePreviewTestDouble {
+  getCapability: (ext: string) => Promise<NativePreviewCapability>;
+  attach: (
+    paneId: string,
+    filePath: string,
+    rect: NativePreviewRect,
+    visible: boolean,
+    attachSeq?: number,
+    timeoutMs?: number
+  ) => Promise<NativePreviewAttachResult>;
+}
+
 const nativeCapCache = new Map<string, Promise<NativePreviewCapability>>();
+const nativeHandlerBreaker = createKeyedCircuitBreaker();
+let nativePreviewTestDouble: NativePreviewTestDouble | null = null;
+
+export function setNativePreviewTestDouble(handler: NativePreviewTestDouble | null): void {
+  nativePreviewTestDouble = handler;
+  nativeCapCache.clear();
+}
+
+export function isNativePreviewRuntimeEnabled(sourceKind: CompareFileRef['sourceKind']): boolean {
+  if (nativePreviewTestDouble) return true;
+  return isDesktopTauriRuntime() && sourceKind === 'local_file';
+}
+
+export function resolveNativeBreakerKey(
+  clsid: string | null | undefined,
+  extOrName: string
+): string {
+  const cleanClsid = String(clsid || '').trim();
+  if (cleanClsid) return cleanClsid;
+  return normalizeFileExtension(extOrName);
+}
+
+export function isNativeHandlerTripped(clsidOrExt?: string | null): boolean {
+  if (!clsidOrExt) return false;
+  return nativeHandlerBreaker.isOpen(clsidOrExt);
+}
+
+export function tripNativeHandler(
+  clsidOrExt: string,
+  cooldownMs = COMPARE_SWITCH_POLICY.nativeCircuitBreakerCooldownMs
+): void {
+  nativeHandlerBreaker.trip(clsidOrExt, cooldownMs);
+}
+
+export function resetNativeHandler(clsidOrExt?: string): void {
+  nativeHandlerBreaker.reset(clsidOrExt);
+}
 
 export async function getNativePreviewCapability(extOrName: string): Promise<NativePreviewCapability> {
+  const cleanExt = normalizeFileExtension(extOrName);
+  if (!cleanExt) return { supported: false };
+  if (nativePreviewTestDouble) {
+    return await nativePreviewTestDouble.getCapability(cleanExt);
+  }
   if (!isDesktopTauriRuntime()) {
     return { supported: false };
   }
-  const cleanExt = normalizeFileExtension(extOrName);
-  if (!cleanExt) return { supported: false };
   const cached = nativeCapCache.get(cleanExt);
   if (cached) return cached;
 
@@ -675,18 +732,39 @@ export async function attachNativePreviewSlot(
   filePath: string,
   rect: NativePreviewRect,
   visible: boolean,
-  attachSeq?: number
+  attachSeq?: number,
+  timeoutMs = COMPARE_SWITCH_POLICY.nativeAttachTimeoutMs
 ): Promise<NativePreviewAttachResult> {
-  if (!isDesktopTauriRuntime()) {
-    return { attached: false, reason: '非桌面运行环境' };
+  let res: NativePreviewAttachResult;
+  if (nativePreviewTestDouble) {
+    res = await nativePreviewTestDouble.attach(
+      paneId,
+      filePath,
+      rect,
+      visible,
+      attachSeq,
+      timeoutMs
+    );
+  } else if (!isDesktopTauriRuntime()) {
+    return { attached: false, timedOut: false, reason: '非桌面运行环境' };
+  } else {
+    res = await tauriInvoke<NativePreviewAttachResult>('compare_native_preview_attach', {
+      paneId,
+      filePath,
+      rect,
+      visible,
+      attachSeq,
+      timeoutMs,
+    });
   }
-  return await tauriInvoke<NativePreviewAttachResult>('compare_native_preview_attach', {
-    paneId,
-    filePath,
-    rect,
-    visible,
-    attachSeq,
-  });
+
+  if (res.timedOut) {
+    const breakerKey = res.clsid || normalizeFileExtension(filePath);
+    if (breakerKey) {
+      tripNativeHandler(breakerKey, COMPARE_SWITCH_POLICY.nativeCircuitBreakerCooldownMs);
+    }
+  }
+  return res;
 }
 
 export async function resizeNativePreviewSlot(

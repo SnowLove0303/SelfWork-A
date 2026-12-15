@@ -151,3 +151,68 @@ export function createChannelCoalescer(nowFn: () => number = () => Date.now()): 
     dispose,
   };
 }
+
+export interface KeyedCircuitBreaker {
+  trip: (key: string, cooldownMs: number) => void;
+  isOpen: (key: string) => boolean;
+  reset: (key?: string) => void;
+  listTrippedKeys: () => string[];
+}
+
+/**
+ * Pure keyed cooldown circuit breaker for isolating unresponsive external providers/resources.
+ */
+export function createKeyedCircuitBreaker(nowFn: () => number = () => Date.now()): KeyedCircuitBreaker {
+  const trippedUntil = new Map<string, number>();
+
+  const pruneIfExpired = (key: string, now: number): boolean => {
+    const until = trippedUntil.get(key);
+    if (until === undefined) return false;
+    if (now >= until) {
+      trippedUntil.delete(key);
+      return false;
+    }
+    return true;
+  };
+
+  const trip = (key: string, cooldownMs: number): void => {
+    const cleanKey = String(key || '').trim();
+    if (!cleanKey || typeof cooldownMs !== 'number' || !Number.isFinite(cooldownMs) || cooldownMs <= 0) {
+      return;
+    }
+    const nextUntil = nowFn() + cooldownMs;
+    const prev = trippedUntil.get(cleanKey) ?? Number.NEGATIVE_INFINITY;
+    trippedUntil.set(cleanKey, Math.max(prev, nextUntil));
+  };
+
+  const isOpen = (key: string): boolean => {
+    const cleanKey = String(key || '').trim();
+    if (!cleanKey) return false;
+    return pruneIfExpired(cleanKey, nowFn());
+  };
+
+  const reset = (key?: string): void => {
+    if (key === undefined) {
+      trippedUntil.clear();
+      return;
+    }
+    const cleanKey = String(key || '').trim();
+    if (cleanKey) trippedUntil.delete(cleanKey);
+  };
+
+  const listTrippedKeys = (): string[] => {
+    const now = nowFn();
+    const active: string[] = [];
+    for (const key of Array.from(trippedUntil.keys())) {
+      if (pruneIfExpired(key, now)) active.push(key);
+    }
+    return active;
+  };
+
+  return {
+    trip,
+    isOpen,
+    reset,
+    listTrippedKeys,
+  };
+}

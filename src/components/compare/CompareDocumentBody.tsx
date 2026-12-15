@@ -31,7 +31,7 @@ interface CompareDocumentBodyProps {
   nativeSuspended?: boolean;
   nativeEngineOff?: boolean;
   nativeFailedReason?: string | null;
-  onNativeAttachFailed?: (reason: string) => void;
+  onNativeAttachFailed?: (reason: string, timedOut?: boolean) => void;
   onEnsureFallbackView?: () => void;
   onRequestIndex?: () => void;
   onRevealExternal: (path: string, openDirect: boolean) => void;
@@ -135,8 +135,8 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
             filePath={doc.fileRef.path}
             handlerName={doc.nativeHandlerName}
             suspended={nativeSuspended}
-            onAttachFailed={(reason) => {
-              if (onNativeAttachFailed) onNativeAttachFailed(reason);
+            onAttachFailed={(reason, timedOut) => {
+              if (onNativeAttachFailed) onNativeAttachFailed(reason, timedOut);
               else setInternalFailedReason(reason);
               onEnsureFallbackView?.();
             }}

@@ -264,6 +264,8 @@ export interface CompareSwitchPolicy {
   readonly burstWindowMs: number;
   readonly leadingWhenIdle: boolean;
   readonly nativeAttachSettleMs: number;
+  readonly nativeAttachTimeoutMs: number;
+  readonly nativeCircuitBreakerCooldownMs: number;
   readonly statPollIntervalMs: number;
 }
 
@@ -272,6 +274,8 @@ export const COMPARE_SWITCH_POLICY: CompareSwitchPolicy = {
   burstWindowMs: 140,
   leadingWhenIdle: true,
   nativeAttachSettleMs: 140,
+  nativeAttachTimeoutMs: 2200,
+  nativeCircuitBreakerCooldownMs: 60000,
   statPollIntervalMs: 4000,
 } as const;
 

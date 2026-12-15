@@ -9,6 +9,25 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkerWaitError {
+    Timeout,
+    Disconnected,
+}
+
+pub(crate) fn await_worker_reply_bounded<T>(
+    rx: &mpsc::Receiver<T>,
+    timeout_ms: u64,
+) -> Result<T, WorkerWaitError> {
+    let clamped = timeout_ms.clamp(10, 15_000);
+    rx.recv_timeout(Duration::from_millis(clamped)).map_err(|err| match err {
+        mpsc::RecvTimeoutError::Timeout => WorkerWaitError::Timeout,
+        mpsc::RecvTimeoutError::Disconnected => WorkerWaitError::Disconnected,
+    })
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct SlotGenerationTracker {
@@ -96,6 +115,7 @@ pub struct NativePreviewRect {
 #[serde(rename_all = "camelCase")]
 pub struct NativePreviewAttachResult {
     pub attached: bool,
+    pub timed_out: bool,
     pub handler_name: Option<String>,
     pub clsid: Option<String>,
     pub reason: Option<String>,
@@ -112,12 +132,29 @@ pub struct NativePreviewCapabilityDto {
 #[cfg(windows)]
 mod win32_impl {
     use super::*;
-    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
     use tauri::{AppHandle, Manager};
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MsgWaitForMultipleObjects, PeekMessageW, TranslateMessage, MSG,
+        PM_REMOVE, QS_ALLINPUT,
+    };
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateEventW(
+            lp_event_attributes: *const c_void,
+            b_manual_reset: i32,
+            b_initial_state: i32,
+            lp_name: *const u16,
+        ) -> HANDLE;
+        fn SetEvent(h_event: HANDLE) -> i32;
+        fn CloseHandle(h_object: HANDLE) -> i32;
+    }
 
     const PREVIEWHANDLER_SHELLEX_GUID: &str = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
     const CLSCTX_INPROC_AND_LOCAL: u32 = 0x1 | 0x4;
@@ -142,8 +179,10 @@ mod win32_impl {
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
     const GW_CHILD: u32 = 5;
     const GW_HWNDNEXT: u32 = 2;
+    const DEFAULT_ATTACH_TIMEOUT_MS: u64 = 2200;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -249,6 +288,7 @@ mod win32_impl {
     #[link(name = "ole32")]
     extern "system" {
         fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
         fn CLSIDFromString(lpsz: *const u16, pclsid: *mut Guid) -> i32;
         fn CoCreateInstance(
             rclsid: *const Guid,
@@ -308,7 +348,7 @@ mod win32_impl {
             lpparam: *mut c_void,
         ) -> isize;
         fn DestroyWindow(hwnd: isize) -> i32;
-        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn ShowWindowAsync(hwnd: isize, n_cmd_show: i32) -> i32;
         fn SetWindowPos(
             hwnd: isize,
             hwnd_insert_after: isize,
@@ -509,41 +549,97 @@ mod win32_impl {
         )
     }
 
-    struct NativeSlot {
-        generation: u64,
-        clsid: String,
-        handler_name: Option<String>,
-        handler_ptr: *mut c_void,
-        host_hwnd: isize,
-        current_file: String,
-        rect: NativePreviewRect,
-        visible: bool,
+    struct WakeEvent(usize);
+
+    impl WakeEvent {
+        fn new() -> Option<Self> {
+            let h = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+            if h.is_null() {
+                None
+            } else {
+                Some(Self(h as usize))
+            }
+        }
+
+        fn as_handle(&self) -> HANDLE {
+            self.0 as HANDLE
+        }
+
+        fn signal(&self) {
+            unsafe {
+                let _ = SetEvent(self.as_handle());
+            }
+        }
     }
 
-    impl NativeSlot {
-        unsafe fn dispose(mut self) {
-            if self.host_hwnd != 0 && IsWindow(self.host_hwnd) != 0 {
-                let _ = ShowWindow(self.host_hwnd, SW_HIDE);
+    impl Drop for WakeEvent {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    let _ = CloseHandle(self.as_handle());
+                }
+                self.0 = 0;
             }
+        }
+    }
+
+    enum ComCmd {
+        Attach {
+            app: AppHandle,
+            pane_id: String,
+            slot_id: u64,
+            clsid: String,
+            file_path: String,
+            host_hwnd: isize,
+            local_rect: Rect,
+            reply: mpsc::Sender<Result<(), String>>,
+        },
+        SetRect {
+            slot_id: u64,
+            local_rect: Rect,
+        },
+        DisposeSlot {
+            app: AppHandle,
+            slot_id: u64,
+            destroy_hwnd: Option<isize>,
+        },
+    }
+
+    #[derive(Clone)]
+    struct WorkerHandle {
+        id: u64,
+        tx: mpsc::Sender<ComCmd>,
+        wake: Option<Arc<WakeEvent>>,
+        wedged: Arc<AtomicBool>,
+    }
+
+    impl WorkerHandle {
+        fn send(&self, cmd: ComCmd) -> bool {
+            let ok = self.tx.send(cmd).is_ok();
+            if ok {
+                if let Some(ref ev) = self.wake {
+                    ev.signal();
+                }
+            }
+            ok
+        }
+    }
+
+    struct WorkerComSlot {
+        handler_ptr: *mut c_void,
+    }
+
+    impl WorkerComSlot {
+        unsafe fn dispose_com(mut self) {
             if !self.handler_ptr.is_null() {
                 preview_handler_unload(self.handler_ptr);
                 com_release(self.handler_ptr);
                 self.handler_ptr = std::ptr::null_mut();
             }
-            if self.host_hwnd != 0 && IsWindow(self.host_hwnd) != 0 {
-                let _ = DestroyWindow(self.host_hwnd);
-            }
-            self.host_hwnd = 0;
         }
     }
 
-    thread_local! {
-        static NATIVE_SLOTS: RefCell<HashMap<String, NativeSlot>> = RefCell::new(HashMap::new());
-        static PANE_GENERATIONS: RefCell<SlotGenerationTracker> = RefCell::new(SlotGenerationTracker::default());
-    }
-
     unsafe fn create_com_handler(clsid_str: &str) -> Result<*mut c_void, String> {
-        let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
         let wide_clsid = to_wide(clsid_str);
         let mut guid = std::mem::zeroed::<Guid>();
         let ghr = CLSIDFromString(wide_clsid.as_ptr(), &mut guid);
@@ -583,6 +679,229 @@ mod win32_impl {
         Err(format!("CoCreateInstance failed: 0x{:08x}", hr as u32))
     }
 
+    #[derive(Clone)]
+    struct SharedSlotMeta {
+        generation: u64,
+        clsid: String,
+        handler_name: Option<String>,
+        host_hwnd: isize,
+        current_file: String,
+        rect: NativePreviewRect,
+        visible: bool,
+        worker: WorkerHandle,
+    }
+
+    #[derive(Default)]
+    struct NativeRegistryState {
+        tracker: SlotGenerationTracker,
+        slots: HashMap<String, SharedSlotMeta>,
+        active_worker: Option<WorkerHandle>,
+        next_worker_id: u64,
+    }
+
+    static NATIVE_REGISTRY: OnceLock<Mutex<NativeRegistryState>> = OnceLock::new();
+
+    fn registry() -> &'static Mutex<NativeRegistryState> {
+        NATIVE_REGISTRY.get_or_init(|| Mutex::new(NativeRegistryState::default()))
+    }
+
+    fn is_live_in_registry(pane_id: &str, gen_token: u64) -> bool {
+        registry()
+            .lock()
+            .map(|guard| guard.tracker.is_generation_live(pane_id, gen_token))
+            .unwrap_or(false)
+    }
+
+    fn destroy_hwnd_on_main_async(app: &AppHandle, host_hwnd: isize) {
+        if host_hwnd == 0 {
+            return;
+        }
+        let _ = app.run_on_main_thread(move || unsafe {
+            if IsWindow(host_hwnd) != 0 {
+                let _ = ShowWindowAsync(host_hwnd, SW_HIDE);
+                let _ = DestroyWindow(host_hwnd);
+            }
+        });
+    }
+
+    fn hide_and_park_hwnd_async(app: &AppHandle, host_hwnd: isize) {
+        if host_hwnd == 0 {
+            return;
+        }
+        let _ = app.run_on_main_thread(move || unsafe {
+            if IsWindow(host_hwnd) != 0 {
+                let _ = ShowWindowAsync(host_hwnd, SW_HIDE);
+                let _ = SetWindowPos(
+                    host_hwnd,
+                    0,
+                    -32000,
+                    -32000,
+                    1,
+                    1,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        });
+    }
+
+    fn spawn_sta_worker(worker_id: u64) -> WorkerHandle {
+        let (tx, rx) = mpsc::channel::<ComCmd>();
+        let wake = WakeEvent::new().map(Arc::new);
+        let wake_for_thread = wake.clone();
+        let wedged = Arc::new(AtomicBool::new(false));
+        let handle = WorkerHandle {
+            id: worker_id,
+            tx,
+            wake,
+            wedged,
+        };
+
+        let _ = std::thread::Builder::new()
+            .name(format!("selfwork-native-sta-{}", worker_id))
+            .spawn(move || unsafe {
+                let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+                let mut local_slots: HashMap<u64, WorkerComSlot> = HashMap::new();
+                let mut disconnected = false;
+
+                while !disconnected {
+                    loop {
+                        match rx.try_recv() {
+                            Ok(ComCmd::Attach {
+                                app,
+                                pane_id,
+                                slot_id,
+                                clsid,
+                                file_path,
+                                host_hwnd,
+                                local_rect,
+                                reply,
+                            }) => {
+                                if !is_live_in_registry(&pane_id, slot_id) {
+                                    destroy_hwnd_on_main_async(&app, host_hwnd);
+                                    let _ = reply.send(Err("已被更新的预览请求取代".to_string()));
+                                    continue;
+                                }
+                                let handler_ptr = match create_com_handler(&clsid) {
+                                    Ok(p) => p,
+                                    Err(err) => {
+                                        destroy_hwnd_on_main_async(&app, host_hwnd);
+                                        let _ = reply.send(Err(err));
+                                        continue;
+                                    }
+                                };
+                                if let Err(err) = init_handler_for_file(handler_ptr, &file_path) {
+                                    com_release(handler_ptr);
+                                    destroy_hwnd_on_main_async(&app, host_hwnd);
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
+                                let sw_hr = preview_handler_set_window(handler_ptr, host_hwnd, &local_rect);
+                                let dp_hr = if sw_hr >= 0 {
+                                    preview_handler_do_preview(handler_ptr)
+                                } else {
+                                    sw_hr
+                                };
+                                if dp_hr < 0 {
+                                    preview_handler_unload(handler_ptr);
+                                    com_release(handler_ptr);
+                                    destroy_hwnd_on_main_async(&app, host_hwnd);
+                                    let _ = reply.send(Err(format!(
+                                        "IPreviewHandler::DoPreview 失败: 0x{:08x}",
+                                        dp_hr as u32
+                                    )));
+                                    continue;
+                                }
+                                if !is_live_in_registry(&pane_id, slot_id) || IsWindow(host_hwnd) == 0 {
+                                    preview_handler_unload(handler_ptr);
+                                    com_release(handler_ptr);
+                                    destroy_hwnd_on_main_async(&app, host_hwnd);
+                                    let _ = reply.send(Err("预览挂载期间已切往下一文件".to_string()));
+                                    continue;
+                                }
+                                let _ = preview_handler_set_rect(handler_ptr, &local_rect);
+                                if let Some(prev) = local_slots.insert(slot_id, WorkerComSlot { handler_ptr }) {
+                                    prev.dispose_com();
+                                }
+                                let _ = reply.send(Ok(()));
+                            }
+                            Ok(ComCmd::SetRect {
+                                slot_id,
+                                local_rect,
+                            }) => {
+                                if let Some(slot) = local_slots.get(&slot_id) {
+                                    let _ = preview_handler_set_rect(slot.handler_ptr, &local_rect);
+                                }
+                            }
+                            Ok(ComCmd::DisposeSlot {
+                                app,
+                                slot_id,
+                                destroy_hwnd,
+                            }) => {
+                                if let Some(slot) = local_slots.remove(&slot_id) {
+                                    slot.dispose_com();
+                                }
+                                if let Some(hwnd) = destroy_hwnd {
+                                    destroy_hwnd_on_main_async(&app, hwnd);
+                                }
+                            }
+                            Err(mpsc::TryRecvError::Empty) => break,
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                disconnected = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if disconnected {
+                        break;
+                    }
+
+                    // Pump Win32 STA messages cleanly so out-of-proc COM surrogates never deadlock
+                    let mut msg: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+
+                    if let Some(ref ev) = wake_for_thread {
+                        let raw = [ev.as_handle()];
+                        let _ = MsgWaitForMultipleObjects(1, raw.as_ptr(), 0, 500, QS_ALLINPUT);
+                    } else {
+                        let _ = MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 15, QS_ALLINPUT);
+                    }
+                }
+
+                for (_, slot) in local_slots.drain() {
+                    slot.dispose_com();
+                }
+                CoUninitialize();
+            });
+
+        handle
+    }
+
+    fn get_or_spawn_healthy_worker() -> WorkerHandle {
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref existing) = reg.active_worker {
+            if !existing.wedged.load(Ordering::Acquire) {
+                return existing.clone();
+            }
+        }
+        reg.next_worker_id = reg.next_worker_id.saturating_add(1);
+        let worker = spawn_sta_worker(reg.next_worker_id);
+        reg.active_worker = Some(worker.clone());
+        worker
+    }
+
+    fn mark_worker_wedged(worker: &WorkerHandle) {
+        worker.wedged.store(true, Ordering::Release);
+        if let Ok(mut reg) = registry().lock() {
+            if reg.active_worker.as_ref().map(|w| w.id) == Some(worker.id) {
+                reg.active_worker = None;
+            }
+        }
+    }
+
     fn run_on_main_sync<F, T>(app: &AppHandle, f: F) -> Result<T, String>
     where
         F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -613,12 +932,14 @@ mod win32_impl {
         rect: NativePreviewRect,
         visible: bool,
         attach_seq: Option<u64>,
+        timeout_ms: Option<u64>,
     ) -> Result<NativePreviewAttachResult, String> {
         let trimmed = crate::strip_outer_quotes(&file_path).to_string();
         let path = Path::new(&trimmed);
         if !path.exists() || path.is_dir() {
             return Ok(NativePreviewAttachResult {
                 attached: false,
+                timed_out: false,
                 handler_name: None,
                 clsid: None,
                 reason: Some("文件不存在".to_string()),
@@ -632,6 +953,7 @@ mod win32_impl {
         let Some((clsid, handler_name)) = resolve_preview_handler_for_ext(&ext) else {
             return Ok(NativePreviewAttachResult {
                 attached: false,
+                timed_out: false,
                 handler_name: None,
                 clsid: None,
                 reason: Some("当前系统未对该扩展名注册原生 Shell 预览器".to_string()),
@@ -639,205 +961,269 @@ mod win32_impl {
         };
 
         let parent_hwnd = get_main_hwnd(app)?;
-        let clsid_clone = clsid.clone();
-        let handler_name_clone = handler_name.clone();
+        let effective_timeout_ms = timeout_ms.unwrap_or(DEFAULT_ATTACH_TIMEOUT_MS).clamp(300, 15_000);
+        let local_rect = Rect {
+            left: 0,
+            top: 0,
+            right: rect.width.max(1),
+            bottom: rect.height.max(1),
+        };
 
-        run_on_main_sync(app, move || unsafe {
-            let Some(gen_token) = PANE_GENERATIONS.with(|g| g.borrow_mut().accept_attach(&pane_id, attach_seq)) else {
+        enum PreDecision {
+            Reused(Option<String>, isize, WorkerHandle, u64),
+            Fresh(u64),
+        }
+
+        let decision = {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            let Some(gen_token) = reg.tracker.accept_attach(&pane_id, attach_seq) else {
                 return Ok(NativePreviewAttachResult {
                     attached: false,
-                    handler_name: handler_name_clone,
-                    clsid: Some(clsid_clone),
+                    timed_out: false,
+                    handler_name,
+                    clsid: Some(clsid),
                     reason: Some("已被更新的预览请求取代".to_string()),
                 });
             };
 
-            let local_rect = Rect {
-                left: 0,
-                top: 0,
-                right: rect.width.max(1),
-                bottom: rect.height.max(1),
-            };
-
-            // Pop any existing slot BEFORE calling any Win32/COM FFI to avoid RefCell re-entrancy panics.
-            let popped = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&pane_id));
-            if let Some(mut existing) = popped {
-                let reusable = existing.clsid == clsid_clone
+            let can_reuse = reg.slots.get(&pane_id).map_or(false, |existing| {
+                existing.clsid == clsid
                     && existing.current_file == trimmed
                     && existing.host_hwnd != 0
-                    && IsWindow(existing.host_hwnd) != 0;
-                if reusable {
+                    && !existing.worker.wedged.load(Ordering::Acquire)
+                    && unsafe { IsWindow(existing.host_hwnd) != 0 }
+            });
+
+            if can_reuse {
+                if let Some(existing) = reg.slots.get_mut(&pane_id) {
                     existing.generation = gen_token;
                     existing.rect = rect.clone();
                     existing.visible = visible;
-                    let _ = SetWindowPos(
+                    PreDecision::Reused(
+                        existing.handler_name.clone(),
                         existing.host_hwnd,
-                        HWND_TOP,
-                        rect.x,
-                        rect.y,
-                        rect.width.max(1),
-                        rect.height.max(1),
-                        SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
-                    );
-                    let _ = ShowWindow(
-                        existing.host_hwnd,
-                        if visible { SW_SHOWNA } else { SW_HIDE },
-                    );
-                    let _ = preview_handler_set_rect(existing.handler_ptr, &local_rect);
-                    let _ = InvalidateRect(existing.host_hwnd, std::ptr::null(), 1);
-
-                    let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, gen_token));
-                    if !still_live || IsWindow(existing.host_hwnd) == 0 {
-                        existing.dispose();
-                        return Ok(NativePreviewAttachResult {
-                            attached: false,
-                            handler_name: handler_name_clone,
-                            clsid: Some(clsid_clone),
-                            reason: Some("预览挂载期间已切往下一文件".to_string()),
-                        });
-                    }
-                    let existing_handler_name = existing.handler_name.clone();
-                    let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id.clone(), existing));
-                    if let Some(d) = displaced {
-                        d.dispose();
-                    }
-                    return Ok(NativePreviewAttachResult {
-                        attached: true,
-                        handler_name: existing_handler_name,
-                        clsid: Some(clsid_clone),
-                        reason: None,
+                        existing.worker.clone(),
+                        gen_token,
+                    )
+                } else {
+                    PreDecision::Fresh(gen_token)
+                }
+            } else {
+                if let Some(old) = reg.slots.remove(&pane_id) {
+                    hide_and_park_hwnd_async(app, old.host_hwnd);
+                    let destroy_hwnd = if old.worker.wedged.load(Ordering::Acquire) {
+                        None
+                    } else {
+                        Some(old.host_hwnd)
+                    };
+                    let _ = old.worker.send(ComCmd::DisposeSlot {
+                        app: app.clone(),
+                        slot_id: old.generation,
+                        destroy_hwnd,
                     });
                 }
-                existing.dispose();
+                PreDecision::Fresh(gen_token)
             }
+        };
 
-            // Re-check generation after disposing previous COM host in case nested messages superseded us.
-            if !PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, gen_token)) {
-                return Ok(NativePreviewAttachResult {
-                    attached: false,
-                    handler_name: handler_name_clone,
-                    clsid: Some(clsid_clone),
-                    reason: Some("已被更新的预览请求取代".to_string()),
-                });
-            }
-
-            ensure_clipping_styles(parent_hwnd);
-
-            let host_hwnd = create_host_child_hwnd(parent_hwnd, &rect);
-            if host_hwnd == 0 {
-                return Ok(NativePreviewAttachResult {
-                    attached: false,
-                    handler_name: handler_name_clone,
-                    clsid: Some(clsid_clone),
-                    reason: Some("创建 Win32 子窗口句柄失败".to_string()),
-                });
-            }
-
-            let handler_ptr = match create_com_handler(&clsid_clone) {
-                Ok(p) => p,
-                Err(err) => {
+        match decision {
+            PreDecision::Reused(existing_handler_name, host_hwnd, worker, gen_token) => {
+                let r_clone = rect.clone();
+                let _ = app.run_on_main_thread(move || unsafe {
                     if IsWindow(host_hwnd) != 0 {
-                        let _ = DestroyWindow(host_hwnd);
+                        let _ = SetWindowPos(
+                            host_hwnd,
+                            HWND_TOP,
+                            r_clone.x,
+                            r_clone.y,
+                            r_clone.width.max(1),
+                            r_clone.height.max(1),
+                            SWP_NOACTIVATE
+                                | SWP_ASYNCWINDOWPOS
+                                | if visible { SWP_SHOWWINDOW } else { 0 },
+                        );
+                        let _ = ShowWindowAsync(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+                        let _ = InvalidateRect(host_hwnd, std::ptr::null(), 1);
                     }
+                });
+                let _ = worker.send(ComCmd::SetRect {
+                    slot_id: gen_token,
+                    local_rect,
+                });
+                Ok(NativePreviewAttachResult {
+                    attached: true,
+                    timed_out: false,
+                    handler_name: existing_handler_name,
+                    clsid: Some(clsid),
+                    reason: None,
+                })
+            }
+            PreDecision::Fresh(gen_token) => {
+                let rect_for_create = rect.clone();
+                let host_hwnd = run_on_main_sync(app, move || unsafe {
+                    ensure_clipping_styles(parent_hwnd);
+                    Ok(create_host_child_hwnd(parent_hwnd, &rect_for_create))
+                })?;
+
+                if host_hwnd == 0 {
                     return Ok(NativePreviewAttachResult {
                         attached: false,
-                        handler_name: handler_name_clone,
-                        clsid: Some(clsid_clone),
-                        reason: Some(err),
+                        timed_out: false,
+                        handler_name,
+                        clsid: Some(clsid),
+                        reason: Some("创建 Win32 子窗口句柄失败".to_string()),
                     });
                 }
-            };
 
-            if let Err(err) = init_handler_for_file(handler_ptr, &trimmed) {
-                com_release(handler_ptr);
-                if IsWindow(host_hwnd) != 0 {
-                    let _ = DestroyWindow(host_hwnd);
+                if !is_live_in_registry(&pane_id, gen_token) {
+                    destroy_hwnd_on_main_async(app, host_hwnd);
+                    return Ok(NativePreviewAttachResult {
+                        attached: false,
+                        timed_out: false,
+                        handler_name,
+                        clsid: Some(clsid),
+                        reason: Some("已被更新的预览请求取代".to_string()),
+                    });
                 }
-                return Ok(NativePreviewAttachResult {
-                    attached: false,
-                    handler_name: handler_name_clone,
-                    clsid: Some(clsid_clone),
-                    reason: Some(err),
-                });
-            }
 
-            let sw_hr = preview_handler_set_window(handler_ptr, host_hwnd, &local_rect);
-            let dp_hr = if sw_hr >= 0 {
-                preview_handler_do_preview(handler_ptr)
-            } else {
-                sw_hr
-            };
-
-            if dp_hr < 0 {
-                preview_handler_unload(handler_ptr);
-                com_release(handler_ptr);
-                if IsWindow(host_hwnd) != 0 {
-                    let _ = DestroyWindow(host_hwnd);
-                }
-                return Ok(NativePreviewAttachResult {
-                    attached: false,
-                    handler_name: handler_name_clone,
-                    clsid: Some(clsid_clone),
-                    reason: Some(format!("IPreviewHandler::DoPreview 失败: 0x{:08x}", dp_hr as u32)),
-                });
-            }
-
-            let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, gen_token));
-            if !still_live || IsWindow(host_hwnd) == 0 {
-                let stale_slot = NativeSlot {
-                    generation: gen_token,
-                    clsid: clsid_clone.clone(),
-                    handler_name: handler_name_clone.clone(),
-                    handler_ptr,
+                let worker = get_or_spawn_healthy_worker();
+                let (reply_tx, reply_rx) = mpsc::channel();
+                let sent = worker.send(ComCmd::Attach {
+                    app: app.clone(),
+                    pane_id: pane_id.clone(),
+                    slot_id: gen_token,
+                    clsid: clsid.clone(),
+                    file_path: trimmed.clone(),
                     host_hwnd,
-                    current_file: trimmed,
-                    rect,
-                    visible,
-                };
-                stale_slot.dispose();
-                return Ok(NativePreviewAttachResult {
-                    attached: false,
-                    handler_name: handler_name_clone,
-                    clsid: Some(clsid_clone),
-                    reason: Some("预览挂载期间已切往下一文件".to_string()),
+                    local_rect,
+                    reply: reply_tx,
                 });
+
+                if !sent {
+                    mark_worker_wedged(&worker);
+                    destroy_hwnd_on_main_async(app, host_hwnd);
+                    return Ok(NativePreviewAttachResult {
+                        attached: false,
+                        timed_out: true,
+                        handler_name,
+                        clsid: Some(clsid),
+                        reason: Some("原生预览工作线程不可用，已自动切回内置视图".to_string()),
+                    });
+                }
+
+                match await_worker_reply_bounded(&reply_rx, effective_timeout_ms) {
+                    Ok(Ok(())) => {
+                        let still_live = {
+                            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+                            if !reg.tracker.is_generation_live(&pane_id, gen_token)
+                                || unsafe { IsWindow(host_hwnd) == 0 }
+                            {
+                                false
+                            } else {
+                                if let Some(prev) = reg.slots.insert(
+                                    pane_id.clone(),
+                                    SharedSlotMeta {
+                                        generation: gen_token,
+                                        clsid: clsid.clone(),
+                                        handler_name: handler_name.clone(),
+                                        host_hwnd,
+                                        current_file: trimmed,
+                                        rect: rect.clone(),
+                                        visible,
+                                        worker: worker.clone(),
+                                    },
+                                ) {
+                                    hide_and_park_hwnd_async(app, prev.host_hwnd);
+                                    let destroy_old = if prev.worker.wedged.load(Ordering::Acquire) {
+                                        None
+                                    } else {
+                                        Some(prev.host_hwnd)
+                                    };
+                                    let _ = prev.worker.send(ComCmd::DisposeSlot {
+                                        app: app.clone(),
+                                        slot_id: prev.generation,
+                                        destroy_hwnd: destroy_old,
+                                    });
+                                }
+                                true
+                            }
+                        };
+
+                        if !still_live {
+                            hide_and_park_hwnd_async(app, host_hwnd);
+                            let _ = worker.send(ComCmd::DisposeSlot {
+                                app: app.clone(),
+                                slot_id: gen_token,
+                                destroy_hwnd: Some(host_hwnd),
+                            });
+                            return Ok(NativePreviewAttachResult {
+                                attached: false,
+                                timed_out: false,
+                                handler_name,
+                                clsid: Some(clsid),
+                                reason: Some("预览挂载期间已切往下一文件".to_string()),
+                            });
+                        }
+
+                        let _ = app.run_on_main_thread(move || unsafe {
+                            if IsWindow(host_hwnd) != 0 {
+                                let _ = SetWindowPos(
+                                    host_hwnd,
+                                    HWND_TOP,
+                                    rect.x,
+                                    rect.y,
+                                    rect.width.max(1),
+                                    rect.height.max(1),
+                                    SWP_NOACTIVATE
+                                        | SWP_ASYNCWINDOWPOS
+                                        | if visible { SWP_SHOWWINDOW } else { 0 },
+                                );
+                                let _ = ShowWindowAsync(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+                                let _ = InvalidateRect(host_hwnd, std::ptr::null(), 1);
+                            }
+                        });
+
+                        Ok(NativePreviewAttachResult {
+                            attached: true,
+                            timed_out: false,
+                            handler_name,
+                            clsid: Some(clsid),
+                            reason: None,
+                        })
+                    }
+                    Ok(Err(err)) => {
+                        hide_and_park_hwnd_async(app, host_hwnd);
+                        Ok(NativePreviewAttachResult {
+                            attached: false,
+                            timed_out: false,
+                            handler_name,
+                            clsid: Some(clsid),
+                            reason: Some(err),
+                        })
+                    }
+                    Err(WorkerWaitError::Timeout) | Err(WorkerWaitError::Disconnected) => {
+                        mark_worker_wedged(&worker);
+                        if let Ok(mut reg) = registry().lock() {
+                            let _ = reg.tracker.decide_detach(&pane_id, Some(gen_token), Some(gen_token));
+                            if reg.slots.get(&pane_id).map(|s| s.generation) == Some(gen_token) {
+                                reg.slots.remove(&pane_id);
+                            }
+                        }
+                        hide_and_park_hwnd_async(app, host_hwnd);
+                        Ok(NativePreviewAttachResult {
+                            attached: false,
+                            timed_out: true,
+                            handler_name,
+                            clsid: Some(clsid),
+                            reason: Some(format!(
+                                "原生预览器挂载超时 ({}ms)，已自动切换内置视图防止界面卡死",
+                                effective_timeout_ms
+                            )),
+                        })
+                    }
+                }
             }
-
-            let _ = SetWindowPos(
-                host_hwnd,
-                HWND_TOP,
-                rect.x,
-                rect.y,
-                rect.width.max(1),
-                rect.height.max(1),
-                SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
-            );
-            let _ = ShowWindow(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
-            let _ = preview_handler_set_rect(handler_ptr, &local_rect);
-            let _ = InvalidateRect(host_hwnd, std::ptr::null(), 1);
-
-            let new_slot = NativeSlot {
-                generation: gen_token,
-                clsid: clsid_clone.clone(),
-                handler_name: handler_name_clone.clone(),
-                handler_ptr,
-                host_hwnd,
-                current_file: trimmed,
-                rect,
-                visible,
-            };
-            let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id, new_slot));
-            if let Some(d) = displaced {
-                d.dispose();
-            }
-
-            Ok(NativePreviewAttachResult {
-                attached: true,
-                handler_name: handler_name_clone,
-                clsid: Some(clsid_clone),
-                reason: None,
-            })
-        })
+        }
     }
 
     pub fn update_rect(
@@ -847,122 +1233,120 @@ mod win32_impl {
         visible: bool,
         attach_seq: Option<u64>,
     ) -> Result<(), String> {
-        run_on_main_sync(app, move || unsafe {
-            let Some(mut slot) = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&pane_id)) else {
-                return Ok(());
-            };
-            let accepted = PANE_GENERATIONS.with(|g| g.borrow().should_accept_resize(&pane_id, slot.generation, attach_seq));
-            if !accepted || slot.host_hwnd == 0 || IsWindow(slot.host_hwnd) == 0 {
-                if !PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, slot.generation))
-                    || slot.host_hwnd == 0
-                    || IsWindow(slot.host_hwnd) == 0
-                {
-                    slot.dispose();
-                } else {
-                    let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id, slot));
-                    if let Some(d) = displaced {
-                        d.dispose();
-                    }
-                }
-                return Ok(());
-            }
-
-            slot.rect = rect.clone();
-            slot.visible = visible;
-            let local_rect = Rect {
-                left: 0,
-                top: 0,
-                right: rect.width.max(1),
-                bottom: rect.height.max(1),
-            };
-            let _ = SetWindowPos(
-                slot.host_hwnd,
-                HWND_TOP,
-                rect.x,
-                rect.y,
-                rect.width.max(1),
-                rect.height.max(1),
-                SWP_NOACTIVATE,
-            );
-            let _ = ShowWindow(slot.host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
-            let _ = preview_handler_set_rect(slot.handler_ptr, &local_rect);
-
-            let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, slot.generation));
-            if !still_live || IsWindow(slot.host_hwnd) == 0 {
-                slot.dispose();
+        let local_rect = Rect {
+            left: 0,
+            top: 0,
+            right: rect.width.max(1),
+            bottom: rect.height.max(1),
+        };
+        let target = {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            let accepted = reg.slots.get(&pane_id).map_or(false, |slot| {
+                reg.tracker
+                    .should_accept_resize(&pane_id, slot.generation, attach_seq)
+            });
+            if !accepted {
+                None
+            } else if let Some(slot) = reg.slots.get_mut(&pane_id) {
+                slot.rect = rect.clone();
+                slot.visible = visible;
+                Some((slot.host_hwnd, slot.worker.clone(), slot.generation))
             } else {
-                let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id, slot));
-                if let Some(d) = displaced {
-                    d.dispose();
-                }
+                None
             }
-            Ok(())
-        })
+        };
+
+        if let Some((host_hwnd, worker, gen_token)) = target {
+            if !worker.wedged.load(Ordering::Acquire) {
+                let _ = worker.send(ComCmd::SetRect {
+                    slot_id: gen_token,
+                    local_rect,
+                });
+            }
+            let _ = app.run_on_main_thread(move || unsafe {
+                if host_hwnd != 0 && IsWindow(host_hwnd) != 0 {
+                    let _ = SetWindowPos(
+                        host_hwnd,
+                        HWND_TOP,
+                        rect.x,
+                        rect.y,
+                        rect.width.max(1),
+                        rect.height.max(1),
+                        SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    );
+                    let _ = ShowWindowAsync(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+                }
+            });
+        }
+        Ok(())
     }
 
     pub fn set_all_visible(app: &AppHandle, visible: bool) -> Result<(), String> {
-        run_on_main_sync(app, move || unsafe {
-            let keys: Vec<String> = NATIVE_SLOTS.with(|cell| cell.borrow().keys().cloned().collect());
-            for key in keys {
-                let Some(slot) = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&key)) else {
-                    continue;
-                };
-                if slot.host_hwnd == 0 || IsWindow(slot.host_hwnd) == 0 {
-                    slot.dispose();
+        let entries: Vec<(isize, bool)> = {
+            let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            reg.slots
+                .values()
+                .map(|slot| (slot.host_hwnd, visible && slot.visible))
+                .collect()
+        };
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let _ = app.run_on_main_thread(move || unsafe {
+            for (host_hwnd, show) in entries {
+                if host_hwnd == 0 || IsWindow(host_hwnd) == 0 {
                     continue;
                 }
-                let show = visible && slot.visible;
-                let _ = ShowWindow(slot.host_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
+                let _ = ShowWindowAsync(host_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
                 if show {
                     let _ = SetWindowPos(
-                        slot.host_hwnd,
+                        host_hwnd,
                         HWND_TOP,
                         0,
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                     );
                 } else {
                     let _ = SetWindowPos(
-                        slot.host_hwnd,
+                        host_hwnd,
                         0,
                         0,
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                     );
                 }
-                let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&key, slot.generation));
-                if !still_live || IsWindow(slot.host_hwnd) == 0 {
-                    slot.dispose();
-                } else {
-                    let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(key, slot));
-                    if let Some(d) = displaced {
-                        d.dispose();
-                    }
-                }
             }
-            Ok(())
-        })
+        });
+        Ok(())
     }
 
     pub fn detach(app: &AppHandle, pane_id: String, expected_seq: Option<u64>) -> Result<(), String> {
-        run_on_main_sync(app, move || unsafe {
-            let slot_gen = NATIVE_SLOTS.with(|cell| cell.borrow().get(&pane_id).map(|s| s.generation));
-            let should_detach = PANE_GENERATIONS.with(|g| {
-                g.borrow_mut().decide_detach(&pane_id, slot_gen, expected_seq)
-            });
-            if !should_detach {
+        let removed = {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            let slot_gen = reg.slots.get(&pane_id).map(|s| s.generation);
+            if !reg.tracker.decide_detach(&pane_id, slot_gen, expected_seq) {
                 return Ok(());
             }
-            let popped = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&pane_id));
-            if let Some(slot) = popped {
-                slot.dispose();
-            }
-            Ok(())
-        })
+            reg.slots.remove(&pane_id)
+        };
+        if let Some(slot) = removed {
+            hide_and_park_hwnd_async(app, slot.host_hwnd);
+            let destroy_hwnd = if slot.worker.wedged.load(Ordering::Acquire) {
+                None
+            } else {
+                Some(slot.host_hwnd)
+            };
+            let _ = slot.worker.send(ComCmd::DisposeSlot {
+                app: app.clone(),
+                slot_id: slot.generation,
+                destroy_hwnd,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -996,16 +1380,30 @@ pub async fn compare_native_preview_attach(
     rect: NativePreviewRect,
     visible: bool,
     attach_seq: Option<u64>,
+    timeout_ms: Option<u64>,
 ) -> Result<NativePreviewAttachResult, String> {
     #[cfg(windows)]
     {
-        win32_impl::attach_or_switch(&app, pane_id, file_path, rect, visible, attach_seq)
+        tauri::async_runtime::spawn_blocking(move || {
+            win32_impl::attach_or_switch(
+                &app,
+                pane_id,
+                file_path,
+                rect,
+                visible,
+                attach_seq,
+                timeout_ms,
+            )
+        })
+        .await
+        .map_err(|e| format!("Native preview attach worker panicked: {}", e))?
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, pane_id, file_path, rect, visible, attach_seq);
+        let _ = (app, pane_id, file_path, rect, visible, attach_seq, timeout_ms);
         Ok(NativePreviewAttachResult {
             attached: false,
+            timed_out: false,
             handler_name: None,
             clsid: None,
             reason: Some("仅 Windows 桌面端支持原生 Shell IPreviewHandler 嵌入".to_string()),
@@ -1023,7 +1421,11 @@ pub async fn compare_native_preview_resize(
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        win32_impl::update_rect(&app, pane_id, rect, visible, attach_seq)
+        tauri::async_runtime::spawn_blocking(move || {
+            win32_impl::update_rect(&app, pane_id, rect, visible, attach_seq)
+        })
+        .await
+        .map_err(|e| format!("Native preview resize panicked: {}", e))?
     }
     #[cfg(not(windows))]
     {
@@ -1039,7 +1441,11 @@ pub async fn compare_native_preview_set_suspended(
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        win32_impl::set_all_visible(&app, !suspended)
+        tauri::async_runtime::spawn_blocking(move || {
+            win32_impl::set_all_visible(&app, !suspended)
+        })
+        .await
+        .map_err(|e| format!("Native preview suspend panicked: {}", e))?
     }
     #[cfg(not(windows))]
     {
@@ -1056,7 +1462,11 @@ pub async fn compare_native_preview_detach(
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        win32_impl::detach(&app, pane_id, expected_seq)
+        tauri::async_runtime::spawn_blocking(move || {
+            win32_impl::detach(&app, pane_id, expected_seq)
+        })
+        .await
+        .map_err(|e| format!("Native preview detach panicked: {}", e))?
     }
     #[cfg(not(windows))]
     {
@@ -1068,6 +1478,23 @@ pub async fn compare_native_preview_detach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_await_worker_reply_bounded_handles_timeout_and_disconnect() {
+        let (_tx, rx) = mpsc::channel::<Result<(), String>>();
+        assert_eq!(await_worker_reply_bounded(&rx, 25), Err(WorkerWaitError::Timeout));
+
+        let (tx2, rx2) = mpsc::channel::<Result<(), String>>();
+        drop(tx2);
+        assert_eq!(
+            await_worker_reply_bounded(&rx2, 25),
+            Err(WorkerWaitError::Disconnected)
+        );
+
+        let (tx3, rx3) = mpsc::channel::<Result<(), String>>();
+        tx3.send(Ok(())).expect("send ok");
+        assert_eq!(await_worker_reply_bounded(&rx3, 25), Ok(Ok(())));
+    }
 
     #[test]
     fn test_generation_tracker_rejects_stale_attach_and_protects_newer_slot_from_late_detach() {

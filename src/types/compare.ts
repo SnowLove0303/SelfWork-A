@@ -142,6 +142,8 @@ export interface DecodedCompareDocument {
   nativePreviewAvailable?: boolean;
   /** Display name of the OS Shell preview handler (e.g. `WPS文字 预览器`). */
   nativeHandlerName?: string;
+  /** Registry CLSID of the OS Shell preview handler for session circuit-breaking. */
+  nativeClsid?: string;
   pdfPages?: ComparePdfPageText[];
   isScannedPdf?: boolean;
   sheets?: CompareTabularSheet[];

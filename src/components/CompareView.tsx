@@ -45,16 +45,21 @@ import { computeTextDiff } from '../utils/compareDiffEngine.ts';
 import { searchAcrossComparePanes } from '../utils/compareSearchEngine.ts';
 import {
   isDesktopTauriRuntime,
+  isNativeHandlerTripped,
   listCompareDirectory,
   pickCompareDirectory,
   pickCompareFile,
   prewarmOfficePdfsInDirectory,
   registerBrowserFiles,
   registerSyntheticVirtualDirectory,
+  resetNativeHandler,
   resolveComparePathTarget,
+  resolveNativeBreakerKey,
   revealOrLaunchExternalFile,
   setNativePreviewsSuspended,
+  setNativePreviewTestDouble,
   statCompareLocalFiles,
+  type NativePreviewTestDouble,
 } from '../services/compareBridge.ts';
 import {
   convertDocxDocToPrintPdf,
@@ -95,6 +100,8 @@ declare global {
       navigateExplorer: (dirPath: string) => Promise<void>;
       navigateExplorerForPane: (paneIdx: number, dirPath: string) => Promise<void>;
       bindDirectoryToPane: (dirPath: string, paneIdx: number) => Promise<void>;
+      setNativePreviewTestDouble: (handler: NativePreviewTestDouble | null) => void;
+      resetNativeBreaker: () => void;
     };
   }
 }
@@ -283,6 +290,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
             if (ticket.signal.aborted || !coalescer.isCurrent(paneId, ticket.seq) || loadSeqRef.current[paneId] !== seq) {
               return;
             }
+            const breakerOpen =
+              Boolean(opened.nativePreviewAvailable) &&
+              isNativeHandlerTripped(
+                resolveNativeBreakerKey(opened.nativeClsid, opened.fileRef.ext || opened.fileRef.name)
+              );
+            setNativeEngineOffByPaneId((prev) =>
+              Boolean(prev[paneId]) === breakerOpen ? prev : { ...prev, [paneId]: breakerOpen }
+            );
             setDocsByPaneId((prev) => ({ ...prev, [paneId]: opened }));
             setPanes((prev) =>
               prev.map((p) =>
@@ -820,6 +835,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               ...hydrated,
               nativePreviewAvailable: doc.nativePreviewAvailable,
               nativeHandlerName: doc.nativeHandlerName,
+              nativeClsid: doc.nativeClsid,
               loadedAtMs: doc.loadedAtMs,
             },
           };
@@ -976,6 +992,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
       bindDirectoryToPane: async (dirPath, paneIdx) => {
         await bindDirectoryToPane(dirPath, paneIdx);
       },
+      setNativePreviewTestDouble,
+      resetNativeBreaker: () => resetNativeHandler(),
     };
     return () => {
       delete window.__SELFWORK_COMPARE_TEST_HOOKS__;
@@ -1600,10 +1618,30 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       onToggleNativeEngine={(id) => {
                         const nextOff = !nativeEngineOffByPaneId[id];
                         setNativeEngineOffByPaneId((prev) => ({ ...prev, [id]: nextOff }));
-                        if (nextOff) void handleEnsureFallbackView(id);
+                        if (nextOff) {
+                          void handleEnsureFallbackView(id);
+                        } else {
+                          const doc = docsByPaneIdRef.current[id];
+                          const targetKey = doc
+                            ? resolveNativeBreakerKey(doc.nativeClsid, doc.fileRef.ext || doc.fileRef.name)
+                            : '';
+                          if (targetKey) {
+                            resetNativeHandler(targetKey);
+                          }
+                          setNativeFailedByPaneId((prev) => ({ ...prev, [id]: null }));
+                          if (doc && !doc.nativePreviewAvailable) {
+                            void loadFileIntoPane(id, doc.fileRef);
+                          }
+                        }
                       }}
-                      onNativeAttachFailed={(id, reason) => {
-                        setNativeFailedByPaneId((prev) => ({ ...prev, [id]: reason }));
+                      onNativeAttachFailed={(id, reason, timedOut) => {
+                        if (timedOut) {
+                          setNativeEngineOffByPaneId((prev) => ({ ...prev, [id]: true }));
+                          setNativeFailedByPaneId((prev) => ({ ...prev, [id]: null }));
+                          showToast(reason);
+                        } else {
+                          setNativeFailedByPaneId((prev) => ({ ...prev, [id]: reason }));
+                        }
                       }}
                       onFocusPane={(id) => {
                         setActivePaneId(id);

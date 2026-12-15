@@ -20,9 +20,11 @@ import {
   fetchCompareFileBytesFast,
   getLocalRawStreamUrl,
   getNativePreviewCapability,
-  isDesktopTauriRuntime,
+  isNativeHandlerTripped,
+  isNativePreviewRuntimeEnabled,
   probeCachedOfficePdf,
   readCompareFileBytes,
+  resolveNativeBreakerKey,
 } from './compareBridge.ts';
 import { loadDocBlocks, loadDocPages } from './docsDb.ts';
 
@@ -720,6 +722,7 @@ export async function ensureCompareDocumentIndexed(
           ...hydrated,
           nativePreviewAvailable: sourceDoc.nativePreviewAvailable,
           nativeHandlerName: sourceDoc.nativeHandlerName,
+          nativeClsid: sourceDoc.nativeClsid,
           loadedAtMs: sourceDoc.loadedAtMs,
         };
       }
@@ -808,47 +811,92 @@ export async function openCompareDocumentFast(
   signal?: AbortSignal
 ): Promise<DecodedCompareDocument> {
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  const cached = getCachedDecodedDoc(fileRef);
-  if (cached) return cached;
-
   const spec =
     fileRef.sourceKind === 'internal_doc'
       ? resolveFormatSpec('swdoc')
       : resolveFormatSpec(fileRef.ext || fileRef.name);
-
-  if (
-    isDesktopTauriRuntime() &&
-    fileRef.sourceKind === 'local_file' &&
+  const isNativeEligible =
+    isNativePreviewRuntimeEnabled(fileRef.sourceKind) &&
     (spec.decoderKind === 'doc' ||
       spec.decoderKind === 'docx' ||
-      spec.decoderKind === 'tabular')
-  ) {
+      spec.decoderKind === 'tabular');
+
+  const cached = getCachedDecodedDoc(fileRef);
+  let trippedNativeMeta: { handlerName: string; clsid?: string } | null = null;
+
+  if (cached) {
+    if (cached.nativePreviewAvailable) {
+      const cachedKey = resolveNativeBreakerKey(cached.nativeClsid, cached.fileRef.ext || cached.fileRef.name);
+      if (!isNativeHandlerTripped(cachedKey)) {
+        return cached;
+      }
+      trippedNativeMeta = {
+        handlerName: cached.nativeHandlerName ?? '系统原生预览器',
+        clsid: cached.nativeClsid,
+      };
+    } else if (!isNativeEligible) {
+      return cached;
+    } else {
+      const cap = await getNativePreviewCapability(fileRef.ext || fileRef.name);
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const breakerKey = resolveNativeBreakerKey(cap.clsid, fileRef.ext || fileRef.name);
+      if (!cap.supported) {
+        return cached;
+      }
+      if (isNativeHandlerTripped(breakerKey)) {
+        return {
+          ...cached,
+          nativePreviewAvailable: true,
+          nativeHandlerName: cap.handlerName ?? '系统原生预览器',
+          nativeClsid: cap.clsid ?? undefined,
+        };
+      }
+    }
+  }
+
+  if (isNativeEligible && !trippedNativeMeta) {
     const cap = await getNativePreviewCapability(fileRef.ext || fileRef.name);
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const breakerKey = resolveNativeBreakerKey(cap.clsid, fileRef.ext || fileRef.name);
     if (cap.supported) {
-      const nativeDoc: DecodedCompareDocument = {
-        fileRef,
-        formatSpec: spec,
-        title: fileRef.name,
-        decoderKind: spec.decoderKind,
-        indexed: false,
-        plainText: '',
-        textBlocks: [],
-        outline: [],
-        nativePreviewAvailable: true,
-        nativeHandlerName: cap.handlerName ?? '系统原生预览器',
-        warnings: [],
-        loadedAtMs: Date.now(),
+      if (!isNativeHandlerTripped(breakerKey)) {
+        const nativeDoc: DecodedCompareDocument = {
+          fileRef,
+          formatSpec: spec,
+          title: fileRef.name,
+          decoderKind: spec.decoderKind,
+          indexed: false,
+          plainText: '',
+          textBlocks: [],
+          outline: [],
+          nativePreviewAvailable: true,
+          nativeHandlerName: cap.handlerName ?? '系统原生预览器',
+          nativeClsid: cap.clsid ?? undefined,
+          warnings: [],
+          loadedAtMs: Date.now(),
+        };
+        setCachedDecodedDoc(nativeDoc);
+        return nativeDoc;
+      }
+      trippedNativeMeta = {
+        handlerName: cap.handlerName ?? '系统原生预览器',
+        clsid: cap.clsid ?? undefined,
       };
-      setCachedDecodedDoc(nativeDoc);
-      return nativeDoc;
     }
   }
 
   const doc = await decodeDocumentWithoutNative(fileRef, signal);
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  setCachedDecodedDoc(doc);
-  return doc;
+  if (!trippedNativeMeta) {
+    setCachedDecodedDoc(doc);
+    return doc;
+  }
+  return {
+    ...doc,
+    nativePreviewAvailable: true,
+    nativeHandlerName: trippedNativeMeta.handlerName,
+    nativeClsid: trippedNativeMeta.clsid,
+  };
 }
 
 export const decodeCompareDocument = openCompareDocumentFast;

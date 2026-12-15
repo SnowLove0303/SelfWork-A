@@ -308,6 +308,84 @@ async function runStress() {
     assert.equal(sameXlsxRes.hasExcel, true);
     assert.equal(sameXlsxRes.hostChildren, 1, `Expected exactly 1 private runHost inside excel host, got ${sameXlsxRes.hostChildren}`);
     console.log('PASS: Stress Phase D (same-format DOCX/XLSX 5ms bursts -> zero DOM clobbering)');
+
+    // Phase E: Simulated hung native COM preview timeout -> auto-fallback to built-in docx-preview -> breaker bypass -> manual reset
+    const timeoutDoc1 = buildMinimalDocxBase64('NATIVE_TIMEOUT_01', 'TIMEOUT_PROBE_01');
+    const timeoutDoc2 = buildMinimalDocxBase64('NATIVE_BYPASS_02', 'BYPASS_PROBE_02');
+    await cdp.evalJson(`(async () => {
+      const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      window.__SIM_NATIVE_ATTACH_CALLS__ = 0;
+      const hooks = window.__SELFWORK_COMPARE_TEST_HOOKS__;
+      hooks.resetNativeBreaker();
+      hooks.setNativePreviewTestDouble({
+        async getCapability(ext) {
+          if (ext === 'docx' || ext === 'doc' || ext === 'xlsx') {
+            return { supported: true, handlerName: '模拟WPS预览器', clsid: '{SIM-HUNG-HANDLER}' };
+          }
+          return { supported: false };
+        },
+        async attach() {
+          window.__SIM_NATIVE_ATTACH_CALLS__ += 1;
+          await new Promise((r) => setTimeout(r, 80));
+          return {
+            attached: false,
+            timedOut: true,
+            handlerName: '模拟WPS预览器',
+            clsid: '{SIM-HUNG-HANDLER}',
+            reason: '原生预览器挂载超时 (2200ms)，已自动切换内置视图防止界面卡死',
+          };
+        },
+      });
+      hooks.registerVirtualDirectory('browser://native_timeout_probe', [
+        { name: '01_timeout_test.docx', bytes: b64ToBytes(${JSON.stringify(timeoutDoc1)}), modifiedMs: 3100 },
+        { name: '02_bypass_test.docx', bytes: b64ToBytes(${JSON.stringify(timeoutDoc2)}), modifiedMs: 3200 },
+      ]);
+      await hooks.bindDirectoryToPane('browser://native_timeout_probe', 1);
+      return true;
+    })()`);
+    await sleep(600);
+    const afterTimeoutFallback = await cdp.evalJson(`({
+      attachCalls: window.__SIM_NATIVE_ATTACH_CALLS__,
+      hasDocxViewer: Boolean(document.querySelector('[data-testid="compare-docx-viewer-pane-2"]')),
+      docxText: document.querySelector('[data-testid="compare-docx-viewer-pane-2"]')?.textContent || '',
+    })`);
+    assert.equal(afterTimeoutFallback.attachCalls, 1, 'Expected initial native attach attempt on 01_timeout_test.docx');
+    assert.equal(afterTimeoutFallback.hasDocxViewer, true, 'Expected automatic fallback to docx-preview after timeout');
+    assert.ok(afterTimeoutFallback.docxText.includes('TIMEOUT_PROBE_01'), `Expected TIMEOUT_PROBE_01 after timeout fallback, got: ${afterTimeoutFallback.docxText}`);
+
+    // Next .docx must bypass tripped native handler immediately (attachCalls stays 1)
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-next-pane-2"]').click()`);
+    await sleep(450);
+    const afterBreakerBypass = await cdp.evalJson(`({
+      attachCalls: window.__SIM_NATIVE_ATTACH_CALLS__,
+      hasDocxViewer: Boolean(document.querySelector('[data-testid="compare-docx-viewer-pane-2"]')),
+      docxText: document.querySelector('[data-testid="compare-docx-viewer-pane-2"]')?.textContent || '',
+    })`);
+    assert.equal(afterBreakerBypass.attachCalls, 1, 'Expected tripped breaker to skip hung native handler');
+    assert.equal(afterBreakerBypass.hasDocxViewer, true);
+    assert.ok(afterBreakerBypass.docxText.includes('BYPASS_PROBE_02'));
+
+    // Switching back to 01_timeout_test.docx and manually clicking "切回原生视图" must reset ONLY that CLSID and re-probe
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-prev-pane-2"]').click()`);
+    await sleep(300);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-2"]').click()`);
+    await sleep(150);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-switch-oss-view-pane-2"]').click()`);
+    await sleep(550);
+    const afterManualRetry = await cdp.evalJson(`({
+      attachCalls: window.__SIM_NATIVE_ATTACH_CALLS__,
+      hasDocxViewer: Boolean(document.querySelector('[data-testid="compare-docx-viewer-pane-2"]')),
+    })`);
+    assert.equal(afterManualRetry.attachCalls, 2, 'Expected manual toggle back to native view to clear breaker and re-probe');
+    assert.equal(afterManualRetry.hasDocxViewer, true);
+
+    // Cleanup test double cleanly
+    await cdp.evalJson(`(() => {
+      const hooks = window.__SELFWORK_COMPARE_TEST_HOOKS__;
+      hooks.setNativePreviewTestDouble(null);
+      hooks.resetNativeBreaker();
+    })()`);
+    console.log('PASS: Stress Phase E (hung native COM timeout -> automatic fallback, breaker bypass & manual retry verified)');
   });
 
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join('; ')}`);

@@ -20,7 +20,7 @@ interface CompareNativePreviewSlotProps {
   filePath: string;
   handlerName?: string;
   suspended: boolean;
-  onAttachFailed: (reason: string) => void;
+  onAttachFailed: (reason: string, timedOut?: boolean) => void;
 }
 
 function measurePhysicalRect(el: HTMLElement): NativePreviewRect {
@@ -76,7 +76,14 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
 
       const seq = nextNativeAttachSeq();
       attachSeqRef.current = seq;
-      void attachNativePreviewSlot(paneId, filePath, rect, !suspendedRef.current, seq)
+      void attachNativePreviewSlot(
+        paneId,
+        filePath,
+        rect,
+        !suspendedRef.current,
+        seq,
+        COMPARE_SWITCH_POLICY.nativeAttachTimeoutMs
+      )
         .then((res) => {
           if (!active || attachSeqRef.current !== seq) {
             if (res.attached) void detachNativePreviewSlot(paneId, seq);
@@ -84,7 +91,7 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
           }
           setAttaching(false);
           if (!res.attached) {
-            onAttachFailedRef.current(res.reason || '原生预览器挂载失败');
+            onAttachFailedRef.current(res.reason || '原生预览器挂载失败', res.timedOut);
             return;
           }
           attachedRef.current = true;

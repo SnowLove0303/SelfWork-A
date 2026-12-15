@@ -52,7 +52,7 @@ interface ComparePaneProps {
   nativeEngineOff?: boolean;
   nativeFailedReason?: string | null;
   onToggleNativeEngine?: (paneId: string) => void;
-  onNativeAttachFailed?: (paneId: string, reason: string) => void;
+  onNativeAttachFailed?: (paneId: string, reason: string, timedOut?: boolean) => void;
   onFocusPane: (paneId: string) => void;
   onTogglePin: (paneId: string) => void;
   onStepFolder: (paneId: string, delta: number) => void;
@@ -875,7 +875,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             nativeSuspended={nativeSuspended}
             nativeEngineOff={nativeEngineOff}
             nativeFailedReason={nativeFailedReason}
-            onNativeAttachFailed={(reason) => onNativeAttachFailed?.(pane.id, reason)}
+            onNativeAttachFailed={(reason, timedOut) => onNativeAttachFailed?.(pane.id, reason, timedOut)}
             onEnsureFallbackView={onEnsureFallbackView ? () => onEnsureFallbackView(pane.id) : undefined}
             onRequestIndex={onRequestIndex ? () => onRequestIndex(pane.id) : undefined}
             onRevealExternal={onRevealExternal}
