@@ -6,9 +6,12 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import type {
+  CompareZoomMode,
   DecodedCompareDocument,
   SearchMatchItem,
 } from '../../types/compare.ts';
+import { COMPARE_ZOOM_POLICY } from './formatRegistry.ts';
+import { resolveEffectiveZoomPercent } from '../../utils/compareZoomEngine.ts';
 import { ComparePdfView, type PdfViewEngineMode } from './ComparePdfView.tsx';
 import { CompareDocxView } from './CompareDocxView.tsx';
 import { CompareExcelView, type ExcelViewMode } from './CompareExcelView.tsx';
@@ -18,6 +21,9 @@ interface CompareDocumentBodyProps {
   paneId: string;
   doc: DecodedCompareDocument;
   zoomPercent: number;
+  zoomMode?: CompareZoomMode;
+  fittedZoomPercent?: number;
+  onFittedPercentChange?: (fittedPercent: number) => void;
   activeSheetIndex: number;
   onChangeSheetIndex: (idx: number) => void;
   activePageNumber: number;
@@ -76,6 +82,9 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
   paneId,
   doc,
   zoomPercent,
+  zoomMode = 'fit_width',
+  fittedZoomPercent,
+  onFittedPercentChange,
   activeSheetIndex,
   onChangeSheetIndex,
   activePageNumber,
@@ -118,6 +127,12 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
     if (!doc.htmlContent) return '';
     return highlightHtmlString(doc.htmlContent, searchQuery);
   }, [doc.htmlContent, searchQuery]);
+
+  const effectiveZoom = resolveEffectiveZoomPercent(
+    { zoomMode, zoomPercent },
+    fittedZoomPercent,
+    COMPARE_ZOOM_POLICY
+  );
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -193,6 +208,8 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
             isScannedPdf={doc.isScannedPdf}
             isIndexed={doc.indexed}
             zoomPercent={zoomPercent}
+            zoomMode={zoomMode}
+            onFittedPercentChange={onFittedPercentChange}
             activePageNumber={activePageNumber}
             onChangePageNumber={onChangePageNumber}
             viewMode={pdfViewMode}
@@ -263,6 +280,8 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
             paneId={paneId}
             binaryData={doc.binaryData}
             zoomPercent={zoomPercent}
+            zoomMode={zoomMode}
+            onFittedPercentChange={onFittedPercentChange}
             searchQuery={searchQuery}
             fallbackHtml={highlightedHtml}
             onScrollRatioChange={onScrollRatioChange}
@@ -341,7 +360,7 @@ export const CompareDocumentBody: React.FC<CompareDocumentBodyProps> = ({
           ref={scrollRef}
           onScroll={handleScroll}
           className="flex-1 overflow-auto vk-compare-scroll p-4 min-h-0 select-text"
-          style={{ fontSize: `${Math.round(14 * (zoomPercent / 100))}px` }}
+          style={{ fontSize: `${Math.max(8, Math.round(14 * (effectiveZoom / 100)))}px` }}
         >
           {highlightedHtml ? (
             <div

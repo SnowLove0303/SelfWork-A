@@ -13,7 +13,8 @@ import type {
   PersistedCompareStorage,
   PinnedDirectoryItem,
 } from '../types/compare.ts';
-import { COMPARE_LAYOUT_MODES, COMPARE_SPLIT_POLICY } from '../components/compare/formatRegistry.ts';
+import { COMPARE_LAYOUT_MODES, COMPARE_SPLIT_POLICY, COMPARE_ZOOM_POLICY } from '../components/compare/formatRegistry.ts';
+import { clampZoomPercent, normalizeZoomMode } from './compareZoomEngine.ts';
 import { extractDirLabel } from './folderQueueEngine.ts';
 import { normalizeSplitWeights } from './splitLayoutEngine.ts';
 
@@ -27,6 +28,7 @@ export function createComparePaneState(index: number): ComparePaneState {
     activeFile: null,
     boundFolder: null,
     zoomPercent: 100,
+    zoomMode: 'fit_width',
     activeSheetIndex: 0,
     activePageNumber: 1,
     externallyModified: false,
@@ -178,6 +180,7 @@ export function serializeCompareSnapshot(params: {
       boundSortOrder: p.boundFolder ? p.boundFolder.sortOrder : 'name_asc',
       boundIndex: p.boundFolder ? p.boundFolder.currentIndex : -1,
       zoomPercent: p.zoomPercent,
+      zoomMode: normalizeZoomMode(p.zoomMode),
       activeSheetIndex: p.activeSheetIndex,
     })),
   };
@@ -335,8 +338,9 @@ function normalizeSnapshot(raw: unknown, fallback: CompareWorkspaceSnapshot): Co
         : null;
     const zoom =
       typeof src.zoomPercent === 'number' && Number.isFinite(src.zoomPercent)
-        ? Math.max(50, Math.min(200, Math.round(src.zoomPercent)))
+        ? clampZoomPercent(src.zoomPercent, COMPARE_ZOOM_POLICY)
         : 100;
+    const zoomMode = normalizeZoomMode(src.zoomMode, 'fit_width');
     const sheetIdx =
       typeof src.activeSheetIndex === 'number' && Number.isFinite(src.activeSheetIndex)
         ? Math.max(0, Math.trunc(src.activeSheetIndex))
@@ -356,6 +360,7 @@ function normalizeSnapshot(raw: unknown, fallback: CompareWorkspaceSnapshot): Co
         typeof src.boundSortOrder === 'string' ? (src.boundSortOrder as CompareWorkspaceSnapshot['panes'][number]['boundSortOrder']) : 'name_asc',
       boundIndex: boundIdx,
       zoomPercent: zoom,
+      zoomMode,
       activeSheetIndex: sheetIdx,
     };
   });

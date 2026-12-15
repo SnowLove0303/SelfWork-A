@@ -4,6 +4,7 @@ import type {
   CompareFormatFamily,
   CompareFormatSpec,
   CompareLayoutMode,
+  CompareZoomPolicy,
 } from '../../types/compare.ts';
 
 /**
@@ -257,6 +258,15 @@ export const COMPARE_SPLIT_POLICY = {
   minColFraction: 0.16,
   minRowFraction: 0.2,
   keyboardStepFraction: 0.03,
+} as const;
+
+export const COMPARE_ZOOM_POLICY: CompareZoomPolicy = {
+  minPercent: 25,
+  maxPercent: 250,
+  stepPercent: 10,
+  fitMaxPercent: 115,
+  fitPaddingPx: 28,
+  fallbackContentWidthPx: 830,
 } as const;
 
 export interface CompareSwitchPolicy {

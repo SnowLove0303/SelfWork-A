@@ -30,6 +30,14 @@ import {
   normalizeSplitWeights,
 } from '../src/utils/splitLayoutEngine.ts';
 import { createChannelCoalescer, createKeyedCircuitBreaker } from '../src/utils/switchCoalesceEngine.ts';
+import {
+  clampZoomPercent,
+  computeFitWidthZoomPercent,
+  resetPaneZoomFitWidth,
+  resolveEffectiveZoomPercent,
+  stepPaneZoom,
+} from '../src/utils/compareZoomEngine.ts';
+import { COMPARE_ZOOM_POLICY } from '../src/components/compare/formatRegistry.ts';
 
 async function runTests() {
   // 1. Folder Queue filtering, Office temp lock exclusion & < > carousel stepping (3 files)
@@ -394,7 +402,69 @@ async function runTests() {
   breakerNow += 1;
   assert.equal(breaker.isOpen('rpc-gateway-east'), false);
   console.log('PASS: keyed cooldown circuit breaker & Schema-Swap blind test pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (10 suites)');
+
+  // 11. Viewport-adaptive fit-width & continuous monotonic zoom-out engine + Schema-Swap blind test
+  // Narrow pane (470px) vs 830px wide content -> fits cleanly at 53%
+  const fittedNarrow = computeFitWidthZoomPercent(470, 830, COMPARE_ZOOM_POLICY);
+  assert.equal(fittedNarrow, 53);
+  assert.equal(resolveEffectiveZoomPercent({ zoomMode: 'fit_width', zoomPercent: 100 }, fittedNarrow, COMPARE_ZOOM_POLICY), 53);
+
+  // Ultrawide pane (1400px) -> capped at fitMaxPercent (115%)
+  assert.equal(computeFitWidthZoomPercent(1400, 830, COMPARE_ZOOM_POLICY), 115);
+  // Boundary invalid viewport/content inputs stay safe inside bounds
+  assert.equal(computeFitWidthZoomPercent(0, 830, COMPARE_ZOOM_POLICY), 100);
+  assert.equal(computeFitWidthZoomPercent(470, Number.NaN, COMPARE_ZOOM_POLICY), 53);
+
+  // Monotonic zoom-out from fit_width (e.g. fitted=56%) steps strictly downward (46 -> 36 -> 26 -> 25), never jumping up to 90%
+  let zoomState = { zoomMode: 'fit_width', zoomPercent: 100 };
+  zoomState = stepPaneZoom(zoomState, -COMPARE_ZOOM_POLICY.stepPercent, 56, COMPARE_ZOOM_POLICY);
+  assert.deepEqual(zoomState, { zoomMode: 'manual', zoomPercent: 46 });
+  zoomState = stepPaneZoom(zoomState, -COMPARE_ZOOM_POLICY.stepPercent, 56, COMPARE_ZOOM_POLICY);
+  assert.deepEqual(zoomState, { zoomMode: 'manual', zoomPercent: 36 });
+  zoomState = stepPaneZoom(zoomState, -COMPARE_ZOOM_POLICY.stepPercent, 56, COMPARE_ZOOM_POLICY);
+  assert.deepEqual(zoomState, { zoomMode: 'manual', zoomPercent: 26 });
+  zoomState = stepPaneZoom(zoomState, -COMPARE_ZOOM_POLICY.stepPercent, 56, COMPARE_ZOOM_POLICY);
+  assert.deepEqual(zoomState, { zoomMode: 'manual', zoomPercent: 25 });
+  // Additional zoom-out clamps cleanly at 25%
+  zoomState = stepPaneZoom(zoomState, -COMPARE_ZOOM_POLICY.stepPercent, 56, COMPARE_ZOOM_POLICY);
+  assert.deepEqual(zoomState, { zoomMode: 'manual', zoomPercent: 25 });
+  // One-click fit-width reset restores automatic mode
+  assert.deepEqual(resetPaneZoomFitWidth(), { zoomMode: 'fit_width', zoomPercent: 100 });
+  assert.equal(clampZoomPercent(400, COMPARE_ZOOM_POLICY), 250);
+  assert.equal(clampZoomPercent(5, COMPARE_ZOOM_POLICY), 25);
+
+  // Session snapshot restoration preserves manual 25% & fit_width fallback on legacy snapshots
+  const zoomNormalized = normalizePersistedCompareStorage({
+    activeSession: {
+      panes: [
+        { id: 'pane-1', zoomPercent: 25, zoomMode: 'manual' },
+        { id: 'pane-2', zoomPercent: 10 },
+      ],
+    },
+  });
+  assert.equal(zoomNormalized.activeSession.panes[0].zoomPercent, 25);
+  assert.equal(zoomNormalized.activeSession.panes[0].zoomMode, 'manual');
+  assert.equal(zoomNormalized.activeSession.panes[1].zoomPercent, 25);
+  assert.equal(zoomNormalized.activeSession.panes[1].zoomMode, 'fit_width');
+
+  // Schema-Swap Blind Test: synthetic CAD tile viewer policy [40..300], step 15, fitMax 100, pad 40, fallback 1000
+  const blindZoomPolicy = {
+    minPercent: 40,
+    maxPercent: 300,
+    stepPercent: 15,
+    fitMaxPercent: 100,
+    fitPaddingPx: 40,
+    fallbackContentWidthPx: 1000,
+  };
+  assert.equal(computeFitWidthZoomPercent(540, 1000, blindZoomPolicy), 50);
+  assert.equal(computeFitWidthZoomPercent(1600, 1000, blindZoomPolicy), 100);
+  const blindStep = stepPaneZoom({ zoomMode: 'fit_width', zoomPercent: 100 }, -blindZoomPolicy.stepPercent, 50, blindZoomPolicy);
+  assert.deepEqual(blindStep, { zoomMode: 'manual', zoomPercent: 35 + 5 }); // clamped cleanly to minPercent=40
+  assert.equal(clampZoomPercent(290, blindZoomPolicy), 290);
+  assert.equal(clampZoomPercent(500, blindZoomPolicy), 300);
+
+  console.log('PASS: viewport fit-width, monotonic shrink to 25% & Schema-Swap blind test pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (11 suites)');
 }
 
 runTests().catch((err) => {

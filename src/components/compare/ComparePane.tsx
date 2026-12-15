@@ -32,6 +32,11 @@ import type {
   PinnedDirectoryItem,
 } from '../../types/compare.ts';
 import { extractDirLabel, stripOuterPathQuotes } from '../../utils/folderQueueEngine.ts';
+import { COMPARE_ZOOM_POLICY } from './formatRegistry.ts';
+import {
+  normalizeZoomMode,
+  resolveEffectiveZoomPercent,
+} from '../../utils/compareZoomEngine.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover.tsx';
 import { CompareDirectoryBreadcrumbs } from './CompareDirectoryBreadcrumbs.tsx';
 import { CompareDocumentBody } from './CompareDocumentBody.tsx';
@@ -70,6 +75,9 @@ interface ComparePaneProps {
   onClearPane: (paneId: string) => void;
   onToggleMaximize: (paneId: string) => void;
   onChangeZoom: (paneId: string, delta: number) => void;
+  onResetZoomFitWidth?: (paneId: string) => void;
+  fittedZoomPercent?: number;
+  onFittedZoomChange?: (paneId: string, fittedPercent: number) => void;
   onChangeSheetIndex: (paneId: string, sheetIdx: number) => void;
   onChangePageNumber: (paneId: string, pageNum: number) => void;
   onRevealExternal: (path: string, openDirect: boolean) => void;
@@ -116,6 +124,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   onClearPane,
   onToggleMaximize,
   onChangeZoom,
+  onResetZoomFitWidth,
+  fittedZoomPercent,
+  onFittedZoomChange,
   onChangeSheetIndex,
   onChangePageNumber,
   onRevealExternal,
@@ -139,6 +150,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   const [tabularViewMode, setTabularViewMode] = useState<ExcelViewMode>('native');
   const [showOutline, setShowOutline] = useState(false);
   const filePickerRef = useRef<HTMLInputElement>(null);
+  const bodyWheelHostRef = useRef<HTMLDivElement>(null);
+  const onChangeZoomRef = useRef(onChangeZoom);
+  onChangeZoomRef.current = onChangeZoom;
 
   React.useEffect(() => {
     setPaneFolderDraft(pane.boundFolder?.dirPath || pane.activeFile?.parentDir || '');
@@ -166,6 +180,29 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   const isNativeRendered = Boolean(showViewToggle && !nativeEngineOff);
   const isPdfActive = Boolean(decodedDoc?.decoderKind === 'pdf' && !isNativeRendered);
   const isTabularActive = Boolean(decodedDoc?.decoderKind === 'tabular' && !isNativeRendered);
+  const zoomMode = normalizeZoomMode(pane.zoomMode);
+  const effectiveZoom = resolveEffectiveZoomPercent(
+    { zoomMode, zoomPercent: pane.zoomPercent },
+    fittedZoomPercent,
+    COMPARE_ZOOM_POLICY
+  );
+
+  React.useEffect(() => {
+    const el = bodyWheelHostRef.current;
+    if (!el || !pane.activeFile) return;
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (isNativeRendered) return;
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      onChangeZoomRef.current(
+        pane.id,
+        e.deltaY > 0 ? -COMPARE_ZOOM_POLICY.stepPercent : COMPARE_ZOOM_POLICY.stepPercent
+      );
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [pane.id, pane.activeFile, isNativeRendered]);
   const nativePdfSupported = supportsNativePdfPlugin();
   const effectivePdfTotal = pdfTotalPages || decodedDoc?.pdfPages?.length || 0;
   const canConvertOfficePdf = Boolean(
@@ -667,27 +704,52 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
               )}
 
               {pane.activeFile && (
-                <div className="pb-1.5 flex items-center justify-between border-b border-border-subtle">
-                  <span className="text-ui-xs text-fg-muted">视图缩放</span>
+                <div className="pb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle">
+                  <span className="text-ui-xs text-fg-muted shrink-0">视图缩放</span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => onChangeZoom(pane.id, -10)}
-                      className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost"
+                      data-testid={`compare-pane-zoom-out-${pane.id}`}
+                      onClick={() => onChangeZoom(pane.id, -COMPARE_ZOOM_POLICY.stepPercent)}
+                      disabled={zoomMode === 'manual' && effectiveZoom <= COMPARE_ZOOM_POLICY.minPercent}
+                      title={`缩小 (Ctrl+滚轮，最小 ${COMPARE_ZOOM_POLICY.minPercent}%)`}
+                      className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35"
                     >
                       <ZoomOut className="w-3 h-3" />
                     </button>
-                    <span className="text-ui-xs font-mono tabular-nums w-10 text-center">
-                      {pane.zoomPercent === 100 && isPdfActive && pdfViewMode === 'pdfjs'
-                        ? '适宽'
-                        : `${pane.zoomPercent}%`}
+                    <span
+                      data-testid={`compare-pane-zoom-label-${pane.id}`}
+                      className="text-ui-xs font-mono tabular-nums min-w-14 text-center"
+                    >
+                      {zoomMode === 'fit_width'
+                        ? typeof fittedZoomPercent === 'number'
+                          ? `适宽 ${fittedZoomPercent}%`
+                          : '适宽'
+                        : `${effectiveZoom}%`}
                     </span>
                     <button
                       type="button"
-                      onClick={() => onChangeZoom(pane.id, 10)}
-                      className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost"
+                      data-testid={`compare-pane-zoom-in-${pane.id}`}
+                      onClick={() => onChangeZoom(pane.id, COMPARE_ZOOM_POLICY.stepPercent)}
+                      disabled={zoomMode === 'manual' && effectiveZoom >= COMPARE_ZOOM_POLICY.maxPercent}
+                      title={`放大 (Ctrl+滚轮，最大 ${COMPARE_ZOOM_POLICY.maxPercent}%)`}
+                      className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35"
                     >
                       <ZoomIn className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`compare-pane-zoom-fit-${pane.id}`}
+                      aria-pressed={zoomMode === 'fit_width'}
+                      onClick={() => onResetZoomFitWidth?.(pane.id)}
+                      title="自适应栏目宽度"
+                      className={`h-6 px-1.5 rounded-control text-ui-2xs shrink-0 transition-colors ${
+                        zoomMode === 'fit_width'
+                          ? 'bg-brand-sky/15 text-brand-sky font-medium'
+                          : 'vk-btn-ghost text-fg-secondary hover:text-fg-primary'
+                      }`}
+                    >
+                      适宽
                     </button>
                   </div>
                 </div>
@@ -818,7 +880,7 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
       </div>
 
       {/* 栏主体内容区 */}
-      <div className="flex-1 min-h-0 overflow-hidden relative">
+      <div ref={bodyWheelHostRef} className="flex-1 min-h-0 overflow-hidden relative">
         {pane.loadStatus === 'loading' ? (
           <div className="h-full flex items-center justify-center text-xs text-fg-muted gap-2">
             <RefreshCw className="w-4 h-4 animate-spin text-brand-sky" />
@@ -862,6 +924,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
             paneId={pane.id}
             doc={decodedDoc}
             zoomPercent={pane.zoomPercent}
+            zoomMode={zoomMode}
+            fittedZoomPercent={fittedZoomPercent}
+            onFittedPercentChange={(fitted) => onFittedZoomChange?.(pane.id, fitted)}
             activeSheetIndex={pane.activeSheetIndex}
             onChangeSheetIndex={(idx) => onChangeSheetIndex(pane.id, idx)}
             activePageNumber={pane.activePageNumber}

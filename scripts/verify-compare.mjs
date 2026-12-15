@@ -314,6 +314,88 @@ async function run() {
     assert.equal(hasNativeOption, true);
     await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
     await cdp.waitLayoutSettle(120);
+
+    // 3b. Verify .docx default fit-width (no right-edge clipping) + monotonic shrink to 25% on both .docx and .pdf
+    const docxFitCheck = await cdp.evalJson(`(() => {
+      const scrollEl = document.querySelector('[data-testid="compare-docx-viewer-pane-1"]');
+      const secEl = scrollEl?.querySelector('.docx-wrapper section.docx');
+      if (!scrollEl || !secEl) return { ok: false };
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const secRect = secEl.getBoundingClientRect();
+      return {
+        ok: true,
+        scrollWidth: Math.round(scrollEl.clientWidth),
+        sectionVisualWidth: Math.round(secRect.width),
+        sectionRight: Math.round(secRect.right),
+        scrollRight: Math.round(scrollRect.right),
+      };
+    })()`);
+    assert.equal(docxFitCheck.ok, true);
+    assert.ok(
+      docxFitCheck.sectionRight <= docxFitCheck.scrollRight + 2,
+      `DOCX page right edge (${docxFitCheck.sectionRight}) must fit inside pane viewport (${docxFitCheck.scrollRight})`
+    );
+
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-1"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const docxInitLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-1"]')?.textContent?.trim() || ''`);
+    assert.ok(docxInitLabel.startsWith('适宽'), `Expected DOCX default fit-width label, got ${docxInitLabel}`);
+    for (let s = 0; s < 10; s++) {
+      await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-out-pane-1"]')?.click()`);
+      await cdp.waitLayoutSettle(40);
+    }
+    const docxMinCheck = await cdp.evalJson(`({
+      label: document.querySelector('[data-testid="compare-pane-zoom-label-pane-1"]')?.textContent?.trim() || '',
+      minVisualW: Math.round(document.querySelector('[data-testid="compare-docx-viewer-pane-1"] .docx-wrapper section.docx')?.getBoundingClientRect().width || 0),
+    })`);
+    assert.equal(docxMinCheck.label, '25%', `DOCX zoom-out must reach 25%, got ${docxMinCheck.label}`);
+    assert.ok(docxMinCheck.minVisualW < docxFitCheck.sectionVisualWidth, `DOCX at 25% (${docxMinCheck.minVisualW}px) must visually shrink below fit-width (${docxFitCheck.sectionVisualWidth}px)`);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-fit-pane-1"]')?.click()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+
+    // Verify Ctrl+Wheel zooms out DOCX cleanly and reset restores fit-width
+    await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-testid="compare-docx-viewer-pane-1"]');
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true }));
+    })()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-1"]').click()`);
+    await cdp.waitLayoutSettle(120);
+    const docxWheelLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-1"]')?.textContent?.trim() || ''`);
+    assert.ok(!docxWheelLabel.startsWith('适宽') && docxWheelLabel.endsWith('%'), `Ctrl+Wheel should transition to manual %, got ${docxWheelLabel}`);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-fit-pane-1"]')?.click()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+
+    // Verify PDF stepping '-' from 适宽 shrinks monotonically without jumping upward to 90%
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(150);
+    const pdfInitLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-2"]')?.textContent?.trim() || ''`);
+    const pdfFitMatch = pdfInitLabel.match(/(\d+)%/);
+    assert.ok(pdfFitMatch, `Expected PDF fit-width readout to contain fitted percentage, got ${pdfInitLabel}`);
+    const pdfFitPct = Number(pdfFitMatch[1]);
+    assert.ok(pdfInitLabel.startsWith('适宽'), `Expected PDF default fit-width label, got ${pdfInitLabel}`);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-out-pane-2"]')?.click()`);
+    await cdp.waitLayoutSettle(150);
+    const pdfFirstStepLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-2"]')?.textContent?.trim() || ''`);
+    const pdfFirstStepMatch = pdfFirstStepLabel.match(/(\d+)%/);
+    const pdfFirstStepPct = pdfFirstStepMatch ? Number(pdfFirstStepMatch[1]) : 0;
+    assert.ok(pdfFirstStepPct > 0 && pdfFirstStepPct < pdfFitPct, `PDF '-' from ${pdfInitLabel} must shrink strictly, got ${pdfFirstStepLabel}`);
+    for (let s = 0; s < 10; s++) {
+      await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-out-pane-2"]')?.click()`);
+      await cdp.waitLayoutSettle(40);
+    }
+    const pdfMinLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-2"]')?.textContent?.trim() || ''`);
+    assert.equal(pdfMinLabel, '25%', `PDF zoom-out must reach 25%, got ${pdfMinLabel}`);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-fit-pane-2"]')?.click()`);
+    await cdp.waitLayoutSettle(150);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+    console.log('PASS: DOCX & PDF default 适宽 (no right clipping), monotonic shrink to 25%, Ctrl+Wheel & reset verified');
+    await cdp.waitLayoutSettle(120);
     console.log('PASS: Pane 2 Next > stepped cleanly to 2/4 (.pdf), symmetrical aligned headers & top bar alignment verified');
 
     // Cross-pane lazy search across unindexed .docx + .pdf
@@ -386,6 +468,14 @@ async function run() {
       if (opt) opt.click();
     })()`);
     await cdp.waitLayoutSettle(200);
+
+    // 6b. Pane 2 just switched from .pdf/.xlsx to 04_notes.md -> stale fittedZoomPercent must be cleared (never show old % on .md)
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-2"]').click()`);
+    await cdp.waitLayoutSettle(120);
+    const mdZoomLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-2"]')?.textContent?.trim() || ''`);
+    assert.equal(mdZoomLabel, '适宽', `Switching into .md must clear stale fitted % from previous PDF/DOCX, got ${mdZoomLabel}`);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(100);
 
     // 7. Test quoted path entry via popover, empty-dir in-pane fallback card, nonexistent error card, and Explorer auto-bind
     await cdp.evalJson(`(async () => {
@@ -653,6 +743,31 @@ async function run() {
     assert.equal(explorerRootCheck.pane2Dir, 'browser://nav_root');
     assert.equal(explorerRootCheck.pane1Dir, 'browser://baseline_dir');
     console.log('PASS: Multi-level directory up/down & breadcrumb navigation + per-pane isolation verified');
+
+    // 7e. Shrink pane-1 to manual 25%, wait for localStorage persist, reload app, and verify manual 25% survives hydration
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-1"]').click()`);
+    await cdp.waitLayoutSettle(120);
+    for (let s = 0; s < 10; s++) {
+      await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-out-pane-1"]')?.click()`);
+      await cdp.waitLayoutSettle(30);
+    }
+    const preReloadLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-1"]')?.textContent?.trim() || ''`);
+    assert.equal(preReloadLabel, '25%');
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await sleep(500);
+    await cdp.send('Page.reload', {});
+    await sleep(900);
+    await cdp.evalJson(`document.querySelectorAll('aside nav button')[4]?.click()`);
+    await cdp.waitLayoutSettle(400);
+    await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-1"]')?.click()`);
+    await cdp.waitLayoutSettle(150);
+    const postReloadLabel = await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-label-pane-1"]')?.textContent?.trim() || ''`);
+    assert.equal(postReloadLabel, '25%', `Manual 25% zoomMode must persist across reload hydration, got ${postReloadLabel}`);
+    await cdp.evalJson(`document.querySelector('[data-testid="compare-pane-zoom-fit-pane-1"]')?.click()`);
+    await cdp.waitLayoutSettle(120);
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(120);
+    console.log('PASS: Stale fittedZoom clearing (.docx/.pdf -> .md) and manual 25% reload persistence verified');
 
     // Switch theme to Light briefly for visual capture & 1280x800 check
     await cdp.evalJson(`document.querySelector('[data-testid="sidebar-settings-btn"]').click()`);

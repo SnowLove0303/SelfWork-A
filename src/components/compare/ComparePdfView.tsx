@@ -8,7 +8,18 @@ import {
 } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import { FileWarning } from 'lucide-react';
-import type { CompareFileRef, ComparePdfPageText, SearchMatchItem } from '../../types/compare.ts';
+import type {
+  CompareFileRef,
+  ComparePdfPageText,
+  CompareZoomMode,
+  SearchMatchItem,
+} from '../../types/compare.ts';
+import { COMPARE_ZOOM_POLICY } from './formatRegistry.ts';
+import {
+  clampZoomPercent,
+  normalizeZoomMode,
+  resolveEffectiveZoomPercent,
+} from '../../utils/compareZoomEngine.ts';
 import { readCompareFileBytes } from '../../services/compareBridge.ts';
 
 export type PdfViewEngineMode = 'native' | 'pdfjs' | 'text';
@@ -16,6 +27,32 @@ export type PdfViewEngineMode = 'native' | 'pdfjs' | 'text';
 export function supportsNativePdfPlugin(): boolean {
   if (typeof navigator === 'undefined') return false;
   return navigator.pdfViewerEnabled !== false;
+}
+
+function applyPdfViewerScale(
+  viewer: PDFViewer,
+  containerEl: HTMLDivElement | null,
+  zoomMode: CompareZoomMode | undefined,
+  zoomPercent: number,
+  onFittedPercentChange?: (fittedPercent: number) => void
+): void {
+  const mode = normalizeZoomMode(zoomMode);
+  if (mode === 'fit_width') {
+    if (containerEl && containerEl.clientWidth <= 48) return;
+    viewer.currentScaleValue = 'page-width';
+    const rawPercent = Math.round((viewer.currentScale || 1) * 100);
+    const boundedFit = resolveEffectiveZoomPercent(
+      { zoomMode: 'fit_width', zoomPercent: 100 },
+      rawPercent,
+      COMPARE_ZOOM_POLICY
+    );
+    if (rawPercent > boundedFit) {
+      viewer.currentScaleValue = String(boundedFit / 100);
+    }
+    onFittedPercentChange?.(boundedFit);
+  } else {
+    viewer.currentScaleValue = String(clampZoomPercent(zoomPercent, COMPARE_ZOOM_POLICY) / 100);
+  }
 }
 
 interface ComparePdfViewProps {
@@ -28,6 +65,8 @@ interface ComparePdfViewProps {
   isScannedPdf?: boolean;
   isIndexed?: boolean;
   zoomPercent: number;
+  zoomMode?: CompareZoomMode;
+  onFittedPercentChange?: (fittedPercent: number) => void;
   activePageNumber: number;
   onChangePageNumber: (page: number) => void;
   viewMode?: PdfViewEngineMode;
@@ -49,6 +88,8 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
   isScannedPdf,
   isIndexed,
   zoomPercent,
+  zoomMode = 'fit_width',
+  onFittedPercentChange,
   activePageNumber,
   onChangePageNumber,
   viewMode = 'pdfjs',
@@ -72,6 +113,10 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
   onChangePageNumberRef.current = onChangePageNumber;
   const zoomPercentRef = useRef(zoomPercent);
   zoomPercentRef.current = zoomPercent;
+  const zoomModeRef = useRef(zoomMode);
+  zoomModeRef.current = zoomMode;
+  const onFittedPercentChangeRef = useRef(onFittedPercentChange);
+  onFittedPercentChangeRef.current = onFittedPercentChange;
   const activeSearchQueryRef = useRef(activeSearchQuery);
   activeSearchQueryRef.current = activeSearchQuery;
   const onTotalPagesChangeRef = useRef(onTotalPagesChange);
@@ -106,8 +151,12 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
     const base = streamUrl || blobUrl;
     if (!base) return '';
     const pageFrag = Math.max(1, activePageNumber);
-    return `${base}#page=${pageFrag}&zoom=${zoomPercent}`;
-  }, [streamUrl, blobUrl, activePageNumber, zoomPercent]);
+    const zoomFrag =
+      normalizeZoomMode(zoomMode) === 'fit_width'
+        ? 'page-width'
+        : String(clampZoomPercent(zoomPercent, COMPARE_ZOOM_POLICY));
+    return `${base}#page=${pageFrag}&zoom=${zoomFrag}`;
+  }, [streamUrl, blobUrl, activePageNumber, zoomMode, zoomPercent]);
 
   useEffect(() => {
     if (effectiveMode === 'text') {
@@ -150,8 +199,13 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
 
     const onPagesInit = () => {
       if (!active) return;
-      const curZoom = zoomPercentRef.current;
-      pdfViewer.currentScaleValue = curZoom === 100 ? 'page-width' : String(curZoom / 100);
+      applyPdfViewerScale(
+        pdfViewer,
+        containerRef.current,
+        zoomModeRef.current,
+        zoomPercentRef.current,
+        onFittedPercentChangeRef.current
+      );
       const curPage = activePageNumberRef.current;
       if (curPage > 1 && curPage <= (pdfViewer.pagesCount || 1)) {
         pdfViewer.currentPageNumber = curPage;
@@ -251,20 +305,24 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveMode, streamUrl, binaryData, paneId]);
 
-  // Live sync zoom & container width (auto fit-width when zoomPercent === 100) into official PDFViewer
+  // Live sync zoom & container width (auto fit-width when zoomMode === 'fit_width') into official PDFViewer
   useEffect(() => {
     if (effectiveMode !== 'pdfjs') return;
+    const mode = normalizeZoomMode(zoomMode);
     const applyScale = () => {
       const viewer = pdfViewerRef.current;
-      const el = containerRef.current;
       if (!viewer || viewer.pagesCount <= 0) return;
-      if (zoomPercent === 100 && el && el.clientWidth <= 48) return;
-      viewer.currentScaleValue =
-        zoomPercent === 100 ? 'page-width' : String(zoomPercent / 100);
+      applyPdfViewerScale(
+        viewer,
+        containerRef.current,
+        mode,
+        zoomPercent,
+        onFittedPercentChangeRef.current
+      );
     };
     applyScale();
 
-    if (zoomPercent !== 100 || !containerRef.current || typeof ResizeObserver === 'undefined') {
+    if (mode !== 'fit_width' || !containerRef.current || typeof ResizeObserver === 'undefined') {
       return;
     }
     let rafId = 0;
@@ -277,7 +335,7 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [effectiveMode, zoomPercent]);
+  }, [effectiveMode, zoomMode, zoomPercent]);
 
   // Live sync Global Search highlights via Mozilla PDFFindController
   useEffect(() => {

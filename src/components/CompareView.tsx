@@ -34,7 +34,16 @@ import {
   dragSplitBoundary,
   normalizeSplitWeights,
 } from '../utils/splitLayoutEngine.ts';
-import { COMPARE_SPLIT_POLICY, COMPARE_SWITCH_POLICY } from './compare/formatRegistry.ts';
+import {
+  COMPARE_SPLIT_POLICY,
+  COMPARE_SWITCH_POLICY,
+  COMPARE_ZOOM_POLICY,
+} from './compare/formatRegistry.ts';
+import {
+  normalizeZoomMode,
+  resetPaneZoomFitWidth,
+  stepPaneZoom,
+} from '../utils/compareZoomEngine.ts';
 import { createChannelCoalescer } from '../utils/switchCoalesceEngine.ts';
 import {
   buildBoundFolderQueue,
@@ -150,6 +159,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [nativePickerOpen, setNativePickerOpen] = useState(false);
   const [nativeEngineOffByPaneId, setNativeEngineOffByPaneId] = useState<Record<string, boolean>>({});
   const [nativeFailedByPaneId, setNativeFailedByPaneId] = useState<Record<string, string | null>>({});
+  const [fittedZoomByPaneId, setFittedZoomByPaneId] = useState<Record<string, number>>({});
   const [splitRatios, setSplitRatios] = useState<Required<CompareSplitRatioState>>({
     cols2: [0.5, 0.5],
     cols3: [1 / 3, 1 / 3, 1 / 3],
@@ -246,6 +256,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
     setNativeFailedByPaneId((prev) =>
       prev[paneId] ? { ...prev, [paneId]: null } : prev
     );
+    setFittedZoomByPaneId((prev) => {
+      if (!(paneId in prev)) return prev;
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
 
     const hasExistingDoc = Boolean(docsByPaneIdRef.current[paneId]);
     const nextLoadStatus: ComparePaneState['loadStatus'] = hasExistingDoc ? 'ready' : 'loading';
@@ -683,6 +699,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           isPinned: saved.isPinned,
           activeFile: saved.activeFile,
           zoomPercent: saved.zoomPercent,
+          zoomMode: normalizeZoomMode(saved.zoomMode),
           activeSheetIndex: saved.activeSheetIndex,
         }));
         setPanes(nextPanes);
@@ -1186,6 +1203,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       isPinned: sp.isPinned,
       activeFile: sp.activeFile,
       zoomPercent: sp.zoomPercent,
+      zoomMode: normalizeZoomMode(sp.zoomMode),
       activeSheetIndex: sp.activeSheetIndex,
     }));
     setPanes(restoredPanes);
@@ -1723,6 +1741,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                                   ...p,
                                   activeFile: null,
                                   boundFolder: null,
+                                  ...resetPaneZoomFitWidth(),
                                   externallyModified: false,
                                   loadStatus: 'idle',
                                   loadError: null,
@@ -1730,6 +1749,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
                               : p
                           )
                         );
+                        setFittedZoomByPaneId((prev) => {
+                          if (!(id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[id];
+                          return next;
+                        });
                         setDocsByPaneId((prev) => {
                           const next = { ...prev };
                           delete next[id];
@@ -1739,11 +1764,30 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       onToggleMaximize={(id) =>
                         setMaximizedPaneId((prev) => (prev === id ? null : id))
                       }
+                      fittedZoomPercent={fittedZoomByPaneId[pane.id]}
+                      onFittedZoomChange={(id, fittedPercent) =>
+                        setFittedZoomByPaneId((prev) =>
+                          prev[id] === fittedPercent ? prev : { ...prev, [id]: fittedPercent }
+                        )
+                      }
+                      onResetZoomFitWidth={(id) =>
+                        setPanes((prev) =>
+                          prev.map((p) => (p.id === id ? { ...p, ...resetPaneZoomFitWidth() } : p))
+                        )
+                      }
                       onChangeZoom={(id, delta) =>
                         setPanes((prev) =>
                           prev.map((p) =>
                             p.id === id
-                              ? { ...p, zoomPercent: Math.max(60, Math.min(180, p.zoomPercent + delta)) }
+                              ? {
+                                  ...p,
+                                  ...stepPaneZoom(
+                                    { zoomMode: p.zoomMode, zoomPercent: p.zoomPercent },
+                                    delta,
+                                    fittedZoomByPaneId[id],
+                                    COMPARE_ZOOM_POLICY
+                                  ),
+                                }
                               : p
                           )
                         )

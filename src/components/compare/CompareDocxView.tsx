@@ -1,10 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { renderAsync } from 'docx-preview';
+import type { CompareZoomMode } from '../../types/compare.ts';
+import { COMPARE_ZOOM_POLICY } from './formatRegistry.ts';
+import {
+  computeFitWidthZoomPercent,
+  resolveEffectiveZoomPercent,
+} from '../../utils/compareZoomEngine.ts';
 
 interface CompareDocxViewProps {
   paneId: string;
   binaryData: Uint8Array;
   zoomPercent: number;
+  zoomMode?: CompareZoomMode;
+  onFittedPercentChange?: (fittedPercent: number) => void;
   searchQuery: string;
   fallbackHtml?: string;
   onScrollRatioChange?: (paneId: string, ratio: number) => void;
@@ -58,6 +66,8 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
   paneId,
   binaryData,
   zoomPercent,
+  zoomMode = 'fit_width',
+  onFittedPercentChange,
   searchQuery,
   fallbackHtml,
   onScrollRatioChange,
@@ -67,6 +77,45 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
   const stageRef = useRef<HTMLDivElement>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [renderedReady, setRenderedReady] = useState(false);
+  const [fittedPercent, setFittedPercent] = useState<number>(100);
+  const onFittedPercentChangeRef = useRef(onFittedPercentChange);
+  onFittedPercentChangeRef.current = onFittedPercentChange;
+
+  const recomputeFitWidth = useCallback(() => {
+    const scrollEl = scrollRef.current;
+    const stageEl = stageRef.current;
+    if (!scrollEl || !stageEl) return;
+    const viewportWidth = scrollEl.clientWidth;
+    if (viewportWidth <= 0) return;
+
+    const sections = stageEl.querySelectorAll('section');
+    let maxSectionWidth = 0;
+    sections.forEach((sec) => {
+      const w = (sec as HTMLElement).offsetWidth;
+      if (w > maxSectionWidth) maxSectionWidth = w;
+    });
+
+    const wrapper = stageEl.querySelector('.docx-wrapper') as HTMLElement | null;
+    let wrapperPaddingX = 0;
+    if (wrapper) {
+      const style = window.getComputedStyle(wrapper);
+      wrapperPaddingX =
+        (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    }
+
+    const naturalContentWidth =
+      maxSectionWidth > 0
+        ? maxSectionWidth + wrapperPaddingX
+        : COMPARE_ZOOM_POLICY.fallbackContentWidthPx;
+
+    const nextFit = computeFitWidthZoomPercent(
+      viewportWidth,
+      naturalContentWidth,
+      COMPARE_ZOOM_POLICY
+    );
+    setFittedPercent((prev) => (prev === nextFit ? prev : nextFit));
+    onFittedPercentChangeRef.current?.(nextFit);
+  }, []);
 
   useEffect(() => {
     registerScrollContainer?.(paneId, scrollRef.current);
@@ -137,6 +186,29 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
     applySearchHighlightToDom(stageRef.current, searchQuery);
   }, [renderedReady, searchQuery]);
 
+  useEffect(() => {
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) return;
+    recomputeFitWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(recomputeFitWidth);
+    });
+    ro.observe(scrollEl);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [renderedReady, recomputeFitWidth]);
+
+  const effectiveZoom = resolveEffectiveZoomPercent(
+    { zoomMode, zoomPercent },
+    fittedPercent,
+    COMPARE_ZOOM_POLICY
+  );
+
   if (renderError && fallbackHtml) {
     return (
       <div
@@ -168,8 +240,9 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
     >
       <div
         ref={stageRef}
+        data-testid={`compare-docx-stage-${paneId}`}
         className="vk-docx-preview-host"
-        style={{ zoom: zoomPercent / 100 }}
+        style={{ zoom: effectiveZoom / 100 }}
       />
     </div>
   );

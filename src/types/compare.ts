@@ -152,6 +152,17 @@ export interface DecodedCompareDocument {
   loadedAtMs: number;
 }
 
+export type CompareZoomMode = 'fit_width' | 'manual';
+
+export interface CompareZoomPolicy {
+  readonly minPercent: number;
+  readonly maxPercent: number;
+  readonly stepPercent: number;
+  readonly fitMaxPercent: number;
+  readonly fitPaddingPx: number;
+  readonly fallbackContentWidthPx: number;
+}
+
 export interface ComparePaneState {
   id: string;
   title: string;
@@ -159,6 +170,7 @@ export interface ComparePaneState {
   activeFile: CompareFileRef | null;
   boundFolder: BoundFolderQueue | null;
   zoomPercent: number;
+  zoomMode?: CompareZoomMode;
   activeSheetIndex: number;
   activePageNumber: number;
   externallyModified: boolean;
@@ -250,6 +262,7 @@ export interface CompareWorkspaceSnapshot {
     boundSortOrder: QueueSortOrder;
     boundIndex: number;
     zoomPercent: number;
+    zoomMode?: CompareZoomMode;
     activeSheetIndex: number;
   }>;
 }
