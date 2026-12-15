@@ -423,8 +423,12 @@ export async function pickCompareFile(): Promise<CompareFileRef | null> {
 }
 
 export async function readCompareFileBytes(
-  fileRef: CompareFileRef
+  fileRef: CompareFileRef,
+  signal?: AbortSignal
 ): Promise<{ bytes: Uint8Array; updatedRef: CompareFileRef }> {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   if (fileRef.sourceKind === 'browser_file') {
     const cached = browserFileStore.get(fileRef.path);
     if (!cached) {
@@ -444,6 +448,9 @@ export async function readCompareFileBytes(
   const dto = await tauriInvoke<TauriFilePayloadDto>('compare_read_local_file', {
     filePath: fileRef.path,
   });
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   const bytes = base64ToUint8Array(dto.base64Content);
   return {
     bytes,
@@ -460,23 +467,33 @@ export async function readCompareFileBytes(
 }
 
 export async function fetchCompareFileBytesFast(
-  fileRef: CompareFileRef
+  fileRef: CompareFileRef,
+  signal?: AbortSignal
 ): Promise<{ bytes: Uint8Array; updatedRef: CompareFileRef; streamUrl?: string }> {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   if (fileRef.sourceKind === 'local_file' && isDesktopTauriRuntime()) {
     const streamUrl = await getLocalRawStreamUrl(fileRef.path);
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
     if (streamUrl) {
       try {
-        const res = await fetch(streamUrl);
+        const res = await fetch(streamUrl, { signal });
         if (res.ok) {
           const buf = await res.arrayBuffer();
           return { bytes: new Uint8Array(buf), updatedRef: fileRef, streamUrl };
         }
-      } catch {
+      } catch (err) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          throw err;
+        }
         // Fallback to Tauri IPC command when local HTTP is unreachable
       }
     }
   }
-  return readCompareFileBytes(fileRef);
+  return readCompareFileBytes(fileRef, signal);
 }
 
 export async function convertOfficeToPdf(fileRef: CompareFileRef): Promise<{
@@ -657,7 +674,8 @@ export async function attachNativePreviewSlot(
   paneId: string,
   filePath: string,
   rect: NativePreviewRect,
-  visible: boolean
+  visible: boolean,
+  attachSeq?: number
 ): Promise<NativePreviewAttachResult> {
   if (!isDesktopTauriRuntime()) {
     return { attached: false, reason: '非桌面运行环境' };
@@ -667,16 +685,18 @@ export async function attachNativePreviewSlot(
     filePath,
     rect,
     visible,
+    attachSeq,
   });
 }
 
 export async function resizeNativePreviewSlot(
   paneId: string,
   rect: NativePreviewRect,
-  visible: boolean
+  visible: boolean,
+  attachSeq?: number
 ): Promise<void> {
   if (!isDesktopTauriRuntime()) return;
-  await tauriInvoke('compare_native_preview_resize', { paneId, rect, visible }).catch(() => undefined);
+  await tauriInvoke('compare_native_preview_resize', { paneId, rect, visible, attachSeq }).catch(() => undefined);
 }
 
 export async function setNativePreviewsSuspended(suspended: boolean): Promise<void> {
@@ -684,9 +704,9 @@ export async function setNativePreviewsSuspended(suspended: boolean): Promise<vo
   await tauriInvoke('compare_native_preview_set_suspended', { suspended }).catch(() => undefined);
 }
 
-export async function detachNativePreviewSlot(paneId: string): Promise<void> {
+export async function detachNativePreviewSlot(paneId: string, expectedSeq?: number): Promise<void> {
   if (!isDesktopTauriRuntime()) return;
-  await tauriInvoke('compare_native_preview_detach', { paneId }).catch(() => undefined);
+  await tauriInvoke('compare_native_preview_detach', { paneId, expectedSeq }).catch(() => undefined);
 }
 
 export async function statCompareLocalFiles(paths: string[]): Promise<FileStatFingerprint[]> {

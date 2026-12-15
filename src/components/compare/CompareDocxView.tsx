@@ -77,40 +77,56 @@ export const CompareDocxView: React.FC<CompareDocxViewProps> = ({
     let active = true;
     const host = stageRef.current;
     if (!host) return;
-    host.innerHTML = '';
     setRenderError(null);
     setRenderedReady(false);
 
-    const copy = new Uint8Array(binaryData);
-    renderAsync(copy.buffer, host, undefined, {
-      className: 'docx',
-      inWrapper: true,
-      ignoreWidth: false,
-      ignoreHeight: false,
-      ignoreFonts: false,
-      breakPages: true,
-      renderHeaders: true,
-      renderFooters: true,
-      renderFootnotes: true,
-      renderEndnotes: true,
-      useBase64URL: true,
-      ignoreLastRenderedPageBreak: false,
-    })
-      .then(() => {
-        if (!active) return;
-        setRenderedReady(true);
-        if (searchQuery.trim()) {
-          applySearchHighlightToDom(host, searchQuery);
-        }
+    let runHost: HTMLDivElement | null = null;
+    let inflightRender: Promise<void> | null = null;
+    const mountTimer = setTimeout(() => {
+      if (!active || !stageRef.current) return;
+      host.innerHTML = '';
+      runHost = document.createElement('div');
+      runHost.className = 'w-full';
+      host.appendChild(runHost);
+      const copy = new Uint8Array(binaryData);
+      inflightRender = renderAsync(copy.buffer, runHost, undefined, {
+        className: 'docx',
+        inWrapper: true,
+        ignoreWidth: false,
+        ignoreHeight: false,
+        ignoreFonts: false,
+        breakPages: true,
+        renderHeaders: true,
+        renderFooters: true,
+        renderFootnotes: true,
+        renderEndnotes: true,
+        useBase64URL: true,
+        ignoreLastRenderedPageBreak: false,
       })
-      .catch((err) => {
-        if (!active) return;
-        setRenderError(err instanceof Error ? err.message : String(err));
-      });
+        .then(() => {
+          if (!active || !runHost) return;
+          setRenderedReady(true);
+          if (searchQuery.trim()) {
+            applySearchHighlightToDom(runHost, searchQuery);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setRenderError(err instanceof Error ? err.message : String(err));
+        });
+    }, 0);
 
     return () => {
       active = false;
-      host.innerHTML = '';
+      clearTimeout(mountTimer);
+      const ownedHost = runHost;
+      if (inflightRender) {
+        void inflightRender.finally(() => {
+          ownedHost?.remove();
+        });
+      } else {
+        ownedHost?.remove();
+      }
     };
     // Re-render document only when binaryData buffer updates
     // eslint-disable-next-line react-hooks/exhaustive-deps

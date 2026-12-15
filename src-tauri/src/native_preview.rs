@@ -7,7 +7,81 @@
 //! whenever modals, popovers, diff views, or other modules are active.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
+
+#[derive(Debug, Default)]
+pub(crate) struct SlotGenerationTracker {
+    high_water: HashMap<String, u64>,
+}
+
+impl SlotGenerationTracker {
+    pub(crate) fn accept_attach(&mut self, pane_id: &str, client_seq: Option<u64>) -> Option<u64> {
+        let cur = self.high_water.get(pane_id).copied().unwrap_or(0);
+        match client_seq {
+            Some(seq) => {
+                if seq == 0 || seq < cur {
+                    return None;
+                }
+                self.high_water.insert(pane_id.to_string(), seq);
+                Some(seq)
+            }
+            None => {
+                let next = cur.saturating_add(1);
+                self.high_water.insert(pane_id.to_string(), next);
+                Some(next)
+            }
+        }
+    }
+
+    pub(crate) fn is_generation_live(&self, pane_id: &str, gen: u64) -> bool {
+        self.high_water.get(pane_id).copied().unwrap_or(0) <= gen
+    }
+
+    pub(crate) fn should_accept_resize(
+        &self,
+        pane_id: &str,
+        slot_gen: u64,
+        client_seq: Option<u64>,
+    ) -> bool {
+        if !self.is_generation_live(pane_id, slot_gen) {
+            return false;
+        }
+        match client_seq {
+            Some(seq) => seq == slot_gen,
+            None => true,
+        }
+    }
+
+    pub(crate) fn decide_detach(
+        &mut self,
+        pane_id: &str,
+        slot_gen: Option<u64>,
+        expected_seq: Option<u64>,
+    ) -> bool {
+        let cur = self.high_water.get(pane_id).copied().unwrap_or(0);
+        match expected_seq {
+            Some(exp) => {
+                if exp < cur {
+                    return false;
+                }
+                if let Some(g) = slot_gen {
+                    if g != exp {
+                        return false;
+                    }
+                }
+                self.high_water
+                    .insert(pane_id.to_string(), exp.saturating_add(1));
+                true
+            }
+            None => {
+                self.high_water
+                    .insert(pane_id.to_string(), cur.saturating_add(1));
+                true
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -248,6 +322,7 @@ mod win32_impl {
         fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
         fn GetWindow(hwnd: isize, u_cmd: u32) -> isize;
         fn InvalidateRect(hwnd: isize, lp_rect: *const Rect, b_erase: i32) -> i32;
+        fn IsWindow(hwnd: isize) -> i32;
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -435,6 +510,7 @@ mod win32_impl {
     }
 
     struct NativeSlot {
+        generation: u64,
         clsid: String,
         handler_name: Option<String>,
         handler_ptr: *mut c_void,
@@ -446,7 +522,7 @@ mod win32_impl {
 
     impl NativeSlot {
         unsafe fn dispose(mut self) {
-            if self.host_hwnd != 0 {
+            if self.host_hwnd != 0 && IsWindow(self.host_hwnd) != 0 {
                 let _ = ShowWindow(self.host_hwnd, SW_HIDE);
             }
             if !self.handler_ptr.is_null() {
@@ -454,15 +530,16 @@ mod win32_impl {
                 com_release(self.handler_ptr);
                 self.handler_ptr = std::ptr::null_mut();
             }
-            if self.host_hwnd != 0 {
+            if self.host_hwnd != 0 && IsWindow(self.host_hwnd) != 0 {
                 let _ = DestroyWindow(self.host_hwnd);
-                self.host_hwnd = 0;
             }
+            self.host_hwnd = 0;
         }
     }
 
     thread_local! {
         static NATIVE_SLOTS: RefCell<HashMap<String, NativeSlot>> = RefCell::new(HashMap::new());
+        static PANE_GENERATIONS: RefCell<SlotGenerationTracker> = RefCell::new(SlotGenerationTracker::default());
     }
 
     unsafe fn create_com_handler(clsid_str: &str) -> Result<*mut c_void, String> {
@@ -535,6 +612,7 @@ mod win32_impl {
         file_path: String,
         rect: NativePreviewRect,
         visible: bool,
+        attach_seq: Option<u64>,
     ) -> Result<NativePreviewAttachResult, String> {
         let trimmed = crate::strip_outer_quotes(&file_path).to_string();
         let path = Path::new(&trimmed);
@@ -565,7 +643,14 @@ mod win32_impl {
         let handler_name_clone = handler_name.clone();
 
         run_on_main_sync(app, move || unsafe {
-            ensure_clipping_styles(parent_hwnd);
+            let Some(gen_token) = PANE_GENERATIONS.with(|g| g.borrow_mut().accept_attach(&pane_id, attach_seq)) else {
+                return Ok(NativePreviewAttachResult {
+                    attached: false,
+                    handler_name: handler_name_clone,
+                    clsid: Some(clsid_clone),
+                    reason: Some("已被更新的预览请求取代".to_string()),
+                });
+            };
 
             let local_rect = Rect {
                 left: 0,
@@ -574,70 +659,86 @@ mod win32_impl {
                 bottom: rect.height.max(1),
             };
 
-            NATIVE_SLOTS.with(|cell| {
-                let mut slots = cell.borrow_mut();
+            // Pop any existing slot BEFORE calling any Win32/COM FFI to avoid RefCell re-entrancy panics.
+            let popped = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&pane_id));
+            if let Some(mut existing) = popped {
+                let reusable = existing.clsid == clsid_clone
+                    && existing.current_file == trimmed
+                    && existing.host_hwnd != 0
+                    && IsWindow(existing.host_hwnd) != 0;
+                if reusable {
+                    existing.generation = gen_token;
+                    existing.rect = rect.clone();
+                    existing.visible = visible;
+                    let _ = SetWindowPos(
+                        existing.host_hwnd,
+                        HWND_TOP,
+                        rect.x,
+                        rect.y,
+                        rect.width.max(1),
+                        rect.height.max(1),
+                        SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
+                    );
+                    let _ = ShowWindow(
+                        existing.host_hwnd,
+                        if visible { SW_SHOWNA } else { SW_HIDE },
+                    );
+                    let _ = preview_handler_set_rect(existing.handler_ptr, &local_rect);
+                    let _ = InvalidateRect(existing.host_hwnd, std::ptr::null(), 1);
 
-                // Reuse existing slot only for identical file resize/show transitions;
-                // always recreate single-use COM proxies and host HWNDs on file switches.
-                if let Some(existing) = slots.get_mut(&pane_id) {
-                    if existing.clsid == clsid_clone && existing.current_file == trimmed {
-                        existing.rect = rect.clone();
-                        existing.visible = visible;
-                        let _ = SetWindowPos(
-                            existing.host_hwnd,
-                            HWND_TOP,
-                            rect.x,
-                            rect.y,
-                            rect.width.max(1),
-                            rect.height.max(1),
-                            SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
-                        );
-                        let _ = ShowWindow(
-                            existing.host_hwnd,
-                            if visible { SW_SHOWNA } else { SW_HIDE },
-                        );
-                        let _ = preview_handler_set_rect(existing.handler_ptr, &local_rect);
-                        let _ = InvalidateRect(existing.host_hwnd, std::ptr::null(), 1);
-                        return Ok(NativePreviewAttachResult {
-                            attached: true,
-                            handler_name: existing.handler_name.clone(),
-                            clsid: Some(clsid_clone),
-                            reason: None,
-                        });
-                    }
-
-                    // Different file or handler: dispose cleanly before mounting fresh host/COM
-                    if let Some(old) = slots.remove(&pane_id) {
-                        old.dispose();
-                    }
-                }
-
-                let host_hwnd = create_host_child_hwnd(parent_hwnd, &rect);
-                if host_hwnd == 0 {
-                    return Ok(NativePreviewAttachResult {
-                        attached: false,
-                        handler_name: handler_name_clone,
-                        clsid: Some(clsid_clone),
-                        reason: Some("创建 Win32 子窗口句柄失败".to_string()),
-                    });
-                }
-
-                let handler_ptr = match create_com_handler(&clsid_clone) {
-                    Ok(p) => p,
-                    Err(err) => {
-                        let _ = DestroyWindow(host_hwnd);
+                    let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, gen_token));
+                    if !still_live || IsWindow(existing.host_hwnd) == 0 {
+                        existing.dispose();
                         return Ok(NativePreviewAttachResult {
                             attached: false,
                             handler_name: handler_name_clone,
                             clsid: Some(clsid_clone),
-                            reason: Some(err),
+                            reason: Some("预览挂载期间已切往下一文件".to_string()),
                         });
                     }
-                };
+                    let existing_handler_name = existing.handler_name.clone();
+                    let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id.clone(), existing));
+                    if let Some(d) = displaced {
+                        d.dispose();
+                    }
+                    return Ok(NativePreviewAttachResult {
+                        attached: true,
+                        handler_name: existing_handler_name,
+                        clsid: Some(clsid_clone),
+                        reason: None,
+                    });
+                }
+                existing.dispose();
+            }
 
-                if let Err(err) = init_handler_for_file(handler_ptr, &trimmed) {
-                    com_release(handler_ptr);
-                    let _ = DestroyWindow(host_hwnd);
+            // Re-check generation after disposing previous COM host in case nested messages superseded us.
+            if !PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, gen_token)) {
+                return Ok(NativePreviewAttachResult {
+                    attached: false,
+                    handler_name: handler_name_clone,
+                    clsid: Some(clsid_clone),
+                    reason: Some("已被更新的预览请求取代".to_string()),
+                });
+            }
+
+            ensure_clipping_styles(parent_hwnd);
+
+            let host_hwnd = create_host_child_hwnd(parent_hwnd, &rect);
+            if host_hwnd == 0 {
+                return Ok(NativePreviewAttachResult {
+                    attached: false,
+                    handler_name: handler_name_clone,
+                    clsid: Some(clsid_clone),
+                    reason: Some("创建 Win32 子窗口句柄失败".to_string()),
+                });
+            }
+
+            let handler_ptr = match create_com_handler(&clsid_clone) {
+                Ok(p) => p,
+                Err(err) => {
+                    if IsWindow(host_hwnd) != 0 {
+                        let _ = DestroyWindow(host_hwnd);
+                    }
                     return Ok(NativePreviewAttachResult {
                         attached: false,
                         handler_name: handler_name_clone,
@@ -645,58 +746,96 @@ mod win32_impl {
                         reason: Some(err),
                     });
                 }
+            };
 
-                let sw_hr = preview_handler_set_window(handler_ptr, host_hwnd, &local_rect);
-                let dp_hr = if sw_hr >= 0 {
-                    preview_handler_do_preview(handler_ptr)
-                } else {
-                    sw_hr
-                };
-
-                if dp_hr < 0 {
-                    preview_handler_unload(handler_ptr);
-                    com_release(handler_ptr);
+            if let Err(err) = init_handler_for_file(handler_ptr, &trimmed) {
+                com_release(handler_ptr);
+                if IsWindow(host_hwnd) != 0 {
                     let _ = DestroyWindow(host_hwnd);
-                    return Ok(NativePreviewAttachResult {
-                        attached: false,
-                        handler_name: handler_name_clone,
-                        clsid: Some(clsid_clone),
-                        reason: Some(format!("IPreviewHandler::DoPreview 失败: 0x{:08x}", dp_hr as u32)),
-                    });
                 }
-
-                let _ = SetWindowPos(
-                    host_hwnd,
-                    HWND_TOP,
-                    rect.x,
-                    rect.y,
-                    rect.width.max(1),
-                    rect.height.max(1),
-                    SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
-                );
-                let _ = ShowWindow(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
-                let _ = preview_handler_set_rect(handler_ptr, &local_rect);
-                let _ = InvalidateRect(host_hwnd, std::ptr::null(), 1);
-
-                slots.insert(
-                    pane_id,
-                    NativeSlot {
-                        clsid: clsid_clone.clone(),
-                        handler_name: handler_name_clone.clone(),
-                        handler_ptr,
-                        host_hwnd,
-                        current_file: trimmed,
-                        rect,
-                        visible,
-                    },
-                );
-
-                Ok(NativePreviewAttachResult {
-                    attached: true,
+                return Ok(NativePreviewAttachResult {
+                    attached: false,
                     handler_name: handler_name_clone,
                     clsid: Some(clsid_clone),
-                    reason: None,
-                })
+                    reason: Some(err),
+                });
+            }
+
+            let sw_hr = preview_handler_set_window(handler_ptr, host_hwnd, &local_rect);
+            let dp_hr = if sw_hr >= 0 {
+                preview_handler_do_preview(handler_ptr)
+            } else {
+                sw_hr
+            };
+
+            if dp_hr < 0 {
+                preview_handler_unload(handler_ptr);
+                com_release(handler_ptr);
+                if IsWindow(host_hwnd) != 0 {
+                    let _ = DestroyWindow(host_hwnd);
+                }
+                return Ok(NativePreviewAttachResult {
+                    attached: false,
+                    handler_name: handler_name_clone,
+                    clsid: Some(clsid_clone),
+                    reason: Some(format!("IPreviewHandler::DoPreview 失败: 0x{:08x}", dp_hr as u32)),
+                });
+            }
+
+            let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, gen_token));
+            if !still_live || IsWindow(host_hwnd) == 0 {
+                let stale_slot = NativeSlot {
+                    generation: gen_token,
+                    clsid: clsid_clone.clone(),
+                    handler_name: handler_name_clone.clone(),
+                    handler_ptr,
+                    host_hwnd,
+                    current_file: trimmed,
+                    rect,
+                    visible,
+                };
+                stale_slot.dispose();
+                return Ok(NativePreviewAttachResult {
+                    attached: false,
+                    handler_name: handler_name_clone,
+                    clsid: Some(clsid_clone),
+                    reason: Some("预览挂载期间已切往下一文件".to_string()),
+                });
+            }
+
+            let _ = SetWindowPos(
+                host_hwnd,
+                HWND_TOP,
+                rect.x,
+                rect.y,
+                rect.width.max(1),
+                rect.height.max(1),
+                SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { 0 },
+            );
+            let _ = ShowWindow(host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+            let _ = preview_handler_set_rect(handler_ptr, &local_rect);
+            let _ = InvalidateRect(host_hwnd, std::ptr::null(), 1);
+
+            let new_slot = NativeSlot {
+                generation: gen_token,
+                clsid: clsid_clone.clone(),
+                handler_name: handler_name_clone.clone(),
+                handler_ptr,
+                host_hwnd,
+                current_file: trimmed,
+                rect,
+                visible,
+            };
+            let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id, new_slot));
+            if let Some(d) = displaced {
+                d.dispose();
+            }
+
+            Ok(NativePreviewAttachResult {
+                attached: true,
+                handler_name: handler_name_clone,
+                clsid: Some(clsid_clone),
+                reason: None,
             })
         })
     }
@@ -706,77 +845,122 @@ mod win32_impl {
         pane_id: String,
         rect: NativePreviewRect,
         visible: bool,
+        attach_seq: Option<u64>,
     ) -> Result<(), String> {
         run_on_main_sync(app, move || unsafe {
-            NATIVE_SLOTS.with(|cell| {
-                let mut slots = cell.borrow_mut();
-                if let Some(slot) = slots.get_mut(&pane_id) {
-                    slot.rect = rect.clone();
-                    slot.visible = visible;
-                    let local_rect = Rect {
-                        left: 0,
-                        top: 0,
-                        right: rect.width.max(1),
-                        bottom: rect.height.max(1),
-                    };
-                    let _ = SetWindowPos(
-                        slot.host_hwnd,
-                        HWND_TOP,
-                        rect.x,
-                        rect.y,
-                        rect.width.max(1),
-                        rect.height.max(1),
-                        SWP_NOACTIVATE,
-                    );
-                    let _ = ShowWindow(slot.host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
-                    let _ = preview_handler_set_rect(slot.handler_ptr, &local_rect);
+            let Some(mut slot) = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&pane_id)) else {
+                return Ok(());
+            };
+            let accepted = PANE_GENERATIONS.with(|g| g.borrow().should_accept_resize(&pane_id, slot.generation, attach_seq));
+            if !accepted || slot.host_hwnd == 0 || IsWindow(slot.host_hwnd) == 0 {
+                if !PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, slot.generation))
+                    || slot.host_hwnd == 0
+                    || IsWindow(slot.host_hwnd) == 0
+                {
+                    slot.dispose();
+                } else {
+                    let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id, slot));
+                    if let Some(d) = displaced {
+                        d.dispose();
+                    }
                 }
-            });
+                return Ok(());
+            }
+
+            slot.rect = rect.clone();
+            slot.visible = visible;
+            let local_rect = Rect {
+                left: 0,
+                top: 0,
+                right: rect.width.max(1),
+                bottom: rect.height.max(1),
+            };
+            let _ = SetWindowPos(
+                slot.host_hwnd,
+                HWND_TOP,
+                rect.x,
+                rect.y,
+                rect.width.max(1),
+                rect.height.max(1),
+                SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(slot.host_hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+            let _ = preview_handler_set_rect(slot.handler_ptr, &local_rect);
+
+            let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&pane_id, slot.generation));
+            if !still_live || IsWindow(slot.host_hwnd) == 0 {
+                slot.dispose();
+            } else {
+                let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(pane_id, slot));
+                if let Some(d) = displaced {
+                    d.dispose();
+                }
+            }
             Ok(())
         })
     }
 
     pub fn set_all_visible(app: &AppHandle, visible: bool) -> Result<(), String> {
         run_on_main_sync(app, move || unsafe {
-            NATIVE_SLOTS.with(|cell| {
-                let slots = cell.borrow();
-                for slot in slots.values() {
-                    let show = visible && slot.visible;
-                    let _ = ShowWindow(slot.host_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
-                    if show {
-                        let _ = SetWindowPos(
-                            slot.host_hwnd,
-                            HWND_TOP,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                        );
-                    } else {
-                        let _ = SetWindowPos(
-                            slot.host_hwnd,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+            let keys: Vec<String> = NATIVE_SLOTS.with(|cell| cell.borrow().keys().cloned().collect());
+            for key in keys {
+                let Some(slot) = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&key)) else {
+                    continue;
+                };
+                if slot.host_hwnd == 0 || IsWindow(slot.host_hwnd) == 0 {
+                    slot.dispose();
+                    continue;
+                }
+                let show = visible && slot.visible;
+                let _ = ShowWindow(slot.host_hwnd, if show { SW_SHOWNA } else { SW_HIDE });
+                if show {
+                    let _ = SetWindowPos(
+                        slot.host_hwnd,
+                        HWND_TOP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                } else {
+                    let _ = SetWindowPos(
+                        slot.host_hwnd,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                let still_live = PANE_GENERATIONS.with(|g| g.borrow().is_generation_live(&key, slot.generation));
+                if !still_live || IsWindow(slot.host_hwnd) == 0 {
+                    slot.dispose();
+                } else {
+                    let displaced = NATIVE_SLOTS.with(|cell| cell.borrow_mut().insert(key, slot));
+                    if let Some(d) = displaced {
+                        d.dispose();
                     }
                 }
-            });
+            }
             Ok(())
         })
     }
 
-    pub fn detach(app: &AppHandle, pane_id: String) -> Result<(), String> {
+    pub fn detach(app: &AppHandle, pane_id: String, expected_seq: Option<u64>) -> Result<(), String> {
         run_on_main_sync(app, move || unsafe {
-            NATIVE_SLOTS.with(|cell| {
-                if let Some(slot) = cell.borrow_mut().remove(&pane_id) {
-                    slot.dispose();
-                }
+            let slot_gen = NATIVE_SLOTS.with(|cell| cell.borrow().get(&pane_id).map(|s| s.generation));
+            let should_detach = PANE_GENERATIONS.with(|g| {
+                g.borrow_mut().decide_detach(&pane_id, slot_gen, expected_seq)
             });
+            if !should_detach {
+                return Ok(());
+            }
+            let popped = NATIVE_SLOTS.with(|cell| cell.borrow_mut().remove(&pane_id));
+            if let Some(slot) = popped {
+                slot.dispose();
+            }
             Ok(())
         })
     }
@@ -811,14 +995,15 @@ pub async fn compare_native_preview_attach(
     file_path: String,
     rect: NativePreviewRect,
     visible: bool,
+    attach_seq: Option<u64>,
 ) -> Result<NativePreviewAttachResult, String> {
     #[cfg(windows)]
     {
-        win32_impl::attach_or_switch(&app, pane_id, file_path, rect, visible)
+        win32_impl::attach_or_switch(&app, pane_id, file_path, rect, visible, attach_seq)
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, pane_id, file_path, rect, visible);
+        let _ = (app, pane_id, file_path, rect, visible, attach_seq);
         Ok(NativePreviewAttachResult {
             attached: false,
             handler_name: None,
@@ -834,14 +1019,15 @@ pub async fn compare_native_preview_resize(
     pane_id: String,
     rect: NativePreviewRect,
     visible: bool,
+    attach_seq: Option<u64>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        win32_impl::update_rect(&app, pane_id, rect, visible)
+        win32_impl::update_rect(&app, pane_id, rect, visible, attach_seq)
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, pane_id, rect, visible);
+        let _ = (app, pane_id, rect, visible, attach_seq);
         Ok(())
     }
 }
@@ -866,14 +1052,15 @@ pub async fn compare_native_preview_set_suspended(
 pub async fn compare_native_preview_detach(
     app: tauri::AppHandle,
     pane_id: String,
+    expected_seq: Option<u64>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        win32_impl::detach(&app, pane_id)
+        win32_impl::detach(&app, pane_id, expected_seq)
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, pane_id);
+        let _ = (app, pane_id, expected_seq);
         Ok(())
     }
 }
@@ -881,6 +1068,32 @@ pub async fn compare_native_preview_detach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_generation_tracker_rejects_stale_attach_and_protects_newer_slot_from_late_detach() {
+        let mut tracker = SlotGenerationTracker::default();
+        assert_eq!(tracker.accept_attach("pane-2", Some(1)), Some(1));
+        assert_eq!(tracker.accept_attach("pane-2", Some(2)), Some(2));
+        // Out-of-order older attach is rejected
+        assert_eq!(tracker.accept_attach("pane-2", Some(1)), None);
+        assert!(!tracker.is_generation_live("pane-2", 1));
+        assert!(tracker.is_generation_live("pane-2", 2));
+        assert!(tracker.should_accept_resize("pane-2", 2, Some(2)));
+        assert!(!tracker.should_accept_resize("pane-2", 2, Some(1)));
+
+        // Late detach from seq=1 MUST NOT tear down slot owned by seq=2
+        assert!(!tracker.decide_detach("pane-2", Some(2), Some(1)));
+        assert!(tracker.is_generation_live("pane-2", 2));
+
+        // Matching detach succeeds and bumps high-water past seq=2
+        assert!(tracker.decide_detach("pane-2", Some(2), Some(2)));
+        assert!(!tracker.is_generation_live("pane-2", 2));
+
+        // Unconditional detach supersedes any in-flight lower seq
+        assert_eq!(tracker.accept_attach("pane-2", Some(5)), Some(5));
+        assert!(tracker.decide_detach("pane-2", None, None));
+        assert_eq!(tracker.accept_attach("pane-2", Some(5)), None);
+    }
 
     #[test]
     fn test_capability_lookup_handles_invalid_and_known_extensions() {

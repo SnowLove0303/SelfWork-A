@@ -259,6 +259,22 @@ export const COMPARE_SPLIT_POLICY = {
   keyboardStepFraction: 0.03,
 } as const;
 
+export interface CompareSwitchPolicy {
+  readonly settleDelayMs: number;
+  readonly burstWindowMs: number;
+  readonly leadingWhenIdle: boolean;
+  readonly nativeAttachSettleMs: number;
+  readonly statPollIntervalMs: number;
+}
+
+export const COMPARE_SWITCH_POLICY: CompareSwitchPolicy = {
+  settleDelayMs: 65,
+  burstWindowMs: 140,
+  leadingWhenIdle: true,
+  nativeAttachSettleMs: 140,
+  statPollIntervalMs: 4000,
+} as const;
+
 export const COMPARE_DECODER_ORDER: readonly CompareDecoderKind[] = [
   'swdoc',
   'markdown',

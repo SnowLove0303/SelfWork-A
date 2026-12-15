@@ -29,8 +29,9 @@ import {
   dragSplitBoundary,
   normalizeSplitWeights,
 } from '../src/utils/splitLayoutEngine.ts';
+import { createChannelCoalescer } from '../src/utils/switchCoalesceEngine.ts';
 
-function runTests() {
+async function runTests() {
   // 1. Folder Queue filtering, Office temp lock exclusion & < > carousel stepping (3 files)
   const dirEntries = [
     { name: '~$合同.docx', path: 'D:\\docs\\~$合同.docx', parentDir: 'D:\\docs', ext: 'docx', isDir: false, sizeBytes: 120, modifiedMs: 500, sourceKind: 'local_file' },
@@ -300,7 +301,70 @@ function runTests() {
     'F:\\Docs'
   );
   console.log('PASS: directory breadcrumbs & root-guarded parent path resolution pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (8 suites)');
+
+  // 9. Per-channel monotonic coalescing, AbortSignal supersession, dispose & Schema-Swap blind test
+  let fakeNow = 10_000;
+  const coalescer = createChannelCoalescer(() => fakeNow);
+  const executed = [];
+  const abortedSeqs = [];
+  const leadingPolicy = { settleDelayMs: 40, burstWindowMs: 100, leadingWhenIdle: true };
+
+  // First click on idle runs immediately
+  const t1 = coalescer.issue('ch-a', (tk) => {
+    executed.push(tk.seq);
+  }, leadingPolicy);
+  t1.signal.addEventListener('abort', () => abortedSeqs.push(t1.seq));
+  assert.deepEqual(executed, [1]);
+
+  // Burst clicks within burstWindowMs abort prior ticket and coalesce onto last
+  fakeNow += 15;
+  const t2 = coalescer.issue('ch-a', (tk) => executed.push(tk.seq), leadingPolicy);
+  t2.signal.addEventListener('abort', () => abortedSeqs.push(t2.seq));
+  fakeNow += 15;
+  const t3 = coalescer.issue('ch-a', (tk) => executed.push(tk.seq), leadingPolicy);
+  t3.signal.addEventListener('abort', () => abortedSeqs.push(t3.seq));
+  fakeNow += 15;
+  const t4 = coalescer.issue('ch-a', (tk) => executed.push(tk.seq), leadingPolicy);
+  t4.signal.addEventListener('abort', () => abortedSeqs.push(t4.seq));
+
+  assert.equal(t1.signal.aborted, true);
+  assert.equal(t2.signal.aborted, true);
+  assert.equal(t3.signal.aborted, true);
+  assert.equal(t4.signal.aborted, false);
+  assert.equal(coalescer.isCurrent('ch-a', t3.seq), false);
+  assert.equal(coalescer.isCurrent('ch-a', t4.seq), true);
+
+  // Orthogonal channel isolation
+  const b1 = coalescer.issue('ch-b', (tk) => executed.push(`b:${tk.seq}`), leadingPolicy);
+  assert.equal(coalescer.isCurrent('ch-b', b1.seq), true);
+  assert.equal(coalescer.isCurrent('ch-a', t4.seq), true);
+
+  // Wait for trailing settle of t4
+  await new Promise((r) => setTimeout(r, 65));
+  assert.deepEqual(executed, [1, 'b:1', 4]);
+  assert.deepEqual(abortedSeqs, [1, 2, 3]);
+
+  // Schema-Swap Blind Test: pure trailing-edge orthogonal telemetry policy (zero leading, settleDelayMs: 18)
+  const blindPolicy = { settleDelayMs: 18, leadingWhenIdle: false };
+  const blindRuns = [];
+  coalescer.issue('telemetry', (tk) => blindRuns.push(`a:${tk.seq}`), blindPolicy);
+  coalescer.issue('telemetry', (tk) => blindRuns.push(`b:${tk.seq}`), blindPolicy);
+  assert.deepEqual(blindRuns, []);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(blindRuns, ['b:2']);
+
+  // Dispose invalidates all active tickets cleanly
+  const lateTicket = coalescer.issue('ch-c', (tk) => blindRuns.push(`c:${tk.seq}`), blindPolicy);
+  coalescer.dispose();
+  assert.equal(lateTicket.signal.aborted, true);
+  assert.equal(coalescer.isCurrent('ch-c', lateTicket.seq), false);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.deepEqual(blindRuns, ['b:2']);
+  console.log('PASS: per-channel switch coalescing, AbortSignal supersession & Schema-Swap blind test pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (9 suites)');
 }
 
-runTests();
+runTests().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

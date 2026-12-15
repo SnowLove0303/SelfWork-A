@@ -34,7 +34,8 @@ import {
   dragSplitBoundary,
   normalizeSplitWeights,
 } from '../utils/splitLayoutEngine.ts';
-import { COMPARE_SPLIT_POLICY } from './compare/formatRegistry.ts';
+import { COMPARE_SPLIT_POLICY, COMPARE_SWITCH_POLICY } from './compare/formatRegistry.ts';
+import { createChannelCoalescer } from '../utils/switchCoalesceEngine.ts';
 import {
   buildBoundFolderQueue,
   selectFolderQueueIndex,
@@ -150,11 +151,30 @@ export const CompareView: React.FC<CompareViewProps> = ({
   });
   const [activeSplitterKey, setActiveSplitterKey] = useState<string | null>(null);
   const loadSeqRef = useRef<Record<string, number>>({});
+  const switchCoalescerRef = useRef<ReturnType<typeof createChannelCoalescer> | null>(null);
+  if (!switchCoalescerRef.current) {
+    switchCoalescerRef.current = createChannelCoalescer();
+  }
+  const pendingLoadResolveRef = useRef<Record<string, (() => void) | undefined>>({});
+  const panesRef = useRef(panes);
+  panesRef.current = panes;
+  const docsByPaneIdRef = useRef(docsByPaneId);
+  docsByPaneIdRef.current = docsByPaneId;
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (!switchCoalescerRef.current) {
+      switchCoalescerRef.current = createChannelCoalescer();
+    }
+    const coalescer = switchCoalescerRef.current;
+    const pendingResolvers = pendingLoadResolveRef.current;
     return () => {
       dragCleanupRef.current?.();
+      coalescer.dispose();
+      if (switchCoalescerRef.current === coalescer) {
+        switchCoalescerRef.current = null;
+      }
+      Object.values(pendingResolvers).forEach((fn) => fn?.());
     };
   }, []);
 
@@ -194,17 +214,36 @@ export const CompareView: React.FC<CompareViewProps> = ({
     return () => clearTimeout(t);
   }, [toastNotice]);
 
-  const loadFileIntoPane = useCallback(async (paneId: string, fileRef: CompareFileRef) => {
+  const cancelPendingPaneLoad = useCallback((paneId: string) => {
+    loadSeqRef.current[paneId] = (loadSeqRef.current[paneId] ?? 0) + 1;
+    switchCoalescerRef.current?.cancel(paneId);
+    const resolvePending = pendingLoadResolveRef.current[paneId];
+    if (resolvePending) {
+      delete pendingLoadResolveRef.current[paneId];
+      resolvePending();
+    }
+  }, []);
+
+  const loadFileIntoPane = useCallback((paneId: string, fileRef: CompareFileRef): Promise<void> => {
+    const prevResolve = pendingLoadResolveRef.current[paneId];
+    if (prevResolve) {
+      delete pendingLoadResolveRef.current[paneId];
+      prevResolve();
+    }
     const seq = (loadSeqRef.current[paneId] ?? 0) + 1;
     loadSeqRef.current[paneId] = seq;
+
     setNativeEngineOffByPaneId((prev) =>
       prev[paneId] ? { ...prev, [paneId]: false } : prev
     );
     setNativeFailedByPaneId((prev) =>
       prev[paneId] ? { ...prev, [paneId]: null } : prev
     );
-    setPanes((prev) =>
-      prev.map((p) =>
+
+    const hasExistingDoc = Boolean(docsByPaneIdRef.current[paneId]);
+    const nextLoadStatus: ComparePaneState['loadStatus'] = hasExistingDoc ? 'ready' : 'loading';
+    setPanes((prev) => {
+      const next = prev.map((p) =>
         p.id === paneId
           ? {
               ...p,
@@ -212,64 +251,107 @@ export const CompareView: React.FC<CompareViewProps> = ({
               activePageNumber: 1,
               activeSheetIndex: 0,
               externallyModified: false,
-              loadStatus: 'loading',
+              loadStatus: nextLoadStatus,
               loadError: null,
             }
           : p
-      )
-    );
-    try {
-      const opened = await openCompareDocumentFast(fileRef);
-      if (loadSeqRef.current[paneId] !== seq) return;
-      setDocsByPaneId((prev) => ({ ...prev, [paneId]: opened }));
-      setPanes((prev) =>
-        prev.map((p) =>
-          p.id === paneId
-            ? {
-                ...p,
-                activeFile: opened.fileRef,
-                externallyModified: false,
-                loadStatus: 'ready',
-                loadError: null,
-              }
-            : p
-        )
       );
+      panesRef.current = next;
+      return next;
+    });
 
-      // Progressive `.doc` upgrade when native Shell handler is unavailable
-      if (
-        opened.fileRef.ext === 'doc' &&
-        opened.decoderKind === 'doc' &&
-        !opened.nativePreviewAvailable &&
-        opened.fileRef.sourceKind === 'local_file' &&
-        isDesktopTauriRuntime()
-      ) {
-        void upgradeLegacyDocToPdfAsync(opened).then((upgraded) => {
-          if (!upgraded || loadSeqRef.current[paneId] !== seq) return;
-          setDocsByPaneId((prev) => {
-            const cur = prev[paneId];
-            if (
-              !cur ||
-              cur.fileRef.id !== opened.fileRef.id ||
-              cur.loadedAtMs !== opened.loadedAtMs
-            ) {
-              return prev;
-            }
-            return { ...prev, [paneId]: upgraded };
-          });
-        });
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        if (pendingLoadResolveRef.current[paneId] === finish) {
+          delete pendingLoadResolveRef.current[paneId];
+        }
+        resolve();
+      };
+      pendingLoadResolveRef.current[paneId] = finish;
+
+      const coalescer = switchCoalescerRef.current;
+      if (!coalescer) {
+        finish();
+        return;
       }
-    } catch (err) {
-      if (loadSeqRef.current[paneId] !== seq) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      setPanes((prev) =>
-        prev.map((p) =>
-          p.id === paneId
-            ? { ...p, loadStatus: 'error', loadError: msg }
-            : p
-        )
+
+      coalescer.issue(
+        paneId,
+        async (ticket) => {
+          try {
+            const opened = await openCompareDocumentFast(fileRef, ticket.signal);
+            if (ticket.signal.aborted || !coalescer.isCurrent(paneId, ticket.seq) || loadSeqRef.current[paneId] !== seq) {
+              return;
+            }
+            setDocsByPaneId((prev) => ({ ...prev, [paneId]: opened }));
+            setPanes((prev) =>
+              prev.map((p) =>
+                p.id === paneId
+                  ? {
+                      ...p,
+                      activeFile: opened.fileRef,
+                      externallyModified: false,
+                      loadStatus: 'ready',
+                      loadError: null,
+                    }
+                  : p
+              )
+            );
+
+            // Progressive `.doc` upgrade when native Shell handler is unavailable
+            if (
+              opened.fileRef.ext === 'doc' &&
+              opened.decoderKind === 'doc' &&
+              !opened.nativePreviewAvailable &&
+              opened.fileRef.sourceKind === 'local_file' &&
+              isDesktopTauriRuntime()
+            ) {
+              void upgradeLegacyDocToPdfAsync(opened).then((upgraded) => {
+                if (
+                  !upgraded ||
+                  ticket.signal.aborted ||
+                  !coalescer.isCurrent(paneId, ticket.seq) ||
+                  loadSeqRef.current[paneId] !== seq
+                ) {
+                  return;
+                }
+                setDocsByPaneId((prev) => {
+                  const cur = prev[paneId];
+                  if (
+                    !cur ||
+                    cur.fileRef.id !== opened.fileRef.id ||
+                    cur.loadedAtMs !== opened.loadedAtMs
+                  ) {
+                    return prev;
+                  }
+                  return { ...prev, [paneId]: upgraded };
+                });
+              });
+            }
+          } catch (err) {
+            if (
+              ticket.signal.aborted ||
+              (err instanceof DOMException && err.name === 'AbortError') ||
+              !coalescer.isCurrent(paneId, ticket.seq) ||
+              loadSeqRef.current[paneId] !== seq
+            ) {
+              return;
+            }
+            const msg = err instanceof Error ? err.message : String(err);
+            setPanes((prev) =>
+              prev.map((p) =>
+                p.id === paneId
+                  ? { ...p, loadStatus: 'error', loadError: msg }
+                  : p
+              )
+            );
+          } finally {
+            finish();
+          }
+        },
+        COMPARE_SWITCH_POLICY
       );
-    }
+    });
   }, []);
 
   const runWithSuspendedNative = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
@@ -363,20 +445,37 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       const chosenFile =
         queue.currentIndex >= 0 ? queue.entries[queue.currentIndex] : null;
-      setPanes((prev) =>
-        prev.map((p, idx) =>
+      const nextLoadStatus: ComparePaneState['loadStatus'] = chosenFile
+        ? (docsByPaneIdRef.current[targetPane.id] ? 'ready' : 'loading')
+        : 'idle';
+      panesRef.current = panesRef.current.map((p, idx) =>
+        idx === paneIdx
+          ? {
+              ...p,
+              boundFolder: queue,
+              activeFile: chosenFile ?? null,
+              externallyModified: false,
+              loadStatus: nextLoadStatus,
+              loadError: null,
+            }
+          : p
+      );
+      setPanes((prev) => {
+        const next = prev.map((p, idx) =>
           idx === paneIdx
             ? {
                 ...p,
                 boundFolder: queue,
                 activeFile: chosenFile ?? null,
                 externallyModified: false,
-                loadStatus: chosenFile ? 'loading' : 'idle',
+                loadStatus: nextLoadStatus,
                 loadError: null,
               }
             : p
-        )
-      );
+        );
+        panesRef.current = next;
+        return next;
+      });
       setActivePaneId(targetPane.id);
       if (options?.syncExplorerSlotIdx) {
         setExplorerActiveSlotIdx(paneIdx);
@@ -385,7 +484,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
       if (chosenFile) {
         await loadFileIntoPane(targetPane.id, chosenFile);
       } else {
-        loadSeqRef.current[targetPane.id] = (loadSeqRef.current[targetPane.id] ?? 0) + 1;
+        cancelPendingPaneLoad(targetPane.id);
         setDocsByPaneId((prev) => {
           if (!prev[targetPane.id]) return prev;
           const next = { ...prev };
@@ -394,7 +493,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         });
       }
     },
-    [explorerSlotsByPaneId, loadFileIntoPane, panes]
+    [cancelPendingPaneLoad, explorerSlotsByPaneId, loadFileIntoPane, panes]
   );
 
   const navigateExplorerDirForPane = useCallback(
@@ -496,7 +595,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           syncExplorerSlotIdx: false,
         });
       } catch (err) {
-        loadSeqRef.current[targetPane.id] = (loadSeqRef.current[targetPane.id] ?? 0) + 1;
+        cancelPendingPaneLoad(targetPane.id);
         const msg = err instanceof Error ? err.message : String(err);
         setPanes((prev) =>
           prev.map((p, idx) =>
@@ -514,7 +613,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         showToast(msg);
       }
     },
-    [applyResolvedDirectoryToPane, panes, showToast]
+    [applyResolvedDirectoryToPane, cancelPendingPaneLoad, panes, showToast]
   );
 
   const syncExplorerDirToAllPanes = useCallback(
@@ -661,11 +760,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
     persisted,
   ]);
 
-  // 外部磁盘文件变更轮询（P3）
+  // 外部磁盘文件变更轮询（P3，使用 ref 读取当前栏位避免高频切档反复拆建定时器）
   useEffect(() => {
     if (!isDesktopTauriRuntime()) return;
     const pollStats = async () => {
-      const localPaths = panes
+      const localPaths = panesRef.current
         .map((p) => p.activeFile)
         .filter((f): f is CompareFileRef => Boolean(f && f.sourceKind === 'local_file'))
         .map((f) => f.path);
@@ -677,9 +776,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
         // ignore transient FS stat noise
       }
     };
-    const timer = setInterval(() => void pollStats(), 4000);
+    const timer = setInterval(() => void pollStats(), COMPARE_SWITCH_POLICY.statPollIntervalMs);
     return () => clearInterval(timer);
-  }, [panes]);
+  }, []);
 
   const handleRequestIndexPane = useCallback(
     async (paneId: string) => {
@@ -912,12 +1011,17 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const handleStepFolder = useCallback(
     (paneId: string, delta: number) => {
-      const target = panes.find((p) => p.id === paneId);
+      const target = panesRef.current.find((p) => p.id === paneId);
       if (!target || !target.boundFolder) return;
       const { queue, selectedFile } = stepFolderQueue(target.boundFolder, delta, true);
-      setPanes((prev) =>
-        prev.map((p) => (p.id === paneId ? { ...p, boundFolder: queue } : p))
+      panesRef.current = panesRef.current.map((p) =>
+        p.id === paneId ? { ...p, boundFolder: queue } : p
       );
+      setPanes((prev) => {
+        const next = prev.map((p) => (p.id === paneId ? { ...p, boundFolder: queue } : p));
+        panesRef.current = next;
+        return next;
+      });
       if (selectedFile) {
         void loadFileIntoPane(paneId, selectedFile);
         if (diffMode !== 'off' && autoReDiffOnStep) {
@@ -925,22 +1029,27 @@ export const CompareView: React.FC<CompareViewProps> = ({
         }
       }
     },
-    [panes, loadFileIntoPane, diffMode, autoReDiffOnStep]
+    [loadFileIntoPane, diffMode, autoReDiffOnStep]
   );
 
   const handleSelectFolderIndex = useCallback(
     (paneId: string, index: number) => {
-      const target = panes.find((p) => p.id === paneId);
+      const target = panesRef.current.find((p) => p.id === paneId);
       if (!target || !target.boundFolder) return;
       const { queue, selectedFile } = selectFolderQueueIndex(target.boundFolder, index);
-      setPanes((prev) =>
-        prev.map((p) => (p.id === paneId ? { ...p, boundFolder: queue } : p))
+      panesRef.current = panesRef.current.map((p) =>
+        p.id === paneId ? { ...p, boundFolder: queue } : p
       );
+      setPanes((prev) => {
+        const next = prev.map((p) => (p.id === paneId ? { ...p, boundFolder: queue } : p));
+        panesRef.current = next;
+        return next;
+      });
       if (selectedFile) {
         void loadFileIntoPane(paneId, selectedFile);
       }
     },
-    [panes, loadFileIntoPane]
+    [loadFileIntoPane]
   );
 
   const handleOpenLocalFileForPane = useCallback(
@@ -1568,7 +1677,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         if (target?.activeFile) void loadFileIntoPane(id, target.activeFile);
                       }}
                       onClearPane={(id) => {
-                        loadSeqRef.current[id] = (loadSeqRef.current[id] ?? 0) + 1;
+                        cancelPendingPaneLoad(id);
                         setPanes((prev) =>
                           prev.map((p) =>
                             p.id === id

@@ -6,6 +6,14 @@ import {
   resizeNativePreviewSlot,
   type NativePreviewRect,
 } from '../../services/compareBridge.ts';
+import { COMPARE_SWITCH_POLICY } from './formatRegistry.ts';
+
+let globalNativeAttachSeq = 0;
+
+function nextNativeAttachSeq(): number {
+  globalNativeAttachSeq += 1;
+  return globalNativeAttachSeq;
+}
 
 interface CompareNativePreviewSlotProps {
   paneId: string;
@@ -39,6 +47,7 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
   const onAttachFailedRef = useRef(onAttachFailed);
   onAttachFailedRef.current = onAttachFailed;
   const attachedRef = useRef(false);
+  const attachSeqRef = useRef<number>(0);
   const [attaching, setAttaching] = useState(true);
 
   useEffect(() => {
@@ -53,6 +62,7 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
     let active = true;
     let mountRafId = 0;
     let resizeRafId = 0;
+    let settleTimerId: ReturnType<typeof setTimeout> | null = null;
     attachedRef.current = false;
     setAttaching(true);
 
@@ -64,10 +74,12 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
         return;
       }
 
-      void attachNativePreviewSlot(paneId, filePath, rect, !suspendedRef.current)
+      const seq = nextNativeAttachSeq();
+      attachSeqRef.current = seq;
+      void attachNativePreviewSlot(paneId, filePath, rect, !suspendedRef.current, seq)
         .then((res) => {
-          if (!active) {
-            if (res.attached) void detachNativePreviewSlot(paneId);
+          if (!active || attachSeqRef.current !== seq) {
+            if (res.attached) void detachNativePreviewSlot(paneId, seq);
             return;
           }
           setAttaching(false);
@@ -78,17 +90,25 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
           attachedRef.current = true;
           if (slotRef.current) {
             const latest = measurePhysicalRect(slotRef.current);
-            void resizeNativePreviewSlot(paneId, latest, !suspendedRef.current);
+            void resizeNativePreviewSlot(paneId, latest, !suspendedRef.current, seq);
           }
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || attachSeqRef.current !== seq) return;
           setAttaching(false);
           onAttachFailedRef.current(err instanceof Error ? err.message : String(err));
         });
     };
 
-    startAttach();
+    const settleMs = Math.max(0, COMPARE_SWITCH_POLICY.nativeAttachSettleMs);
+    if (settleMs > 0) {
+      settleTimerId = setTimeout(() => {
+        settleTimerId = null;
+        startAttach();
+      }, settleMs);
+    } else {
+      startAttach();
+    }
 
     const syncRect = () => {
       if (!active || !attachedRef.current || !slotRef.current) return;
@@ -96,7 +116,7 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
       resizeRafId = requestAnimationFrame(() => {
         if (!active || !slotRef.current) return;
         const nextRect = measurePhysicalRect(slotRef.current);
-        void resizeNativePreviewSlot(paneId, nextRect, !suspendedRef.current);
+        void resizeNativePreviewSlot(paneId, nextRect, !suspendedRef.current, attachSeqRef.current);
       });
     };
 
@@ -107,6 +127,7 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
     return () => {
       active = false;
       attachedRef.current = false;
+      if (settleTimerId !== null) clearTimeout(settleTimerId);
       if (mountRafId) cancelAnimationFrame(mountRafId);
       if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
@@ -117,7 +138,7 @@ export const CompareNativePreviewSlot: React.FC<CompareNativePreviewSlotProps> =
   useEffect(() => {
     if (!attachedRef.current || !slotRef.current) return;
     const rect = measurePhysicalRect(slotRef.current);
-    void resizeNativePreviewSlot(paneId, rect, !suspended);
+    void resizeNativePreviewSlot(paneId, rect, !suspended, attachSeqRef.current || undefined);
   }, [paneId, suspended]);
 
   return (

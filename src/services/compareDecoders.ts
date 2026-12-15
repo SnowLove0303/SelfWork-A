@@ -234,9 +234,11 @@ function extractHtmlOutlineAndBlocks(html: string): {
 
 async function decodeMarkdownOrText(
   fileRef: CompareFileRef,
-  isMarkdown: boolean
+  isMarkdown: boolean,
+  signal?: AbortSignal
 ): Promise<DecodedCompareDocument> {
-  const { bytes, updatedRef } = await fetchCompareFileBytesFast(fileRef);
+  const { bytes, updatedRef } = await fetchCompareFileBytesFast(fileRef, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
   const text = decodeTextSmart(bytes);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -314,10 +316,12 @@ async function decodeInternalSwDoc(fileRef: CompareFileRef): Promise<DecodedComp
  * Fast zero-pre-decode open for PDF: streams straight to Chrome PDFium / PDF.js
  * without reading or extracting text from all pages upfront.
  */
-async function openPdfFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+async function openPdfFast(fileRef: CompareFileRef, signal?: AbortSignal): Promise<DecodedCompareDocument> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const formatSpec = resolveFormatSpec('pdf');
   if (fileRef.sourceKind === 'local_file') {
     const streamUrl = await getLocalRawStreamUrl(fileRef.path);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (streamUrl) {
       return {
         fileRef,
@@ -335,7 +339,8 @@ async function openPdfFast(fileRef: CompareFileRef): Promise<DecodedCompareDocum
     }
   }
 
-  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef);
+  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   return {
     fileRef: updatedRef,
     formatSpec,
@@ -356,8 +361,9 @@ async function openPdfFast(fileRef: CompareFileRef): Promise<DecodedCompareDocum
  * Fast zero-pre-decode open for `.docx`: passes bytes straight to `docx-preview`
  * without blocking on synchronous `mammoth` HTML parsing.
  */
-async function openDocxFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
-  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef);
+async function openDocxFast(fileRef: CompareFileRef, signal?: AbortSignal): Promise<DecodedCompareDocument> {
+  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
   return {
     fileRef: updatedRef,
@@ -379,9 +385,11 @@ async function openDocxFast(fileRef: CompareFileRef): Promise<DecodedCompareDocu
  * Direct Office `.doc` open: converts `.doc -> .pdf` (cached) and streams directly to native PDFium
  * to guarantee print-exact layout with zero `.doc -> .docx -> docx-preview` margin drift.
  */
-async function openLegacyDocFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+async function openLegacyDocFast(fileRef: CompareFileRef, signal?: AbortSignal): Promise<DecodedCompareDocument> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const formatSpec = resolveFormatSpec('doc');
   const probed = await probeCachedOfficePdf(fileRef);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
   if (probed.info.status === 'converted' && (probed.streamUrl || probed.pdfPath)) {
     return {
@@ -451,8 +459,9 @@ export async function upgradeLegacyDocToPdfAsync(
  * Fast open for `.xlsx` / `.xls` / `.csv`: passes bytes immediately to `@js-preview/excel`
  * and defers 5,000-row SheetJS matrix/search indexing until Search, Diff, or Lookup Grid is used.
  */
-async function openTabularFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
-  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef);
+async function openTabularFast(fileRef: CompareFileRef, signal?: AbortSignal): Promise<DecodedCompareDocument> {
+  const { bytes, updatedRef, streamUrl } = await fetchCompareFileBytesFast(fileRef, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const formatSpec = resolveFormatSpec(updatedRef.ext || updatedRef.name);
 
   let normalizedXlsxBytes: Uint8Array | undefined;
@@ -758,15 +767,15 @@ export async function convertDocxDocToPrintPdf(
 
 const DECODER_DISPATCH_TABLE: Record<
   CompareDecoderKind,
-  (fileRef: CompareFileRef) => Promise<DecodedCompareDocument>
+  (fileRef: CompareFileRef, signal?: AbortSignal) => Promise<DecodedCompareDocument>
 > = {
   swdoc: (ref) => decodeInternalSwDoc(ref),
-  markdown: (ref) => decodeMarkdownOrText(ref, true),
-  text: (ref) => decodeMarkdownOrText(ref, false),
-  docx: (ref) => openDocxFast(ref),
-  doc: (ref) => openLegacyDocFast(ref),
-  pdf: (ref) => openPdfFast(ref),
-  tabular: (ref) => openTabularFast(ref),
+  markdown: (ref, signal) => decodeMarkdownOrText(ref, true, signal),
+  text: (ref, signal) => decodeMarkdownOrText(ref, false, signal),
+  docx: (ref, signal) => openDocxFast(ref, signal),
+  doc: (ref, signal) => openLegacyDocFast(ref, signal),
+  pdf: (ref, signal) => openPdfFast(ref, signal),
+  tabular: (ref, signal) => openTabularFast(ref, signal),
   unsupported: async (ref) => ({
     fileRef: ref,
     formatSpec: resolveFormatSpec(ref.ext || ref.name),
@@ -782,17 +791,23 @@ const DECODER_DISPATCH_TABLE: Record<
 };
 
 export async function decodeDocumentWithoutNative(
-  fileRef: CompareFileRef
+  fileRef: CompareFileRef,
+  signal?: AbortSignal
 ): Promise<DecodedCompareDocument> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const spec =
     fileRef.sourceKind === 'internal_doc'
       ? resolveFormatSpec('swdoc')
       : resolveFormatSpec(fileRef.ext || fileRef.name);
   const decoder = DECODER_DISPATCH_TABLE[spec.decoderKind] ?? DECODER_DISPATCH_TABLE.unsupported;
-  return await decoder(fileRef);
+  return await decoder(fileRef, signal);
 }
 
-export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<DecodedCompareDocument> {
+export async function openCompareDocumentFast(
+  fileRef: CompareFileRef,
+  signal?: AbortSignal
+): Promise<DecodedCompareDocument> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const cached = getCachedDecodedDoc(fileRef);
   if (cached) return cached;
 
@@ -809,6 +824,7 @@ export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<
       spec.decoderKind === 'tabular')
   ) {
     const cap = await getNativePreviewCapability(fileRef.ext || fileRef.name);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (cap.supported) {
       const nativeDoc: DecodedCompareDocument = {
         fileRef,
@@ -829,7 +845,8 @@ export async function openCompareDocumentFast(fileRef: CompareFileRef): Promise<
     }
   }
 
-  const doc = await decodeDocumentWithoutNative(fileRef);
+  const doc = await decodeDocumentWithoutNative(fileRef, signal);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   setCachedDecodedDoc(doc);
   return doc;
 }

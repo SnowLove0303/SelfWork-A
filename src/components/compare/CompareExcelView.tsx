@@ -42,38 +42,60 @@ export const CompareExcelView: React.FC<CompareExcelViewProps> = ({
   useEffect(() => {
     if (effectiveFallback || !xlsxBytes || !hostRef.current) return;
     let active = true;
-
     const container = hostRef.current;
-    container.innerHTML = '';
+    let runHost: HTMLDivElement | null = null;
+    let previewer: JsExcelPreview | null = null;
+    let inflightPreview: Promise<void> | null = null;
 
-    try {
-      const previewer = jsPreviewExcel.init(container, {
-        minColLength: 8,
-        minRowLength: 24,
-        showContextmenu: false,
-      });
-      instanceRef.current = previewer;
-      const copy = new Uint8Array(xlsxBytes);
-      previewer
-        .preview(copy.buffer)
-        .catch((err) => {
-          if (active) {
-            setNativeError(err instanceof Error ? err.message : String(err));
-          }
+    // Isolate each async mount into its own child element so deferred cleanup never clobbers the next file's DOM.
+    const mountTimer = setTimeout(() => {
+      if (!active || !hostRef.current) return;
+      container.innerHTML = '';
+      runHost = document.createElement('div');
+      runHost.className = 'w-full h-full';
+      container.appendChild(runHost);
+      try {
+        previewer = jsPreviewExcel.init(runHost, {
+          minColLength: 8,
+          minRowLength: 24,
+          showContextmenu: false,
         });
-    } catch (err) {
-      setNativeError(err instanceof Error ? err.message : String(err));
-    }
+        instanceRef.current = previewer;
+        const copy = new Uint8Array(xlsxBytes);
+        inflightPreview = previewer
+          .preview(copy.buffer)
+          .then(() => undefined)
+          .catch((err) => {
+            if (active) {
+              setNativeError(err instanceof Error ? err.message : String(err));
+            }
+          });
+      } catch (err) {
+        if (active) {
+          setNativeError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }, 0);
 
     return () => {
       active = false;
-      try {
-        instanceRef.current?.destroy();
-      } catch {
-        // ignore cleanup error
-      }
+      clearTimeout(mountTimer);
+      const targetPreviewer = previewer ?? instanceRef.current;
+      const ownedHost = runHost;
       instanceRef.current = null;
-      container.innerHTML = '';
+      const dispose = () => {
+        try {
+          targetPreviewer?.destroy();
+        } catch {
+          // ignore cleanup error
+        }
+        ownedHost?.remove();
+      };
+      if (inflightPreview) {
+        void inflightPreview.finally(dispose);
+      } else {
+        dispose();
+      }
     };
   }, [viewMode, xlsxBytes, effectiveFallback]);
 

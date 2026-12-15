@@ -95,7 +95,10 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
 
   useEffect(() => {
     return () => {
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (blobUrl) {
+        const timer = setTimeout(() => URL.revokeObjectURL(blobUrl), 250);
+        void timer;
+      }
     };
   }, [blobUrl]);
 
@@ -227,17 +230,22 @@ export const ComparePdfView: React.FC<ComparePdfViewProps> = ({
       }
     };
 
-    void openDocument();
+    const mountTimer = setTimeout(() => {
+      if (active && !viewerAbort.signal.aborted) {
+        void openDocument();
+      }
+    }, 0);
 
     return () => {
       active = false;
+      clearTimeout(mountTimer);
       viewerAbort.abort();
       eventBus.off('pagesinit', onPagesInit);
       eventBus.off('pagechanging', onPageChanging);
       registerScrollContainer?.(paneId, null);
       eventBusRef.current = null;
       pdfViewerRef.current = null;
-      void loadingTask?.destroy();
+      void loadingTask?.destroy().catch(() => undefined);
     };
     // Mount PDFViewer when mode or source asset changes; zoom/search updates flow via separate effects
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -16,6 +16,7 @@
     "verify:memo": "node scripts/verify-memo-editing.mjs",
     "verify:mindmap": "node scripts/verify-mindmap.mjs",
     "verify:compare": "node scripts/verify-compare.mjs",
+    "verify:compare:stress": "node scripts/verify-compare-stress.mjs",
     "verify:docs": "node scripts/verify-docs-switching.mjs",
     "check:opacity": "node scripts/check-tailwind-opacity.mjs",
     "check": "tsc --noEmit && pnpm run test:unit && node scripts/check-capability-graph-coverage.mjs && node scripts/check-responsive-toolbar-contract.mjs && node scripts/check-tailwind-opacity.mjs"
