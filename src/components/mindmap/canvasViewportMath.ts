@@ -245,3 +245,80 @@ export function computeCenterViewportOnRect(
     policy
   );
 }
+
+export interface ViewportRevealRectInput {
+  readonly rect: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly pan: { readonly x: number; readonly y: number };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly zoom: number;
+  readonly marginPx: number;
+  readonly policy: CrispTransformPolicy;
+}
+
+export interface ViewportRevealRectResult {
+  readonly changed: boolean;
+  readonly pan: { readonly x: number; readonly y: number };
+}
+
+function revealAxisPan(
+  rectPos: number,
+  rectSize: number,
+  panCoord: number,
+  viewportSize: number,
+  zoom: number,
+  marginPx: number
+): number {
+  const screenSpan = rectSize * zoom;
+  const maxSafeMargin = Math.max(0, Math.min(marginPx, viewportSize / 2 - 4));
+  const availableSpan = viewportSize - maxSafeMargin * 2;
+  if (screenSpan > availableSpan) {
+    return viewportSize / 2 - (rectPos + rectSize / 2) * zoom;
+  }
+  const screenMin = rectPos * zoom + panCoord;
+  const screenMax = screenMin + screenSpan;
+  if (screenMin < maxSafeMargin) {
+    return panCoord + (maxSafeMargin - screenMin);
+  }
+  if (screenMax > viewportSize - maxSafeMargin) {
+    return panCoord - (screenMax - (viewportSize - maxSafeMargin));
+  }
+  return panCoord;
+}
+
+/**
+ * Computes the minimal pan adjustment needed so `rect` fits inside `[marginPx, viewport - marginPx]`.
+ * Preserves current `pan` (`changed: false`) when `rect` is already comfortably visible or viewport is unmeasured.
+ */
+export function computePanToRevealRect(
+  input: ViewportRevealRectInput
+): ViewportRevealRectResult {
+  const { rect, pan, viewport, zoom, marginPx, policy } = input;
+  const origPan = snapViewportOffset(pan, policy);
+  if (
+    !Number.isFinite(viewport.width) ||
+    !Number.isFinite(viewport.height) ||
+    viewport.width <= 0 ||
+    viewport.height <= 0
+  ) {
+    return { changed: false, pan: origPan };
+  }
+  const rx = Number.isFinite(rect.x) ? rect.x : 0;
+  const ry = Number.isFinite(rect.y) ? rect.y : 0;
+  const rw = Number.isFinite(rect.width) && rect.width >= 0 ? rect.width : 0;
+  const rh = Number.isFinite(rect.height) && rect.height >= 0 ? rect.height : 0;
+  const safeZoom = typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const safeMargin = typeof marginPx === 'number' && Number.isFinite(marginPx) && marginPx >= 0 ? marginPx : 0;
+
+  const nextX = revealAxisPan(rx, rw, origPan.x, viewport.width, safeZoom, safeMargin);
+  const nextY = revealAxisPan(ry, rh, origPan.y, viewport.height, safeZoom, safeMargin);
+  const snapped = snapViewportOffset({ x: nextX, y: nextY }, policy);
+  return {
+    changed: snapped.x !== origPan.x || snapped.y !== origPan.y,
+    pan: snapped,
+  };
+}

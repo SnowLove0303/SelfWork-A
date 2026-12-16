@@ -255,6 +255,8 @@ interface MindMapCanvasProps {
   onStartEdit: (id: string) => void;
   onUpdateTitle: (id: string, newTitle: string) => void;
   onCancelEdit?: () => void;
+  onCommitAndAddChild?: (id: string) => void;
+  onCommitAndNavigate?: (id: string, dir: 'up' | 'down' | 'left' | 'right') => void;
   pan: { x: number; y: number };
   onPanChange: (newPan: { x: number; y: number }) => void;
   zoom?: number;
@@ -408,6 +410,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onStartEdit,
   onUpdateTitle,
   onCancelEdit,
+  onCommitAndAddChild,
+  onCommitAndNavigate,
   pan,
   onPanChange,
   zoom = 1,
@@ -1573,6 +1577,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   };
 
   const handleMouseDownOnCanvas = (e: React.MouseEvent<HTMLDivElement>) => {
+    const targetEl = e.target as HTMLElement;
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (
+      activeEl &&
+      activeEl !== document.body &&
+      !targetEl.closest('input, textarea, select')
+    ) {
+      activeEl.blur?.();
+    }
     // 1. 中键拖拽 / 右键拖拽 / Alt + 左键拖拽 -> 画布平移
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
       if ((e.target as HTMLElement).closest('input, textarea')) return;
@@ -2405,6 +2418,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               setLiveEditDraft(draftText === null ? null : { nodeId: layout.node.id, text: draftText })
             }
             onCancelEdit={onCancelEdit}
+            onCommitAndAddChild={
+              onCommitAndAddChild ? () => onCommitAndAddChild(layout.node.id) : undefined
+            }
+            onCommitAndNavigate={
+              onCommitAndNavigate
+                ? (dir) => onCommitAndNavigate(layout.node.id, dir)
+                : undefined
+            }
             isSearchMatch={Boolean(searchMatchIds?.includes(layout.node.id))}
             isActiveSearch={activeSearchId === layout.node.id}
             numberingLabel={
@@ -3742,6 +3763,8 @@ interface NodeCardItemProps {
   editingSeed?: { nodeId: string; text: string; seq: number } | null;
   onLiveDraftChange?: (text: string | null) => void;
   onCancelEdit?: () => void;
+  onCommitAndAddChild?: () => void;
+  onCommitAndNavigate?: (dir: 'up' | 'down' | 'left' | 'right') => void;
   isSearchMatch: boolean;
   isActiveSearch: boolean;
   isLeftBranch: boolean;
@@ -3805,6 +3828,8 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   editingSeed,
   onLiveDraftChange,
   onCancelEdit,
+  onCommitAndAddChild,
+  onCommitAndNavigate,
   isSearchMatch,
   isActiveSearch,
   isLeftBranch,
@@ -3902,6 +3927,36 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       e.preventDefault();
       e.stopPropagation();
       handleCancelEdit();
+    } else if (e.key === 'Tab' && !e.shiftKey) {
+      if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      handleCommitEdit();
+      onCommitAndAddChild?.();
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      (e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight')
+    ) {
+      if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      handleCommitEdit();
+      const dirMap = {
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+      } as const;
+      onCommitAndNavigate?.(dirMap[e.key]);
     }
   };
 
@@ -4093,6 +4148,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   return (
     <div
       data-node-id={node.id}
+      data-selected={isSelected ? 'true' : undefined}
       data-border-width={resolved.borderWidth}
       data-line-style={resolved.lineStyle}
       data-text-transform={resolved.textTransform}
@@ -4102,6 +4158,10 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       onMouseDown={(e) => {
         if (e.button !== 0 || isEditing) return;
         if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl !== document.body) {
+          activeEl.blur?.();
+        }
         e.stopPropagation();
         onStartNodeDrag?.(e.clientX, e.clientY);
       }}

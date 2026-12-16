@@ -18,12 +18,14 @@ import {
 import {
   getActiveSheet,
   MINDMAP_STRUCTURE_SPECS,
+  DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
   DEFAULT_MINDMAP_TRANSFORM_POLICY,
   DEFAULT_MINDMAP_VIEWPORT_POLICY,
   createDefaultMindMapSheet,
   normalizeDocumentSheets,
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
+import { resolveMindMapKeyboardNavigation } from '../src/components/mindmap/keyboardNavEngine.ts';
 import {
   buildBoundaryOutlinePath,
   buildBranchPath,
@@ -42,6 +44,7 @@ import {
   computeCenterViewportOnRect,
   computePanDeltaFromThumbDelta,
   computePanFromTrackClick,
+  computePanToRevealRect,
   formatCrispGroupTransform,
   formatCrispViewportTransform,
   snapViewportOffset,
@@ -3356,6 +3359,406 @@ await test('Central-node 100% viewport centering math + Xmind default polish inv
   const freshSheet = createDefaultMindMapSheet('Demo');
   assert.equal(freshSheet.taperedBranch, true);
   assert.equal(freshSheet.rainbowBranch, true);
+});
+
+await test('keyboardNavEngine: tall trees, org-down vertical axis, leaf safety, empty bootstrap & viewport reveal + Schema-Swap', () => {
+  const tallRoot = {
+    id: 'r',
+    title: '软考中项',
+    isRoot: true,
+    children: [
+      {
+        id: 'b1',
+        title: '分支主题 1',
+        children: [
+          { id: 'c11', title: '子分支 1.1' },
+          { id: 'c12', title: '子分支 1.2' },
+          { id: 'c13', title: '子分支 1.3' },
+          { id: 'c14', title: '子分支 1.4' },
+          { id: 'c15', title: '子分支 1.5' },
+        ],
+      },
+      {
+        id: 'b2',
+        title: '分支主题 2',
+        children: [{ id: 'c21', title: '子分支 2.1' }],
+      },
+      { id: 'b3', title: '分支主题 3' },
+    ],
+  };
+  const tallLay = calculateFullDocumentLayout({ root: tallRoot, layout: 'right', rainbowBranch: true });
+
+  const emptyRes = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'right',
+    currentSelectedIds: [],
+    anchorId: null,
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(emptyRes.targetId, 'r');
+
+  const fromRootRight = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'right',
+    currentSelectedIds: ['r'],
+    anchorId: 'r',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.ok(['b1', 'b2', 'b3'].includes(fromRootRight.targetId));
+
+  const fromB1Left = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'left',
+    currentSelectedIds: ['b1'],
+    anchorId: 'b1',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(fromB1Left.targetId, 'r', 'Tall branch ArrowLeft must always return to root parent');
+
+  const fromB1Down = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'down',
+    currentSelectedIds: ['b1'],
+    anchorId: 'b1',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(fromB1Down.targetId, 'b2');
+
+  const fromC15Down = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'down',
+    currentSelectedIds: ['c15'],
+    anchorId: 'c15',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(fromC15Down.targetId, 'c21');
+
+  const fromLeafRight = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'right',
+    currentSelectedIds: ['b3'],
+    anchorId: 'b3',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(fromLeafRight.targetId, null, 'Leaf outward key must not jump diagonally across unrelated branches');
+
+  const shift1 = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'down',
+    currentSelectedIds: ['b1'],
+    anchorId: 'b1',
+    currentId: 'b1',
+    shiftKey: true,
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.deepEqual(shift1.nextSelectedIds, ['b1', 'b2']);
+  const shift2 = resolveMindMapKeyboardNavigation({
+    layouts: tallLay.layouts,
+    direction: 'down',
+    currentSelectedIds: shift1.nextSelectedIds,
+    anchorId: shift1.nextAnchorId,
+    currentId: shift1.targetId,
+    shiftKey: true,
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.deepEqual(shift2.nextSelectedIds, ['b1', 'b2', 'b3']);
+
+  const orgRoot = {
+    id: 'or',
+    title: '总监',
+    isRoot: true,
+    children: [
+      { id: 'oa', title: '研发组' },
+      { id: 'ob', title: '设计组' },
+    ],
+  };
+  const orgLay = calculateFullDocumentLayout({ root: orgRoot, layout: 'org-down', rainbowBranch: true });
+  const orgDown = resolveMindMapKeyboardNavigation({
+    layouts: orgLay.layouts,
+    direction: 'down',
+    currentSelectedIds: ['or'],
+    anchorId: 'or',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.ok(orgDown.targetId === 'oa' || orgDown.targetId === 'ob');
+  const orgSib = resolveMindMapKeyboardNavigation({
+    layouts: orgLay.layouts,
+    direction: 'right',
+    currentSelectedIds: ['oa'],
+    anchorId: 'oa',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(orgSib.targetId, 'ob');
+  const orgParent = resolveMindMapKeyboardNavigation({
+    layouts: orgLay.layouts,
+    direction: 'up',
+    currentSelectedIds: ['ob'],
+    anchorId: 'ob',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+  });
+  assert.equal(orgParent.targetId, 'or');
+
+  const strictPolicy = {
+    viewportMarginPx: 48,
+    allowCrossBranchCousinFallback: false,
+    allowFloatingSpatialFallback: false,
+    autoSelectRootWhenEmpty: false,
+    spatialCorridorRatio: 0.5,
+    spatialCrossAxisSlackPx: 20,
+    horizontalSpatialSlackPx: 12,
+    cousinPerpSlackPx: 80,
+  };
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: tallLay.layouts,
+      direction: 'right',
+      currentSelectedIds: [],
+      anchorId: null,
+      policy: strictPolicy,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    null
+  );
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: tallLay.layouts,
+      direction: 'down',
+      currentSelectedIds: ['c15'],
+      anchorId: 'c15',
+      policy: strictPolicy,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    null
+  );
+
+  // OrthoAudit Counter-Example 1: org-down with wide multi-child subtrees (300px+)
+  const wideOrgRoot = {
+    id: 'wor',
+    title: '总部',
+    isRoot: true,
+    children: [
+      {
+        id: 'woa',
+        title: '研发中心',
+        children: [
+          { id: 'woa1', title: '前端架构与基础设施平台组' },
+          { id: 'woa2', title: '后端高并发与引擎优化团队' },
+        ],
+      },
+      {
+        id: 'wob',
+        title: '设计中心',
+        children: [
+          { id: 'wob1', title: '视觉设计与动效规范团队' },
+          { id: 'wob2', title: '交互体验与无障碍审计组' },
+        ],
+      },
+    ],
+  };
+  const wideOrgLay = calculateFullDocumentLayout({ root: wideOrgRoot, layout: 'org-down', rainbowBranch: true });
+  const wideOrgDown = resolveMindMapKeyboardNavigation({
+    layouts: wideOrgLay.layouts,
+    direction: 'down',
+    currentSelectedIds: ['wor'],
+    anchorId: 'wor',
+    policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+    structureSpecs: MINDMAP_STRUCTURE_SPECS,
+  });
+  assert.ok(wideOrgDown.targetId === 'woa' || wideOrgDown.targetId === 'wob', 'org-down wide subtrees must allow ArrowDown from root');
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: wideOrgLay.layouts,
+      direction: 'up',
+      currentSelectedIds: ['woa'],
+      anchorId: 'woa',
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'wor',
+    'org-down wide subtree ArrowUp must return to root'
+  );
+
+  // OrthoAudit Counter-Example 2: Tall 2-branch horizontal tree (ArrowDown must go b1 -> b2, never hijack to root)
+  const makeChildren = (prefix, count) =>
+    Array.from({ length: count }, (_, idx) => ({ id: `${prefix}-${idx}`, title: `${prefix} 节点 ${idx}` }));
+  const twoTallRoot = {
+    id: 'ttr',
+    title: '根',
+    isRoot: true,
+    children: [
+      { id: 'tt1', title: '上巨分支', children: makeChildren('u', 12) },
+      { id: 'tt2', title: '下巨分支', children: makeChildren('d', 12) },
+    ],
+  };
+  const twoTallLay = calculateFullDocumentLayout({ root: twoTallRoot, layout: 'right', rainbowBranch: true });
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: twoTallLay.layouts,
+      direction: 'down',
+      currentSelectedIds: ['tt1'],
+      anchorId: 'tt1',
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'tt2',
+    'Tall 2-branch right tree ArrowDown must step from tt1 to sibling tt2 instead of jumping back to root'
+  );
+
+  // OrthoAudit Counter-Example 3: timeline-h alternating top/bottom children must remain reachable across spine sides
+  const tl2Lay = calculateFullDocumentLayout({
+    root: {
+      id: 'tl2r',
+      title: '双期路线',
+      isRoot: true,
+      children: [
+        { id: 'tl2_1', title: 'Q1 上方' },
+        { id: 'tl2_2', title: 'Q2 下方' },
+      ],
+    },
+    layout: 'timeline-h',
+    rainbowBranch: true,
+  });
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: tl2Lay.layouts,
+      direction: 'right',
+      currentSelectedIds: ['tl2_1'],
+      anchorId: 'tl2_1',
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'tl2_2'
+  );
+  const tlRoot = {
+    id: 'tlr',
+    title: '路线',
+    isRoot: true,
+    children: [
+      { id: 'tl1', title: 'Q1 上方' },
+      { id: 'tl2', title: 'Q2 下方' },
+      { id: 'tl3', title: 'Q3 上方' },
+    ],
+  };
+  const tlLay = calculateFullDocumentLayout({ root: tlRoot, layout: 'timeline-h', rainbowBranch: true });
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: tlLay.layouts,
+      direction: 'right',
+      currentSelectedIds: ['tl1'],
+      anchorId: 'tl1',
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'tl3'
+  );
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: tlLay.layouts,
+      direction: 'down',
+      currentSelectedIds: ['tl1'],
+      anchorId: 'tl1',
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'tl2'
+  );
+
+  // OrthoAudit Counter-Example 4: tree-right with wide parent & mixed child widths (ArrowDown + Shift+ArrowDown + ArrowUp)
+  const treeRoot = {
+    id: 'trr',
+    title: '这是一个非常宽的树形父主题标题示例用于测试中心偏移',
+    isRoot: true,
+    children: [
+      { id: 'tr1', title: '短子' },
+      { id: 'tr2', title: '这是一个与父节点等宽甚至更宽的树形子主题节点' },
+    ],
+  };
+  const treeLay = calculateFullDocumentLayout({ root: treeRoot, layout: 'tree-right', rainbowBranch: true });
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: treeLay.layouts,
+      direction: 'down',
+      currentSelectedIds: ['tr1'],
+      anchorId: 'tr1',
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'tr2'
+  );
+  assert.deepEqual(
+    resolveMindMapKeyboardNavigation({
+      layouts: treeLay.layouts,
+      direction: 'down',
+      currentSelectedIds: ['tr1'],
+      anchorId: 'tr1',
+      shiftKey: true,
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).nextSelectedIds,
+    ['tr1', 'tr2']
+  );
+
+  // OrthoAudit Counter-Example 5: matrix 2D grid Shift+ArrowRight stays in row 0 instead of slicing across rows
+  const matrixRoot = {
+    id: 'mxr',
+    title: '矩阵',
+    isRoot: true,
+    children: [
+      { id: 'm00', title: 'R0C0' },
+      { id: 'm01', title: 'R0C1' },
+      { id: 'm10', title: 'R1C0' },
+      { id: 'm11', title: 'R1C1' },
+    ],
+  };
+  const matrixLay = calculateFullDocumentLayout({ root: matrixRoot, layout: 'matrix', rainbowBranch: true });
+  assert.deepEqual(
+    resolveMindMapKeyboardNavigation({
+      layouts: matrixLay.layouts,
+      direction: 'right',
+      currentSelectedIds: ['m00'],
+      anchorId: 'm00',
+      shiftKey: true,
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).nextSelectedIds,
+    ['m00', 'm01']
+  );
+
+  // OrthoAudit Counter-Example 6: Stale anchorId/currentId when currentSelectedIds is empty bootstraps root cleanly
+  assert.equal(
+    resolveMindMapKeyboardNavigation({
+      layouts: tallLay.layouts,
+      direction: 'down',
+      currentSelectedIds: [],
+      anchorId: 'b2',
+      currentId: 'b2',
+      shiftKey: true,
+      policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+      structureSpecs: MINDMAP_STRUCTURE_SPECS,
+    }).targetId,
+    'r'
+  );
+
+  const offscreenReveal = computePanToRevealRect({
+    rect: { x: 1100, y: 50, width: 120, height: 40 },
+    pan: { x: 0, y: 0 },
+    viewport: { width: 900, height: 700 },
+    zoom: 1,
+    marginPx: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY.viewportMarginPx,
+    policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+  });
+  assert.equal(offscreenReveal.changed, true);
+  assert.equal(offscreenReveal.pan.x, -(1220 - (900 - 48)));
+  assert.equal(offscreenReveal.pan.y, 0);
+  const secondReveal = computePanToRevealRect({
+    rect: { x: 1100, y: 50, width: 120, height: 40 },
+    pan: offscreenReveal.pan,
+    viewport: { width: 900, height: 700 },
+    zoom: 1,
+    marginPx: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY.viewportMarginPx,
+    policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+  });
+  assert.equal(secondReveal.changed, false);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

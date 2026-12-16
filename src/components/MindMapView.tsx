@@ -135,14 +135,21 @@ import {
 } from './mindmap/canvasTools.ts';
 import {
   createDefaultMindMapSheet,
+  DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
   DEFAULT_MINDMAP_TRANSFORM_POLICY,
   DEFAULT_MINDMAP_VIEWPORT_POLICY,
+  MINDMAP_STRUCTURE_SPECS,
   type MindMapTemplateSpec,
 } from './mindmap/catalogs.ts';
 import {
   computeCenterViewportOnRect,
+  computePanToRevealRect,
   snapViewportOffset,
 } from './mindmap/canvasViewportMath.ts';
+import {
+  resolveMindMapKeyboardNavigation,
+  type MindMapNavDirection,
+} from './mindmap/keyboardNavEngine.ts';
 import { buildHighFidelitySvg } from './mindmap/xmindCodec.ts';
 import {
   applyOutlinerAddNext,
@@ -298,6 +305,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedId = selectedIds[0] ?? null;
   const outlineSelectionAnchorRef = useRef<string | null>(null);
+  const navSelectionAnchorRef = useRef<string | null>(null);
+  const navFocusIdRef = useRef<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
   const [selectedBoundaryRef, setSelectedBoundaryRef] = useState<{
@@ -694,10 +703,18 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     (ids: string[]) => {
       void synergyFlushRef.current?.();
       clearSecondarySelections();
+      navSelectionAnchorRef.current = ids[0] ?? null;
+      navFocusIdRef.current = ids[ids.length - 1] ?? null;
       setSelectedIds(ids);
     },
     [clearSecondarySelections]
   );
+
+  const clearNodeSelection = useCallback(() => {
+    navSelectionAnchorRef.current = null;
+    navFocusIdRef.current = null;
+    setSelectedIds([]);
+  }, []);
 
   const selectedNode = useMemo(() => {
     if (!selectedId || !activeSnapshot) return null;
@@ -1232,19 +1249,26 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   // ==================== 节点树与结构元素编辑 ====================
 
+  const addChildToNode = useCallback(
+    (targetId: string) => {
+      if (!activeDocument) return;
+      const newChildId = uid('node');
+      const newChild: MindMapNode = { id: newChildId, title: '新子分支', children: [] };
+      mutateNode(targetId, (node) => {
+        if (!node.children) node.children = [];
+        node.children.push(newChild);
+        node.collapsed = false;
+      });
+      selectOnlyNodes([newChildId]);
+      setEditingId(newChildId);
+    },
+    [activeDocument, mutateNode, selectOnlyNodes]
+  );
+
   const handleAddChild = useCallback(() => {
     if (!activeDocument) return;
-    const targetId = selectedId || activeDocument.root.id;
-    const newChildId = uid('node');
-    const newChild: MindMapNode = { id: newChildId, title: '新子分支', children: [] };
-    mutateNode(targetId, (node) => {
-      if (!node.children) node.children = [];
-      node.children.push(newChild);
-      node.collapsed = false;
-    });
-    selectOnlyNodes([newChildId]);
-    setEditingId(newChildId);
-  }, [activeDocument, selectedId, mutateNode, selectOnlyNodes]);
+    addChildToNode(selectedId || activeDocument.root.id);
+  }, [activeDocument, selectedId, addChildToNode]);
 
   const handleAddSibling = useCallback(() => {
     if (!activeDocument || !activeSnapshot) return;
@@ -1627,7 +1651,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       );
       if (!res.ok) return;
       commitSnapshot(() => res.value.snapshot);
-      setSelectedIds([]);
+      clearNodeSelection();
       clearSecondarySelections();
       setSelectedRelationshipId(res.value.relationship.id);
       setRelationshipCreation(null);
@@ -1640,7 +1664,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     if (selectedIds.length === 0) {
       setRelationshipCreation({ sourceId: null });
     }
-  }, [activeSnapshot, selectedIds, commitSnapshot, clearSecondarySelections]);
+  }, [activeSnapshot, selectedIds, commitSnapshot, clearNodeSelection, clearSecondarySelections]);
 
   const handleCompleteRelationshipCreation = useCallback(
     (targetNodeId?: string, canvasPos?: { x: number; y: number }, prefersStraight?: boolean) => {
@@ -1664,7 +1688,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         setRelationshipCreation(null);
         if (!res.ok) return;
         commitSnapshot(() => res.value.snapshot);
-        setSelectedIds([]);
+        clearNodeSelection();
         clearSecondarySelections();
         setSelectedRelationshipId(res.value.relationship.id);
         return;
@@ -1694,7 +1718,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         });
         setRelationshipCreation(null);
         if (createdRelId) {
-          setSelectedIds([]);
+          clearNodeSelection();
           clearSecondarySelections();
           setSelectedRelationshipId(createdRelId);
         } else {
@@ -1705,7 +1729,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
       setRelationshipCreation(null);
     },
-    [relationshipCreation, activeSnapshot, commitSnapshot, selectOnlyNodes, clearSecondarySelections]
+    [relationshipCreation, activeSnapshot, commitSnapshot, selectOnlyNodes, clearNodeSelection, clearSecondarySelections]
   );
 
   const summaryEligibleIds = useMemo(() => {
@@ -1735,11 +1759,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     commitSnapshot(() => res.value.snapshot);
     const first = res.value.createdBoundaries[0];
     if (first) {
-      setSelectedIds([]);
+      clearNodeSelection();
       clearSecondarySelections();
       setSelectedBoundaryRef(first);
     }
-  }, [activeSnapshot, selectedIds, commitSnapshot, clearSecondarySelections]);
+  }, [activeSnapshot, selectedIds, commitSnapshot, clearNodeSelection, clearSecondarySelections]);
 
   const handleInsertSummaryForBoundary = useCallback(
     (hostNodeId: string, boundary: MindMapBoundary) => {
@@ -1898,11 +1922,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       if (!node.callouts) node.callouts = [];
       node.callouts.push({ id: newId, title: '标注' });
     });
-    setSelectedIds([]);
+    clearNodeSelection();
     clearSecondarySelections();
     setSelectedCalloutRef({ hostNodeId: selectedId, calloutId: newId });
     setAutoEditCalloutKey({ id: newId, seq: Date.now() });
-  }, [selectedId, mutateNode, clearSecondarySelections]);
+  }, [selectedId, mutateNode, clearNodeSelection, clearSecondarySelections]);
 
   const handleUpdateCallout = useCallback(
     (hostNodeId: string, calloutId: string, patch: Partial<MindMapCallout>) => {
@@ -1958,11 +1982,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         });
         return snap;
       });
-      setSelectedIds([]);
+      clearNodeSelection();
       clearSecondarySelections();
       setSelectedZoneId(zId);
     },
-    [commitSnapshot, clearSecondarySelections]
+    [commitSnapshot, clearNodeSelection, clearSecondarySelections]
   );
 
   const handleToggleTodo = useCallback(
@@ -3289,45 +3313,57 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   // ==================== 键盘方向导航 & 搜索聚焦 ====================
 
   const navigateToNeighbor = useCallback(
-    (direction: 'up' | 'down' | 'left' | 'right') => {
-      if (!selectedId || !layoutResultRef.current) return;
-      const layouts = layoutResultRef.current.layouts;
-      const currentLayout = layouts.find((l) => l.node.id === selectedId);
-      if (!currentLayout) return;
+    (
+      direction: MindMapNavDirection,
+      options?: { shiftKey?: boolean; fromNodeId?: string | null }
+    ) => {
+      const layoutResult = layoutResultRef.current;
+      if (!layoutResult || layoutResult.layouts.length === 0) return;
+      const shiftKey = Boolean(options?.shiftKey);
+      const hasSelection = selectedIds.length > 0;
+      const startId =
+        options?.fromNodeId ??
+        (hasSelection ? (shiftKey ? navFocusIdRef.current : null) ?? selectedId : null);
+      const res = resolveMindMapKeyboardNavigation({
+        layouts: layoutResult.layouts,
+        direction,
+        currentSelectedIds: selectedIds,
+        anchorId: hasSelection && shiftKey ? navSelectionAnchorRef.current : startId,
+        currentId: startId,
+        shiftKey,
+        policy: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY,
+        structureSpecs: MINDMAP_STRUCTURE_SPECS,
+      });
+      if (!res.targetId) return;
 
-      let bestId: string | null = null;
-      let bestDist = Infinity;
-      const cx = currentLayout.x + currentLayout.width / 2;
-      const cy = currentLayout.y + currentLayout.height / 2;
+      navSelectionAnchorRef.current = res.nextAnchorId;
+      navFocusIdRef.current = res.targetId;
+      void synergyFlushRef.current?.();
+      clearSecondarySelections();
+      setSelectedIds(res.nextSelectedIds);
+      setEditingId(null);
 
-      for (const l of layouts) {
-        if (l.node.id === selectedId) continue;
-        const lx = l.x + l.width / 2;
-        const ly = l.y + l.height / 2;
-        const dx = lx - cx;
-        const dy = ly - cy;
-
-        let isInDir = false;
-        if (direction === 'right' && dx > 20 && Math.abs(dy) < Math.abs(dx) * 1.5) isInDir = true;
-        if (direction === 'left' && dx < -20 && Math.abs(dy) < Math.abs(dx) * 1.5) isInDir = true;
-        if (direction === 'down' && dy > 10 && Math.abs(dx) < Math.abs(dy) * 2) isInDir = true;
-        if (direction === 'up' && dy < -10 && Math.abs(dx) < Math.abs(dy) * 2) isInDir = true;
-
-        if (isInDir) {
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestId = l.node.id;
-          }
-        }
-      }
-
-      if (bestId) {
-        selectOnlyNodes([bestId]);
-        setEditingId(null);
+      const targetLayout = layoutResult.layouts.find((l) => l.node.id === res.targetId);
+      if (targetLayout && viewportSize.width > 0 && viewportSize.height > 0) {
+        setPan((prevPan) => {
+          const reveal = computePanToRevealRect({
+            rect: {
+              x: targetLayout.x,
+              y: targetLayout.y,
+              width: targetLayout.width,
+              height: targetLayout.height,
+            },
+            pan: prevPan,
+            viewport: viewportSize,
+            zoom,
+            marginPx: DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY.viewportMarginPx,
+            policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+          });
+          return reveal.changed ? reveal.pan : prevPan;
+        });
       }
     },
-    [selectedId, selectOnlyNodes]
+    [selectedId, selectedIds, viewportSize, zoom, clearSecondarySelections]
   );
 
   const searchMatchIds = useMemo(() => {
@@ -3930,6 +3966,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           el &&
             (el.tagName === 'INPUT' ||
               el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
               (el as HTMLElement).isContentEditable)
         );
       const isInInput = isEditableEl(activeEl) || isEditableEl(targetEl);
@@ -4051,18 +4088,18 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         return;
       }
 
-      if (e.key === 'ArrowRight') {
+      if (e.key === 'ArrowRight' && !mod && !e.altKey) {
         e.preventDefault();
-        navigateToNeighbor('right');
-      } else if (e.key === 'ArrowLeft') {
+        navigateToNeighbor('right', { shiftKey: e.shiftKey });
+      } else if (e.key === 'ArrowLeft' && !mod && !e.altKey) {
         e.preventDefault();
-        navigateToNeighbor('left');
-      } else if (e.key === 'ArrowDown') {
+        navigateToNeighbor('left', { shiftKey: e.shiftKey });
+      } else if (e.key === 'ArrowDown' && !mod && !e.altKey) {
         e.preventDefault();
-        navigateToNeighbor('down');
-      } else if (e.key === 'ArrowUp') {
+        navigateToNeighbor('down', { shiftKey: e.shiftKey });
+      } else if (e.key === 'ArrowUp' && !mod && !e.altKey) {
         e.preventDefault();
-        navigateToNeighbor('up');
+        navigateToNeighbor('up', { shiftKey: e.shiftKey });
       } else if (e.key === 'Tab') {
         e.preventDefault();
         handleAddChild();
@@ -5008,7 +5045,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   selectedZoneId={selectedZoneId}
                   selectedCalloutId={selectedCalloutRef?.calloutId ?? null}
                   onSelectSummary={(hostNodeId, summaryId) => {
-                    setSelectedIds([]);
+                    clearNodeSelection();
                     clearSecondarySelections();
                     setSelectedSummaryRef({ hostNodeId, summaryId });
                   }}
@@ -5029,19 +5066,19 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   onClearSelection={() => {
                     void synergyFlushRef.current?.();
                     outlineSelectionAnchorRef.current = null;
-                    setSelectedIds([]);
+                    clearNodeSelection();
                     clearSecondarySelections();
                     setEditingId(null);
                     setContextMenuTarget(null);
                   }}
                   onSelectRelationship={(id) => {
-                    setSelectedIds([]);
+                    clearNodeSelection();
                     clearSecondarySelections();
                     setSelectedRelationshipId(id);
                   }}
                   onUpdateRelationship={handleUpdateRelationship}
                   onSelectBoundary={(hostNodeId, boundaryId) => {
-                    setSelectedIds([]);
+                    clearNodeSelection();
                     clearSecondarySelections();
                     setSelectedBoundaryRef({ hostNodeId, boundaryId });
                   }}
@@ -5067,7 +5104,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     })
                   }
                   onSelectZone={(id) => {
-                    setSelectedIds([]);
+                    clearNodeSelection();
                     clearSecondarySelections();
                     setSelectedZoneId(id);
                   }}
@@ -5096,7 +5133,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     }
                   }}
                   onSelectCallout={(hostNodeId, calloutId) => {
-                    setSelectedIds([]);
+                    clearNodeSelection();
                     clearSecondarySelections();
                     setSelectedCalloutRef({ hostNodeId, calloutId });
                   }}
@@ -5123,6 +5160,10 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   editingSeed={editingSeed}
                   onUpdateTitle={handleUpdateTitle}
                   onCancelEdit={handleCancelEdit}
+                  onCommitAndAddChild={addChildToNode}
+                  onCommitAndNavigate={(id, dir) =>
+                    navigateToNeighbor(dir, { fromNodeId: id })
+                  }
                   pan={pan}
                   onPanChange={setPan}
                   zoom={zoom}

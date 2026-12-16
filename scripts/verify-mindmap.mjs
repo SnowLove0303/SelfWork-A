@@ -2942,14 +2942,110 @@ async function runProbes() {
       'Probe 24: Default 100% central-node centering (open/reopen/sheet) + Xmind tapered ribbon, typography & elevation craft verified'
     );
 
-    // PROBE 25: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 25: Topology-Aware Keyboard Arrow Navigation, Empty-Selection Bootstrap, Ctrl+Arrow & Tab In-Edit Continuity, Shift+Arrow Multi-Select & Viewport Auto-Reveal
+    // 1. Click unobstructed blank canvas area (vertically centered on left side, below top floating bar) -> zero nodes selected -> press ArrowRight -> auto-selects central root
+    const stageCenterEmpty = await cdp.evalJson(`(() => {
+      const vp = document.querySelector('[data-testid="mindmap-viewport-transform"]');
+      const st = vp?.parentElement?.getBoundingClientRect();
+      return st ? { x: Math.round(st.left + 48), y: Math.round(st.top + st.height / 2) } : null;
+    })()`);
+    assert(Boolean(stageCenterEmpty), 'Canvas stage bounds must exist');
+    await cdp.mouseClick(stageCenterEmpty.x, stageCenterEmpty.y);
+    await cdp.waitLayoutSettle(120);
+    const canvasAfterClear = await cdp.evalJson(`({
+      total: document.querySelectorAll('.mindmap-node-card').length,
+      selected: document.querySelectorAll('.mindmap-node-card[data-selected="true"]').length,
+    })`);
+    assert(canvasAfterClear.total >= 3 && canvasAfterClear.selected === 0, `Blank canvas click must keep canvas open and clear selection, got ${JSON.stringify(canvasAfterClear)}`);
+
+    await cdp.pressKey('ArrowRight', { code: 'ArrowRight', keyCode: 39 });
+    await cdp.waitLayoutSettle(120);
+    const bootstrapSelTitle = await cdp.evalJson(`document.querySelector('.mindmap-node-card[data-selected="true"] [data-node-title="true"]')?.textContent || ''`);
+    assert(bootstrapSelTitle.includes('中心主题'), `Arrow key on empty selection must focus central root, got "${bootstrapSelTitle}"`);
+
+    // 2. Step into branch via ArrowRight, switch sibling via ArrowUp/ArrowDown, enter child via ArrowRight, return to parent via ArrowLeft
+    await cdp.pressKey('ArrowRight', { code: 'ArrowRight', keyCode: 39 });
+    await cdp.waitLayoutSettle(100);
+    const firstBranchTitle = await cdp.evalJson(`document.querySelector('.mindmap-node-card[data-selected="true"] [data-node-title="true"]')?.textContent || ''`);
+    assert(firstBranchTitle.includes('分支主题'), `ArrowRight from central root must enter main branch, got "${firstBranchTitle}"`);
+
+    await cdp.pressKey('ArrowUp', { code: 'ArrowUp', keyCode: 38 });
+    await cdp.pressKey('ArrowDown', { code: 'ArrowDown', keyCode: 40 });
+    await cdp.waitLayoutSettle(100);
+    const siblingAfterDown = await cdp.evalJson(`document.querySelector('.mindmap-node-card[data-selected="true"] [data-node-title="true"]')?.textContent || ''`);
+    assert(siblingAfterDown.includes('分支主题'), `ArrowDown across main branches must stay on sibling branch, got "${siblingAfterDown}"`);
+
+    // 3. Inline edit Tab commit-and-add-child chain (x4 deep so descendant extends past right viewport) + Ctrl+ArrowLeft commit-and-return-to-parent
+    await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
+    await cdp.waitLayoutSettle(120);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '主支改名');
+    await cdp.pressKey('Tab', { code: 'Tab', keyCode: 9 });
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '深层一');
+    await cdp.pressKey('Tab', { code: 'Tab', keyCode: 9 });
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '深层二');
+    await cdp.pressKey('Tab', { code: 'Tab', keyCode: 9 });
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '深层三');
+    // Commit active deep node edit and jump straight back to parent via Ctrl+ArrowLeft
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 2 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 2 });
+    await cdp.waitLayoutSettle(160);
+    const afterCtrlLeft = await cdp.evalJson(`({
+      selectedTitle: document.querySelector('.mindmap-node-card[data-selected="true"] [data-node-title="true"]')?.textContent || '',
+      hasDeep3: Array.from(document.querySelectorAll('[data-node-title="true"]')).some((el) => (el.textContent || '') === '深层三'),
+      stillEditing: Boolean(document.querySelector('[data-node-inline-editor="true"]')),
+    })`);
+    assert(
+      afterCtrlLeft.selectedTitle === '深层二' && afterCtrlLeft.hasDeep3 && !afterCtrlLeft.stillEditing,
+      `Ctrl+ArrowLeft in editor must commit title and jump to parent (${JSON.stringify(afterCtrlLeft)})`
+    );
+
+    // Step right back to 深层三 and verify auto-reveal keeps it cleanly inside canvas viewport
+    await cdp.pressKey('ArrowRight', { code: 'ArrowRight', keyCode: 39 });
+    await cdp.waitLayoutSettle(140);
+    const revealCheck = await cdp.evalJson(`(() => {
+      const vp = document.querySelector('[data-testid="mindmap-viewport-transform"]');
+      const st = vp?.parentElement?.getBoundingClientRect();
+      const sel = document.querySelector('.mindmap-node-card[data-selected="true"]');
+      const sr = sel?.getBoundingClientRect();
+      return {
+        title: sel?.querySelector('[data-node-title="true"]')?.textContent || '',
+        inViewport: Boolean(st && sr && sr.left >= st.left - 2 && sr.right <= st.right + 2 && sr.top >= st.top - 2 && sr.bottom <= st.bottom + 2),
+      };
+    })()`);
+    assert(
+      revealCheck.title === '深层三' && revealCheck.inViewport,
+      `Arrow navigation must keep off-screen target visible inside viewport (${JSON.stringify(revealCheck)})`
+    );
+
+    // 4. Shift + ArrowUp/Down multi-select extension across siblings
+    await cdp.pressKey('ArrowLeft', { code: 'ArrowLeft', keyCode: 37 });
+    await cdp.pressKey('ArrowLeft', { code: 'ArrowLeft', keyCode: 37 });
+    await cdp.pressKey('ArrowLeft', { code: 'ArrowLeft', keyCode: 37 });
+    await cdp.waitLayoutSettle(120);
+    await cdp.pressKey('ArrowUp', { code: 'ArrowUp', keyCode: 38 });
+    await cdp.waitLayoutSettle(100);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 });
+    await cdp.waitLayoutSettle(120);
+    const shiftSelCount = await cdp.evalJson(`document.querySelectorAll('.mindmap-node-card[data-selected="true"]').length`);
+    assert(shiftSelCount >= 2, `Shift+ArrowDown must extend selection across siblings (got ${shiftSelCount})`);
+
+    await saveShot(cdp, '39-keyboard-nav-shift-reveal');
+    passed.push(
+      'Probe 25: Topology-aware arrow navigation, empty bootstrap, tall parent return, Tab/Ctrl+Arrow edit continuity, Shift+Arrow multi-select & viewport reveal verified'
+    );
+
+    // PROBE 26: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 25: Zero uncaught browser/runtime exceptions across all 24 user journeys');
+    passed.push('Probe 26: Zero uncaught browser/runtime exceptions across all 25 functional probes');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/25)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/26)`);
 }
 
 runProbes().catch((err) => {

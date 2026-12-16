@@ -17,24 +17,26 @@ export interface MindMapStructureSpec {
   readonly group: '导图' | '逻辑' | '组织' | '树形' | '时间' | '分析' | '表格';
   readonly xmindClass: string;
   readonly allowOnBranch: boolean;
+  readonly navAxis: 'horizontal' | 'vertical' | 'grid';
+  readonly bilateralSplit?: boolean;
 }
 
 export const MINDMAP_STRUCTURE_SPECS: readonly MindMapStructureSpec[] = [
-  { id: 'both', label: '均衡导图', group: '导图', xmindClass: 'org.xmind.ui.map.clockwise', allowOnBranch: false },
-  { id: 'right', label: '向右逻辑', group: '逻辑', xmindClass: 'org.xmind.ui.logic.right', allowOnBranch: true },
-  { id: 'left', label: '向左逻辑', group: '逻辑', xmindClass: 'org.xmind.ui.logic.left', allowOnBranch: true },
-  { id: 'brace-right', label: '右括号图', group: '逻辑', xmindClass: 'org.xmind.ui.brace.right', allowOnBranch: true },
-  { id: 'brace-left', label: '左括号图', group: '逻辑', xmindClass: 'org.xmind.ui.brace.left', allowOnBranch: true },
-  { id: 'org-down', label: '向下组织', group: '组织', xmindClass: 'org.xmind.ui.org-chart.down', allowOnBranch: true },
-  { id: 'org-up', label: '向上组织', group: '组织', xmindClass: 'org.xmind.ui.org-chart.up', allowOnBranch: true },
-  { id: 'tree-right', label: '向右树形', group: '树形', xmindClass: 'org.xmind.ui.tree.right', allowOnBranch: true },
-  { id: 'tree-left', label: '向左树形', group: '树形', xmindClass: 'org.xmind.ui.tree.left', allowOnBranch: true },
-  { id: 'timeline-h', label: '水平时间轴', group: '时间', xmindClass: 'org.xmind.ui.timeline.horizontal', allowOnBranch: true },
-  { id: 'timeline-v', label: '垂直时间轴', group: '时间', xmindClass: 'org.xmind.ui.timeline.vertical', allowOnBranch: true },
-  { id: 'fishbone-l', label: '鱼骨图(左)', group: '分析', xmindClass: 'org.xmind.ui.fishbone.leftHeaded', allowOnBranch: true },
-  { id: 'fishbone-r', label: '鱼骨图(右)', group: '分析', xmindClass: 'org.xmind.ui.fishbone.rightHeaded', allowOnBranch: true },
-  { id: 'matrix', label: '矩阵视图', group: '表格', xmindClass: 'org.xmind.ui.spreadsheet', allowOnBranch: true },
-  { id: 'treetable', label: '树型表格', group: '表格', xmindClass: 'org.xmind.ui.treetable', allowOnBranch: true },
+  { id: 'both', label: '均衡导图', group: '导图', xmindClass: 'org.xmind.ui.map.clockwise', allowOnBranch: false, navAxis: 'horizontal', bilateralSplit: true },
+  { id: 'right', label: '向右逻辑', group: '逻辑', xmindClass: 'org.xmind.ui.logic.right', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'left', label: '向左逻辑', group: '逻辑', xmindClass: 'org.xmind.ui.logic.left', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'brace-right', label: '右括号图', group: '逻辑', xmindClass: 'org.xmind.ui.brace.right', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'brace-left', label: '左括号图', group: '逻辑', xmindClass: 'org.xmind.ui.brace.left', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'org-down', label: '向下组织', group: '组织', xmindClass: 'org.xmind.ui.org-chart.down', allowOnBranch: true, navAxis: 'vertical' },
+  { id: 'org-up', label: '向上组织', group: '组织', xmindClass: 'org.xmind.ui.org-chart.up', allowOnBranch: true, navAxis: 'vertical' },
+  { id: 'tree-right', label: '向右树形', group: '树形', xmindClass: 'org.xmind.ui.tree.right', allowOnBranch: true, navAxis: 'vertical' },
+  { id: 'tree-left', label: '向左树形', group: '树形', xmindClass: 'org.xmind.ui.tree.left', allowOnBranch: true, navAxis: 'vertical' },
+  { id: 'timeline-h', label: '水平时间轴', group: '时间', xmindClass: 'org.xmind.ui.timeline.horizontal', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'timeline-v', label: '垂直时间轴', group: '时间', xmindClass: 'org.xmind.ui.timeline.vertical', allowOnBranch: true, navAxis: 'vertical' },
+  { id: 'fishbone-l', label: '鱼骨图(左)', group: '分析', xmindClass: 'org.xmind.ui.fishbone.leftHeaded', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'fishbone-r', label: '鱼骨图(右)', group: '分析', xmindClass: 'org.xmind.ui.fishbone.rightHeaded', allowOnBranch: true, navAxis: 'horizontal' },
+  { id: 'matrix', label: '矩阵视图', group: '表格', xmindClass: 'org.xmind.ui.spreadsheet', allowOnBranch: true, navAxis: 'grid' },
+  { id: 'treetable', label: '树型表格', group: '表格', xmindClass: 'org.xmind.ui.treetable', allowOnBranch: true, navAxis: 'horizontal' },
 ];
 
 export const VALID_STRUCTURE_SET = new Set<MindMapStructureType>(
@@ -401,6 +403,17 @@ export interface ShortcutGroupSpec {
 
 export const MINDMAP_SHORTCUT_GROUPS: readonly ShortcutGroupSpec[] = [
   {
+    title: '导航与多选穿梭',
+    items: [
+      { keys: '↑ / ↓ / ← / →', desc: '按分支拓扑与空间快速切换主题' },
+      { keys: 'Shift + 方向键', desc: '沿方向连续扩展多选主题' },
+      { keys: 'Ctrl + 方向键', desc: '编辑中提交并立即跳至相邻主题' },
+      { keys: 'Tab (编辑中)', desc: '提交并直接新增下级子主题' },
+      { keys: '直接输入文字 / F2', desc: '立即开改当前选中主题标题' },
+      { keys: 'Alt + ↑ / ↓', desc: '上移 / 下移同级排序' },
+    ],
+  },
+  {
     title: '主题创建与结构',
     items: [
       { keys: 'Tab', desc: '新增子主题' },
@@ -408,35 +421,21 @@ export const MINDMAP_SHORTCUT_GROUPS: readonly ShortcutGroupSpec[] = [
       { keys: 'Shift + Enter', desc: '上方新增同级主题（编辑态内换行）' },
       { keys: 'Ctrl + Shift + P', desc: '插入父主题' },
       { keys: 'Ctrl + Shift + F', desc: '插入自由主题' },
-      { keys: 'Alt + ↑ / ↓', desc: '上移 / 下移同级排序' },
       { keys: 'Ctrl + D', desc: '复制节点分支' },
       { keys: 'Delete', desc: '删除选中对象' },
     ],
   },
   {
-    title: '附加元素与标注',
+    title: '附加元素、视图与检索',
     items: [
-      { keys: 'Ctrl + L', desc: '插入联系线' },
-      { keys: 'Ctrl + ]', desc: '插入概要' },
-      { keys: 'Ctrl + B', desc: '插入外框' },
+      { keys: 'Ctrl + L / ] / B', desc: '联系线 / 概要 / 外框' },
       { keys: 'Alt + C', desc: '插入标注气泡' },
       { keys: 'F3 / F4 / F6', desc: '标签 / 笔记 / 公式' },
       { keys: 'Ctrl + T / Shift + T', desc: '待办复选 / 任务面板' },
       { keys: 'Ctrl + 1 ~ 7', desc: '快速设置优先级' },
-      { keys: 'Ctrl + Shift + K', desc: '主题内链' },
-    ],
-  },
-  {
-    title: '视图、聚焦与检索',
-    items: [
+      { keys: 'Space', desc: '长按拖动画布 / 短按折叠分支' },
       { keys: 'Ctrl + F / Ctrl + H', desc: '查找 / 查找与替换' },
-      { keys: 'Space', desc: '折叠 / 展开当前分支' },
-      { keys: 'Ctrl + Alt + 1 ~ 9', desc: '展开至第 N 级' },
-      { keys: '/  与  ?', desc: '全部折叠 / 全部展开' },
-      { keys: 'Ctrl + 0', desc: '重置缩放并居中' },
-      { keys: 'Ctrl + PageUp / Down', desc: '切换上/下一画布标签' },
-      { keys: 'Ctrl + /', desc: '打开快捷键速查表' },
-      { keys: 'Ctrl + Alt + C / V', desc: '复制 / 粘贴节点样式' },
+      { keys: 'Ctrl + 0 / Ctrl + /', desc: '重置 100% 居中 / 快捷键速查' },
     ],
   },
 ];
@@ -596,4 +595,26 @@ export const DEFAULT_MINDMAP_VIEWPORT_POLICY: MindMapViewportPolicy = {
 export const DEFAULT_MINDMAP_TRANSFORM_POLICY: CrispTransformPolicy = {
   snapToIntegerPx: true,
   use2dTransform: true,
+} as const;
+
+export interface MindMapKeyboardNavPolicy {
+  readonly viewportMarginPx: number;
+  readonly allowCrossBranchCousinFallback: boolean;
+  readonly allowFloatingSpatialFallback: boolean;
+  readonly autoSelectRootWhenEmpty: boolean;
+  readonly spatialCorridorRatio: number;
+  readonly spatialCrossAxisSlackPx: number;
+  readonly horizontalSpatialSlackPx: number;
+  readonly cousinPerpSlackPx: number;
+}
+
+export const DEFAULT_MINDMAP_KEYBOARD_NAV_POLICY: MindMapKeyboardNavPolicy = {
+  viewportMarginPx: 48,
+  allowCrossBranchCousinFallback: true,
+  allowFloatingSpatialFallback: true,
+  autoSelectRootWhenEmpty: true,
+  spatialCorridorRatio: 0.9,
+  spatialCrossAxisSlackPx: 48,
+  horizontalSpatialSlackPx: 24,
+  cousinPerpSlackPx: 140,
 } as const;
