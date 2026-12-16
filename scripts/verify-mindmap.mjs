@@ -449,16 +449,28 @@ async function runProbes() {
 
     // PROBE 12: Xmind-Grade Borderless Inline Editing (Zero Inner Box, Sub-Pixel 0px Zero-Jump, Live Auto-Grow, Direct Type-to-Edit)
     // Verify 0px vertical jump across Central (15px), Main (13px), and Sub (12px) nodes!
+    // Collapse right panel during inline-edit zero-jump check and pick an unobstructed depth=2 sub-node
+    await clickSelector(cdp, 'button[title="收起标记面板"]', 'Collapse right panel before zero-jump check');
+    await cdp.waitLayoutSettle(120);
     const subNodeId = await cdp.evalJson(`(() => {
-      const el = Array.from(document.querySelectorAll('.mindmap-node-card')).find((n) => (n.textContent || '').includes('边界与非目标'));
-      return el?.getAttribute('data-node-id') || null;
+      const stage = document.querySelector('[data-testid="mindmap-viewport-transform"]')?.parentElement?.getBoundingClientRect();
+      const candidates = ['M1 需求冻结', 'M2 核心研发', '进度延期预案', '边界与非目标'];
+      const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
+      const hit = cards.find((n) => {
+        const txt = n.textContent || '';
+        if (!candidates.some((k) => txt.includes(k))) return false;
+        const r = n.getBoundingClientRect();
+        return stage ? r.left >= stage.left + 12 && r.right <= stage.right - 12 : true;
+      }) || cards.find((n) => (n.textContent || '').includes('边界与非目标'));
+      return hit?.getAttribute('data-node-id') || null;
     })()`);
-    assert(Boolean(subNodeId), 'Sub-node 边界与非目标 must exist for zero-jump check');
+    assert(Boolean(subNodeId), 'Unobstructed sub-node must exist for zero-jump check');
     for (const [label, targetId] of [
-      ['central-15px', rootNodeId],
-      ['main-13px', goalBranchId],
+      ['central-16px', rootNodeId],
+      ['main-14px', goalBranchId],
       ['sub-12px', subNodeId],
     ]) {
+      await clickSelector(cdp, `[data-node-id="${targetId}"]`, `Select ${label}`);
       const spanBefore = await cdp.evalJson(`(() => {
         const sp = document.querySelector('[data-node-id="${targetId}"] [data-node-title="true"]');
         if (!sp) return null;
@@ -466,7 +478,6 @@ async function runProbes() {
         return { top: r.top, height: r.height };
       })()`);
       assert(Boolean(spanBefore), `${label}: static title span must exist`);
-      await clickSelector(cdp, `[data-node-id="${targetId}"]`, `Select ${label}`);
       await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
       await cdp.waitLayoutSettle(140);
       const taDuring = await cdp.evalJson(`(() => {
@@ -484,6 +495,8 @@ async function runProbes() {
       await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
       await cdp.waitLayoutSettle(100);
     }
+    await clickSelector(cdp, 'button[title="展开格式面板"]', 'Restore format panel after zero-jump check');
+    await cdp.waitLayoutSettle(120);
 
     await clickSelector(cdp, `[data-node-id="${rootNodeId}"]`, 'Select central root for borderless edit');
     await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
@@ -644,14 +657,19 @@ async function runProbes() {
 
     // PROBE 14: Context Menu right-of-node smart anchoring (zero drift, zero bottom clipping) & Canvas Hand Pan Tool
     // Recenter view so nodes sit comfortably in the middle of the viewport
-    await clickButtonByText(cdp, '%', 'body');
+    await clickSelector(cdp, 'button[title="重置 100% 并居中"]', 'Recenter view at 100%');
     await cdp.waitLayoutSettle(180);
 
     const targetNodeId = await cdp.evalJson(`(() => {
+      const stage = document.querySelector('[data-testid="mindmap-viewport-transform"]')?.parentElement?.getBoundingClientRect();
       const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
       const pick = cards.find((el) => {
         const r = el.getBoundingClientRect();
-        return r.left > 240 && r.right < 950 && r.top > 120 && r.bottom < 700;
+        const minL = stage ? stage.left + 20 : 240;
+        const maxR = stage ? stage.right - 20 : 950;
+        const minT = stage ? stage.top + 40 : 120;
+        const maxB = stage ? stage.bottom - 70 : 700;
+        return r.left > minL && r.right < maxR && r.top > minT && r.bottom < maxB;
       }) || cards[0];
       return pick?.getAttribute('data-node-id') || null;
     })()`);
@@ -2816,14 +2834,122 @@ async function runProbes() {
       'Probe 23: Direct Native BlockEditor Synergy (Zero Fake Starter, Transparent Storage-Layer Lazy Materialization, Option A Doc Tab + Left Outline Tree, Delete Confirmation Guard + Keep Docs + Ctrl+Z Restore) verified'
     );
 
-    // PROBE 24: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 24: Default 100% Central-Node Viewport Centering (Open, Reopen, Sheet-Switch) + Xmind Visual Craft
+    await clickSelector(cdp, 'button[title="返回分区管理"]', 'Return to partition management');
+    await cdp.waitLayoutSettle(200);
+    await clickButtonByText(cdp, '新建导图');
+    await cdp.waitLayoutSettle(280);
+
+    const inspectViewportAndCraft = async () =>
+      cdp.evalJson(`(() => {
+        const vp = document.querySelector('[data-testid="mindmap-viewport-transform"]');
+        const stage = vp?.parentElement;
+        const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
+        const central = cards[0];
+        if (!vp || !stage || !central) return null;
+        const sr = stage.getBoundingClientRect();
+        const cr = central.getBoundingClientRect();
+        const stageCx = sr.left + sr.width / 2;
+        const stageCy = sr.top + sr.height / 2;
+        const cardCx = cr.left + cr.width / 2;
+        const cardCy = cr.top + cr.height / 2;
+        const ribbons = document.querySelectorAll('[data-tapered-ribbon="true"]').length;
+        const fontSizes = cards.map((c) => parseFloat(getComputedStyle(c).fontSize || '0'));
+        const centralShadow = getComputedStyle(central).boxShadow;
+        const mainShadow = cards[1] ? getComputedStyle(cards[1]).boxShadow : 'none';
+        return {
+          transform: vp.style.transform || '',
+          dx: Math.abs(cardCx - stageCx),
+          dy: Math.abs(cardCy - stageCy),
+          ribbons,
+          centralFs: fontSizes[0] || 0,
+          mainFs: fontSizes[1] || 0,
+          subFs: fontSizes[2] || 0,
+          centralShadow,
+          mainShadow,
+        };
+      })()`);
+
+    const freshCenter = await inspectViewportAndCraft();
+    assert(
+      freshCenter &&
+        freshCenter.transform.includes('scale(1)') &&
+        freshCenter.dx <= 24 &&
+        freshCenter.dy <= 24,
+      `New MindMap must open at 100% centered on central node (${JSON.stringify(freshCenter)})`
+    );
+    assert(
+      freshCenter.ribbons >= 3 &&
+        freshCenter.centralFs === 16 &&
+        freshCenter.mainFs === 14 &&
+        freshCenter.subFs === 12 &&
+        freshCenter.centralShadow !== 'none' &&
+        freshCenter.mainShadow !== 'none',
+      `Default classic MindMap must apply tapered ribbons, 16>14>12 typography, and layered elevation (${JSON.stringify(freshCenter)})`
+    );
+    await saveShot(cdp, '38-default-centered-xmind-craft');
+
+    // Zoom out twice so viewport is no longer at 100%, then return to partitions and reopen the same document
+    await clickSelector(cdp, 'button[title="缩小"]', 'Zoom out away from 100% (1/2)');
+    await clickSelector(cdp, 'button[title="缩小"]', 'Zoom out away from 100% (2/2)');
+    await cdp.waitLayoutSettle(150);
+    const zoomedOutTransform = await cdp.evalJson(`document.querySelector('[data-testid="mindmap-viewport-transform"]')?.style.transform || ''`);
+    assert(!zoomedOutTransform.includes('scale(1)'), `Zoom out must leave scale(1), got "${zoomedOutTransform}"`);
+
+    await clickSelector(cdp, 'button[title="返回分区管理"]', 'Return to partition management before reopen');
+    await cdp.waitLayoutSettle(200);
+    await clickSelector(cdp, 'h3[data-mindmap-card-title="未命名导图"]', 'Reopen 未命名导图 card');
+    await cdp.waitLayoutSettle(280);
+    const reopenedCenter = await inspectViewportAndCraft();
+    assert(
+      reopenedCenter &&
+        reopenedCenter.transform.includes('scale(1)') &&
+        reopenedCenter.dx <= 24 &&
+        reopenedCenter.dy <= 24,
+      `Reopening MindMap must reset to 100% and re-center central node (${JSON.stringify(reopenedCenter)})`
+    );
+
+    // Zoom out again, add a new sheet, and verify sheet switch/add resets to 100% + centers new central node
+    await clickSelector(cdp, 'button[title="缩小"]', 'Zoom out before sheet add');
+    await cdp.waitLayoutSettle(120);
+    await clickSelector(cdp, '[data-testid="add-sheet-btn"]', 'Add new sheet');
+    await cdp.waitLayoutSettle(250);
+    const newSheetCenter = await inspectViewportAndCraft();
+    assert(
+      newSheetCenter &&
+        newSheetCenter.transform.includes('scale(1)') &&
+        newSheetCenter.dx <= 24 &&
+        newSheetCenter.dy <= 24,
+      `Adding/switching sheet must reset to 100% and center new sheet central node (${JSON.stringify(newSheetCenter)})`
+    );
+
+    // Zoom out on Sheet 2, then switch back to Sheet 1 -> verify Sheet 1 also resets to 100% + centers
+    await clickSelector(cdp, 'button[title="缩小"]', 'Zoom out before switching back to Sheet 1');
+    await clickSelector(cdp, '[data-testid="sheet-picker-trigger"]', 'Open sheet collector popover');
+    await cdp.waitLayoutSettle(100);
+    await clickSelector(cdp, '[data-sheet-tab]', 'Switch back to first sheet');
+    await cdp.waitLayoutSettle(250);
+    const switchedSheetCenter = await inspectViewportAndCraft();
+    assert(
+      switchedSheetCenter &&
+        switchedSheetCenter.transform.includes('scale(1)') &&
+        switchedSheetCenter.dx <= 24 &&
+        switchedSheetCenter.dy <= 24,
+      `Switching sheet must reset to 100% and center central node (${JSON.stringify(switchedSheetCenter)})`
+    );
+
+    passed.push(
+      'Probe 24: Default 100% central-node centering (open/reopen/sheet) + Xmind tapered ribbon, typography & elevation craft verified'
+    );
+
+    // PROBE 25: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 24: Zero uncaught browser/runtime exceptions across all 23 user journeys');
+    passed.push('Probe 25: Zero uncaught browser/runtime exceptions across all 24 user journeys');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/24)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/25)`);
 }
 
 runProbes().catch((err) => {

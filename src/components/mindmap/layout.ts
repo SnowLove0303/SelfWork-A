@@ -141,8 +141,8 @@ function resolveLayoutOptions(
       subBranchPalette: rainbowOrOptions.length > 0 ? rainbowOrOptions : RAINBOW_COLORS,
       branchStyle: 'curve',
       rootOffset: { x: 0, y: 0 },
-      levelGap: 68,
-      siblingGap: 18,
+      levelGap: 74,
+      siblingGap: 20,
       taperedBranch: false,
       justifyAlignment: false,
     };
@@ -161,8 +161,8 @@ function resolveLayoutOptions(
     branchStyle: rainbowOrOptions?.branchStyle ?? 'curve',
     globalBranchLineWidth: rainbowOrOptions?.globalBranchLineWidth,
     rootOffset: rainbowOrOptions?.rootOffset ?? { x: 0, y: 0 },
-    levelGap: compact ? 46 : 68,
-    siblingGap: compact ? 10 : 18,
+    levelGap: compact ? 48 : 74,
+    siblingGap: compact ? 11 : 20,
     taperedBranch: rainbowOrOptions?.taperedBranch === true,
     justifyAlignment: rainbowOrOptions?.justifyAlignment === true,
   };
@@ -309,7 +309,7 @@ export function getNodeDimensions(
     node && dimCtx?.liveTextOverrides?.has(node.id)
       ? dimCtx.liveTextOverrides.get(node.id)!
       : title;
-  const defaultFontSize = depth === 0 ? 15 : depth === 1 ? 13 : 12;
+  const defaultFontSize = depth === 0 ? 16 : depth === 1 ? 14 : 12;
   const fontSize = node?.style?.fontSize ?? defaultFontSize;
   const isBold = node?.style?.bold ?? depth <= 1;
   const fontFactor = node?.style?.fontFamily === 'mono' ? 1.06 : 1;
@@ -389,8 +389,8 @@ export function getNodeDimensions(
       ? 6
       : 0;
 
-  const minBaseW = depth === 0 ? 140 : depth === 1 ? 120 : 100;
-  const padW = (depth === 0 ? 48 : depth === 1 ? 38 : 32) + shapeExtraW;
+  const minBaseW = depth === 0 ? 148 : depth === 1 ? 124 : 100;
+  const padW = (depth === 0 ? 54 : depth === 1 ? 42 : 32) + shapeExtraW;
   const fixedW = clampTopicFixedWidth(node?.style?.fixedWidth);
   const maxCardW = fixedW ?? 480;
   const maxInnerTextW = Math.max(40, maxCardW - padW - leftExtraW - rightExtraW);

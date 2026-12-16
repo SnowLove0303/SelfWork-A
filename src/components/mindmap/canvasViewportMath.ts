@@ -201,3 +201,47 @@ export function formatCrispGroupTransform(
     ? `translate(${snapped.x}px, ${snapped.y}px)`
     : `translate3d(${snapped.x}px, ${snapped.y}px, 0)`;
 }
+
+export interface ViewportCenterRectInput {
+  readonly rect: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly zoom: number;
+  readonly policy: CrispTransformPolicy;
+}
+
+/**
+ * Computes pixel-snapped viewport pan coordinates centering `rect` at `zoom`
+ * inside `viewport`. Returns {0, 0} safely when viewport dimensions are unmeasured.
+ */
+export function computeCenterViewportOnRect(
+  input: ViewportCenterRectInput
+): { x: number; y: number } {
+  const { rect, viewport, zoom, policy } = input;
+  if (
+    !Number.isFinite(viewport.width) ||
+    !Number.isFinite(viewport.height) ||
+    viewport.width <= 0 ||
+    viewport.height <= 0
+  ) {
+    return { x: 0, y: 0 };
+  }
+  const rx = Number.isFinite(rect.x) ? rect.x : 0;
+  const ry = Number.isFinite(rect.y) ? rect.y : 0;
+  const rw = Number.isFinite(rect.width) && rect.width >= 0 ? rect.width : 0;
+  const rh = Number.isFinite(rect.height) && rect.height >= 0 ? rect.height : 0;
+  const safeZoom = typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const cx = rx + rw / 2;
+  const cy = ry + rh / 2;
+  return snapViewportOffset(
+    {
+      x: viewport.width / 2 - cx * safeZoom,
+      y: viewport.height / 2 - cy * safeZoom,
+    },
+    policy
+  );
+}

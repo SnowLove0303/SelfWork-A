@@ -134,6 +134,24 @@ export const XMIND_COLOR_WALL_SWATCHES: readonly string[] = [
   '#4C0519', '#431407', '#451A03', '#064E3B', '#115E59', '#0C4A6E', '#1E3A8A', '#3B0764', '#500724',
 ];
 
+export const NODE_ELEVATION_SHADOW_TOKENS: Record<
+  MindMapSurfaceMode,
+  { readonly central: string; readonly elevated: string }
+> = {
+  dark: {
+    central:
+      'inset 0 1px 0 rgba(255,255,255,0.22), 0 12px 28px -6px rgba(2,6,23,0.68), 0 4px 10px -2px rgba(2,6,23,0.45)',
+    elevated:
+      'inset 0 1px 0 rgba(255,255,255,0.10), 0 4px 14px -3px rgba(2,6,23,0.46), 0 1px 3px rgba(2,6,23,0.30)',
+  },
+  light: {
+    central:
+      'inset 0 1px 0 rgba(255,255,255,0.18), 0 10px 24px -4px rgba(15,23,42,0.22), 0 2px 6px rgba(15,23,42,0.12)',
+    elevated:
+      'inset 0 1px 0 rgba(255,255,255,0.92), 0 4px 12px -2px rgba(15,23,42,0.08), 0 1px 3px rgba(15,23,42,0.06)',
+  },
+};
+
 export const SURFACE_DEFAULT_CANVAS_BG: Record<MindMapSurfaceMode, string> = {
   dark: '#0B111E',
   light: '#F8F5EE',
@@ -222,11 +240,13 @@ export const MINDMAP_SKELETON_PRESETS: readonly MindMapSkeletonPreset[] = [
   {
     id: 'classic',
     label: '经典圆角',
-    description: '均衡圆角卡片 + 柔和曲线',
+    description: '均衡圆角卡片 + 渐细有机曲线 + 立体层次',
     branchStyle: 'curve',
+    globalBranchLineWidth: 3,
+    taperedBranch: true,
     roles: {
-      central: { shape: 'rounded', borderWidth: 2, shadow: true, fontSize: 15, bold: true },
-      main: { shape: 'rounded', borderWidth: 1, shadow: false, fontSize: 13, bold: true },
+      central: { shape: 'rounded', borderWidth: 2, shadow: true, fontSize: 16, bold: true },
+      main: { shape: 'rounded', borderWidth: 1, shadow: true, fontSize: 14, bold: true },
       sub: { shape: 'rounded', borderWidth: 1, shadow: false, fontSize: 12, bold: false },
       floating: { shape: 'rounded', borderWidth: 1, shadow: true, fontSize: 12, bold: true },
       summary: { shape: 'rounded', borderWidth: 1, fontSize: 12, bold: true },
@@ -496,30 +516,30 @@ export const SURFACE_ROLE_DEFAULTS: Record<MindMapSurfaceMode, SurfaceRoleDefaul
   dark: {
     central: {
       shape: 'rounded',
-      background: 'rgba(56,189,248,0.16)',
+      background: 'rgba(56,189,248,0.20)',
       borderColor: '#38BDF8',
       lineStyle: 'solid',
       borderWidth: 2,
       shadow: true,
-      fontSize: 15,
+      fontSize: 16,
       bold: true,
-      color: '#E0F2FE',
+      color: '#F0F9FF',
     },
     main: {
       shape: 'rounded',
-      background: 'rgba(255,255,255,0.07)',
-      borderColor: 'rgba(255,255,255,0.18)',
+      background: 'rgba(255,255,255,0.085)',
+      borderColor: 'rgba(255,255,255,0.16)',
       lineStyle: 'solid',
       borderWidth: 1,
-      shadow: false,
-      fontSize: 13,
+      shadow: true,
+      fontSize: 14,
       bold: true,
-      color: '#F1F5F9',
+      color: '#F8FAFC',
     },
     sub: {
       shape: 'rounded',
-      background: 'rgba(0,0,0,0.40)',
-      borderColor: 'rgba(255,255,255,0.12)',
+      background: 'rgba(255,255,255,0.045)',
+      borderColor: 'rgba(255,255,255,0.10)',
       lineStyle: 'solid',
       borderWidth: 1,
       shadow: false,
@@ -581,25 +601,25 @@ export const SURFACE_ROLE_DEFAULTS: Record<MindMapSurfaceMode, SurfaceRoleDefaul
       lineStyle: 'solid',
       borderWidth: 2,
       shadow: true,
-      fontSize: 15,
+      fontSize: 16,
       bold: true,
       color: '#FFFFFF',
     },
     main: {
       shape: 'rounded',
       background: '#FFFFFF',
-      borderColor: '#CBD5E1',
+      borderColor: 'rgba(15,23,42,0.12)',
       lineStyle: 'solid',
       borderWidth: 1,
-      shadow: false,
-      fontSize: 13,
+      shadow: true,
+      fontSize: 14,
       bold: true,
       color: '#0F172A',
     },
     sub: {
       shape: 'rounded',
-      background: 'rgba(255,255,255,0.85)',
-      borderColor: '#CBD5E1',
+      background: 'rgba(255,255,255,0.88)',
+      borderColor: 'rgba(15,23,42,0.10)',
       lineStyle: 'solid',
       borderWidth: 1,
       shadow: false,

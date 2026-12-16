@@ -19,6 +19,8 @@ import {
   getActiveSheet,
   MINDMAP_STRUCTURE_SPECS,
   DEFAULT_MINDMAP_TRANSFORM_POLICY,
+  DEFAULT_MINDMAP_VIEWPORT_POLICY,
+  createDefaultMindMapSheet,
   normalizeDocumentSheets,
   syncActiveSheetToDocFields,
 } from '../src/components/mindmap/catalogs.ts';
@@ -37,6 +39,7 @@ import {
 import {
   clampPanForScrollSpan,
   computeAxisScrollbar,
+  computeCenterViewportOnRect,
   computePanDeltaFromThumbDelta,
   computePanFromTrackClick,
   formatCrispGroupTransform,
@@ -3290,6 +3293,69 @@ await test('Crisp pixel-aligned viewport & rigid-group transform engine + Schema
     formatCrispGroupTransform({ dx: -3.5, dy: 7.25 }, blindSubpixel3dPolicy),
     'translate3d(-3.5px, 7.25px, 0)'
   );
+});
+
+await test('Central-node 100% viewport centering math + Xmind default polish invariants + Schema-Swap', () => {
+  // Default viewport policy locks 100% central focus
+  assert.equal(DEFAULT_MINDMAP_VIEWPORT_POLICY.defaultZoom, 1);
+  assert.equal(DEFAULT_MINDMAP_VIEWPORT_POLICY.focusTarget, 'central');
+
+  // Centered balanced central node around (0, 0) in 1120x760 viewport at 100%
+  assert.deepEqual(
+    computeCenterViewportOnRect({
+      rect: { x: -86, y: -24, width: 172, height: 48 },
+      viewport: { width: 1120, height: 760 },
+      zoom: DEFAULT_MINDMAP_VIEWPORT_POLICY.defaultZoom,
+      policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+    }),
+    { x: 560, y: 380 }
+  );
+
+  // Off-origin node in Sheet 2 centers cleanly
+  assert.deepEqual(
+    computeCenterViewportOnRect({
+      rect: { x: 240, y: 180, width: 160, height: 52 },
+      viewport: { width: 1000, height: 700 },
+      zoom: 1,
+      policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+    }),
+    { x: 180, y: 144 }
+  );
+
+  // Unmeasured viewport / NaN guard returns {0, 0} safely
+  assert.deepEqual(
+    computeCenterViewportOnRect({
+      rect: { x: 100, y: 50, width: 140, height: 40 },
+      viewport: { width: 0, height: 0 },
+      zoom: 1,
+      policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+    }),
+    { x: 0, y: 0 }
+  );
+
+  // Blind Schema-Swap test: subpixel unrounded centering at zoom 1.5 with zero L2 changes
+  const unroundedPolicy = { snapToIntegerPx: false, use2dTransform: false };
+  assert.deepEqual(
+    computeCenterViewportOnRect({
+      rect: { x: 10, y: 20, width: 100, height: 40 },
+      viewport: { width: 800, height: 600 },
+      zoom: 1.5,
+      policy: unroundedPolicy,
+    }),
+    { x: 400 - 60 * 1.5, y: 300 - 40 * 1.5 }
+  );
+
+  // Xmind default polish: classic skeleton tapered branches + clear 16 > 14 > 12 hierarchy & default sheet rainbow+tapered
+  const classicSkel = MINDMAP_SKELETON_PRESETS.find((s) => s.id === 'classic');
+  assert.equal(classicSkel?.taperedBranch, true);
+  assert.equal(classicSkel?.roles.main?.shadow, true);
+  assert.ok(
+    (classicSkel?.roles.central?.fontSize ?? 0) > (classicSkel?.roles.main?.fontSize ?? 0) &&
+      (classicSkel?.roles.main?.fontSize ?? 0) > (classicSkel?.roles.sub?.fontSize ?? 0)
+  );
+  const freshSheet = createDefaultMindMapSheet('Demo');
+  assert.equal(freshSheet.taperedBranch, true);
+  assert.equal(freshSheet.rainbowBranch, true);
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

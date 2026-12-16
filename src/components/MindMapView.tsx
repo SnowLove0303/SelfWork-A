@@ -134,10 +134,15 @@ import {
   type CanvasAlignment,
 } from './mindmap/canvasTools.ts';
 import {
+  createDefaultMindMapSheet,
   DEFAULT_MINDMAP_TRANSFORM_POLICY,
+  DEFAULT_MINDMAP_VIEWPORT_POLICY,
   type MindMapTemplateSpec,
 } from './mindmap/catalogs.ts';
-import { snapViewportOffset } from './mindmap/canvasViewportMath.ts';
+import {
+  computeCenterViewportOnRect,
+  snapViewportOffset,
+} from './mindmap/canvasViewportMath.ts';
 import { buildHighFidelitySvg } from './mindmap/xmindCodec.ts';
 import {
   applyOutlinerAddNext,
@@ -315,8 +320,10 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   } | null>(null);
   const [popover, setPopover] = useState<MindMapPopoverKind | null>(null);
 
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 80, y: 120 });
-  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState<number>(DEFAULT_MINDMAP_VIEWPORT_POLICY.defaultZoom);
+  const [centerRequestSeq, setCenterRequestSeq] = useState<number>(1);
+  const pendingCenterRef = useRef<boolean>(true);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -517,13 +524,10 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   const layoutDirection: MindMapStructureType = activeSheet?.layout ?? 'right';
   const branchStyle: MindMapBranchStyle = activeSheet?.branchStyle ?? 'curve';
-  const rainbowBranch: boolean = activeSheet?.rainbowBranch ?? false;
-  const rainbowPaletteId: string = activeSheet?.rainbowPaletteId ?? 'vivid';
   const branchColor: string = activeSheet?.branchColor ?? '#4F87FF';
   const canvasBg: MindMapCanvasBg = activeSheet?.canvasBg ?? 'dots';
   const canvasBgColor: string | undefined = activeSheet?.canvasBgColor;
   const compactLayout: boolean = activeSheet?.compactLayout ?? false;
-  const taperedBranch: boolean = activeSheet?.taperedBranch ?? false;
   const globalBranchLineWidth: number | undefined = activeSheet?.globalBranchLineWidth;
   const globalFontFamily: MindMapFontFamily = activeSheet?.globalFontFamily ?? 'system';
   const cjkFontFamily: MindMapFontFamily | undefined = activeSheet?.cjkFontFamily;
@@ -553,6 +557,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       }),
     [skeletonId, themeId, storage.customThemes, branchColor, canvasBgColor]
   );
+
+  const rainbowBranch: boolean = activeSheet?.rainbowBranch ?? true;
+  const rainbowPaletteId: string = activeSheet?.rainbowPaletteId ?? 'ocean';
+  const taperedBranch: boolean =
+    activeSheet?.taperedBranch ?? activeThemeProfile.defaults.taperedBranch ?? true;
 
   const branchFocus = useMemo(
     () =>
@@ -1015,6 +1024,54 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     });
   }, []);
 
+  const requestCenterOnCentral = useCallback((resetZoom = true) => {
+    if (resetZoom) {
+      setZoom(DEFAULT_MINDMAP_VIEWPORT_POLICY.defaultZoom);
+    }
+    pendingCenterRef.current = true;
+    setCenterRequestSeq((prev) => prev + 1);
+  }, []);
+
+  const applyPendingCenterOnCentral = useCallback(
+    (
+      result: MindMapLayoutResult | null,
+      vpWidth: number,
+      vpHeight: number,
+      targetRootId?: string
+    ): boolean => {
+      if (!pendingCenterRef.current) return false;
+      if (pendingFocusNodeIdRef.current) {
+        pendingCenterRef.current = false;
+        return false;
+      }
+      if (!result || result.layouts.length === 0 || vpWidth <= 0 || vpHeight <= 0) {
+        return false;
+      }
+      const centralLayout = targetRootId
+        ? result.layouts.find((l) => l.node.id === targetRootId && !l.isFloatingRoot)
+        : result.layouts.find((l) => l.depth === 0 && !l.isFloatingRoot);
+      if (!centralLayout) return false;
+      pendingCenterRef.current = false;
+      const targetZoom = DEFAULT_MINDMAP_VIEWPORT_POLICY.defaultZoom;
+      setZoom(targetZoom);
+      setPan(
+        computeCenterViewportOnRect({
+          rect: {
+            x: centralLayout.x,
+            y: centralLayout.y,
+            width: centralLayout.width,
+            height: centralLayout.height,
+          },
+          viewport: { width: vpWidth, height: vpHeight },
+          zoom: targetZoom,
+          policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+        })
+      );
+      return true;
+    },
+    []
+  );
+
   const handleCreateDocument = useCallback(
     (partitionId: string) => {
       const now = Date.now();
@@ -1026,17 +1083,23 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           ? storage.activePartitionId
           : DEFAULT_PARTITION_ID;
 
-      const newDoc: MindMapDocument = normalizeDocumentSheets({
-        id: newDocId,
-        partitionId: targetPartitionId,
-        title: '未命名导图',
-        root: cloneValue(INITIAL_MINDMAP),
-        relationships: [],
-        floatingTopics: [],
-        zones: [],
-        createdAt: now,
-        updatedAt: now,
-      });
+      const defaultSheet = createDefaultMindMapSheet('画布 1', cloneValue(INITIAL_MINDMAP));
+      const newDoc: MindMapDocument = syncActiveSheetToDocFields(
+        {
+          id: newDocId,
+          partitionId: targetPartitionId,
+          title: '未命名导图',
+          root: defaultSheet.root,
+          sheets: [defaultSheet],
+          activeSheetId: defaultSheet.id,
+          relationships: [],
+          floatingTopics: [],
+          zones: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+        defaultSheet
+      );
 
       setStorage((prev) => ({
         ...prev,
@@ -1049,13 +1112,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       selectOnlyNodes([newDoc.root.id]);
       setEditingId(null);
       setRelationshipCreation(null);
-      setZoom(1);
-      setPan({ x: 80, y: 120 });
+      layoutResultRef.current = null;
+      requestCenterOnCentral();
       setCurrentView('canvas');
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
-    [storage.activePartitionId, selectOnlyNodes]
+    [storage.activePartitionId, selectOnlyNodes, requestCenterOnCentral]
   );
 
   const handleOpenDocument = useCallback(
@@ -1066,13 +1129,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       selectOnlyNodes([doc.root.id]);
       setEditingId(null);
       setRelationshipCreation(null);
-      setZoom(1);
-      setPan({ x: 80, y: 120 });
+      layoutResultRef.current = null;
+      requestCenterOnCentral();
       setCurrentView('canvas');
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
-    [storage.documents, selectOnlyNodes]
+    [storage.documents, selectOnlyNodes, requestCenterOnCentral]
   );
 
   const handleRenameDocument = useCallback((id: string, newTitle: string) => {
@@ -2411,6 +2474,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const handleSelectSheet = useCallback(
     (sheetId: string) => {
       if (!activeDocId) return;
+      const targetSheet = activeDocument?.sheets?.find((s) => s.id === sheetId);
+      if (!targetSheet) return;
+      const currentActiveSheetId = activeDocument?.activeSheetId ?? activeSheet?.id;
+      if (sheetId === currentActiveSheetId) {
+        setEditingId(null);
+        setViewMode((prev) => (prev === 'split' || prev === 'doc' ? prev : 'map'));
+        return;
+      }
       void synergyFlushRef.current?.();
       setStorage((prev) => ({
         ...prev,
@@ -2422,15 +2493,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           return syncActiveSheetToDocFields(norm, target);
         }),
       }));
-      const targetSheet = activeDocument?.sheets?.find((s) => s.id === sheetId);
-      if (targetSheet) selectOnlyNodes([targetSheet.root.id]);
+      selectOnlyNodes([targetSheet.root.id]);
       setEditingId(null);
       setBranchFocusId(null);
+      layoutResultRef.current = null;
+      requestCenterOnCentral();
       setViewMode((prev) => (prev === 'split' || prev === 'doc' ? prev : 'map'));
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
-    [activeDocId, activeDocument, selectOnlyNodes]
+    [activeDocId, activeDocument, activeSheet?.id, selectOnlyNodes, requestCenterOnCentral]
   );
 
   const handleAddSheet = useCallback(() => {
@@ -2453,6 +2525,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       layout: activeSheet?.layout ?? 'both',
       branchStyle: activeSheet?.branchStyle ?? 'curve',
       rainbowBranch: activeSheet?.rainbowBranch ?? true,
+      rainbowPaletteId: activeSheet?.rainbowPaletteId ?? 'ocean',
+      taperedBranch: activeSheet?.taperedBranch ?? true,
       branchColor: activeSheet?.branchColor ?? '#4F87FF',
       canvasBg: activeSheet?.canvasBg ?? 'dots',
     };
@@ -2467,9 +2541,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     }));
     selectOnlyNodes([newRoot.id]);
     setEditingId(null);
+    layoutResultRef.current = null;
+    requestCenterOnCentral();
     undoStackRef.current = [];
     redoStackRef.current = [];
-  }, [activeDocId, activeDocument, activeSheet, selectOnlyNodes]);
+  }, [activeDocId, activeDocument, activeSheet, selectOnlyNodes, requestCenterOnCentral]);
 
   const handleRenameSheet = useCallback(
     (sheetId: string, title: string) => {
@@ -2516,16 +2592,23 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         }),
       }));
       selectOnlyNodes([clonedRoot.id]);
+      layoutResultRef.current = null;
+      requestCenterOnCentral();
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
-    [activeDocId, activeDocument, selectOnlyNodes]
+    [activeDocId, activeDocument, selectOnlyNodes, requestCenterOnCentral]
   );
 
   const handleDeleteSheet = useCallback(
     (sheetId: string) => {
       if (!activeDocId) return;
-      void synergyFlushRef.current?.();
+      const curSheets = activeDocument?.sheets ?? [];
+      if (curSheets.length <= 1 || !curSheets.some((s) => s.id === sheetId)) return;
+      const isDeletingActive = (activeDocument?.activeSheetId ?? activeSheet?.id) === sheetId;
+      if (isDeletingActive) {
+        void synergyFlushRef.current?.();
+      }
       setStorage((prev) => ({
         ...prev,
         documents: prev.documents.map((raw) => {
@@ -2544,10 +2627,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           };
         }),
       }));
-      undoStackRef.current = [];
-      redoStackRef.current = [];
+      if (isDeletingActive) {
+        layoutResultRef.current = null;
+        requestCenterOnCentral();
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+      }
     },
-    [activeDocId]
+    [activeDocId, activeDocument, activeSheet?.id, requestCenterOnCentral]
   );
 
   const handleNewSheetFromTopic = useCallback(() => {
@@ -2563,6 +2650,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       layout: selectedNode.structure ?? activeSheet.layout ?? 'both',
       branchStyle: activeSheet.branchStyle ?? 'curve',
       rainbowBranch: activeSheet.rainbowBranch ?? true,
+      rainbowPaletteId: activeSheet.rainbowPaletteId ?? 'ocean',
+      taperedBranch: activeSheet.taperedBranch ?? true,
       branchColor: activeSheet.branchColor ?? '#4F87FF',
       canvasBg: activeSheet.canvasBg ?? 'dots',
     };
@@ -2576,9 +2665,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       }),
     }));
     selectOnlyNodes([clonedRoot.id]);
+    layoutResultRef.current = null;
+    requestCenterOnCentral();
     undoStackRef.current = [];
     redoStackRef.current = [];
-  }, [activeDocId, selectedNode, activeSheet, selectOnlyNodes]);
+  }, [activeDocId, selectedNode, activeSheet, selectOnlyNodes, requestCenterOnCentral]);
 
   const handleImportPayload = useCallback(
     (payload: ImportedMindMapPayload, replaceMode: 'new-doc' | 'replace-sheet') => {
@@ -2608,6 +2699,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         }));
         selectOnlyNodes([firstSheet.root.id]);
         setEditingId(null);
+        layoutResultRef.current = null;
+        requestCenterOnCentral();
         undoStackRef.current = [];
         redoStackRef.current = [];
         return;
@@ -2641,11 +2734,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       setActiveDocId(newDocId);
       selectOnlyNodes([firstSheet.root.id]);
       setEditingId(null);
+      layoutResultRef.current = null;
+      requestCenterOnCentral();
       setCurrentView('canvas');
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
-    [activeDocId, currentView, storage.activePartitionId, selectOnlyNodes]
+    [activeDocId, currentView, storage.activePartitionId, selectOnlyNodes, requestCenterOnCentral]
   );
 
   const handleCanvasFileDrop = useCallback(
@@ -2898,6 +2993,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         layout: tpl.structure,
         branchStyle: 'curve',
         rainbowBranch: tpl.rainbowBranch,
+        rainbowPaletteId: 'ocean',
+        taperedBranch: true,
         branchColor: '#4F87FF',
         canvasBg: 'dots',
       };
@@ -2924,12 +3021,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       selectOnlyNodes([clonedRoot.id]);
       setEditingId(null);
       setBranchFocusId(null);
+      layoutResultRef.current = null;
+      requestCenterOnCentral();
       setViewMode('map');
       setCurrentView('canvas');
       undoStackRef.current = [];
       redoStackRef.current = [];
     },
-    [storage.activePartitionId, selectOnlyNodes]
+    [storage.activePartitionId, selectOnlyNodes, requestCenterOnCentral]
   );
 
   const handleFitZoneToContent = useCallback(
@@ -3122,19 +3221,47 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   );
 
   const handleResetViewAndRecenter = useCallback(() => {
-    setZoom(1);
-    const b = layoutResultRef.current?.bounds;
-    if (!b || viewportSize.width <= 0 || viewportSize.height <= 0) {
-      setPan({ x: 80, y: 120 });
+    const targetZoom = DEFAULT_MINDMAP_VIEWPORT_POLICY.defaultZoom;
+    setZoom(targetZoom);
+    const result = layoutResultRef.current;
+    const targetRootId = branchFocus?.displayRoot.id ?? activeSnapshot?.root.id;
+    const centralLayout = result
+      ? (targetRootId
+          ? result.layouts.find((l) => l.node.id === targetRootId && !l.isFloatingRoot)
+          : undefined) ?? result.layouts.find((l) => l.depth === 0 && !l.isFloatingRoot)
+      : undefined;
+    if (centralLayout && viewportSize.width > 0 && viewportSize.height > 0) {
+      pendingCenterRef.current = false;
+      setPan(
+        computeCenterViewportOnRect({
+          rect: {
+            x: centralLayout.x,
+            y: centralLayout.y,
+            width: centralLayout.width,
+            height: centralLayout.height,
+          },
+          viewport: viewportSize,
+          zoom: targetZoom,
+          policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+        })
+      );
       return;
     }
-    const cx = b.minX + b.width / 2;
-    const cy = b.minY + b.height / 2;
-    setPan({
-      x: Math.round(viewportSize.width / 2 - cx),
-      y: Math.round(viewportSize.height / 2 - cy),
-    });
-  }, [viewportSize]);
+    const b = result?.bounds;
+    if (b && viewportSize.width > 0 && viewportSize.height > 0) {
+      pendingCenterRef.current = false;
+      setPan(
+        computeCenterViewportOnRect({
+          rect: { x: b.minX, y: b.minY, width: b.width, height: b.height },
+          viewport: viewportSize,
+          zoom: targetZoom,
+          policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
+        })
+      );
+      return;
+    }
+    requestCenterOnCentral();
+  }, [viewportSize, activeSnapshot?.root.id, branchFocus?.displayRoot.id, requestCenterOnCentral]);
 
   // Xmind 式「适应画布 Fit Map」：按内容边界自适应缩放并居中
   const handleFitToCanvas = useCallback(() => {
@@ -3506,7 +3633,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       layout: 'both',
       branchStyle: 'curve',
       rainbowBranch: true,
-      rainbowPaletteId: 'vivid',
+      rainbowPaletteId: 'ocean',
+      taperedBranch: true,
       skeletonId: 'classic',
       themeId: 'midnight-gold',
     };
@@ -3526,11 +3654,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       activeDocumentId: newDocId,
     }));
     setActiveDocId(newDocId);
+    layoutResultRef.current = null;
+    requestCenterOnCentral();
     setCurrentView('canvas');
     setViewMode('map');
     selectOnlyNodes([graphRoot.id]);
     setIoNotice({ kind: 'success', text: '已生成「玄枢思维导图能力图谱」交互导图' });
-  }, [storage.activePartitionId, selectOnlyNodes]);
+  }, [storage.activePartitionId, selectOnlyNodes, requestCenterOnCentral]);
 
   useEffect(() => {
     if (!isHydrated || pendingGraphGenSeq <= 0) return;
@@ -3650,6 +3780,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         const layout = result.layouts.find((l) => l.node.id === pendingId);
         if (layout && viewportSize.width > 0 && viewportSize.height > 0) {
           pendingFocusNodeIdRef.current = null;
+          pendingCenterRef.current = false;
           const cx = layout.x + layout.width / 2;
           const cy = layout.y + layout.height / 2;
           setPan({
@@ -3657,10 +3788,44 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             y: Math.round(viewportSize.height / 2 - cy * zoom),
           });
         }
+        return;
       }
+      applyPendingCenterOnCentral(
+        result,
+        viewportSize.width,
+        viewportSize.height,
+        branchFocus?.displayRoot.id ?? activeSnapshot?.root.id
+      );
     },
-    [viewportSize, zoom]
+    [
+      viewportSize,
+      zoom,
+      activeSnapshot?.root.id,
+      branchFocus?.displayRoot.id,
+      applyPendingCenterOnCentral,
+    ]
   );
+
+  useEffect(() => {
+    if (currentView !== 'canvas') return;
+    if (viewMode !== 'map' && viewMode !== 'split') return;
+    applyPendingCenterOnCentral(
+      layoutResultRef.current,
+      viewportSize.width,
+      viewportSize.height,
+      branchFocus?.displayRoot.id ?? activeSnapshot?.root.id
+    );
+  }, [
+    currentView,
+    viewMode,
+    centerRequestSeq,
+    viewportSize.width,
+    viewportSize.height,
+    layoutBounds,
+    activeSnapshot?.root.id,
+    branchFocus?.displayRoot.id,
+    applyPendingCenterOnCentral,
+  ]);
 
   const allNodeOptions = useMemo(
     () => (activeSnapshot ? collectAllNodeOptions(activeSnapshot) : []),

@@ -455,13 +455,13 @@ export function buildSheetFromDocumentFields(doc: MindMapDocument, sheetId = 'sh
     layout: doc.layout ?? 'right',
     branchStyle: doc.branchStyle ?? 'curve',
     globalBranchLineWidth: doc.globalBranchLineWidth,
-    rainbowBranch: doc.rainbowBranch ?? false,
+    rainbowBranch: doc.rainbowBranch,
     rainbowPaletteId: doc.rainbowPaletteId,
     branchColor: doc.branchColor ?? '#4F87FF',
     canvasBg: doc.canvasBg ?? 'dots',
     canvasBgColor: doc.canvasBgColor,
     compactLayout: doc.compactLayout ?? false,
-    taperedBranch: doc.taperedBranch ?? false,
+    taperedBranch: doc.taperedBranch,
     justifyAlignment: doc.justifyAlignment ?? false,
     autoColorFloating: doc.autoColorFloating ?? false,
     autoColorRelationships: doc.autoColorRelationships ?? false,
@@ -522,13 +522,13 @@ export function syncActiveSheetToDocFields(
     layout: activeSheet.layout ?? 'right',
     branchStyle: activeSheet.branchStyle ?? 'curve',
     globalBranchLineWidth: activeSheet.globalBranchLineWidth,
-    rainbowBranch: activeSheet.rainbowBranch ?? false,
+    rainbowBranch: activeSheet.rainbowBranch,
     rainbowPaletteId: activeSheet.rainbowPaletteId,
     branchColor: activeSheet.branchColor ?? '#4F87FF',
     canvasBg: activeSheet.canvasBg ?? 'dots',
     canvasBgColor: activeSheet.canvasBgColor,
     compactLayout: activeSheet.compactLayout ?? false,
-    taperedBranch: activeSheet.taperedBranch ?? false,
+    taperedBranch: activeSheet.taperedBranch,
     justifyAlignment: activeSheet.justifyAlignment ?? false,
     autoColorFloating: activeSheet.autoColorFloating ?? false,
     autoColorRelationships: activeSheet.autoColorRelationships ?? false,
@@ -570,11 +570,23 @@ export function createDefaultMindMapSheet(
     zones: [],
     layout: 'right',
     branchStyle: 'curve',
-    rainbowBranch: false,
+    rainbowBranch: true,
+    rainbowPaletteId: 'ocean',
+    taperedBranch: true,
     branchColor: '#4F87FF',
     canvasBg: 'dots',
   };
 }
+
+export interface MindMapViewportPolicy {
+  readonly defaultZoom: number;
+  readonly focusTarget: 'central';
+}
+
+export const DEFAULT_MINDMAP_VIEWPORT_POLICY: MindMapViewportPolicy = {
+  defaultZoom: 1,
+  focusTarget: 'central',
+} as const;
 
 /**
  * L1 Declarative Crisp Viewport & Drag Transform Policy:

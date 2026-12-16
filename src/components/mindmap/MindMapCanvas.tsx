@@ -44,6 +44,7 @@ import {
 } from './canvasViewportMath.ts';
 import {
   DEFAULT_NUMBERING_GAP,
+  NODE_ELEVATION_SHADOW_TOKENS,
   resolveRainbowPalette,
   SURFACE_DEFAULT_CANVAS_BG,
 } from './themeCatalog.ts';
@@ -2204,14 +2205,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const tx = isLeft ? conn.to.x + conn.to.width : conn.to.x;
             const ty = getBranchAnchorY(conn.to, themeProfile);
             const dx = tx - sx;
-            const c1x = sx + dx * 0.36;
-            const c2x = tx - dx * 0.48;
-            const halfBase = Math.max(3, activeW * 1.45);
-            const halfEnd = Math.max(0.65, activeW * 0.38);
+            const c1x = sx + dx * 0.28;
+            const c2x = tx - dx * 0.52;
+            const halfBase = Math.max(3.6, activeW * 1.85);
+            const halfEnd = Math.max(0.75, activeW * 0.36);
             const ribbonD =
               effBranchStyle === 'straight' || Math.abs(ty - sy) < 0.5
                 ? `M ${sx} ${sy - halfBase} L ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} L ${sx} ${sy + halfBase} Z`
-                : `M ${sx} ${sy - halfBase} C ${c1x} ${sy - halfBase * 0.55}, ${c2x} ${ty - halfEnd}, ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} C ${c2x} ${ty + halfEnd}, ${c1x} ${sy + halfBase * 0.55}, ${sx} ${sy + halfBase} Z`;
+                : `M ${sx} ${sy - halfBase} C ${c1x} ${sy - halfBase * 0.42}, ${c2x} ${ty - halfEnd}, ${tx} ${ty - halfEnd} L ${tx} ${ty + halfEnd} C ${c2x} ${ty + halfEnd}, ${c1x} ${sy + halfBase * 0.42}, ${sx} ${sy + halfBase} Z`;
             return (
               <path
                 key={conn.id}
@@ -2814,12 +2815,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           : 'cursor-default'
       }`}
     >
+      {/* 温和画布环境光晕（不遮挡自定义背景色） */}
+      {!canvasBgColor && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: isLightSurface
+              ? 'radial-gradient(ellipse 68% 62% at 50% 48%, rgba(255,255,255,0.48) 0%, rgba(226,232,240,0.22) 100%)'
+              : 'radial-gradient(ellipse 68% 62% at 50% 48%, rgba(56,189,248,0.055) 0%, rgba(2,6,23,0.34) 100%)',
+          }}
+        />
+      )}
+
       {/* 坐标纹理背景 */}
       {canvasBg !== 'plain' && (
         <div
           ref={bgTextureRef}
           data-canvas-texture={canvasBg}
-          className="absolute inset-0 pointer-events-none opacity-40"
+          className="absolute inset-0 pointer-events-none opacity-30"
           style={bgStyle}
         />
       )}
@@ -3849,7 +3863,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     requestAnimationFrame(() => {
       const el = inputRef.current;
       if (!el) return;
-      el.focus();
+      el.focus({ preventScroll: true });
       if (editingSeed) {
         const len = initialVal.length;
         el.setSelectionRange(len, len);
@@ -3927,7 +3941,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     resolved.fillPattern,
     resolved.lineStyle
   );
-  const exactLineHeight = Math.round(resolved.fontSize * 1.3);
+  const exactLineHeight = Math.max(14, Math.round((resolved.fontSize * 1.35) / 2) * 2);
   const isUnderlineShape =
     resolved.shape === 'underline' &&
     !resolved.handDrawn &&
@@ -3942,7 +3956,11 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       ? 'rounded-full'
       : isUnderlineShape || isNoBorderShape || isSvgPolygonShape
       ? 'rounded-none'
-      : 'rounded-lg';
+      : isRoot
+      ? 'rounded-xl'
+      : depth === 1
+      ? 'rounded-lg'
+      : 'rounded-md';
 
   const hasChildren = node.children && node.children.length > 0;
   const hiddenDescendantCount = hasChildren && node.collapsed
@@ -4020,6 +4038,21 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
 
   const cssBorderStyle = toCssBorderStyle(resolved.lineStyle);
 
+  const elevationTokens = NODE_ELEVATION_SHADOW_TOKENS[themeProfile.surfaceMode];
+  const cardBackground =
+    isSvgPolygonShape || effBg === 'transparent'
+      ? isSvgPolygonShape
+        ? 'transparent'
+        : effBg
+      : isRoot
+      ? `linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 58%), ${effBg}`
+      : effBg;
+  const rolePaddingClass = isRoot
+    ? 'px-4 py-2'
+    : depth === 1
+    ? 'px-3.5 py-1.5'
+    : 'px-2.5 py-1';
+
   const cardStyle: React.CSSProperties = {
     left: `${x}px`,
     top: `${y}px`,
@@ -4032,12 +4065,12 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
     fontStyle: resolved.italic ? 'italic' : 'normal',
     fontSynthesis: 'weight style',
     textAlign: resolved.textAlign,
-    background: isSvgPolygonShape ? 'transparent' : effBg,
+    background: cardBackground,
     boxShadow:
       resolved.shadow && !isSvgPolygonShape
-        ? isLightSurface
-          ? '0 6px 16px rgba(15,23,42,0.12), 0 1px 3px rgba(15,23,42,0.08)'
-          : '0 10px 24px rgba(0,0,0,0.75), 0 0 0 1px rgba(56,189,248,0.18), 0 4px 12px rgba(56,189,248,0.16)'
+        ? isRoot
+          ? elevationTokens.central
+          : elevationTokens.elevated
         : undefined,
     ...(isSvgPolygonShape || isNoBorderShape || resolved.borderWidth <= 0
       ? { borderWidth: 0, borderColor: 'transparent' }
@@ -4086,7 +4119,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
         e.stopPropagation();
         onContextMenu(e.clientX, e.clientY, toAnchorRect(e.currentTarget));
       }}
-      className={`mindmap-node-card pointer-events-auto absolute px-2.5 py-1 flex flex-col ${alignItemsClass} justify-center gap-1 ${
+      className={`mindmap-node-card pointer-events-auto absolute ${rolePaddingClass} flex flex-col ${alignItemsClass} justify-center gap-1 ${
         isEditing
           ? 'transition-none'
           : 'transition-[color,background-color,border-color,box-shadow,opacity] duration-150'
