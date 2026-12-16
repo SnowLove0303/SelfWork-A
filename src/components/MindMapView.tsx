@@ -14,12 +14,7 @@ import {
   Upload,
   Keyboard,
   Crosshair,
-  ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Link2,
-  Unlink2,
   EyeOff,
   Network,
   Columns2,
@@ -67,7 +62,7 @@ import {
   getMindMapRevision,
   MINDMAP_STORAGE_KEY_V2,
 } from '../services/db.ts';
-import { MindMapCanvas, NodeDropPosition } from './mindmap/MindMapCanvas.tsx';
+import { MindMapCanvas } from './mindmap/MindMapCanvas.tsx';
 import { MindMapPartitionView } from './mindmap/MindMapPartitionView.tsx';
 import { PanelResizeHandle } from './ui/PanelResizeHandle.tsx';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
@@ -85,6 +80,7 @@ import { MindMapSheetTabs } from './mindmap/MindMapSheetTabs.tsx';
 import { MindMapFilterBar } from './mindmap/MindMapFilterBar.tsx';
 import { MindMapKeyAssistModal } from './mindmap/MindMapKeyAssistModal.tsx';
 import { MindMapOutlinerView } from './mindmap/MindMapOutlinerView.tsx';
+import { MindMapOutlineSidebar } from './mindmap/MindMapOutlineSidebar.tsx';
 import { MindMapGanttView } from './mindmap/MindMapGanttView.tsx';
 import { MindMapPitchOverlay } from './mindmap/MindMapPitchOverlay.tsx';
 import { MindMapTemplateModal } from './mindmap/MindMapTemplateModal.tsx';
@@ -96,6 +92,7 @@ import { MindMapCanvasScrollbars } from './mindmap/MindMapCanvasScrollbars.tsx';
 import { MindMapDocSynergyPane } from './mindmap/MindMapDocSynergyPane.tsx';
 import { MindMapDeleteDocConfirmModal } from './mindmap/MindMapDeleteDocConfirmModal.tsx';
 import { useMindMapDocSynergy } from './mindmap/useMindMapDocSynergy.ts';
+import { useMindMapStructureOps } from './mindmap/useMindMapStructureOps.ts';
 import { computeSplitPaneLayout } from './mindmap/mindmapDocSynergyEngine.ts';
 import { OPEN_SETTINGS_EVENT } from './settings/settingsCatalog.ts';
 import { MindMapQuickEntryModal } from './mindmap/MindMapQuickEntryModal.tsx';
@@ -119,7 +116,6 @@ import {
   BatchImageUpdate,
   BatchLabelOp,
   BatchNumberingUpdate,
-  computeLinearMultiSelection,
 } from './mindmap/multiSelectEngine.ts';
 import {
   MINDMAP_SKELETON_PRESETS,
@@ -131,7 +127,6 @@ import {
   computeZoneFitRect,
   distributeRectItems,
   isRectInsideZone,
-  resolveVerticalDropZone,
   type CanvasAlignment,
 } from './mindmap/canvasTools.ts';
 import {
@@ -156,8 +151,6 @@ import {
   applyOutlinerAddNext,
   applyOutlinerIndent,
   applyOutlinerOutdent,
-  buildDocumentOutlineGroups,
-  collectCollapsibleNodeIds,
 } from './mindmap/outlinerOps.ts';
 import {
   syncMindMapPullFromDb,
@@ -186,24 +179,16 @@ import {
 } from './mindmap/xmindCodec.ts';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
 import {
-  applyBatchReparentOrReorder,
   applyCreateRelationship,
   applyDeleteNodes,
-  applyDetachToFloatingTopic,
   applyInsertBoundary,
-  applyInsertParentTopic,
   applyInsertSummary,
-  applyInsertTopicBefore,
-  applyKeepTextOnly,
-  applyPasteSubtrees,
   cloneValue,
   collectMoveTargetOptions,
   createSnapshotFromDoc,
   deepCloneWithNewIds,
-  extractSubtreesForClipboard,
   findAncestorIdsInSnapshot,
   findNodeInSnapshot,
-  filterTopLevelSelectionIds,
   groupContiguousSiblingRanges,
   uid,
 } from './mindmap/treeOps.ts';
@@ -358,15 +343,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [isKeyAssistOpen, setIsKeyAssistOpen] = useState(false);
   const [editingSeed, setEditingSeed] = useState<{ nodeId: string; text: string; seq: number } | null>(null);
   const [editSelectionMode, setEditSelectionMode] = useState<'end' | 'select-all'>('end');
-  const [nodeClipboard, setNodeClipboard] = useState<{
-    mode: 'copy' | 'cut';
-    subtrees: MindMapNode[];
-  } | null>(null);
-  const [outlineNavDragState, setOutlineNavDragState] = useState<{
-    draggedId: string;
-    targetId: string | null;
-    zone: NodeDropPosition | null;
-  } | null>(null);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isMapShotMode, setIsMapShotMode] = useState(false);
   const [isHandMode, setIsHandMode] = useState(false);
@@ -1265,53 +1241,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   // ==================== 节点树与结构元素编辑 ====================
 
-  const addChildToNode = useCallback(
-    (targetId: string) => {
-      if (!activeDocument) return;
-      const newChildId = uid('node');
-      const newChild: MindMapNode = { id: newChildId, title: '新子分支', children: [] };
-      mutateNode(targetId, (node) => {
-        if (!node.children) node.children = [];
-        node.children.push(newChild);
-        node.collapsed = false;
-      });
-      selectOnlyNodes([newChildId]);
-      setEditSelectionMode('select-all');
-      setEditingSeed(null);
-      setEditingId(newChildId);
-    },
-    [activeDocument, mutateNode, selectOnlyNodes]
-  );
-
-  const handleAddChild = useCallback(() => {
-    if (!activeDocument) return;
-    addChildToNode(selectedId || activeDocument.root.id);
-  }, [activeDocument, selectedId, addChildToNode]);
-
-  const handleAddSibling = useCallback(() => {
-    if (!activeDocument || !activeSnapshot) return;
-    if (!selectedId) {
-      handleAddChild();
-      return;
-    }
-    const hit = findNodeInSnapshot(activeSnapshot, selectedId);
-    if (!hit || hit.isTreeRoot || hit.isSummaryTopic || !hit.parent) {
-      handleAddChild();
-      return;
-    }
-    const newSiblingId = uid('node');
-    const newSibling: MindMapNode = { id: newSiblingId, title: '新同级分支', children: [] };
-    mutateNode(hit.parent.id, (parentNode) => {
-      if (!parentNode.children) parentNode.children = [];
-      const idx = parentNode.children.findIndex((c) => c.id === selectedId);
-      parentNode.children.splice(idx + 1, 0, newSibling);
-    });
-    selectOnlyNodes([newSiblingId]);
-    setEditSelectionMode('select-all');
-    setEditingSeed(null);
-    setEditingId(newSiblingId);
-  }, [activeDocument, activeSnapshot, selectedId, handleAddChild, mutateNode, selectOnlyNodes]);
-
   const executeNodeDeletion = useCallback(
     (nodeIds: string[]) => {
       if (!activeDocument || nodeIds.length === 0) return;
@@ -1343,6 +1272,49 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     },
     [activeDocument, pushUndoSnapshot, selectOnlyNodes]
   );
+
+  const openNewNodeEdit = useCallback((nodeId: string) => {
+    setEditSelectionMode('select-all');
+    setEditingSeed(null);
+    setEditingId(nodeId);
+  }, []);
+
+  const closeEditAndMenus = useCallback(() => {
+    setEditingId(null);
+    setContextMenuTarget(null);
+  }, []);
+
+  const structureOps = useMindMapStructureOps({
+    activeDocument,
+    activeSnapshot,
+    selectedId,
+    selectedIds,
+    viewportSize,
+    pan,
+    zoom,
+    commitSnapshot,
+    mutateNode,
+    executeNodeDeletion,
+    selectOnlyNodes,
+    openNewNodeEdit,
+    closeEditAndMenus,
+  });
+  const { nodeClipboard } = structureOps;
+  const addChildToNode = structureOps.addChildToNode;
+  const handleAddChild = structureOps.addChild;
+  const handleAddSibling = structureOps.addSibling;
+  const handleMoveNode = structureOps.moveNode;
+  const handleDuplicateNode = structureOps.duplicateNode;
+  const handleCreateFloatingTopic = structureOps.createFloatingTopic;
+  const handleInsertTopicBefore = structureOps.insertTopicBefore;
+  const handleInsertParentTopic = structureOps.insertParentTopic;
+  const handleKeepTextOnly = structureOps.keepTextOnly;
+  const handleDropNodes = structureOps.dropNodes;
+  const handleDropNode = structureOps.dropNode;
+  const handleDetachToFloating = structureOps.detachToFloating;
+  const handleCopyNodes = structureOps.copyNodes;
+  const handleCutNodes = structureOps.cutNodes;
+  const handlePasteNodes = structureOps.pasteNodes;
 
   const handleDeleteSelection = useCallback(() => {
     if (!activeDocument) return;
@@ -1624,42 +1596,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     }));
   }, [commitSnapshot]);
 
-  const handleMoveNode = useCallback(
-    (delta: -1 | 1) => {
-      if (!activeSnapshot || !selectedId) return;
-      const found = findNodeInSnapshot(activeSnapshot, selectedId);
-      if (!found || !found.parent || !found.parent.children || found.isTreeRoot || found.isSummaryTopic) {
-        return;
-      }
-      const parentId = found.parent.id;
-      mutateNode(parentId, (parentNode) => {
-        if (!parentNode.children) return;
-        const i = parentNode.children.findIndex((c) => c.id === selectedId);
-        const j = i + delta;
-        if (i >= 0 && j >= 0 && j < parentNode.children.length) {
-          [parentNode.children[i], parentNode.children[j]] = [
-            parentNode.children[j],
-            parentNode.children[i],
-          ];
-        }
-      });
-    },
-    [activeSnapshot, selectedId, mutateNode]
-  );
-
-  const handleDuplicateNode = useCallback(() => {
-    if (!activeSnapshot || !selectedId) return;
-    const found = findNodeInSnapshot(activeSnapshot, selectedId);
-    if (!found || found.isTreeRoot || found.isSummaryTopic || !found.parent) return;
-    const clonedNode = deepCloneWithNewIds(found.node);
-    mutateNode(found.parent.id, (parentNode) => {
-      if (!parentNode.children) parentNode.children = [];
-      const idx = parentNode.children.findIndex((c) => c.id === selectedId);
-      parentNode.children.splice(idx + 1, 0, clonedNode);
-    });
-    selectOnlyNodes([clonedNode.id]);
-  }, [activeSnapshot, selectedId, mutateNode, selectOnlyNodes]);
-
   // ==================== Xmind 逆向新增能力处理器 ====================
 
   const handleStartOrCreateRelationship = useCallback(() => {
@@ -1811,59 +1747,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       }
     },
     [activeSnapshot, commitSnapshot, selectOnlyNodes]
-  );
-
-  const handleCreateFloatingTopic = useCallback(
-    (canvasX?: number, canvasY?: number) => {
-      const newNodeId = uid('flt-node');
-      const wrapId = uid('flt');
-      let targetX =
-        canvasX ??
-        (viewportSize.width > 0
-          ? Math.round((viewportSize.width / 2 - pan.x) / zoom)
-          : 420);
-      let targetY =
-        canvasY ??
-        (viewportSize.height > 0
-          ? Math.round((viewportSize.height / 2 - pan.y) / zoom)
-          : 260);
-
-      // 无指定坐标连续插入时自动阶梯错开，并避开已折叠分区框，防止新建自由主题被重叠或吞没隐藏
-      if (canvasX === undefined && canvasY === undefined && activeSnapshot) {
-        const foldedZones = activeSnapshot.zones.filter((z) => z.folded);
-        for (let step = 0; step < 16; step++) {
-          const hitFolded = foldedZones.find((z) =>
-            isRectInsideZone({ x: targetX, y: targetY, width: 120, height: 36 }, z)
-          );
-          if (hitFolded) {
-            targetY = Math.round(hitFolded.y + hitFolded.height + 28);
-            continue;
-          }
-          const occupied = activeSnapshot.floatingTopics.some(
-            (f) => Math.abs(f.x - targetX) < 32 && Math.abs(f.y - targetY) < 26
-          );
-          if (!occupied) break;
-          targetX += 38;
-          targetY += 32;
-        }
-      }
-
-      commitSnapshot((snap) => {
-        snap.floatingTopics.push({
-          id: wrapId,
-          x: targetX,
-          y: targetY,
-          node: { id: newNodeId, title: '自由主题', children: [] },
-        });
-        return snap;
-      });
-      selectOnlyNodes([newNodeId]);
-      setEditSelectionMode('select-all');
-      setEditingSeed(null);
-      setEditingId(newNodeId);
-      return newNodeId;
-    },
-    [activeSnapshot, viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
   );
 
   const commitDocPositionMove = useCallback(
@@ -2853,35 +2736,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   // ==================== Wave 3: 结构增强 / 分级折展 / 替换 / 编号 ====================
 
-  const handleInsertTopicBefore = useCallback(() => {
-    if (!selectedId || !activeSnapshot) return;
-    const res = applyInsertTopicBefore(activeSnapshot, selectedId);
-    if (!res.ok) return;
-    commitSnapshot(() => res.value.snapshot);
-    selectOnlyNodes([res.value.createdNodeId]);
-    setEditSelectionMode('select-all');
-    setEditingSeed(null);
-    setEditingId(res.value.createdNodeId);
-  }, [selectedId, activeSnapshot, commitSnapshot, selectOnlyNodes]);
-
-  const handleInsertParentTopic = useCallback(() => {
-    if (selectedIds.length === 0 || !activeSnapshot) return;
-    const res = applyInsertParentTopic(activeSnapshot, selectedIds);
-    if (!res.ok) return;
-    commitSnapshot(() => res.value.snapshot);
-    selectOnlyNodes([res.value.createdNodeId]);
-    setEditSelectionMode('select-all');
-    setEditingSeed(null);
-    setEditingId(res.value.createdNodeId);
-  }, [selectedIds, activeSnapshot, commitSnapshot, selectOnlyNodes]);
-
-  const handleKeepTextOnly = useCallback(() => {
-    if (selectedIds.length === 0 || !activeSnapshot) return;
-    const res = applyKeepTextOnly(activeSnapshot, selectedIds);
-    if (!res.ok) return;
-    commitSnapshot(() => res.value);
-  }, [selectedIds, activeSnapshot, commitSnapshot]);
-
   const handleFoldToLevel = useCallback(
     (level: number) => {
       commitSnapshot((snap) => ({
@@ -3244,120 +3098,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       }
     },
     [activeSheet, activeDocument, numberingMap, numberingEntryMap, dataMasking, storage.customThemes]
-  );
-
-  const handleDropNodes = useCallback(
-    (draggedIds: string[], targetId: string, position: NodeDropPosition) => {
-      if (!activeDocument || draggedIds.length === 0) return;
-      const baseSnap = createSnapshotFromDoc(activeDocument);
-      const res = applyBatchReparentOrReorder(baseSnap, draggedIds, targetId, position);
-      if (!res.ok) return;
-      pushUndoSnapshot(activeDocument);
-      setStorage((prev) => ({
-        ...prev,
-        documents: prev.documents.map((d) => {
-          if (d.id !== activeDocument.id) return d;
-          const norm = normalizeDocumentSheets(d);
-          const curSheet = getActiveSheet(norm);
-          const nextSheet: MindMapSheet = {
-            ...curSheet,
-            root: res.value.root,
-            floatingTopics: res.value.floatingTopics,
-          };
-          return {
-            ...syncActiveSheetToDocFields(norm, nextSheet),
-            updatedAt: Date.now(),
-          };
-        }),
-      }));
-      const movedTopIds = filterTopLevelSelectionIds(baseSnap, draggedIds);
-      selectOnlyNodes(movedTopIds.length > 0 ? movedTopIds : draggedIds);
-      setEditingId(null);
-      setContextMenuTarget(null);
-    },
-    [activeDocument, pushUndoSnapshot, selectOnlyNodes]
-  );
-
-  const handleDropNode = useCallback(
-    (draggedId: string, targetId: string, position: NodeDropPosition) => {
-      handleDropNodes([draggedId], targetId, position);
-    },
-    [handleDropNodes]
-  );
-
-  const handleDetachToFloating = useCallback(
-    (nodeId: string, canvasPos: { x: number; y: number }) => {
-      if (!activeDocument) return;
-      const baseSnap = createSnapshotFromDoc(activeDocument);
-      const res = applyDetachToFloatingTopic(baseSnap, nodeId, canvasPos);
-      if (!res.ok) return;
-      pushUndoSnapshot(activeDocument);
-      setStorage((prev) => ({
-        ...prev,
-        documents: prev.documents.map((d) => {
-          if (d.id !== activeDocument.id) return d;
-          const norm = normalizeDocumentSheets(d);
-          const curSheet = getActiveSheet(norm);
-          const nextSheet: MindMapSheet = {
-            ...curSheet,
-            root: res.value.snapshot.root,
-            floatingTopics: res.value.snapshot.floatingTopics,
-          };
-          return {
-            ...syncActiveSheetToDocFields(norm, nextSheet),
-            updatedAt: Date.now(),
-          };
-        }),
-      }));
-      selectOnlyNodes([nodeId]);
-      setEditingId(null);
-      setContextMenuTarget(null);
-    },
-    [activeDocument, pushUndoSnapshot, selectOnlyNodes]
-  );
-
-  const handleCopyNodes = useCallback(() => {
-    if (!activeSnapshot || selectedIds.length === 0) return;
-    const { subtrees } = extractSubtreesForClipboard(activeSnapshot, selectedIds);
-    if (subtrees.length === 0) return;
-    setNodeClipboard({ mode: 'copy', subtrees });
-  }, [activeSnapshot, selectedIds]);
-
-  const handleCutNodes = useCallback(() => {
-    if (!activeSnapshot || selectedIds.length === 0) return;
-    const { subtrees, movableSourceIds } = extractSubtreesForClipboard(activeSnapshot, selectedIds);
-    if (subtrees.length === 0 || movableSourceIds.length === 0) return;
-    setNodeClipboard({ mode: 'cut', subtrees });
-    executeNodeDeletion(movableSourceIds);
-  }, [activeSnapshot, selectedIds, executeNodeDeletion]);
-
-  const handlePasteNodes = useCallback(
-    (explicitTargetId?: string | null) => {
-      if (!activeSnapshot || !nodeClipboard || nodeClipboard.subtrees.length === 0) return;
-      const target = explicitTargetId !== undefined ? explicitTargetId : selectedId;
-      const floatingOrigin =
-        viewportSize.width > 0
-          ? {
-              x: Math.round((viewportSize.width / 2 - pan.x) / zoom),
-              y: Math.round((viewportSize.height / 2 - pan.y) / zoom),
-            }
-          : { x: 260, y: 180 };
-      const res = applyPasteSubtrees(activeSnapshot, target, nodeClipboard.subtrees, {
-        preserveIdsIfUnused: nodeClipboard.mode === 'cut',
-        floatingOrigin,
-      });
-      if (!res.ok) return;
-      commitSnapshot(() => res.value.snapshot);
-      if (res.value.insertedIds.length > 0) {
-        selectOnlyNodes(res.value.insertedIds);
-      }
-      if (nodeClipboard.mode === 'cut') {
-        setNodeClipboard((prev) => (prev ? { ...prev, mode: 'copy' } : null));
-      }
-      setEditingId(null);
-      setContextMenuTarget(null);
-    },
-    [activeSnapshot, nodeClipboard, selectedId, viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
   );
 
   const handleResetViewAndRecenter = useCallback(() => {
@@ -4511,350 +4251,39 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         {/* 左侧停靠 Xmind 树形大纲导航栏（停靠式不遮挡画布中心主题，支持边缘自由调宽） */}
         {!isZenMode && isOutlineOpen && (
           <>
-            <div
-              style={{ width: outlinePanelResize.width }}
-              className="shrink-0 h-full vk-seam-r bg-canvas-sidebar flex flex-col overflow-hidden select-none min-w-0"
-            >
-              <div className="h-header px-3 vk-header-bar border-b border-border-subtle flex items-center justify-between gap-1 shrink-0">
-                <span className="text-ui-md font-semibold text-fg-primary truncate">大纲导航</span>
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="outline-fold-sync-toggle"
-                    aria-pressed={syncOutlineFoldToCanvas}
-                    onClick={() => {
-                      setSyncOutlineFoldToCanvas((prev) => {
-                        const next = !prev;
-                        try {
-                          localStorage.setItem('sw_mindmap_outline_fold_sync', next ? '1' : '0');
-                        } catch {
-                          // ignore storage quota errors
-                        }
-                        return next;
-                      });
-                    }}
-                    title={
-                      syncOutlineFoldToCanvas
-                        ? '已开启：大纲折叠与画布同步（点击切回独立折叠）'
-                        : '当前：大纲独立折叠，不影响画布（点击切换为同步画布）'
-                    }
-                    className={`p-1 rounded-item transition-colors ${
-                      syncOutlineFoldToCanvas
-                        ? 'bg-brand-subtle text-intent-info-fg'
-                        : 'text-fg-muted hover:text-fg-primary hover:bg-mist-hover'
-                    }`}
-                  >
-                    {syncOutlineFoldToCanvas ? (
-                      <Link2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <Unlink2 className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="outline-expand-all-btn"
-                    onClick={() => {
-                      if (syncOutlineFoldToCanvas) {
-                        handleExpandAll();
-                      } else {
-                        setOutlineCollapsedIds(new Set());
-                      }
-                    }}
-                    title="全部展开"
-                    className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
-                  >
-                    <ChevronsUpDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="outline-collapse-all-btn"
-                    onClick={() => {
-                      if (syncOutlineFoldToCanvas) {
-                        handleCollapseAll();
-                      } else if (activeSnapshot) {
-                        setOutlineCollapsedIds(
-                          new Set(
-                            collectCollapsibleNodeIds(
-                              activeSnapshot.root,
-                              activeSnapshot.floatingTopics,
-                              { includeRoot: false }
-                            )
-                          )
-                        );
-                      }
-                    }}
-                    title="全部折叠（保留一级分支）"
-                    className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
-                  >
-                    <ChevronsDownUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="outline-sidebar-add-floating-btn"
-                    onClick={() => handleCreateFloatingTopic()}
-                    title="新建自由主题"
-                    className="p-1 rounded-item text-fg-muted hover:text-violet-300 hover:bg-mist-hover"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsOutlineOpen(false)}
-                    title="收起大纲导航"
-                    className="p-1 rounded-item text-fg-muted hover:text-fg-primary hover:bg-mist-hover"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div
-                data-testid="mindmap-outline-sidebar"
-                className="flex-1 overflow-auto p-2"
-              >
-                <div role="tree" aria-label="大纲导航" className="min-w-max space-y-0.5">
-                {(() => {
-                  const toggleOutlineRowFold = (nodeId: string) => {
-                    if (syncOutlineFoldToCanvas) {
-                      handleToggleCollapse(nodeId);
-                    } else {
-                      setOutlineCollapsedIds((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(nodeId)) next.delete(nodeId);
-                        else next.add(nodeId);
-                        return next;
-                      });
-                    }
-                  };
-                  const outlineGroups = buildDocumentOutlineGroups({
-                    root: activeSnapshot.root,
-                    floatingTopics: activeSnapshot.floatingTopics,
-                    zones: activeSnapshot.zones,
-                    isNodeCollapsed: syncOutlineFoldToCanvas
-                      ? (n) => Boolean(n.collapsed)
-                      : (n) => outlineCollapsedIds.has(n.id),
-                  });
-                  const orderedOutlineIds = outlineGroups.flatMap((g) =>
-                    g.rows.map((r) => r.node.id)
-                  );
-                  return outlineGroups.map((group) => (
-                  <React.Fragment key={group.id}>
-                    {group.kind !== 'main' && (
-                      <div
-                        data-outline-nav-group={group.kind}
-                        data-outline-nav-zone-id={group.zoneId}
-                        className="mt-2.5 pt-2 pb-1 px-2 border-t border-border-subtle flex items-center gap-1.5"
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 shrink-0 ${
-                            group.kind === 'zone' ? 'rounded-2xs' : 'rotate-45 rounded-hairline'
-                          }`}
-                          style={{
-                            backgroundColor:
-                              group.kind === 'zone' ? group.zoneColor || '#38BDF8' : '#A78BFA',
-                          }}
-                        />
-                        <span className="text-ui-105 font-medium text-fg-muted whitespace-nowrap">
-                          {group.kind === 'zone' ? `分区 · ${group.label}` : group.label}
-                        </span>
-                      </div>
-                    )}
-                    {group.rows.map((row) => {
-                      const { node, depth, treeKind, hasChildren, collapsed, descendantCount } = row;
-                      const isCur = selectedIds.includes(node.id);
-                      const isFloatingRoot = treeKind === 'floating' && depth === 0;
-                      const isMainRootRow = (treeKind ?? 'main') === 'main' && depth === 0;
-                      const isRootLockedInSync = hasChildren && syncOutlineFoldToCanvas && Boolean(node.isRoot);
-                      const canToggleFold = hasChildren && !isRootLockedInSync;
-                      const outlineDropZone =
-                        outlineNavDragState?.targetId === node.id ? outlineNavDragState.zone : null;
-                      return (
-                        <div
-                          key={node.id}
-                          role="treeitem"
-                          tabIndex={0}
-                          draggable={!isMainRootRow}
-                          data-outline-nav-node={node.id}
-                          data-outline-nav-depth={depth}
-                          data-outline-nav-kind={treeKind ?? 'main'}
-                          data-outline-has-children={hasChildren ? 'true' : 'false'}
-                          data-outline-collapsed={collapsed ? 'true' : 'false'}
-                          data-outline-selected={isCur ? 'true' : undefined}
-                          data-outline-drop-zone={outlineDropZone ?? undefined}
-                          aria-selected={isCur}
-                          aria-expanded={canToggleFold ? !collapsed : undefined}
-                          onDragStart={(e) => {
-                            if (isMainRootRow) return;
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', node.id);
-                            setOutlineNavDragState({
-                              draggedId: node.id,
-                              targetId: null,
-                              zone: null,
-                            });
-                          }}
-                          onDragOver={(e) => {
-                            if (!outlineNavDragState || outlineNavDragState.draggedId === node.id) {
-                              return;
-                            }
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const nextZone = resolveVerticalDropZone({
-                              relY: (e.clientY - rect.top) / Math.max(1, rect.height),
-                              isRootLevel: depth === 0,
-                            });
-                            if (
-                              outlineNavDragState.targetId !== node.id ||
-                              outlineNavDragState.zone !== nextZone
-                            ) {
-                              setOutlineNavDragState((prev) =>
-                                prev ? { ...prev, targetId: node.id, zone: nextZone } : null
-                              );
-                            }
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            const srcId =
-                              outlineNavDragState?.draggedId || e.dataTransfer.getData('text/plain');
-                            const zone =
-                              outlineNavDragState?.targetId === node.id
-                                ? outlineNavDragState.zone
-                                : 'inside';
-                            if (srcId && srcId !== node.id && zone) {
-                              handleDropNode(srcId, node.id, zone);
-                            }
-                            setOutlineNavDragState(null);
-                          }}
-                          onDragEnd={() => setOutlineNavDragState(null)}
-                          onKeyDown={(e) => {
-                            if (e.target !== e.currentTarget) return;
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              outlineSelectionAnchorRef.current = node.id;
-                              focusNodeInViewport(node.id);
-                            } else if (e.key === 'ArrowLeft' && canToggleFold && !collapsed) {
-                              e.preventDefault();
-                              toggleOutlineRowFold(node.id);
-                            } else if (e.key === 'ArrowRight' && canToggleFold && collapsed) {
-                              e.preventDefault();
-                              toggleOutlineRowFold(node.id);
-                            }
-                          }}
-                          onClick={(e) => {
-                            if (e.ctrlKey || e.metaKey || e.shiftKey) {
-                              e.preventDefault();
-                              const res = computeLinearMultiSelection({
-                                orderedIds: orderedOutlineIds,
-                                selectedIds,
-                                anchorId: outlineSelectionAnchorRef.current,
-                                clickedId: node.id,
-                                ctrlOrMeta: e.ctrlKey || e.metaKey,
-                                shift: e.shiftKey,
-                              });
-                              outlineSelectionAnchorRef.current = res.nextAnchorId;
-                              selectOnlyNodes(res.nextSelectedIds);
-                              setEditingId(null);
-                              setContextMenuTarget(null);
-                              return;
-                            }
-                            outlineSelectionAnchorRef.current = node.id;
-                            focusNodeInViewport(node.id);
-                          }}
-                          style={{ paddingLeft: `${6 + depth * 14}px` }}
-                          className={`w-full text-left pr-2.5 py-1 rounded-item text-ui-sm transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                            outlineDropZone === 'inside'
-                              ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400'
-                              : isCur
-                              ? 'bg-brand-subtle text-intent-info-fg font-medium'
-                              : depth === 0
-                              ? 'text-fg-primary font-semibold hover:bg-mist-hover'
-                              : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
-                          } ${
-                            outlineDropZone === 'before'
-                              ? 'border-t-2 border-t-emerald-400'
-                              : outlineDropZone === 'after'
-                              ? 'border-b-2 border-b-emerald-400'
-                              : ''
-                          }`}
-                          title={node.title}
-                        >
-                          {canToggleFold ? (
-                            <button
-                              type="button"
-                              data-outline-fold-toggle={node.id}
-                              aria-label={collapsed ? '展开下级' : '折叠下级'}
-                              aria-expanded={!collapsed}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleOutlineRowFold(node.id);
-                              }}
-                              className="w-4 h-4 rounded-micro flex items-center justify-center shrink-0 text-fg-muted hover:text-fg-primary hover:bg-white/10 transition-colors"
-                            >
-                              {collapsed ? (
-                                <ChevronRight className="w-3 h-3" />
-                              ) : (
-                                <ChevronDown className="w-3 h-3" />
-                              )}
-                            </button>
-                          ) : isRootLockedInSync ? (
-                            <span
-                              data-outline-root-sync-locked="true"
-                              title="同步画布模式下中心主题始终展开（请折叠一级分支或切回独立折叠）"
-                              className="w-4 h-4 flex items-center justify-center shrink-0 text-fg-muted opacity-40"
-                            >
-                              <ChevronDown className="w-3 h-3" />
-                            </span>
-                          ) : (
-                            <span className="w-4 h-4 flex items-center justify-center shrink-0">
-                              {isFloatingRoot ? (
-                                <span
-                                  className={`w-1.5 h-1.5 rotate-45 rounded-hairline ${
-                                    isCur ? 'bg-brand-primary' : 'bg-violet-400'
-                                  }`}
-                                />
-                              ) : (
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${
-                                    isCur
-                                      ? 'bg-brand-primary'
-                                      : depth === 0
-                                      ? 'bg-fg-secondary'
-                                      : 'bg-fg-subtle'
-                                  }`}
-                                />
-                              )}
-                            </span>
-                          )}
-                          <span className="whitespace-nowrap">{node.title || '未命名主题'}</span>
-                          {docSynergy.nodeDocBadges.has(node.id) && (
-                            <span
-                              data-outline-doc-badge={node.id}
-                              title={`关联文档（${docSynergy.nodeDocBadges.get(node.id)?.wordCount ?? 0} 字）`}
-                              className="ml-1 text-sky-400/90 shrink-0 flex items-center"
-                            >
-                              <FileText className="w-3 h-3" />
-                            </span>
-                          )}
-                          {hasChildren && collapsed && descendantCount > 0 && (
-                            <span
-                              data-outline-collapsed-count={descendantCount}
-                              className="ml-1 px-1 py-0 rounded text-ui-2xs font-mono bg-white/10 text-fg-muted shrink-0"
-                            >
-                              +{descendantCount}
-                            </span>
-                          )}
-                          {isFloatingRoot && (
-                            <span className="text-ui-3xs text-violet-300/80 shrink-0 ml-1">自由</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </React.Fragment>
-                  ));
-                })()}
-                </div>
-              </div>
-            </div>
+            <MindMapOutlineSidebar
+              width={outlinePanelResize.width}
+              snapshot={activeSnapshot}
+              selectedIds={selectedIds}
+              outlineSelectionAnchorRef={outlineSelectionAnchorRef}
+              syncOutlineFoldToCanvas={syncOutlineFoldToCanvas}
+              onToggleSyncFold={() => {
+                setSyncOutlineFoldToCanvas((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem('sw_mindmap_outline_fold_sync', next ? '1' : '0');
+                  } catch {
+                    // ignore storage quota errors
+                  }
+                  return next;
+                });
+              }}
+              outlineCollapsedIds={outlineCollapsedIds}
+              onUpdateOutlineCollapsedIds={setOutlineCollapsedIds}
+              nodeDocBadges={docSynergy.nodeDocBadges}
+              onExpandAll={handleExpandAll}
+              onCollapseAll={handleCollapseAll}
+              onToggleCollapse={handleToggleCollapse}
+              onCreateFloatingTopic={() => handleCreateFloatingTopic()}
+              onDropNode={handleDropNode}
+              onFocusNode={focusNodeInViewport}
+              onSelectMultiNodes={(ids) => {
+                selectOnlyNodes(ids);
+                setEditingId(null);
+                setContextMenuTarget(null);
+              }}
+              onClose={() => setIsOutlineOpen(false)}
+            />
             <PanelResizeHandle
               isDragging={outlinePanelResize.isDragging}
               onPointerDown={outlinePanelResize.handlePointerDown}
