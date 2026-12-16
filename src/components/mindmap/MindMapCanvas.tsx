@@ -61,7 +61,10 @@ import {
 import {
   computeContinuousDragDelta,
   computeSnapGuidelines,
+  DEFAULT_MINDMAP_INTERACTION_POLICY,
   isRectInsideZone,
+  resolveCanvasDropHit,
+  shouldDetachDragToFloating,
   type PopoverAnchorRect,
   type SnapGuideLine,
 } from './canvasTools.ts';
@@ -85,7 +88,7 @@ import {
 } from './styleEngine.ts';
 import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
 import { MindMapStickerGlyph } from './MindMapStickerGlyph.tsx';
-import { countDescendantTodos, isDescendantNode } from './treeOps.ts';
+import { countDescendantTodos } from './treeOps.ts';
 
 export type NodeDropPosition = 'before' | 'inside' | 'after';
 
@@ -298,6 +301,9 @@ interface MindMapCanvasProps {
   activeSearchId?: string | null;
   onViewportSizeChange?: (size: { width: number; height: number }) => void;
   onDropNode?: (draggedId: string, targetId: string, position: NodeDropPosition) => void;
+  onDropNodes?: (draggedIds: string[], targetId: string, position: NodeDropPosition) => void;
+  onDetachToFloating?: (nodeId: string, canvasPos: { x: number; y: number }) => void;
+  editSelectionMode?: 'end' | 'select-all';
   // Xmind 全量扩展对象与会话
   floatingTopics?: MindMapFloatingNode[];
   relationships?: MindMapRelationship[];
@@ -443,6 +449,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   activeSearchId,
   onViewportSizeChange,
   onDropNode,
+  onDropNodes,
+  onDetachToFloating,
+  editSelectionMode = 'end',
   floatingTopics,
   relationships,
   zones,
@@ -690,14 +699,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return () => window.removeEventListener('mousemove', handleMove);
   }, [relationshipCreation]);
 
-  // 节点拖拽（普通节点重构 / 自由主题平移 / 主图本体整体平移）
+  // 节点拖拽（普通节点重构 / 自由主题平移+挂载 / 主图本体整体平移）
   const nodeDragCandidateRef = useRef<{
     nodeId: string;
+    draggedIds: string[];
     title: string;
     startX: number;
     startY: number;
     active: boolean;
     dragAnchor?: { x: number; y: number } | null;
+    origNodeRect?: { x: number; y: number; width: number; height: number };
     floatingId?: string;
     origFloatX?: number;
     origFloatY?: number;
@@ -715,17 +726,28 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   } | null>(null);
   const [dragVisual, setDragVisual] = useState<{
     draggedId: string;
+    draggedIds: string[];
     title: string;
     clientX: number;
     clientY: number;
     targetId: string | null;
+    targetTitle?: string | null;
     zone: NodeDropPosition | null;
     isFloatingDrag?: boolean;
+    detachPos?: { x: number; y: number } | null;
   } | null>(null);
   const dragVisualRef = useRef(dragVisual);
   dragVisualRef.current = dragVisual;
+  const updateDragVisual = (next: typeof dragVisual) => {
+    dragVisualRef.current = next;
+    setDragVisual(next);
+  };
   const onDropNodeRef = useRef(onDropNode);
   onDropNodeRef.current = onDropNode;
+  const onDropNodesRef = useRef(onDropNodes);
+  onDropNodesRef.current = onDropNodes;
+  const onDetachToFloatingRef = useRef(onDetachToFloating);
+  onDetachToFloatingRef.current = onDetachToFloating;
   const onMoveFloatingRef = useRef(onMoveFloatingTopic);
   onMoveFloatingRef.current = onMoveFloatingTopic;
   const onMoveMainTreeRef = useRef(onMoveMainTree);
@@ -1064,41 +1086,62 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         cand.origFloatX !== undefined &&
         cand.origFloatY !== undefined
       ) {
-        const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
-        const nextX = Math.round(cand.origFloatX + delta.dx);
-        const nextY = Math.round(cand.origFloatY + delta.dy);
         const floatEl = floatingRigidGroupRefs.current.get(cand.floatingId);
-        if (nextX !== cand.origFloatX || nextY !== cand.origFloatY) {
+        if (
+          curDrag?.targetId &&
+          curDrag.zone &&
+          (onDropNodesRef.current || onDropNodeRef.current)
+        ) {
           if (floatEl) {
-            floatEl.style.transform = formatCrispGroupTransform(
-              { dx: nextX - cand.origFloatX, dy: nextY - cand.origFloatY },
-              DEFAULT_MINDMAP_TRANSFORM_POLICY
-            );
+            floatEl.style.transform = '';
           }
-          pendingCommitTransformRef.current = {
-            kind: 'floating',
-            floatingId: cand.floatingId,
-          };
-          deferredTransformHandoff = true;
-          onMoveFloatingRef.current?.(cand.floatingId, nextX, nextY, {
-            x: cand.origFloatX,
-            y: cand.origFloatY,
-          });
-        } else if (floatEl) {
-          floatEl.style.transform = '';
+          if (onDropNodesRef.current) {
+            onDropNodesRef.current(curDrag.draggedIds, curDrag.targetId, curDrag.zone);
+          } else {
+            onDropNodeRef.current?.(curDrag.draggedId, curDrag.targetId, curDrag.zone);
+          }
+        } else {
+          const delta = cand.lastDelta ?? { dx: 0, dy: 0 };
+          const nextX = Math.round(cand.origFloatX + delta.dx);
+          const nextY = Math.round(cand.origFloatY + delta.dy);
+          if (nextX !== cand.origFloatX || nextY !== cand.origFloatY) {
+            if (floatEl) {
+              floatEl.style.transform = formatCrispGroupTransform(
+                { dx: nextX - cand.origFloatX, dy: nextY - cand.origFloatY },
+                DEFAULT_MINDMAP_TRANSFORM_POLICY
+              );
+            }
+            pendingCommitTransformRef.current = {
+              kind: 'floating',
+              floatingId: cand.floatingId,
+            };
+            deferredTransformHandoff = true;
+            onMoveFloatingRef.current?.(cand.floatingId, nextX, nextY, {
+              x: cand.origFloatX,
+              y: cand.origFloatY,
+            });
+          } else if (floatEl) {
+            floatEl.style.transform = '';
+          }
+          onSelectNodeRef.current(cand.nodeId);
         }
-        onSelectNodeRef.current(cand.nodeId);
-      } else if (
-        cand?.active &&
-        !cand.floatingId &&
-        curDrag?.targetId &&
-        curDrag.zone &&
-        onDropNodeRef.current
-      ) {
-        onDropNodeRef.current(curDrag.draggedId, curDrag.targetId, curDrag.zone);
+      } else if (cand?.active && !cand.floatingId && !cand.isMainRootDrag) {
+        if (
+          curDrag?.targetId &&
+          curDrag.zone &&
+          (onDropNodesRef.current || onDropNodeRef.current)
+        ) {
+          if (onDropNodesRef.current) {
+            onDropNodesRef.current(curDrag.draggedIds, curDrag.targetId, curDrag.zone);
+          } else {
+            onDropNodeRef.current?.(curDrag.draggedId, curDrag.targetId, curDrag.zone);
+          }
+        } else if (curDrag?.detachPos && onDetachToFloatingRef.current) {
+          onDetachToFloatingRef.current(cand.nodeId, curDrag.detachPos);
+        }
       }
       nodeDragCandidateRef.current = null;
-      setDragVisual(null);
+      updateDragVisual(null);
       if (!deferredTransformHandoff) {
         setMainDragDelta(null);
         setFloatingDragDelta(null);
@@ -1360,12 +1403,53 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           return;
         }
 
+        const el = containerRef.current;
+        const excludedTargetIds = new Set<string>();
+        const collectSubtreeIds = (n: MindMapNode) => {
+          excludedTargetIds.add(n.id);
+          n.children?.forEach(collectSubtreeIds);
+          n.summaries?.forEach((s) => collectSubtreeIds(s.topic));
+        };
+        for (const id of cand.draggedIds) {
+          const dn = findNodeAcrossDoc(rootRef.current, floatingRef.current, id);
+          if (dn) collectSubtreeIds(dn);
+          else excludedTargetIds.add(id);
+        }
+
+        const dropCandidates = layoutResultRef.current.layouts.map((l) => ({
+          nodeId: l.node.id,
+          title: l.node.title,
+          x: l.x,
+          y: l.y,
+          width: l.width,
+          height: l.height,
+          depth: l.depth,
+          isFloatingRoot: l.isFloatingRoot,
+          isSummaryTopic: l.isSummaryTopic,
+        }));
+
+        let cx = 0;
+        let cy = 0;
+        let dropHit: ReturnType<typeof resolveCanvasDropHit> = null;
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
+          cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
+          dropHit = resolveCanvasDropHit({
+            cx,
+            cy,
+            layouts: dropCandidates,
+            excludedTargetIds,
+            policy: DEFAULT_MINDMAP_INTERACTION_POLICY,
+          });
+        }
+
         if (cand.floatingId && cand.origFloatX !== undefined && cand.origFloatY !== undefined) {
           let dx = deltaRes.dx;
           let dy = deltaRes.dy;
           let guides: SnapGuideLine[] = [];
 
-          if (!e.altKey && cand.origFloatLayout) {
+          if (!dropHit && !e.altKey && cand.origFloatLayout) {
             const peers = layoutResultRef.current.layouts
               .filter(
                 (l) =>
@@ -1419,52 +1503,55 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               setFloatingDragDelta({ floatingId: fid, dx, dy });
             }
           });
+          if (dropHit) {
+            updateDragVisual({
+              draggedId: cand.nodeId,
+              draggedIds: cand.draggedIds,
+              title: cand.title,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              targetId: dropHit.targetId,
+              targetTitle: dropHit.targetTitle,
+              zone: dropHit.zone,
+              isFloatingDrag: true,
+              detachPos: null,
+            });
+          } else if (dragVisualRef.current) {
+            updateDragVisual(null);
+          }
           return;
         }
 
-        const el = containerRef.current;
-        let targetId: string | null = null;
-        let zone: NodeDropPosition | null = null;
-
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          const cx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
-          const cy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
-          const draggedNode = findNodeAcrossDoc(
-            rootRef.current,
-            floatingRef.current,
-            cand.nodeId
-          );
-
-          for (const l of layoutResultRef.current.layouts) {
-            if (l.node.id === cand.nodeId || l.isSummaryTopic) continue;
-            if (draggedNode && isDescendantNode(draggedNode, l.node.id)) continue;
-
-            if (
-              cx >= l.x - 10 &&
-              cx <= l.x + l.width + 10 &&
-              cy >= l.y - 8 &&
-              cy <= l.y + l.height + 8
-            ) {
-              targetId = l.node.id;
-              if (l.depth === 0 || l.isFloatingRoot) {
-                zone = 'inside';
-              } else {
-                const relY = (cy - l.y) / l.height;
-                zone = relY < 0.25 ? 'before' : relY > 0.75 ? 'after' : 'inside';
+        const canDetachToFloat =
+          Boolean(el && cand.origNodeRect && onDetachToFloatingRef.current) &&
+          cand.draggedIds.length === 1 &&
+          shouldDetachDragToFloating({
+            cx,
+            cy,
+            origRect: cand.origNodeRect!,
+            hasDropTarget: Boolean(dropHit),
+            isFloatingRoot: Boolean(cand.floatingId),
+            isMainRoot: Boolean(cand.isMainRootDrag),
+            policy: DEFAULT_MINDMAP_INTERACTION_POLICY,
+          });
+        const detachPos =
+          canDetachToFloat && cand.origNodeRect
+            ? {
+                x: Math.round(cx - cand.origNodeRect.width / 2),
+                y: Math.round(cy - cand.origNodeRect.height / 2),
               }
-              break;
-            }
-          }
-        }
+            : null;
 
-        setDragVisual({
+        updateDragVisual({
           draggedId: cand.nodeId,
+          draggedIds: cand.draggedIds,
           title: cand.title,
           clientX: e.clientX,
           clientY: e.clientY,
-          targetId,
-          zone,
+          targetId: dropHit?.targetId ?? null,
+          targetTitle: dropHit?.targetTitle ?? null,
+          zone: dropHit?.zone ?? null,
+          detachPos,
         });
         return;
       }
@@ -2381,11 +2468,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ? floatingTopics?.find((f) => f.id === layout.floatingId)
             : undefined;
         const canDragTreeNode =
-          onDropNode &&
+          (onDropNodes || onDropNode) &&
           layout.depth > 0 &&
           !layout.isSummaryTopic &&
           !layout.isFloatingRoot;
-        const canDragFloatingRoot = Boolean(ftWrap && onMoveFloatingTopic);
+        const canDragFloatingRoot = Boolean(
+          ftWrap && (onMoveFloatingTopic || onDropNodes || onDropNode)
+        );
+        const batchDraggedIds =
+          effectiveSelectedSet.has(layout.node.id) && effectiveSelectedSet.size > 1
+            ? Array.from(effectiveSelectedSet)
+            : [layout.node.id];
         const canDragMainRoot = Boolean(
           onMoveMainTree &&
             layout.depth === 0 &&
@@ -2414,6 +2507,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             }
             isEditing={editingId === layout.node.id}
             editingSeed={editingSeed?.nodeId === layout.node.id ? editingSeed : null}
+            editSelectionMode={editSelectionMode}
             onLiveDraftChange={(draftText) =>
               setLiveEditDraft(draftText === null ? null : { nodeId: layout.node.id, text: draftText })
             }
@@ -2454,7 +2548,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 !layout.isFloatingRoot &&
                 layout.x + layout.width / 2 < rootCenterX)
             }
-            isDragged={dragVisual?.draggedId === layout.node.id}
+            isDragged={
+              Boolean(dragVisual && !dragVisual.isFloatingDrag) &&
+              (dragVisual?.draggedIds.includes(layout.node.id) ?? false)
+            }
             canMoveWholeTree={canDragMainRoot || canDragFloatingRoot}
             dropZone={
               dragVisual?.targetId === layout.node.id ? dragVisual.zone : null
@@ -2465,6 +2562,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     pendingCommitTransformRef.current = null;
                     nodeDragCandidateRef.current = {
                       nodeId: layout.node.id,
+                      draggedIds: [layout.node.id],
                       title: layout.node.title,
                       startX: clientX,
                       startY: clientY,
@@ -2482,6 +2580,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     pendingCommitTransformRef.current = null;
                     nodeDragCandidateRef.current = {
                       nodeId: layout.node.id,
+                      draggedIds: [layout.node.id],
                       title: layout.node.title,
                       startX: clientX,
                       startY: clientY,
@@ -2502,11 +2601,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 ? (clientX, clientY) => {
                     nodeDragCandidateRef.current = {
                       nodeId: layout.node.id,
+                      draggedIds: batchDraggedIds,
                       title: layout.node.title,
                       startX: clientX,
                       startY: clientY,
                       active: false,
                       dragAnchor: null,
+                      origNodeRect: {
+                        x: layout.x,
+                        y: layout.y,
+                        width: layout.width,
+                        height: layout.height,
+                      },
                     };
                   }
                 : undefined
@@ -3729,17 +3835,35 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
       {/* 拖拽预览浮标（Portal 至 document.body 防止祖先 transform 偏移 fixed 原点） */}
       {dragVisual &&
-        !dragVisual.isFloatingDrag &&
+        (!dragVisual.isFloatingDrag || Boolean(dragVisual.targetId)) &&
         (() => {
+          const actionHint = dragVisual.targetId
+            ? dragVisual.zone === 'inside'
+              ? `↳ 挂入「${dragVisual.targetTitle || ''}」子主题`
+              : dragVisual.zone === 'before'
+              ? `↑ 移至「${dragVisual.targetTitle || ''}」上方`
+              : `↓ 移至「${dragVisual.targetTitle || ''}」下方`
+            : dragVisual.detachPos
+            ? `✦ 松手脱离为自由主题 · ${dragVisual.title}`
+            : dragVisual.draggedIds.length > 1
+            ? `${dragVisual.title} 等 ${dragVisual.draggedIds.length} 项`
+            : dragVisual.title;
           const badge = (
             <div
+              data-testid="mindmap-drag-pill"
               style={{
                 left: `${dragVisual.clientX + 12}px`,
                 top: `${dragVisual.clientY + 12}px`,
               }}
-              className="fixed z-[120] pointer-events-none px-2.5 py-1 rounded-md bg-sky-500/25 border border-sky-400/70 text-xs text-sky-100 backdrop-blur-md shadow-xl max-w-[180px] truncate"
+              className={`fixed z-[120] pointer-events-none px-2.5 py-1 rounded-md text-xs backdrop-blur-md shadow-xl max-w-[260px] truncate border ${
+                dragVisual.detachPos
+                  ? 'bg-violet-500/30 border-violet-400/80 text-violet-100'
+                  : dragVisual.targetId
+                  ? 'bg-emerald-500/30 border-emerald-400/80 text-emerald-100'
+                  : 'bg-sky-500/25 border-sky-400/70 text-sky-100'
+              }`}
             >
-              {dragVisual.title}
+              {actionHint}
             </div>
           );
           return typeof document !== 'undefined' ? createPortal(badge, document.body) : badge;
@@ -3761,6 +3885,7 @@ interface NodeCardItemProps {
   isSelected: boolean;
   isEditing: boolean;
   editingSeed?: { nodeId: string; text: string; seq: number } | null;
+  editSelectionMode?: 'end' | 'select-all';
   onLiveDraftChange?: (text: string | null) => void;
   onCancelEdit?: () => void;
   onCommitAndAddChild?: () => void;
@@ -3813,6 +3938,63 @@ const PRIORITY_COLORS = [
   '#64748B',
 ];
 
+function resolveTitleCaretOffsetAtPoint(
+  cardEl: HTMLElement,
+  clientX: number,
+  clientY: number
+): number | null {
+  const titleEl = cardEl.querySelector<HTMLElement>('[data-node-title="true"]');
+  if (!titleEl) return null;
+  const text = titleEl.textContent ?? '';
+  if (!text) return 0;
+
+  type CaretPosDoc = Document & {
+    caretPositionFromPoint?: (
+      x: number,
+      y: number
+    ) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  const doc = document as CaretPosDoc;
+
+  const mapNodeOffsetToTitleIndex = (targetNode: Node, rawOffset: number): number | null => {
+    if (!titleEl.contains(targetNode)) return null;
+    if (targetNode.nodeType === Node.TEXT_NODE) {
+      let prefixLen = 0;
+      const walker = document.createTreeWalker(titleEl, NodeFilter.SHOW_TEXT);
+      let cur = walker.nextNode();
+      while (cur) {
+        if (cur === targetNode) {
+          return Math.max(0, Math.min(text.length, prefixLen + rawOffset));
+        }
+        prefixLen += cur.textContent?.length ?? 0;
+        cur = walker.nextNode();
+      }
+    }
+    return null;
+  };
+
+  if (typeof doc.caretPositionFromPoint === 'function') {
+    const pos = doc.caretPositionFromPoint(clientX, clientY);
+    if (pos) {
+      const idx = mapNodeOffsetToTitleIndex(pos.offsetNode, pos.offset);
+      if (idx !== null) return idx;
+    }
+  }
+  if (typeof doc.caretRangeFromPoint === 'function') {
+    const range = doc.caretRangeFromPoint(clientX, clientY);
+    if (range) {
+      const idx = mapNodeOffsetToTitleIndex(range.startContainer, range.startOffset);
+      if (idx !== null) return idx;
+    }
+  }
+
+  const rect = titleEl.getBoundingClientRect();
+  if (clientX <= rect.left + 2) return 0;
+  if (clientX >= rect.right - 2) return text.length;
+  return null;
+}
+
 const NodeCardItem: React.FC<NodeCardItemProps> = ({
   layout,
   globalFontFamily = 'system',
@@ -3826,6 +4008,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   isSelected,
   isEditing,
   editingSeed,
+  editSelectionMode = 'end',
   onLiveDraftChange,
   onCancelEdit,
   onCommitAndAddChild,
@@ -3867,6 +4050,7 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
   const isComposingRef = useRef(false);
   const cancelledRef = useRef(false);
   const committedRef = useRef(false);
+  const dblClickCaretOffsetRef = useRef<number | null>(null);
   const [imgSizePreview, setImgSizePreview] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
@@ -3892,8 +4076,15 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       if (editingSeed) {
         const len = initialVal.length;
         el.setSelectionRange(len, len);
-      } else {
+      } else if (dblClickCaretOffsetRef.current !== null) {
+        const pos = Math.max(0, Math.min(initialVal.length, dblClickCaretOffsetRef.current));
+        dblClickCaretOffsetRef.current = null;
+        el.setSelectionRange(pos, pos);
+      } else if (editSelectionMode === 'select-all') {
         el.select();
+      } else {
+        const len = initialVal.length;
+        el.setSelectionRange(len, len);
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4167,10 +4358,22 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
       }}
       onClick={(e) => {
         e.stopPropagation();
+        if (
+          isEditing ||
+          (e.target as HTMLElement).closest('button, input, textarea, [data-node-inline-editor]')
+        ) {
+          return;
+        }
         onSelect(e.shiftKey || e.ctrlKey || e.metaKey);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
+        if (isEditing) return;
+        dblClickCaretOffsetRef.current = resolveTitleCaretOffsetAtPoint(
+          e.currentTarget,
+          e.clientX,
+          e.clientY
+        );
         onStartEdit();
       }}
       onContextMenu={(e) => {
@@ -4452,6 +4655,8 @@ const NodeCardItem: React.FC<NodeCardItemProps> = ({
                   setEditText(val);
                   onLiveDraftChange?.(val);
                 }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
                 onKeyDown={handleKeyDown}
                 onBlur={handleCommitEdit}
                 style={{

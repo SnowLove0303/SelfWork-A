@@ -464,6 +464,8 @@ export const MINDMAP_CAPABILITY_OPERATIONS: readonly CapabilityOperationNode[] =
       apiRoute: 'POST /api/v1/mindmaps/:docId/mutate',
       uiHandlerRefs: [
         'handleDropNode',
+        'handleDropNodes',
+        'handleDetachToFloating',
         'handleMoveNode',
         'handleDuplicateNode',
         'handleOutlinerIndent',

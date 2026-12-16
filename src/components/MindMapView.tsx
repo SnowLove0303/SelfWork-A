@@ -131,6 +131,7 @@ import {
   computeZoneFitRect,
   distributeRectItems,
   isRectInsideZone,
+  resolveVerticalDropZone,
   type CanvasAlignment,
 } from './mindmap/canvasTools.ts';
 import {
@@ -185,19 +186,24 @@ import {
 } from './mindmap/xmindCodec.ts';
 import { MindMapLayoutResult } from './mindmap/layout.ts';
 import {
+  applyBatchReparentOrReorder,
   applyCreateRelationship,
   applyDeleteNodes,
+  applyDetachToFloatingTopic,
   applyInsertBoundary,
   applyInsertParentTopic,
   applyInsertSummary,
   applyInsertTopicBefore,
   applyKeepTextOnly,
-  applyReparentOrReorder,
+  applyPasteSubtrees,
   cloneValue,
+  collectMoveTargetOptions,
   createSnapshotFromDoc,
   deepCloneWithNewIds,
+  extractSubtreesForClipboard,
   findAncestorIdsInSnapshot,
   findNodeInSnapshot,
+  filterTopLevelSelectionIds,
   groupContiguousSiblingRanges,
   uid,
 } from './mindmap/treeOps.ts';
@@ -351,6 +357,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
   const [isKeyAssistOpen, setIsKeyAssistOpen] = useState(false);
   const [editingSeed, setEditingSeed] = useState<{ nodeId: string; text: string; seq: number } | null>(null);
+  const [editSelectionMode, setEditSelectionMode] = useState<'end' | 'select-all'>('end');
+  const [nodeClipboard, setNodeClipboard] = useState<{
+    mode: 'copy' | 'cut';
+    subtrees: MindMapNode[];
+  } | null>(null);
+  const [outlineNavDragState, setOutlineNavDragState] = useState<{
+    draggedId: string;
+    targetId: string | null;
+    zone: NodeDropPosition | null;
+  } | null>(null);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isMapShotMode, setIsMapShotMode] = useState(false);
   const [isHandMode, setIsHandMode] = useState(false);
@@ -1260,6 +1276,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         node.collapsed = false;
       });
       selectOnlyNodes([newChildId]);
+      setEditSelectionMode('select-all');
+      setEditingSeed(null);
       setEditingId(newChildId);
     },
     [activeDocument, mutateNode, selectOnlyNodes]
@@ -1289,6 +1307,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       parentNode.children.splice(idx + 1, 0, newSibling);
     });
     selectOnlyNodes([newSiblingId]);
+    setEditSelectionMode('select-all');
+    setEditingSeed(null);
     setEditingId(newSiblingId);
   }, [activeDocument, activeSnapshot, selectedId, handleAddChild, mutateNode, selectOnlyNodes]);
 
@@ -1449,6 +1469,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       synergyTitleSyncRef.current?.(id, newTitle);
       setEditingId(null);
       setEditingSeed(null);
+      setEditSelectionMode('end');
     },
     [activeDocument]
   );
@@ -1566,6 +1587,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const handleCancelEdit = useCallback(() => {
     setEditingId(null);
     setEditingSeed(null);
+    setEditSelectionMode('end');
   }, []);
 
   const handleToggleCollapse = useCallback(
@@ -1748,6 +1770,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     const firstNewTopic = res.value.createdTopicIds[0];
     if (firstNewTopic) {
       selectOnlyNodes([firstNewTopic]);
+      setEditSelectionMode('select-all');
+      setEditingSeed(null);
       setEditingId(firstNewTopic);
     }
   }, [activeSnapshot, summaryEligibleIds, commitSnapshot, selectOnlyNodes]);
@@ -1781,6 +1805,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       const firstNewTopic = res.value.createdTopicIds[0];
       if (firstNewTopic) {
         selectOnlyNodes([firstNewTopic]);
+        setEditSelectionMode('select-all');
+        setEditingSeed(null);
         setEditingId(firstNewTopic);
       }
     },
@@ -1832,6 +1858,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         return snap;
       });
       selectOnlyNodes([newNodeId]);
+      setEditSelectionMode('select-all');
+      setEditingSeed(null);
       setEditingId(newNodeId);
       return newNodeId;
     },
@@ -2831,6 +2859,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     if (!res.ok) return;
     commitSnapshot(() => res.value.snapshot);
     selectOnlyNodes([res.value.createdNodeId]);
+    setEditSelectionMode('select-all');
+    setEditingSeed(null);
     setEditingId(res.value.createdNodeId);
   }, [selectedId, activeSnapshot, commitSnapshot, selectOnlyNodes]);
 
@@ -2840,6 +2870,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     if (!res.ok) return;
     commitSnapshot(() => res.value.snapshot);
     selectOnlyNodes([res.value.createdNodeId]);
+    setEditSelectionMode('select-all');
+    setEditingSeed(null);
     setEditingId(res.value.createdNodeId);
   }, [selectedIds, activeSnapshot, commitSnapshot, selectOnlyNodes]);
 
@@ -3214,11 +3246,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     [activeSheet, activeDocument, numberingMap, numberingEntryMap, dataMasking, storage.customThemes]
   );
 
-  const handleDropNode = useCallback(
-    (draggedId: string, targetId: string, position: NodeDropPosition) => {
-      if (!activeDocument) return;
+  const handleDropNodes = useCallback(
+    (draggedIds: string[], targetId: string, position: NodeDropPosition) => {
+      if (!activeDocument || draggedIds.length === 0) return;
       const baseSnap = createSnapshotFromDoc(activeDocument);
-      const res = applyReparentOrReorder(baseSnap, draggedId, targetId, position);
+      const res = applyBatchReparentOrReorder(baseSnap, draggedIds, targetId, position);
       if (!res.ok) return;
       pushUndoSnapshot(activeDocument);
       setStorage((prev) => ({
@@ -3238,10 +3270,94 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           };
         }),
       }));
-      selectOnlyNodes([draggedId]);
+      const movedTopIds = filterTopLevelSelectionIds(baseSnap, draggedIds);
+      selectOnlyNodes(movedTopIds.length > 0 ? movedTopIds : draggedIds);
       setEditingId(null);
+      setContextMenuTarget(null);
     },
     [activeDocument, pushUndoSnapshot, selectOnlyNodes]
+  );
+
+  const handleDropNode = useCallback(
+    (draggedId: string, targetId: string, position: NodeDropPosition) => {
+      handleDropNodes([draggedId], targetId, position);
+    },
+    [handleDropNodes]
+  );
+
+  const handleDetachToFloating = useCallback(
+    (nodeId: string, canvasPos: { x: number; y: number }) => {
+      if (!activeDocument) return;
+      const baseSnap = createSnapshotFromDoc(activeDocument);
+      const res = applyDetachToFloatingTopic(baseSnap, nodeId, canvasPos);
+      if (!res.ok) return;
+      pushUndoSnapshot(activeDocument);
+      setStorage((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => {
+          if (d.id !== activeDocument.id) return d;
+          const norm = normalizeDocumentSheets(d);
+          const curSheet = getActiveSheet(norm);
+          const nextSheet: MindMapSheet = {
+            ...curSheet,
+            root: res.value.snapshot.root,
+            floatingTopics: res.value.snapshot.floatingTopics,
+          };
+          return {
+            ...syncActiveSheetToDocFields(norm, nextSheet),
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+      selectOnlyNodes([nodeId]);
+      setEditingId(null);
+      setContextMenuTarget(null);
+    },
+    [activeDocument, pushUndoSnapshot, selectOnlyNodes]
+  );
+
+  const handleCopyNodes = useCallback(() => {
+    if (!activeSnapshot || selectedIds.length === 0) return;
+    const { subtrees } = extractSubtreesForClipboard(activeSnapshot, selectedIds);
+    if (subtrees.length === 0) return;
+    setNodeClipboard({ mode: 'copy', subtrees });
+  }, [activeSnapshot, selectedIds]);
+
+  const handleCutNodes = useCallback(() => {
+    if (!activeSnapshot || selectedIds.length === 0) return;
+    const { subtrees, movableSourceIds } = extractSubtreesForClipboard(activeSnapshot, selectedIds);
+    if (subtrees.length === 0 || movableSourceIds.length === 0) return;
+    setNodeClipboard({ mode: 'cut', subtrees });
+    executeNodeDeletion(movableSourceIds);
+  }, [activeSnapshot, selectedIds, executeNodeDeletion]);
+
+  const handlePasteNodes = useCallback(
+    (explicitTargetId?: string | null) => {
+      if (!activeSnapshot || !nodeClipboard || nodeClipboard.subtrees.length === 0) return;
+      const target = explicitTargetId !== undefined ? explicitTargetId : selectedId;
+      const floatingOrigin =
+        viewportSize.width > 0
+          ? {
+              x: Math.round((viewportSize.width / 2 - pan.x) / zoom),
+              y: Math.round((viewportSize.height / 2 - pan.y) / zoom),
+            }
+          : { x: 260, y: 180 };
+      const res = applyPasteSubtrees(activeSnapshot, target, nodeClipboard.subtrees, {
+        preserveIdsIfUnused: nodeClipboard.mode === 'cut',
+        floatingOrigin,
+      });
+      if (!res.ok) return;
+      commitSnapshot(() => res.value.snapshot);
+      if (res.value.insertedIds.length > 0) {
+        selectOnlyNodes(res.value.insertedIds);
+      }
+      if (nodeClipboard.mode === 'cut') {
+        setNodeClipboard((prev) => (prev ? { ...prev, mode: 'copy' } : null));
+      }
+      setEditingId(null);
+      setContextMenuTarget(null);
+    },
+    [activeSnapshot, nodeClipboard, selectedId, viewportSize, pan, zoom, commitSnapshot, selectOnlyNodes]
   );
 
   const handleResetViewAndRecenter = useCallback(() => {
@@ -4077,6 +4193,21 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         handleDuplicateNode();
         return;
       }
+      if (keyLower === 'c' && mod && !e.altKey && !e.shiftKey && selectedIds.length > 0) {
+        e.preventDefault();
+        handleCopyNodes();
+        return;
+      }
+      if (keyLower === 'x' && mod && !e.altKey && !e.shiftKey && selectedIds.length > 0) {
+        e.preventDefault();
+        handleCutNodes();
+        return;
+      }
+      if (keyLower === 'v' && mod && !e.altKey && !e.shiftKey && nodeClipboard) {
+        e.preventDefault();
+        handlePasteNodes();
+        return;
+      }
       if (e.key === 'ArrowUp' && e.altKey) {
         e.preventDefault();
         handleMoveNode(-1);
@@ -4132,6 +4263,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       } else if (e.key === 'F2') {
         e.preventDefault();
         if (selectedId) {
+          setEditSelectionMode('end');
           setEditingSeed(null);
           setEditingId(selectedId);
         }
@@ -4256,6 +4388,10 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     handleCancelEdit,
     docSynergy.pendingDelete,
     splitLayout.splitAllowed,
+    handleCopyNodes,
+    handleCutNodes,
+    handlePasteNodes,
+    nodeClipboard,
   ]);
 
   // ==================== 视图分流渲染 ====================
@@ -4526,21 +4662,70 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                       const { node, depth, treeKind, hasChildren, collapsed, descendantCount } = row;
                       const isCur = selectedIds.includes(node.id);
                       const isFloatingRoot = treeKind === 'floating' && depth === 0;
+                      const isMainRootRow = (treeKind ?? 'main') === 'main' && depth === 0;
                       const isRootLockedInSync = hasChildren && syncOutlineFoldToCanvas && Boolean(node.isRoot);
                       const canToggleFold = hasChildren && !isRootLockedInSync;
+                      const outlineDropZone =
+                        outlineNavDragState?.targetId === node.id ? outlineNavDragState.zone : null;
                       return (
                         <div
                           key={node.id}
                           role="treeitem"
                           tabIndex={0}
+                          draggable={!isMainRootRow}
                           data-outline-nav-node={node.id}
                           data-outline-nav-depth={depth}
                           data-outline-nav-kind={treeKind ?? 'main'}
                           data-outline-has-children={hasChildren ? 'true' : 'false'}
                           data-outline-collapsed={collapsed ? 'true' : 'false'}
                           data-outline-selected={isCur ? 'true' : undefined}
+                          data-outline-drop-zone={outlineDropZone ?? undefined}
                           aria-selected={isCur}
                           aria-expanded={canToggleFold ? !collapsed : undefined}
+                          onDragStart={(e) => {
+                            if (isMainRootRow) return;
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', node.id);
+                            setOutlineNavDragState({
+                              draggedId: node.id,
+                              targetId: null,
+                              zone: null,
+                            });
+                          }}
+                          onDragOver={(e) => {
+                            if (!outlineNavDragState || outlineNavDragState.draggedId === node.id) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const nextZone = resolveVerticalDropZone({
+                              relY: (e.clientY - rect.top) / Math.max(1, rect.height),
+                              isRootLevel: depth === 0,
+                            });
+                            if (
+                              outlineNavDragState.targetId !== node.id ||
+                              outlineNavDragState.zone !== nextZone
+                            ) {
+                              setOutlineNavDragState((prev) =>
+                                prev ? { ...prev, targetId: node.id, zone: nextZone } : null
+                              );
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            const srcId =
+                              outlineNavDragState?.draggedId || e.dataTransfer.getData('text/plain');
+                            const zone =
+                              outlineNavDragState?.targetId === node.id
+                                ? outlineNavDragState.zone
+                                : 'inside';
+                            if (srcId && srcId !== node.id && zone) {
+                              handleDropNode(srcId, node.id, zone);
+                            }
+                            setOutlineNavDragState(null);
+                          }}
+                          onDragEnd={() => setOutlineNavDragState(null)}
                           onKeyDown={(e) => {
                             if (e.target !== e.currentTarget) return;
                             if (e.key === 'Enter' || e.key === ' ') {
@@ -4577,11 +4762,19 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                           }}
                           style={{ paddingLeft: `${6 + depth * 14}px` }}
                           className={`w-full text-left pr-2.5 py-1 rounded-item text-ui-sm transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                            isCur
+                            outlineDropZone === 'inside'
+                              ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400'
+                              : isCur
                               ? 'bg-brand-subtle text-intent-info-fg font-medium'
                               : depth === 0
                               ? 'text-fg-primary font-semibold hover:bg-mist-hover'
                               : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+                          } ${
+                            outlineDropZone === 'before'
+                              ? 'border-t-2 border-t-emerald-400'
+                              : outlineDropZone === 'after'
+                              ? 'border-b-2 border-b-emerald-400'
+                              : ''
                           }`}
                           title={node.title}
                         >
@@ -4973,6 +5166,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               onAddChild={handleOutlinerAddChild}
               onAddFloatingTopic={() => handleCreateFloatingTopic() ?? null}
               onDeleteNode={handleOutlinerDeleteNode}
+              onMoveNode={handleDropNode}
               onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
             />
           ) : viewMode === 'gantt' ? (
@@ -5153,11 +5347,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   onMoveFloatingTopic={handleMoveFloatingTopic}
                   onStartEdit={(id) => {
                     selectOnlyNodes([id]);
+                    setEditSelectionMode('end');
                     setEditingSeed(null);
                     setEditingId(id);
                     setContextMenuTarget(null);
                   }}
                   editingSeed={editingSeed}
+                  editSelectionMode={editSelectionMode}
                   onUpdateTitle={handleUpdateTitle}
                   onCancelEdit={handleCancelEdit}
                   onCommitAndAddChild={addChildToNode}
@@ -5244,6 +5440,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   onOpenNodeDoc={openNodeInDocSplit}
                   onViewportSizeChange={setViewportSize}
                   onDropNode={handleDropNode}
+                  onDropNodes={handleDropNodes}
+                  onDetachToFloating={handleDetachToFloating}
                 />
 
                 {/* 左下角多画布标签栏 (Multi-Sheet Tabs) */}
@@ -5699,8 +5897,51 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           onKeepTextOnly={handleKeepTextOnly}
           onFoldToLevel={handleFoldToLevel}
           onDuplicate={handleDuplicateNode}
+          onCut={handleCutNodes}
+          onCopy={handleCopyNodes}
+          onPasteAsChild={() => {
+            if (contextMenuTarget.kind === 'node') {
+              handlePasteNodes(contextMenuTarget.node.id);
+            }
+          }}
+          hasClipboardNodes={Boolean(nodeClipboard && nodeClipboard.subtrees.length > 0)}
+          canDetachToFloating={
+            contextMenuTarget.kind === 'node' &&
+            !contextMenuTarget.isTreeRoot &&
+            !contextMenuTarget.isSummaryTopic
+          }
+          onDetachToFloating={() => {
+            if (contextMenuTarget.kind !== 'node') return;
+            const rect = layoutResultRef.current?.layouts.find(
+              (l) => l.node.id === contextMenuTarget.node.id
+            );
+            handleDetachToFloating(contextMenuTarget.node.id, {
+              x: rect ? rect.x + rect.width + 64 : 420,
+              y: rect ? rect.y : 260,
+            });
+          }}
+          moveTargetOptions={
+            contextMenuTarget.kind === 'node'
+              ? collectMoveTargetOptions(
+                  activeSnapshot,
+                  selectedIds.includes(contextMenuTarget.node.id)
+                    ? selectedIds
+                    : [contextMenuTarget.node.id],
+                  { untitledFallback: '未命名主题', floatingGroupLabel: '自由主题' }
+                )
+              : []
+          }
+          onMoveToTarget={(targetId) => {
+            if (contextMenuTarget.kind !== 'node') return;
+            const idsToMove = selectedIds.includes(contextMenuTarget.node.id)
+              ? selectedIds
+              : [contextMenuTarget.node.id];
+            handleDropNodes(idsToMove, targetId, 'inside');
+          }}
           onRename={() => {
             if (contextMenuTarget.kind === 'node') {
+              setEditSelectionMode('end');
+              setEditingSeed(null);
               setEditingId(contextMenuTarget.node.id);
             }
           }}

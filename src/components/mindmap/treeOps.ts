@@ -426,44 +426,31 @@ function shiftRangesOnInsert<T extends { rangeStart: number; rangeEnd: number }>
   }));
 }
 
-/**
- * 节点拖拽换父/同级重排：
- * - 拦截根节点/概要根拖动、拦截自我与子孙环路、支持主树与自由子树跨树安全迁移
- * - 同步修正来源/目标父节点的 summaries 与 children-type boundaries 索引范围
- */
-export function applyReparentOrReorder(
-  snapshot: MindMapHistorySnapshot,
-  draggedId: string,
-  targetId: string,
-  position: NodeDropPosition
-): TreeOpResult<MindMapHistorySnapshot> {
-  if (draggedId === targetId) {
-    return { ok: false, reason: 'CANNOT_DROP_ON_SELF' };
-  }
-
-  const draggedHit = findNodeInSnapshot(snapshot, draggedId);
-  const targetHit = findNodeInSnapshot(snapshot, targetId);
-  if (!draggedHit || !targetHit) {
+function detachMovableSubtree(
+  next: MindMapHistorySnapshot,
+  nodeId: string
+): TreeOpResult<MindMapNode> {
+  const srcHit = findNodeInSnapshot(next, nodeId);
+  if (!srcHit) {
     return { ok: false, reason: 'NODE_NOT_FOUND' };
   }
-  if (draggedHit.isTreeRoot || draggedHit.isSummaryTopic || !draggedHit.parent) {
+  if (srcHit.isSummaryTopic || (srcHit.isTreeRoot && srcHit.scope !== 'floating')) {
     return { ok: false, reason: 'CANNOT_DRAG_TREE_ROOT' };
   }
-  if (position !== 'inside' && (targetHit.isTreeRoot || targetHit.isSummaryTopic)) {
-    return { ok: false, reason: 'CANNOT_INSERT_SIBLING_AT_ROOT' };
-  }
-  if (isDescendantNode(draggedHit.node, targetId)) {
-    return { ok: false, reason: 'CYCLE_DETECTED' };
+
+  if (srcHit.scope === 'floating' && srcHit.isTreeRoot) {
+    const fIdx = next.floatingTopics.findIndex((ft) => ft.id === srcHit.containerId);
+    if (fIdx < 0) return { ok: false, reason: 'DETACH_FAILED' };
+    const [removed] = next.floatingTopics.splice(fIdx, 1);
+    return { ok: true, value: { ...removed.node, isRoot: undefined } };
   }
 
-  const next = cloneValue(snapshot);
-  const srcHit = findNodeInSnapshot(next, draggedId);
-  if (!srcHit || !srcHit.parent || !srcHit.parent.children) {
+  if (!srcHit.parent || !srcHit.parent.children) {
     return { ok: false, reason: 'DETACH_FAILED' };
   }
 
   const oldLen = srcHit.parent.children.length;
-  const oldIdx = srcHit.parent.children.findIndex((c) => c.id === draggedId);
+  const oldIdx = srcHit.parent.children.findIndex((c) => c.id === nodeId);
   if (oldIdx < 0) return { ok: false, reason: 'DETACH_FAILED' };
   const [detached] = srcHit.parent.children.splice(oldIdx, 1);
 
@@ -478,34 +465,310 @@ export function applyReparentOrReorder(
     ];
   }
 
+  return { ok: true, value: { ...detached, isRoot: undefined } };
+}
+
+function insertSubtreesAtTarget(
+  next: MindMapHistorySnapshot,
+  subtrees: MindMapNode[],
+  targetId: string,
+  position: NodeDropPosition
+): TreeOpResult<MindMapHistorySnapshot> {
+  if (subtrees.length === 0) {
+    return { ok: false, reason: 'NO_MOVABLE_NODES' };
+  }
+  const dst = findNodeInSnapshot(next, targetId);
+  if (!dst) return { ok: false, reason: 'TARGET_NOT_FOUND' };
+
   if (position === 'inside') {
-    const dst = findNodeInSnapshot(next, targetId);
-    if (!dst) return { ok: false, reason: 'TARGET_NOT_FOUND' };
     if (!dst.node.children) dst.node.children = [];
-    dst.node.children.push(detached);
+    dst.node.children.push(...subtrees);
     dst.node.collapsed = false;
     return { ok: true, value: next };
   }
 
-  const dst = findNodeInSnapshot(next, targetId);
-  if (!dst || !dst.parent || !dst.parent.children) {
+  if (!dst.parent || !dst.parent.children) {
     return { ok: false, reason: 'TARGET_PARENT_NOT_FOUND' };
   }
   const siblings = dst.parent.children;
   const targetIdx = siblings.findIndex((c) => c.id === targetId);
   if (targetIdx < 0) return { ok: false, reason: 'TARGET_INDEX_NOT_FOUND' };
-  const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
-  siblings.splice(insertAt, 0, detached);
-  dst.parent.summaries = shiftRangesOnInsert(dst.parent.summaries, insertAt);
-  if (dst.parent.boundaries) {
-    const childBnds = dst.parent.boundaries.filter((b) => b.rangeType === 'children');
-    const parentBnds = dst.parent.boundaries.filter((b) => b.rangeType === 'parent');
-    dst.parent.boundaries = [
-      ...parentBnds,
-      ...(shiftRangesOnInsert(childBnds, insertAt) ?? []),
-    ];
+
+  const baseInsertAt = position === 'before' ? targetIdx : targetIdx + 1;
+  siblings.splice(baseInsertAt, 0, ...subtrees);
+  for (let offset = 0; offset < subtrees.length; offset += 1) {
+    const insertAt = baseInsertAt + offset;
+    dst.parent.summaries = shiftRangesOnInsert(dst.parent.summaries, insertAt);
+    if (dst.parent.boundaries) {
+      const childBnds = dst.parent.boundaries.filter((b) => b.rangeType === 'children');
+      const parentBnds = dst.parent.boundaries.filter((b) => b.rangeType === 'parent');
+      dst.parent.boundaries = [
+        ...parentBnds,
+        ...(shiftRangesOnInsert(childBnds, insertAt) ?? []),
+      ];
+    }
   }
   return { ok: true, value: next };
+}
+
+/**
+ * 过滤并保留顶层可移动选中节点（剔除主根、概要与已被祖先选中的后代节点）
+ */
+export function filterTopLevelSelectionIds(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  nodeIds: readonly string[],
+  options: { allowMainRoot?: boolean } = {}
+): string[] {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (const id of nodeIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const hit = findNodeInSnapshot(snapshot, id);
+    if (!hit || hit.isSummaryTopic) continue;
+    if (!options.allowMainRoot && hit.isTreeRoot && hit.scope !== 'floating') continue;
+    candidates.push(id);
+  }
+  const eligibleSet = new Set(candidates);
+  return candidates.filter((id) => {
+    const ancestors = findAncestorIdsInSnapshot(snapshot, id) ?? [];
+    return !ancestors.some((aid) => eligibleSet.has(aid));
+  });
+}
+
+/**
+ * 节点拖拽换父/同级重排：
+ * - 支持常规分支节点与自由主题根（跨主树/自由主题互相挂载或同级重排）
+ * - 拦截主树根节点/概要根拖动、拦截自我与子孙环路
+ * - 同步修正来源/目标父节点的 summaries 与 children-type boundaries 索引范围
+ */
+export function applyReparentOrReorder(
+  snapshot: MindMapHistorySnapshot,
+  draggedId: string,
+  targetId: string,
+  position: NodeDropPosition
+): TreeOpResult<MindMapHistorySnapshot> {
+  return applyBatchReparentOrReorder(snapshot, [draggedId], targetId, position);
+}
+
+/**
+ * 批量多选节点拖拽换父/同级重排（支持常规分支与自由主题混合批量迁入目标位置）
+ */
+export function applyBatchReparentOrReorder(
+  snapshot: MindMapHistorySnapshot,
+  draggedIds: readonly string[],
+  targetId: string,
+  position: NodeDropPosition
+): TreeOpResult<MindMapHistorySnapshot> {
+  const topIds = filterTopLevelSelectionIds(snapshot, draggedIds);
+  if (topIds.length === 0) {
+    const first = draggedIds[0] ? findNodeInSnapshot(snapshot, draggedIds[0]) : null;
+    if (!first) return { ok: false, reason: 'NODE_NOT_FOUND' };
+    return { ok: false, reason: 'CANNOT_DRAG_TREE_ROOT' };
+  }
+  if (topIds.includes(targetId)) {
+    return { ok: false, reason: 'CANNOT_DROP_ON_SELF' };
+  }
+
+  const targetHit = findNodeInSnapshot(snapshot, targetId);
+  if (!targetHit) {
+    return { ok: false, reason: 'NODE_NOT_FOUND' };
+  }
+  if (position !== 'inside' && (targetHit.isTreeRoot || targetHit.isSummaryTopic)) {
+    return { ok: false, reason: 'CANNOT_INSERT_SIBLING_AT_ROOT' };
+  }
+
+  for (const id of topIds) {
+    const hit = findNodeInSnapshot(snapshot, id);
+    if (!hit) return { ok: false, reason: 'NODE_NOT_FOUND' };
+    if (isDescendantNode(hit.node, targetId)) {
+      return { ok: false, reason: 'CYCLE_DETECTED' };
+    }
+  }
+
+  const next = cloneValue(snapshot);
+  const detachedList: MindMapNode[] = [];
+  for (const id of topIds) {
+    const detachedRes = detachMovableSubtree(next, id);
+    if (!detachedRes.ok) return detachedRes;
+    detachedList.push(detachedRes.value);
+  }
+
+  return insertSubtreesAtTarget(next, detachedList, targetId, position);
+}
+
+/**
+ * 将主树或自由子树下的分支节点脱离为画布上的独立自由主题（Xmind 式反向拆离）
+ */
+export function applyDetachToFloatingTopic(
+  snapshot: MindMapHistorySnapshot,
+  nodeId: string,
+  coords: { x: number; y: number }
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; floatingId: string }> {
+  const hit = findNodeInSnapshot(snapshot, nodeId);
+  if (!hit) return { ok: false, reason: 'NODE_NOT_FOUND' };
+  if (hit.isSummaryTopic || hit.isTreeRoot || !hit.parent) {
+    return { ok: false, reason: 'CANNOT_DETACH_ROOT_TO_FLOATING' };
+  }
+
+  const next = cloneValue(snapshot);
+  const detachedRes = detachMovableSubtree(next, nodeId);
+  if (!detachedRes.ok) return detachedRes;
+
+  const floatingId = uid('flt');
+  next.floatingTopics.push({
+    id: floatingId,
+    x: Math.round(coords.x),
+    y: Math.round(coords.y),
+    node: detachedRes.value,
+  });
+  return { ok: true, value: { snapshot: next, floatingId } };
+}
+
+/**
+ * 提取选中的顶层子树用于剪贴板复制/剪切
+ */
+export function extractSubtreesForClipboard(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  nodeIds: readonly string[]
+): { subtrees: MindMapNode[]; movableSourceIds: string[] } {
+  const topIds = filterTopLevelSelectionIds(snapshot, nodeIds, { allowMainRoot: true });
+  const subtrees: MindMapNode[] = [];
+  const movableSourceIds: string[] = [];
+  for (const id of topIds) {
+    const hit = findNodeInSnapshot(snapshot, id);
+    if (!hit) continue;
+    const cloned = cloneValue(hit.node);
+    cloned.isRoot = undefined;
+    subtrees.push(cloned);
+    if (!(hit.isTreeRoot && hit.scope === 'root')) {
+      movableSourceIds.push(id);
+    }
+  }
+  return { subtrees, movableSourceIds };
+}
+
+/**
+ * 将剪贴板子树粘贴为目标节点的子主题（或在无选中时粘贴为自由主题）
+ */
+export function applyPasteSubtrees(
+  snapshot: MindMapHistorySnapshot,
+  targetId: string | null,
+  subtrees: readonly MindMapNode[],
+  options: {
+    preserveIdsIfUnused?: boolean;
+    floatingOrigin?: { x: number; y: number };
+  } = {}
+): TreeOpResult<{ snapshot: MindMapHistorySnapshot; insertedIds: string[] }> {
+  if (!subtrees || subtrees.length === 0) {
+    return { ok: false, reason: 'EMPTY_CLIPBOARD' };
+  }
+  const next = cloneValue(snapshot);
+  const existingIds = collectAllNodeIds(next);
+
+  const subtreeHasCollision = (node: MindMapNode): boolean => {
+    if (existingIds.has(node.id)) return true;
+    if ((node.children ?? []).some(subtreeHasCollision)) return true;
+    return (node.summaries ?? []).some((s) => subtreeHasCollision(s.topic));
+  };
+
+  const materialized: MindMapNode[] = subtrees.map((sub) => {
+    const shouldReuseIds = Boolean(options.preserveIdsIfUnused) && !subtreeHasCollision(sub);
+    const item = shouldReuseIds ? { ...cloneValue(sub), isRoot: undefined } : deepCloneWithNewIds(sub);
+    const registerIds = (n: MindMapNode) => {
+      existingIds.add(n.id);
+      n.children?.forEach(registerIds);
+      n.summaries?.forEach((s) => registerIds(s.topic));
+    };
+    registerIds(item);
+    return item;
+  });
+
+  if (targetId) {
+    const dst = findNodeInSnapshot(next, targetId);
+    if (!dst || dst.isSummaryTopic) {
+      return { ok: false, reason: 'TARGET_NOT_FOUND' };
+    }
+    const insertedRes = insertSubtreesAtTarget(next, materialized, targetId, 'inside');
+    if (!insertedRes.ok) return insertedRes;
+    return {
+      ok: true,
+      value: { snapshot: insertedRes.value, insertedIds: materialized.map((m) => m.id) },
+    };
+  }
+
+  const origin = options.floatingOrigin ?? { x: 240, y: 180 };
+  materialized.forEach((item, idx) => {
+    next.floatingTopics.push({
+      id: uid('flt'),
+      x: Math.round(origin.x + idx * 24),
+      y: Math.round(origin.y + idx * 72),
+      node: item,
+    });
+  });
+  return {
+    ok: true,
+    value: { snapshot: next, insertedIds: materialized.map((m) => m.id) },
+  };
+}
+
+export interface MoveTargetOption {
+  id: string;
+  title: string;
+  pathLabel: string;
+  scope: 'root' | 'floating';
+  depth: number;
+}
+
+/**
+ * 枚举某组待移动节点的合法挂载目标（自动剔除自身与后代以防成环）
+ */
+export function collectMoveTargetOptions(
+  snapshot: Pick<MindMapHistorySnapshot, 'root' | 'floatingTopics'>,
+  draggedIds: readonly string[],
+  labels: { untitledFallback?: string; floatingGroupLabel?: string } = {}
+): MoveTargetOption[] {
+  const untitledLabel = labels.untitledFallback ?? '';
+  const floatingLabel = labels.floatingGroupLabel ?? '';
+  const excludedSet = new Set<string>();
+  const markSubtree = (node: MindMapNode) => {
+    excludedSet.add(node.id);
+    node.children?.forEach(markSubtree);
+    node.summaries?.forEach((s) => markSubtree(s.topic));
+  };
+  for (const id of draggedIds) {
+    const hit = findNodeInSnapshot(snapshot, id);
+    if (hit) markSubtree(hit.node);
+  }
+
+  const out: MoveTargetOption[] = [];
+  const walk = (
+    node: MindMapNode,
+    trail: string[],
+    scope: 'root' | 'floating',
+    depth: number
+  ) => {
+    if (excludedSet.has(node.id)) return;
+    const cleanTitle = node.title.trim() || untitledLabel || node.id;
+    const nextTrail = [...trail, cleanTitle];
+    out.push({
+      id: node.id,
+      title: cleanTitle,
+      pathLabel: nextTrail.join(' / '),
+      scope,
+      depth,
+    });
+    for (const child of node.children ?? []) {
+      walk(child, nextTrail, scope, depth + 1);
+    }
+  };
+
+  walk(snapshot.root, [], 'root', 0);
+  const floatPrefix = floatingLabel ? [floatingLabel] : [];
+  for (const ft of snapshot.floatingTopics) {
+    walk(ft.node, floatPrefix, 'floating', 0);
+  }
+  return out;
 }
 
 /**

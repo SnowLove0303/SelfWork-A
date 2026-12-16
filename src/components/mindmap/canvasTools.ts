@@ -367,3 +367,125 @@ export function computeContinuousDragDelta(
     dy: (input.clientY - anchor.y) / safeZoom,
   };
 }
+
+export interface MindMapInteractionPolicy {
+  readonly hitPadX: number;
+  readonly hitPadY: number;
+  readonly beforeZoneRatio: number;
+  readonly afterZoneRatio: number;
+  readonly detachMarginPx: number;
+}
+
+export const DEFAULT_MINDMAP_INTERACTION_POLICY: MindMapInteractionPolicy = {
+  hitPadX: 10,
+  hitPadY: 8,
+  beforeZoneRatio: 0.25,
+  afterZoneRatio: 0.75,
+  detachMarginPx: 44,
+};
+
+export interface CanvasDropCandidateLayout {
+  nodeId: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  depth: number;
+  isFloatingRoot?: boolean;
+  isSummaryTopic?: boolean;
+}
+
+export interface CanvasDropHitResult {
+  targetId: string;
+  targetTitle: string;
+  zone: 'before' | 'inside' | 'after';
+}
+
+/**
+ * Pure L2 vertical drop-zone classifier parameterized by L1 interaction policy.
+ * Shared across MindMap canvas nodes, Outliner rows, and Left Outline Sidebar rows.
+ */
+export function resolveVerticalDropZone(params: {
+  relY: number;
+  isRootLevel: boolean;
+  policy?: MindMapInteractionPolicy;
+}): 'before' | 'inside' | 'after' {
+  const { relY, isRootLevel, policy = DEFAULT_MINDMAP_INTERACTION_POLICY } = params;
+  if (isRootLevel) return 'inside';
+  if (relY < policy.beforeZoneRatio) return 'before';
+  if (relY > policy.afterZoneRatio) return 'after';
+  return 'inside';
+}
+
+/**
+ * Pure L2 canvas drop-target resolver shared uniformly across branch, batch, and floating-topic drags.
+ */
+export function resolveCanvasDropHit(params: {
+  cx: number;
+  cy: number;
+  layouts: readonly CanvasDropCandidateLayout[];
+  excludedTargetIds: ReadonlySet<string>;
+  policy?: MindMapInteractionPolicy;
+}): CanvasDropHitResult | null {
+  const {
+    cx,
+    cy,
+    layouts,
+    excludedTargetIds,
+    policy = DEFAULT_MINDMAP_INTERACTION_POLICY,
+  } = params;
+
+  for (const l of layouts) {
+    if (excludedTargetIds.has(l.nodeId) || l.isSummaryTopic) continue;
+    if (
+      cx >= l.x - policy.hitPadX &&
+      cx <= l.x + l.width + policy.hitPadX &&
+      cy >= l.y - policy.hitPadY &&
+      cy <= l.y + l.height + policy.hitPadY
+    ) {
+      const zone = resolveVerticalDropZone({
+        relY: (cy - l.y) / Math.max(1, l.height),
+        isRootLevel: Boolean(l.depth === 0 || l.isFloatingRoot),
+        policy,
+      });
+      return {
+        targetId: l.nodeId,
+        targetTitle: l.title,
+        zone,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Pure L2 predicate determining when a non-root branch dragged into blank canvas detaches into a floating topic.
+ */
+export function shouldDetachDragToFloating(params: {
+  cx: number;
+  cy: number;
+  origRect: { x: number; y: number; width: number; height: number };
+  hasDropTarget: boolean;
+  isFloatingRoot: boolean;
+  isMainRoot: boolean;
+  policy?: MindMapInteractionPolicy;
+}): boolean {
+  const {
+    cx,
+    cy,
+    origRect,
+    hasDropTarget,
+    isFloatingRoot,
+    isMainRoot,
+    policy = DEFAULT_MINDMAP_INTERACTION_POLICY,
+  } = params;
+  if (hasDropTarget || isFloatingRoot || isMainRoot) return false;
+  const m = policy.detachMarginPx;
+  return (
+    cx < origRect.x - m ||
+    cx > origRect.x + origRect.width + m ||
+    cy < origRect.y - m ||
+    cy > origRect.y + origRect.height + m
+  );
+}

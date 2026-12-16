@@ -5,6 +5,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   IndentDecrease,
   IndentIncrease,
   Plus,
@@ -13,6 +14,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { MindMapFloatingNode, MindMapNode, MindMapZone } from '../../types/mindmap.ts';
+import { resolveVerticalDropZone } from './canvasTools.ts';
+import type { NodeDropPosition } from './treeOps.ts';
 import { MARKER_BY_ID } from './catalogs.ts';
 import type { NodeNumberingEntry } from './focusAndFilter.ts';
 import { buildDocumentOutlineGroups } from './outlinerOps.ts';
@@ -37,6 +40,7 @@ interface MindMapOutlinerViewProps {
   onAddChild: (id: string) => string | null;
   onAddFloatingTopic?: () => string | null;
   onDeleteNode: (id: string) => void;
+  onMoveNode?: (draggedId: string, targetId: string, position: NodeDropPosition) => void;
   onOpenPopover: (kind: 'note' | 'task' | 'label', nodeId: string) => void;
 }
 
@@ -59,10 +63,16 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
   onAddChild,
   onAddFloatingTopic,
   onDeleteNode,
+  onMoveNode,
   onOpenPopover,
 }) => {
   const [query, setQuery] = useState('');
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<{
+    draggedId: string;
+    targetId: string | null;
+    zone: NodeDropPosition | null;
+  } | null>(null);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   const groups = useMemo(
@@ -183,6 +193,10 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
               {group.rows.map((row) => {
                 const { node, depth, hasChildren, collapsed, treeKind } = row;
                 const isFloatingRoot = treeKind === 'floating' && depth === 0;
+                const isMainRootRow = (treeKind ?? 'main') === 'main' && depth === 0;
+                const isMovableRow = Boolean(onMoveNode) && !isMainRootRow;
+                const dropZone =
+                  dragState?.targetId === node.id ? dragState.zone : null;
                 const isSelected = selectedId === node.id;
                 const numEntry = numberingEntryMap?.get(node.id);
                 const numLabel = numEntry?.label ?? numberingMap?.get(node.id);
@@ -197,14 +211,66 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
                     data-outliner-node={node.id}
                     data-outliner-depth={depth}
                     data-outliner-tree-kind={treeKind ?? 'main'}
+                    data-outliner-drop-zone={dropZone ?? undefined}
                     style={{ paddingLeft: `${depth * 22 + 8}px` }}
                     onClick={() => onSelectNode(node.id)}
+                    onDragOver={(e) => {
+                      if (!onMoveNode || !dragState || dragState.draggedId === node.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const nextZone = resolveVerticalDropZone({
+                        relY: (e.clientY - rect.top) / Math.max(1, rect.height),
+                        isRootLevel: depth === 0,
+                      });
+                      if (dragState.targetId !== node.id || dragState.zone !== nextZone) {
+                        setDragState((prev) =>
+                          prev ? { ...prev, targetId: node.id, zone: nextZone } : null
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!onMoveNode) return;
+                      e.preventDefault();
+                      const srcId = dragState?.draggedId || e.dataTransfer.getData('text/plain');
+                      const zone = dragState?.targetId === node.id ? dragState.zone : 'inside';
+                      if (srcId && srcId !== node.id && zone) {
+                        onMoveNode(srcId, node.id, zone);
+                      }
+                      setDragState(null);
+                    }}
                     className={`group flex items-center gap-2 pr-2 py-1.5 rounded-[7px] transition-colors ${
-                      isSelected
+                      dropZone === 'inside'
+                        ? 'bg-emerald-500/20 border border-emerald-400/80'
+                        : isSelected
                         ? 'bg-brand-subtle/80 border border-brand-border/60'
                         : 'hover:bg-mist-hover border border-transparent'
+                    } ${
+                      dropZone === 'before'
+                        ? 'border-t-2 border-t-emerald-400'
+                        : dropZone === 'after'
+                        ? 'border-b-2 border-b-emerald-400'
+                        : ''
                     }`}
                   >
+                    {isMovableRow && (
+                      <span
+                        draggable
+                        data-outliner-drag-handle={node.id}
+                        title="拖拽调整层级或更换父级"
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', node.id);
+                          setDragState({ draggedId: node.id, targetId: null, zone: null });
+                        }}
+                        onDragEnd={() => setDragState(null)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-3.5 h-4 flex items-center justify-center text-fg-muted/50 hover:text-fg-primary cursor-grab active:cursor-grabbing shrink-0"
+                      >
+                        <GripVertical className="w-3 h-3" />
+                      </span>
+                    )}
                     {/* Collapse Toggle */}
                     <button
                       type="button"

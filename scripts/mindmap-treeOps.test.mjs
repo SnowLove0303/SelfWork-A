@@ -1,15 +1,27 @@
 import assert from 'node:assert/strict';
 import {
+  applyBatchReparentOrReorder,
   applyCreateRelationship,
   applyDeleteNodes,
+  applyDetachToFloatingTopic,
   applyInsertBoundary,
+  applyInsertParentTopic,
   applyInsertSummary,
+  applyPasteSubtrees,
   applyReparentOrReorder,
+  collectMoveTargetOptions,
   countDescendantTodos,
   deepCloneWithNewIds,
+  extractSubtreesForClipboard,
+  filterTopLevelSelectionIds,
   findNodeInSnapshot,
   groupContiguousSiblingRanges,
 } from '../src/components/mindmap/treeOps.ts';
+import {
+  resolveCanvasDropHit,
+  resolveVerticalDropZone,
+  shouldDetachDragToFloating,
+} from '../src/components/mindmap/canvasTools.ts';
 import {
   buildBranchPath,
   buildCloudBoundaryPath,
@@ -287,8 +299,9 @@ test('invariant rejections: summary on summary topic, duplicate parent boundary,
   });
   assert.equal(fullWithSumBnd.boundaries.some((b) => b.hostNodeId === sumTopicId), true);
 
-  // Reject dragging floating root, summary topic, before/after root insertion, and summary subtree cycle
-  assert.equal(applyReparentOrReorder(sumRes.value.snapshot, 'flt-1', 'b2', 'inside').ok, false);
+  // Reject dragging main root, floating self-cycle, summary topic, before/after root insertion, and summary subtree cycle
+  assert.equal(applyReparentOrReorder(sumRes.value.snapshot, 'root', 'b2', 'inside').ok, false);
+  assert.equal(applyReparentOrReorder(sumRes.value.snapshot, 'flt-1', 'flt-1-a', 'inside').ok, false);
   assert.equal(applyReparentOrReorder(sumRes.value.snapshot, sumTopicId, 'b2', 'inside').ok, false);
   assert.equal(applyReparentOrReorder(sumRes.value.snapshot, 'c1', 'root', 'before').ok, false);
 
@@ -676,6 +689,143 @@ test('calculateFullDocumentLayout aligns single child center-to-center and gener
   const underlineNode = { id: 'u1', title: 'U', style: { shape: 'underline' } };
   const uLayout = { node: underlineNode, y: 50, height: 32 };
   assert.equal(getBranchAnchorY(uLayout), 81);
+});
+
+// 28. Floating topic root attaches into main branch & branch detaches cleanly to floating topic
+test('floating root reparents into tree branch and branch detaches to floating with range remap', () => {
+  const snap = makeSnapshot();
+  const rSum = applyInsertSummary(snap, ['c1', 'c2']);
+  assert.equal(rSum.ok, true);
+  if (!rSum.ok) return;
+
+  // Floating root 'flt-1' (with child 'flt-1-a') attaches as child of 'b2'
+  const attachRes = applyReparentOrReorder(rSum.value.snapshot, 'flt-1', 'b2', 'inside');
+  assert.equal(attachRes.ok, true);
+  if (!attachRes.ok) return;
+  assert.equal(attachRes.value.floatingTopics.length, 0);
+  const b2 = attachRes.value.root.children.find((c) => c.id === 'b2');
+  assert.equal(b2?.children?.length, 1);
+  assert.equal(b2?.children?.[0].id, 'flt-1');
+  assert.equal(b2?.children?.[0].children?.[0].id, 'flt-1-a');
+
+  // Detach 'c1' (covered by summary [0..1]) into floating topic -> summary remaps to [0..0] (old c2)
+  const detachRes = applyDetachToFloatingTopic(attachRes.value, 'c1', { x: 720, y: 410 });
+  assert.equal(detachRes.ok, true);
+  if (!detachRes.ok) return;
+  assert.equal(detachRes.value.snapshot.floatingTopics.length, 1);
+  assert.equal(detachRes.value.snapshot.floatingTopics[0].x, 720);
+  assert.equal(detachRes.value.snapshot.floatingTopics[0].y, 410);
+  assert.equal(detachRes.value.snapshot.floatingTopics[0].node.id, 'c1');
+  const b1After = detachRes.value.snapshot.root.children[0];
+  assert.equal(b1After.children.length, 3);
+  assert.equal(b1After.summaries?.[0].rangeStart, 0);
+  assert.equal(b1After.summaries?.[0].rangeEnd, 0);
+
+  // Main root cannot detach to floating
+  assert.equal(applyDetachToFloatingTopic(snap, 'root', { x: 0, y: 0 }).ok, false);
+});
+
+// 29. Batch multi-selection reparenting with ancestor deduplication and sibling-order preservation
+test('applyBatchReparentOrReorder deduplicates covered descendants and preserves sibling order', () => {
+  const snap = makeSnapshot();
+  assert.deepEqual(filterTopLevelSelectionIds(snap, ['b1', 'c1', 'c2', 'root']), ['b1']);
+
+  const batchRes = applyBatchReparentOrReorder(snap, ['c1', 'c3', 'c2'], 'b2', 'inside');
+  assert.equal(batchRes.ok, true);
+  if (!batchRes.ok) return;
+  const b1 = batchRes.value.root.children[0];
+  const b2 = batchRes.value.root.children[1];
+  assert.deepEqual(b1.children.map((c) => c.id), ['c4']);
+  assert.deepEqual(b2.children.map((c) => c.id), ['c1', 'c3', 'c2']);
+
+  // Cycle rejected when target is inside any dragged subtree
+  assert.equal(applyBatchReparentOrReorder(snap, ['b1', 'b2'], 'c2', 'inside').ok, false);
+});
+
+// 30. Subtree clipboard, target enumeration, and L1-parameterized canvas drop/detach math
+test('subtree clipboard paste, move target filtering, and L1 policy drop/detach geometry', () => {
+  const snap = makeSnapshot();
+  const clip = extractSubtreesForClipboard(snap, ['flt-1']);
+  assert.equal(clip.subtrees.length, 1);
+  assert.deepEqual(clip.movableSourceIds, ['flt-1']);
+
+  // Simulated cut + paste preserves IDs once and re-IDs on second duplicate paste
+  const afterDel = applyDeleteNodes(snap, clip.movableSourceIds);
+  assert.equal(afterDel.ok, true);
+  if (!afterDel.ok) return;
+  const paste1 = applyPasteSubtrees(afterDel.value.snapshot, 'b3', clip.subtrees, {
+    preserveIdsIfUnused: true,
+  });
+  assert.equal(paste1.ok, true);
+  if (!paste1.ok) return;
+  assert.deepEqual(paste1.value.insertedIds, ['flt-1']);
+
+  const paste2 = applyPasteSubtrees(paste1.value.snapshot, 'b2', clip.subtrees, {
+    preserveIdsIfUnused: true,
+  });
+  assert.equal(paste2.ok, true);
+  if (!paste2.ok) return;
+  assert.notEqual(paste2.value.insertedIds[0], 'flt-1');
+
+  // Target options exclude dragged node and its descendants
+  const targets = collectMoveTargetOptions(snap, ['b1']);
+  assert.equal(targets.some((t) => t.id === 'b1' || t.id === 'c1'), false);
+  assert.equal(targets.some((t) => t.id === 'b2'), true);
+
+  // L1-swapped drop/detach policy blind test (zero hardcoded canvas thresholds)
+  const customPolicy = {
+    hitPadX: 2,
+    hitPadY: 2,
+    beforeZoneRatio: 0.4,
+    afterZoneRatio: 0.6,
+    detachMarginPx: 100,
+  };
+  const layouts = [
+    { nodeId: 'root', title: 'Root', x: 0, y: 0, width: 100, height: 40, depth: 0 },
+    { nodeId: 'b2', title: 'B2', x: 200, y: 100, width: 100, height: 50, depth: 1 },
+  ];
+  assert.equal(
+    resolveCanvasDropHit({
+      cx: 240,
+      cy: 110,
+      layouts,
+      excludedTargetIds: new Set(['c1']),
+      policy: customPolicy,
+    })?.zone,
+    'before'
+  );
+  assert.equal(
+    shouldDetachDragToFloating({
+      cx: 280,
+      cy: 180,
+      origRect: { x: 200, y: 100, width: 100, height: 40 },
+      hasDropTarget: false,
+      isFloatingRoot: false,
+      isMainRoot: false,
+      policy: customPolicy,
+    }),
+    false
+  );
+  assert.equal(
+    shouldDetachDragToFloating({
+      cx: 410,
+      cy: 120,
+      origRect: { x: 200, y: 100, width: 100, height: 40 },
+      hasDropTarget: false,
+      isFloatingRoot: false,
+      isMainRoot: false,
+      policy: customPolicy,
+    }),
+    true
+  );
+  assert.equal(
+    resolveVerticalDropZone({ relY: 0.35, isRootLevel: false, policy: customPolicy }),
+    'before'
+  );
+  assert.equal(
+    resolveVerticalDropZone({ relY: 0.1, isRootLevel: true, policy: customPolicy }),
+    'inside'
+  );
 });
 
 console.log(`mindmap-treeOps.test.mjs: ${passed} passed, 0 failed`);

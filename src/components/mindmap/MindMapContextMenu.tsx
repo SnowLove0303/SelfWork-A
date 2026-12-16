@@ -36,7 +36,10 @@ import {
   ArrowDownAZ,
   Scale,
   BookOpen,
+  Scissors,
+  ArrowRightLeft,
 } from 'lucide-react';
+import type { MoveTargetOption } from './treeOps.ts';
 import type {
   MindMapNode,
   MindMapRelationship,
@@ -110,6 +113,14 @@ interface MindMapContextMenuProps {
   onKeepTextOnly?: () => void;
   onFoldToLevel?: (level: number) => void;
   onDuplicate: () => void;
+  onCut?: () => void;
+  onCopy?: () => void;
+  onPasteAsChild?: () => void;
+  hasClipboardNodes?: boolean;
+  canDetachToFloating?: boolean;
+  onDetachToFloating?: () => void;
+  moveTargetOptions?: MoveTargetOption[];
+  onMoveToTarget?: (targetId: string) => void;
   onRename: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
@@ -236,6 +247,14 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onKeepTextOnly,
   onFoldToLevel,
   onDuplicate,
+  onCut,
+  onCopy,
+  onPasteAsChild,
+  hasClipboardNodes = false,
+  canDetachToFloating = false,
+  onDetachToFloating,
+  moveTargetOptions = [],
+  onMoveToTarget,
   onRename,
   onMoveUp,
   onMoveDown,
@@ -282,6 +301,13 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [showMovePicker, setShowMovePicker] = useState(false);
+  const [moveQuery, setMoveQuery] = useState('');
+
+  useEffect(() => {
+    setShowMovePicker(false);
+    setMoveQuery('');
+  }, [target]);
 
   const computeEstimatedPos = (t: ContextMenuTarget): PopoverPlacementResult =>
     computePopoverPosition({
@@ -624,6 +650,89 @@ export const MindMapContextMenu: React.FC<MindMapContextMenuProps> = ({
         disabled={disableSiblingAndOrder}
         onClick={() => run(onDuplicate)}
       />
+      {(onCut || onCopy || onPasteAsChild) && (
+        <div className="grid grid-cols-3 gap-1 my-1">
+          {onCut && (
+            <QuickTile
+              icon={<Scissors className="w-3 h-3 text-rose-300 shrink-0" />}
+              label="剪切"
+              title="Ctrl+X"
+              disabled={isMainRoot || isSummaryTopic}
+              onClick={() => run(onCut)}
+            />
+          )}
+          {onCopy && (
+            <QuickTile
+              icon={<Copy className="w-3 h-3 text-sky-300 shrink-0" />}
+              label="复制"
+              title="Ctrl+C"
+              disabled={isSummaryTopic}
+              onClick={() => run(onCopy)}
+            />
+          )}
+          {onPasteAsChild && (
+            <QuickTile
+              icon={<ClipboardPaste className="w-3 h-3 text-emerald-300 shrink-0" />}
+              label="粘贴"
+              title="Ctrl+V"
+              disabled={!hasClipboardNodes || isSummaryTopic}
+              onClick={() => run(onPasteAsChild)}
+            />
+          )}
+        </div>
+      )}
+      {onMoveToTarget && !isMainRoot && !isSummaryTopic && moveTargetOptions.length > 0 && (
+        <div className="my-0.5">
+          <MenuItem
+            icon={<ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />}
+            label="移动至主题..."
+            onClick={() => setShowMovePicker((v) => !v)}
+          />
+          {showMovePicker && (
+            <div className="mt-1 p-1.5 rounded bg-black/35 border border-white/10 space-y-1">
+              <input
+                type="text"
+                autoFocus
+                value={moveQuery}
+                onChange={(e) => setMoveQuery(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                placeholder="筛选目标主题..."
+                className="w-full px-2 py-1 rounded bg-white/5 border border-white/10 text-[11px] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+              <div className="max-h-36 overflow-y-auto space-y-0.5">
+                {moveTargetOptions
+                  .filter((opt) => {
+                    const q = moveQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      opt.title.toLowerCase().includes(q) ||
+                      opt.pathLabel.toLowerCase().includes(q)
+                    );
+                  })
+                  .slice(0, 40)
+                  .map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => run(() => onMoveToTarget(opt.id))}
+                      title={opt.pathLabel}
+                      className="w-full text-left px-1.5 py-1 rounded text-[10.5px] text-slate-200 hover:bg-emerald-500/20 hover:text-emerald-100 truncate"
+                    >
+                      {opt.pathLabel}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {canDetachToFloating && onDetachToFloating && (
+        <MenuItem
+          icon={<Sparkles className="w-3.5 h-3.5 text-violet-300" />}
+          label="脱离为自由主题"
+          onClick={() => run(onDetachToFloating)}
+        />
+      )}
       {onNewSheetFromTopic && (
         <MenuItem
           icon={<FilePlus2 className="w-3.5 h-3.5 text-cyan-400" />}

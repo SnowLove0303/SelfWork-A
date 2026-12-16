@@ -3038,14 +3038,184 @@ async function runProbes() {
       'Probe 25: Topology-aware arrow navigation, empty bootstrap, tall parent return, Tab/Ctrl+Arrow edit continuity, Shift+Arrow multi-select & viewport reveal verified'
     );
 
-    // PROBE 26: Zero uncaught page/runtime errors across entire user journey
+    // PROBE 26: Precision Inline Editing Click Isolation & Double-Click Caret Placement (No Wipeout!)
+    const targetEditCard = await cdp.evalJson(`(() => {
+      const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
+      const hit = cards.find((c) => (c.querySelector('[data-node-title="true"]')?.textContent || '').includes('深层一'));
+      if (!hit) return null;
+      const r = hit.getBoundingClientRect();
+      return { id: hit.getAttribute('data-node-id'), cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(targetEditCard), 'Target node 深层一 must exist for precision edit probe');
+    await cdp.mouseClick(targetEditCard.cx, targetEditCard.cy);
+    await cdp.waitLayoutSettle(100);
+    await cdp.pressKey('F2', { code: 'F2', keyCode: 113 });
+    await cdp.waitLayoutSettle(120);
+    // Click directly inside the active textarea (e.g. near left side) and verify editor does NOT close or select all
+    const editorClickPt = await cdp.evalJson(`(() => {
+      const ed = document.querySelector('[data-node-inline-editor="true"]');
+      if (!ed) return null;
+      const r = ed.getBoundingClientRect();
+      return { x: Math.round(r.left + Math.min(r.width * 0.4, 14)), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    assert(Boolean(editorClickPt), 'Inline editor textarea must be active after F2');
+    await cdp.mouseClick(editorClickPt.x, editorClickPt.y);
+    await cdp.waitLayoutSettle(100);
+    const editorAfterClick = await cdp.evalJson(`(() => {
+      const ed = document.querySelector('[data-node-inline-editor="true"]');
+      if (!ed) return null;
+      return {
+        value: ed.value,
+        selStart: ed.selectionStart,
+        selEnd: ed.selectionEnd,
+      };
+    })()`);
+    assert(
+      Boolean(editorAfterClick) && editorAfterClick.value === '深层一' && editorAfterClick.selStart === editorAfterClick.selEnd,
+      `Clicking inside inline editor must preserve edit state without closing or selecting all (${JSON.stringify(editorAfterClick)})`
+    );
+    await cdp.send('Input.insertText', { text: '精准' });
+    await cdp.waitLayoutSettle(80);
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(120);
+    const editedTitleAfterInsert = await cdp.evalJson(
+      `document.querySelector('[data-node-id="' + ${JSON.stringify(targetEditCard.id)} + '"] [data-node-title="true"]')?.textContent || ''`
+    );
+    assert(
+      editedTitleAfterInsert.includes('深') && editedTitleAfterInsert.includes('精准') && editedTitleAfterInsert.length > 2,
+      `Inserting inside existing node title must preserve original chars instead of replacing whole text (got "${editedTitleAfterInsert}")`
+    );
+
+    // Double-click existing node must keep editing open and insert at caret rather than replacing
+    const dblCard = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-node-id="' + ${JSON.stringify(targetEditCard.id)} + '"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+    })()`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dblCard.cx, y: dblCard.cy, button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dblCard.cx, y: dblCard.cy, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dblCard.cx, y: dblCard.cy, button: 'left', buttons: 0, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dblCard.cx, y: dblCard.cy, button: 'left', buttons: 1, clickCount: 2 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dblCard.cx, y: dblCard.cy, button: 'left', buttons: 0, clickCount: 2 });
+    await cdp.waitLayoutSettle(120);
+    const dblSelInfo = await cdp.evalJson(`(() => {
+      const ed = document.querySelector('[data-node-inline-editor="true"]');
+      return ed ? { value: ed.value, selStart: ed.selectionStart, selEnd: ed.selectionEnd } : null;
+    })()`);
+    assert(
+      Boolean(dblSelInfo) && dblSelInfo.selStart === dblSelInfo.selEnd,
+      `Double-click edit on existing title must place a collapsed caret instead of wiping selection (${JSON.stringify(dblSelInfo)})`
+    );
+    await cdp.pressKey('Escape', { code: 'Escape', keyCode: 27 });
+    await cdp.waitLayoutSettle(100);
+    passed.push('Probe 26: Inline editor click isolation, caret insertion without wipeout & double-click caret placement verified');
+
+    // PROBE 27: Floating Topic Drag-Attach to Branch, Branch Detach-to-Floating & Ctrl+X/Ctrl+V Migration
+    const hasOutlineOpen = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="mindmap-outline-sidebar"]'))`);
+    if (!hasOutlineOpen) {
+      await clickSelector(cdp, 'button[title*="大纲导航"]', 'Ensure docked Outline Navigation sidebar is open');
+      await cdp.waitLayoutSettle(140);
+    }
+    await clickSelector(cdp, '[data-testid="outline-sidebar-add-floating-btn"]', 'Create floating topic for drag reparent probe');
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '独立自由枝');
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(140);
+    // Add child inside floating topic so we prove entire subtree migrates
+    await cdp.pressKey('Tab', { code: 'Tab', keyCode: 9 });
+    await cdp.waitLayoutSettle(140);
+    await setInputValue(cdp, '[data-node-inline-editor="true"]', '自由子枝A');
+    await cdp.pressKey('Enter', { code: 'Enter', keyCode: 13 });
+    await cdp.waitLayoutSettle(140);
+
+    const dragCoords = await cdp.evalJson(`(() => {
+      const cards = Array.from(document.querySelectorAll('.mindmap-node-card'));
+      const flt = cards.find((c) => (c.querySelector('[data-node-title="true"]')?.textContent || '') === '独立自由枝');
+      const target = cards.find((c) => (c.querySelector('[data-node-title="true"]')?.textContent || '').includes('分支主题'));
+      if (!flt || !target) return null;
+      const fr = flt.getBoundingClientRect();
+      const tr = target.getBoundingClientRect();
+      return {
+        fltId: flt.getAttribute('data-node-id'),
+        targetId: target.getAttribute('data-node-id'),
+        fx: Math.round(fr.left + fr.width / 2),
+        fy: Math.round(fr.top + fr.height / 2),
+        tx: Math.round(tr.left + tr.width / 2),
+        ty: Math.round(tr.top + tr.height / 2),
+      };
+    })()`);
+    assert(Boolean(dragCoords), 'Floating topic 独立自由枝 and target branch must be rendered on canvas');
+    await cdp.mouseDrag(dragCoords.fx, dragCoords.fy, dragCoords.tx, dragCoords.ty, 12);
+    await cdp.waitLayoutSettle(200);
+    const afterAttach = await cdp.evalJson(`({
+      outlineMainHasFloat: Array.from(document.querySelectorAll('[data-outline-nav-kind="main"][data-outline-nav-node]'))
+        .some((el) => (el.textContent || '').includes('独立自由枝')),
+      childStillExists: Array.from(document.querySelectorAll('[data-node-title="true"]'))
+        .some((el) => (el.textContent || '') === '自由子枝A'),
+    })`);
+    assert(
+      afterAttach.outlineMainHasFloat && afterAttach.childStillExists,
+      `Dragging floating topic onto branch must attach whole subtree into main tree (${JSON.stringify(afterAttach)})`
+    );
+
+    // Drag 独立自由枝 far into blank canvas bottom-left to verify Branch Detach-to-Floating
+    const detachPt = await cdp.evalJson(`(() => {
+      const el = document.querySelector('[data-node-id="' + ${JSON.stringify(dragCoords.fltId)} + '"]');
+      const vp = document.querySelector('[data-testid="mindmap-viewport-transform"]')?.parentElement?.getBoundingClientRect();
+      if (!el || !vp) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        sx: Math.round(r.left + r.width / 2),
+        sy: Math.round(r.top + r.height / 2),
+        dx: Math.round(vp.left + 80),
+        dy: Math.round(vp.bottom - 90),
+      };
+    })()`);
+    assert(Boolean(detachPt), 'Attached node rect must exist for blank-canvas detach probe');
+    await cdp.mouseDrag(detachPt.sx, detachPt.sy, detachPt.dx, detachPt.dy, 12);
+    await cdp.waitLayoutSettle(200);
+    const afterDetach = await cdp.evalJson(`({
+      isFloatingInOutline: Array.from(document.querySelectorAll('[data-outline-nav-kind="floating"]'))
+        .some((el) => (el.textContent || '').includes('独立自由枝')),
+      childPreserved: Array.from(document.querySelectorAll('[data-node-title="true"]'))
+        .some((el) => (el.textContent || '') === '自由子枝A'),
+    })`);
+    assert(
+      afterDetach.isFloatingInOutline && afterDetach.childPreserved,
+      `Dragging branch onto blank canvas must detach subtree back to floating topic (${JSON.stringify(afterDetach)})`
+    );
+
+    // Ctrl+X on 独立自由枝, select target branch, Ctrl+V -> attached cleanly under target branch!
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, modifiers: 2 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, modifiers: 2 });
+    await cdp.waitLayoutSettle(120);
+    await clickSelector(cdp, `[data-node-id="${dragCoords.targetId}"]`, 'Select target branch before Ctrl+V');
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 2 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 2 });
+    await cdp.waitLayoutSettle(180);
+    const afterCutPaste = await cdp.evalJson(`({
+      outlineMainHasFloat: Array.from(document.querySelectorAll('[data-outline-nav-kind="main"][data-outline-nav-node]'))
+        .some((el) => (el.textContent || '').includes('独立自由枝')),
+      childPreserved: Array.from(document.querySelectorAll('[data-node-title="true"]'))
+        .some((el) => (el.textContent || '') === '自由子枝A'),
+    })`);
+    assert(
+      afterCutPaste.outlineMainHasFloat && afterCutPaste.childPreserved,
+      `Ctrl+X / Ctrl+V must move subtree cleanly under selected parent (${JSON.stringify(afterCutPaste)})`
+    );
+
+    await saveShot(cdp, '40-floating-attach-detach-cut-paste');
+    passed.push('Probe 27: Floating-to-tree drag attach, branch blank-canvas detach & Ctrl+X/Ctrl+V cross-parent migration verified');
+
+    // PROBE 28: Zero uncaught page/runtime errors across entire user journey
     const errors = await cdp.evalJson(`window.__MM_ERRORS || []`);
     assert(Array.isArray(errors) && errors.length === 0, `Uncaught runtime errors detected: ${JSON.stringify(errors)}`);
-    passed.push('Probe 26: Zero uncaught browser/runtime exceptions across all 25 functional probes');
+    passed.push('Probe 28: Zero uncaught browser/runtime exceptions across all 27 functional probes');
   });
 
   for (const line of passed) console.log(`PASS: ${line}`);
-  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/26)`);
+  console.log(`ALL_MINDMAP_CDP_PROBES_PASSED (${passed.length}/28)`);
 }
 
 runProbes().catch((err) => {
