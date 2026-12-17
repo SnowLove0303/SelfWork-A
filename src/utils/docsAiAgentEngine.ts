@@ -166,6 +166,7 @@ export async function runDocsAiAgent(
   const stepsLog: AgentRunResult['stepsLog'] = [];
   let finalText = '';
   let completedSteps = 0;
+  let consecutiveToolFailures = 0;
 
   for (let step = 1; step <= maxSteps; step += 1) {
     if (isCancelled()) {
@@ -306,6 +307,7 @@ export async function runDocsAiAgent(
           argsValid: false,
           errorCode: 'TOOL_ARGUMENT_INVALID',
         });
+        consecutiveToolFailures += 1;
         continue;
       }
 
@@ -344,6 +346,36 @@ export async function runDocsAiAgent(
         ...(outcome.proposalId ? { proposalId: outcome.proposalId } : {}),
       });
       emit({ type: 'tool_end', step, call, outcome: finalOutcome });
+      if (outcome.errorCode && outcome.errorCode !== 'cancelled') {
+        consecutiveToolFailures += 1;
+      } else if (!outcome.errorCode) {
+        consecutiveToolFailures = 0;
+      }
+    }
+
+    const modelGaveUpAfterFailures =
+      consecutiveToolFailures >= 2 &&
+      (response.content || '').trim().length > 0 &&
+      !toolCalls.some((c) => c.name === 'propose_doc_edits' || c.name === 'propose_create_document');
+    if (modelGaveUpAfterFailures) {
+      finalText = response.content || '';
+      const circuitError = {
+        code: 'TOOL_LOOP_BREAKER',
+        message:
+          '工具连续失败已停止自动重试，请根据最近的工具错误修正参数，或直接说明问题。',
+        retryable: false,
+      };
+      emit({ type: 'error', steps: completedSteps, error: circuitError });
+      return {
+        status: 'error',
+        messages,
+        finalText,
+        steps: completedSteps,
+        proposalIds,
+        choices,
+        error: circuitError,
+        stepsLog,
+      };
     }
 
     if (stopRequested) {

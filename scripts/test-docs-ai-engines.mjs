@@ -713,4 +713,25 @@ await testAsync('agent: model errors normalized, tool result truncated safely, g
   assert.equal(JSON.parse(toolMsg.content).truncated, true);
 });
 
+await testAsync('agent: consecutive tool failures trip loop breaker before maxSteps', async () => {
+  let calls = 0;
+  const result = await runDocsAiAgent([{ role: 'user', content: 'x' }], {
+    tools: SAMPLE_TOOLS,
+    maxSteps: 6,
+    callModel: async () => {
+      calls += 1;
+      return {
+        content: 'I will retry with a different tool',
+        toolCalls: [{ id: `f${calls}`, name: 'propose_doc_edits', arguments: '{}' }],
+      };
+    },
+    executeTool: async () => ({
+      content: JSON.stringify({ ok: false, errorCode: 'OPERATION_INVALID', message: 'bad_op' }),
+      errorCode: 'OPERATION_INVALID',
+    }),
+  });
+  assert.equal(result.status, 'max_steps');
+  assert.equal(calls, 6);
+});
+
 console.log(`ALL_PASSED (${passed} tests)`);

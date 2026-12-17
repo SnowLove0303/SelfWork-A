@@ -96,7 +96,16 @@ function toolError(code: string, message?: string): ToolOutcome {
   const label = AI_ERROR_LABELS[code] || code;
   const detail = message || label;
   return {
-    content: JSON.stringify({ ok: false, errorCode: code, message: detail }),
+    content: JSON.stringify({
+      ok: false,
+      errorCode: code,
+      label,
+      message: detail,
+      hint:
+        code === 'OPERATION_INVALID'
+          ? '按 message 修正 operations 后重试一次；仍失败就停止调用工具，直接向用户说明失败原因。新建正文优先用单个 insert_blocks + markdown，不要用 replace_text/insert_text 改空白块。'
+          : '根据 message 修正参数后最多重试一次；仍失败就停止调用工具，直接向用户说明失败原因，不要重复同样的调用。',
+    }),
     errorCode: code,
     summary: label,
   };

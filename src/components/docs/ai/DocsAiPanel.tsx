@@ -346,6 +346,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
   const retryRef = useRef<RetrySnapshot | null>(null);
 
   const requestIdRef = useRef<string | null>(null);
+  const streamingAssistantIdRef = useRef<string | null>(null);
   const cancelRequestedRef = useRef(false);
   const lastTriggerKeyRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -531,7 +532,15 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     if (rid) {
       void cancelAiStream(rid);
     }
-  }, []);
+    const assistantId = streamingAssistantIdRef.current;
+    if (assistantId) {
+      updateMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, status: 'stopped' as const } : m))
+      );
+    }
+    isStreamingRef.current = false;
+    if (mountedRef.current) setIsStreaming(false);
+  }, [updateMessages]);
 
   const openSettings = useCallback(() => {
     window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section: 'ai' } }));
@@ -669,6 +678,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     ]);
     setRetry(null);
     cancelRequestedRef.current = false;
+    streamingAssistantIdRef.current = assistantId;
     isStreamingRef.current = true;
     setIsStreaming(true);
 
@@ -758,6 +768,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     } finally {
       cancelRequestedRef.current = false;
       requestIdRef.current = null;
+      streamingAssistantIdRef.current = null;
       isStreamingRef.current = false;
       if (mountedRef.current) setIsStreaming(false);
     }
@@ -814,6 +825,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     });
 
     cancelRequestedRef.current = false;
+    streamingAssistantIdRef.current = assistantId;
     isStreamingRef.current = true;
     setIsStreaming(true);
 
@@ -1008,6 +1020,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     } finally {
       cancelRequestedRef.current = false;
       requestIdRef.current = null;
+      streamingAssistantIdRef.current = null;
       isStreamingRef.current = false;
       if (mountedRef.current) setIsStreaming(false);
     }
