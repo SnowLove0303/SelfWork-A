@@ -88,3 +88,12 @@ export function deleteComment(pageId: string, commentId: string): void {
   const filtered = comments.filter((c) => c.id !== commentId);
   saveCommentsForPage(pageId, filtered);
 }
+
+/** Additive helper for AI proposal undo: removes a single comment and reports whether it existed. */
+export function removeComment(pageId: string, commentId: string): boolean {
+  const comments = getCommentsForPage(pageId);
+  const filtered = comments.filter((c) => c.id !== commentId);
+  if (filtered.length === comments.length) return false;
+  saveCommentsForPage(pageId, filtered);
+  return true;
+}

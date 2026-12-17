@@ -22,6 +22,7 @@ import {
   ListTree,
   Film,
   Link2,
+  Sparkles,
 } from 'lucide-react';
 
 export interface SlashMenuItem {
@@ -30,17 +31,26 @@ export interface SlashMenuItem {
   desc: string;
   icon: React.ReactNode;
   properties?: Record<string, any>;
+  action?: 'ai';
 }
 
 interface SlashMenuProps {
   position: { top: number; left: number };
   onSelect: (type: BlockType, properties?: Record<string, any>) => void;
+  onSelectAi?: () => void;
   onClose: () => void;
   selectedIndex: number;
   setSelectedIndex: (idx: number) => void;
 }
 
 export const SLASH_MENU_ITEMS: SlashMenuItem[] = [
+  {
+    type: 'p',
+    label: 'AI 生成',
+    desc: '描述需求生成结构化内容',
+    icon: <Sparkles size={14} className="text-sky-400" />,
+    action: 'ai',
+  },
   {
     type: 'p',
     label: '正文文本',
@@ -173,6 +183,7 @@ export const SLASH_MENU_ITEMS: SlashMenuItem[] = [
 export const SlashMenu: React.FC<SlashMenuProps> = ({
   position,
   onSelect,
+  onSelectAi,
   onClose,
   selectedIndex,
   setSelectedIndex,
@@ -205,7 +216,15 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({
         {SLASH_MENU_ITEMS.map((item, idx) => (
           <button
             key={`${item.type}-${item.label}`}
-            onClick={() => onSelect(item.type, item.properties)}
+            data-slash-ai={item.action === 'ai' ? 'true' : undefined}
+            onClick={() => {
+              if (item.action === 'ai') {
+                onSelectAi?.();
+                onClose();
+              } else {
+                onSelect(item.type, item.properties);
+              }
+            }}
             onMouseEnter={() => setSelectedIndex(idx)}
             className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left transition-colors ${
               selectedIndex === idx

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BlockType } from '../../../types/docs.ts';
 import { DOC_TEMPLATES, DocTemplateDefinition } from '../../../services/docTemplates.ts';
+import { DOCS_AI_QUICK_ACTIONS } from '../ai/docsAiCatalog.ts';
 import {
   Bold,
   Italic,
@@ -39,6 +40,7 @@ export interface BlockContextMenuProps {
   onSelectTemplate?: (template: DocTemplateDefinition) => void;
   onCopy: () => void;
   onCut: () => void;
+  onAiAction?: (actionId?: string) => void;
   onClose: () => void;
 }
 
@@ -52,6 +54,7 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
   onSelectTemplate,
   onCopy,
   onCut,
+  onAiAction,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -385,6 +388,43 @@ export const BlockContextMenu: React.FC<BlockContextMenuProps> = ({
             </div>
           )}
         </div>
+
+        {/* 1.5 AI 助手快捷入口（选区动作 / 文档动作） */}
+        {onAiAction && (
+          <div className="pt-1 border-t border-white/5">
+            <div className="flex items-center justify-between gap-2 mb-1 px-1">
+              <div className="text-ui-2xs uppercase font-mono tracking-wider text-slate-500">
+                AI 助手
+              </div>
+              <button
+                type="button"
+                data-testid="block-ctx-ai-open"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onAiAction()}
+                className="flex items-center gap-1 text-ui-2xs text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+              >
+                <Sparkles size={11} />
+                <span>打开</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {DOCS_AI_QUICK_ACTIONS.filter((action) =>
+                hasSelection ? action.group === 'selection' : action.group === 'document'
+              ).map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  data-testid={`block-ctx-ai-${action.id}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onAiAction(action.id)}
+                  className="px-2 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/15 text-ui-xs text-sky-200 transition-colors cursor-pointer"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 2. 块级转换 (Turn into...) 包含标题二级子弹窗聚合 */}
         <div className="pt-1 border-t border-white/5">

@@ -12,6 +12,7 @@ import {
   AlignCenter,
   AlignRight,
   MessageSquare,
+  Sparkles,
 } from 'lucide-react';
 
 export interface FloatingFormatToolbarProps {
@@ -23,6 +24,7 @@ export interface FloatingFormatToolbarProps {
   onApplyHighlight?: (color: string) => void;
   onApplyAlign?: (align: 'left' | 'center' | 'right') => void;
   onAddComment?: () => void;
+  onOpenAi?: () => void;
   onClose: () => void;
 }
 
@@ -42,6 +44,7 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
   onApplyHighlight,
   onApplyAlign,
   onAddComment,
+  onOpenAi,
   onClose,
 }) => {
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -288,6 +291,23 @@ export const FloatingFormatToolbar: React.FC<FloatingFormatToolbarProps> = ({
           </button>
 
           <div className="w-px h-3.5 bg-white/10 mx-0.5" />
+
+          {/* AI 选区处理按钮 */}
+          {onOpenAi && (
+            <button
+              type="button"
+              data-testid="floating-ai-btn"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onOpenAi();
+                onClose();
+              }}
+              className="p-1.5 rounded-lg hover:bg-sky-500/20 text-sky-300 hover:text-sky-200 transition-colors"
+              title="AI 处理选区"
+            >
+              <Sparkles size={13} />
+            </button>
+          )}
 
           <button
             onMouseDown={(e) => e.preventDefault()}

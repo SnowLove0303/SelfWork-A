@@ -3,9 +3,9 @@
  * Adding or reordering settings sections requires editing only this catalog.
  */
 
-export type SettingsSectionId = 'appearance' | 'mcp' | 'general';
+export type SettingsSectionId = 'appearance' | 'ai' | 'mcp' | 'general';
 
-export type SettingsNavIconKey = 'palette' | 'bot' | 'sliders';
+export type SettingsNavIconKey = 'palette' | 'sparkles' | 'bot' | 'sliders';
 
 export interface SettingsNavSection<TId extends string = SettingsSectionId> {
   readonly id: TId;
@@ -22,6 +22,12 @@ export const SETTINGS_NAV_SECTIONS: readonly SettingsNavSection[] = [
     label: '外观背景',
     shortDesc: '氛围动效、自定义壁纸与画布透光',
     iconKey: 'palette',
+  },
+  {
+    id: 'ai',
+    label: 'AI 助手',
+    shortDesc: '文档 AI 模型、API Key 与低风险确认策略',
+    iconKey: 'sparkles',
   },
   {
     id: 'mcp',

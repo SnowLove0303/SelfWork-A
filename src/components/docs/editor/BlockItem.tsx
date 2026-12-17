@@ -41,6 +41,8 @@ import { BlockToggle } from './BlockToggle.tsx';
 import { MediaEmbedBlock } from './MediaEmbedBlock.tsx';
 import { SyncedBlock } from './SyncedBlock.tsx';
 import { parseMarkdownToBlocks } from '../../../services/markdownImport.ts';
+import { countOccurrencesBefore } from '../../../utils/docInlineHtmlEngine.ts';
+import { buildQuickActionPrompt } from '../ai/docsAiCatalog.ts';
 
 export const SUPPORTED_CODE_LANGUAGES = [
   { id: 'python', name: 'Python' },
@@ -102,6 +104,18 @@ interface BlockItemProps {
   onSelectTemplate?: (template: DocTemplateDefinition) => void;
   /** 跨块连续划选高亮状态 */
   isCrossSelected?: boolean;
+  /** Docs AI: request AI action from slash command or selection toolbar */
+  onRequestAiAction?: (payload: {
+    blockId: string;
+    mode: 'slash' | 'selection' | 'prompt';
+    initialPrompt?: string;
+    selectedText?: string;
+    occurrence?: number;
+    actionId?: string;
+    autoSend?: boolean;
+  }) => void;
+  /** Docs AI: expose current text selection context to parent editor */
+  onSelectionCapture?: (ctx: { blockId: string; selectedText: string; occurrence: number } | null) => void;
 }
 
 // 格式转换器：将旧存量 Markdown 代码自动平滑转为高保真 HTML 格式，保证所见即所得
@@ -179,6 +193,8 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
   onAddComment,
   onSelectTemplate,
   isCrossSelected,
+  onRequestAiAction,
+  onSelectionCapture,
 }) => {
   const blockId = block.id;
   const onUpdate = useCallback(
@@ -300,6 +316,7 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
   const [contextMenuPos, setContextMenuPos] = useState({ x: 0, y: 0 });
   const [savedSelectionText, setSavedSelectionText] = useState('');
   const savedRangeRef = useRef<Range | null>(null);
+  const selectionOccurrenceRef = useRef(1);
 
   // 划选浮动微光工具栏状态
   const [floatingToolbarOpen, setFloatingToolbarOpen] = useState(false);
@@ -384,6 +401,24 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
     }
   }, [autoFocus]);
 
+  // 计算选区文本在当前块中的出现序号（1-based）
+  const computeSelectionOccurrence = (range: Range, selectedText: string): number => {
+    try {
+      const root = editorRef.current;
+      if (!root) return 1;
+      const pre = document.createRange();
+      pre.selectNodeContents(root);
+      pre.setEnd(range.startContainer, range.startOffset);
+      const prefix = pre.toString();
+      const plain = root.innerText || root.textContent || '';
+      if (!plain) return 1;
+      return countOccurrencesBefore(plain, selectedText, Math.min(prefix.length, plain.length)) + 1;
+    } catch (err) {
+      console.warn('[BlockItem] computeSelectionOccurrence failed:', err);
+      return 1;
+    }
+  };
+
   // 3. 选区检测与浮动工具条调度（增加右键菜单互斥与防遮挡智能翻转）
   const checkSelection = () => {
     if (contextMenuOpenRef.current) {
@@ -400,11 +435,13 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !editorRef.current) {
         setFloatingToolbarOpen(false);
+        onSelectionCapture?.(null);
         return;
       }
 
       if (!editorRef.current.contains(sel.anchorNode)) {
         setFloatingToolbarOpen(false);
+        onSelectionCapture?.(null);
         return;
       }
 
@@ -413,6 +450,9 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
         const range = sel.getRangeAt(0);
         savedRangeRef.current = range.cloneRange();
         setSavedSelectionText(text);
+        const occurrence = computeSelectionOccurrence(range, text);
+        selectionOccurrenceRef.current = occurrence;
+        onSelectionCapture?.({ blockId: block.id, selectedText: text, occurrence });
 
         const rect = range.getBoundingClientRect();
         // 防遮挡智能垂直翻转算法：浮动条高度约 40px，上方预留 8px 间距
@@ -623,6 +663,9 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
     } else if (slashMenuOpen && !rawText.includes('/')) {
       setSlashMenuOpen(false);
     }
+    if (block.blockType === 'p' && slashMenuOpen && /^\/ai(?:\s|$)/i.test(rawText.trim())) {
+      setSlashMenuOpen(false);
+    }
 
     // 检测双向页面引用指令唤起 ([[ 触发)
     const doubleBracketIdx = rawText.lastIndexOf('[[');
@@ -671,6 +714,26 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
       }
     }
 
+    // 段落内 /ai 指令：回车触发 AI 面板（可带行内指令）
+    if (block.blockType === 'p' && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      const raw = editorRef.current?.innerText || '';
+      const aiMatch = raw.trim().match(/^\/ai(?:\s+([\s\S]*))?$/i);
+      if (aiMatch) {
+        e.preventDefault();
+        const instruction = (aiMatch[1] || '').trim();
+        setSlashMenuOpen(false);
+        setFloatingToolbarOpen(false);
+        if (editorRef.current) editorRef.current.innerHTML = '';
+        onUpdate('', 'p', undefined, true);
+        onRequestAiAction?.({
+          blockId: block.id,
+          mode: 'slash',
+          ...(instruction ? { initialPrompt: instruction } : {}),
+        });
+        return;
+      }
+    }
+
     // 快捷排版组合键支持
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
       e.preventDefault();
@@ -706,7 +769,11 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
         e.preventDefault();
         const selected = SLASH_MENU_ITEMS[slashSelectedIndex];
         if (selected) {
-          handleSelectBlockType(selected.type, selected.properties);
+          if (selected.action === 'ai') {
+            handleSelectAi();
+          } else {
+            handleSelectBlockType(selected.type, selected.properties);
+          }
         }
         return;
       }
@@ -1135,6 +1202,55 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
     setContextMenuOpen(false);
   };
 
+  // 9.5 AI 选区处理与斜杠 AI 生成
+  const handleOpenAiFromSelection = () => {
+    const selText = (savedSelectionText || window.getSelection()?.toString() || '').trim();
+    if (!selText) return;
+    setFloatingToolbarOpen(false);
+    onRequestAiAction?.({
+      blockId: block.id,
+      mode: 'selection',
+      selectedText: selText,
+      occurrence: selectionOccurrenceRef.current || 1,
+    });
+  };
+
+  const handleContextMenuAiAction = (actionId?: string) => {
+    const selText = (savedSelectionText || window.getSelection()?.toString() || '').trim();
+    updateContextMenuOpen(false);
+    setFloatingToolbarOpen(false);
+    if (selText) {
+      onRequestAiAction?.({
+        blockId: block.id,
+        mode: 'selection',
+        selectedText: selText,
+        occurrence: selectionOccurrenceRef.current || 1,
+        ...(actionId ? { actionId } : {}),
+      });
+      return;
+    }
+    if (actionId) {
+      onRequestAiAction?.({
+        blockId: block.id,
+        mode: 'prompt',
+        initialPrompt: buildQuickActionPrompt(actionId),
+        autoSend: true,
+      });
+      return;
+    }
+    onRequestAiAction?.({ blockId: block.id, mode: 'prompt' });
+  };
+
+  const handleSelectAi = () => {
+    setSlashMenuOpen(false);
+    setFloatingToolbarOpen(false);
+    if (editorRef.current) {
+      editorRef.current.innerHTML = '';
+      onUpdate('', 'p', undefined, true);
+    }
+    onRequestAiAction?.({ blockId: block.id, mode: 'slash' });
+  };
+
   // 10. 选择斜杠菜单中的类型
   const handleSelectBlockType = (newType: BlockType, properties?: Record<string, any>) => {
     setSlashMenuOpen(false);
@@ -1358,6 +1474,7 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
             onApplyLink={handleApplyLink}
             onApplyHighlight={handleApplyHighlight}
             onApplyAlign={handleApplyAlign}
+            onOpenAi={handleOpenAiFromSelection}
             onClose={() => setFloatingToolbarOpen(false)}
           />
         )}
@@ -1376,6 +1493,7 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
             onSelectTemplate={onSelectTemplate}
             onCopy={handleCopy}
             onCut={handleCut}
+            onAiAction={handleContextMenuAiAction}
             onClose={() => updateContextMenuOpen(false)}
           />
         )}
@@ -2188,6 +2306,7 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
               onAddComment(selText, block.id);
             }
           }}
+          onOpenAi={handleOpenAiFromSelection}
           onClose={() => setFloatingToolbarOpen(false)}
         />
       )}
@@ -2199,6 +2318,7 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
           selectedIndex={slashSelectedIndex}
           setSelectedIndex={setSlashSelectedIndex}
           onSelect={handleSelectBlockType}
+          onSelectAi={handleSelectAi}
           onClose={() => setSlashMenuOpen(false)}
         />
       )}
@@ -2230,6 +2350,7 @@ const BlockItemInner: React.FC<BlockItemProps> = ({
           onSelectTemplate={onSelectTemplate}
           onCopy={handleCopy}
           onCut={handleCut}
+          onAiAction={handleContextMenuAiAction}
           onClose={() => updateContextMenuOpen(false)}
         />
       )}

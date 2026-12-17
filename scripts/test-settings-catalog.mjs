@@ -11,9 +11,9 @@ function test(name, fn) {
   console.log(`PASS: ${name}`);
 }
 
-test('default settings catalog contains appearance, mcp, and general with unique IDs', () => {
+test('default settings catalog contains appearance, ai, mcp, and general with unique IDs', () => {
   const ids = SETTINGS_NAV_SECTIONS.map((s) => s.id);
-  assert.deepEqual(ids, ['appearance', 'mcp', 'general']);
+  assert.deepEqual(ids, ['appearance', 'ai', 'mcp', 'general']);
   assert.equal(new Set(ids).size, ids.length);
   for (const s of SETTINGS_NAV_SECTIONS) {
     assert.ok(s.label.trim().length > 0);

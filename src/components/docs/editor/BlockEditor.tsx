@@ -11,6 +11,7 @@ import {
 import { exportBlocksToMarkdown } from '../../../services/markdownExport.ts';
 import { exportBlocksToHtml } from '../../../services/htmlExport.ts';
 import { DocEditorContextMenu } from './DocEditorContextMenu.tsx';
+import { buildQuickActionPrompt } from '../ai/docsAiCatalog.ts';
 import { DocTemplateDefinition } from '../../../services/docTemplates.ts';
 import { DocHistoryDrawer } from './DocHistoryDrawer.tsx';
 import { saveDocSnapshot } from '../../../services/docHistory.ts';
@@ -47,6 +48,30 @@ import {
 import { FindReplaceBar } from './FindReplaceBar.tsx';
 import { DocStatsBadge } from './DocStatsBadge.tsx';
 
+export interface BlockEditorAiBridge {
+  getPageId(): string;
+  getBlocks(): DocBlock[];
+  isLoading(): boolean;
+  getSelectionContext(): {
+    pageId?: string;
+    blockId?: string;
+    selectedText?: string;
+    occurrence?: number;
+  } | null;
+  applyAiBlocks(nextBlocks: DocBlock[], label: string, beforeBlocks?: DocBlock[]): boolean;
+  restoreAiBlocks(blocks: DocBlock[], label: string): boolean;
+}
+
+export interface BlockEditorAiActionPayload {
+  blockId: string;
+  mode: 'slash' | 'selection' | 'prompt';
+  initialPrompt?: string;
+  selectedText?: string;
+  occurrence?: number;
+  actionId?: string;
+  autoSend?: boolean;
+}
+
 interface BlockEditorProps {
   page: DocPage;
   onUpdatePageTitle: (title: string) => void;
@@ -66,6 +91,10 @@ interface BlockEditorProps {
   onBeforePersistBlocks?: (pageId: string, blocks: DocBlock[]) => Promise<boolean>;
   /** Optional compact action controls embedded directly into BlockEditor's existing 49px header bar (zero double header). */
   headerActions?: React.ReactNode;
+  /** Optional Docs AI bridge ref registered by parent workspace. */
+  aiBridgeRef?: React.MutableRefObject<BlockEditorAiBridge | null>;
+  /** Optional Docs AI action request callback from selection toolbar or slash command. */
+  onRequestAiAction?: (payload: BlockEditorAiActionPayload) => void;
 }
 
 const EMOJI_OPTIONS = ['📝', '🚀', '🎯', '💡', '📌', '⚡', '📊', '🔥', '💻', '✨'];
@@ -136,6 +165,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   isVirtualDraft = false,
   onBeforePersistBlocks,
   headerActions,
+  aiBridgeRef,
+  onRequestAiAction,
 }) => {
   const [renderedPageId, setRenderedPageId] = useState<string>(page.id);
   const [blocks, setBlocks] = useState<DocBlock[]>(() => {
@@ -227,6 +258,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     x: number;
     y: number;
     selectionText: string;
+    blockId?: string;
   } | null>(null);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
   const [previewSnapshot, setPreviewSnapshot] = useState<DocSnapshot | null>(null);
@@ -496,6 +528,95 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   // 暴露强制排空接口，供导图并排协同切节点前零丢字落盘（严禁在 loading 或无未保存改动时覆写空数组）
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  const aiSelectionRef = useRef<{
+    pageId: string;
+    blockId: string;
+    selectedText: string;
+    occurrence: number;
+  } | null>(null);
+  const handleAiSelectionCapture = useCallback(
+    (ctx: { blockId: string; selectedText: string; occurrence: number } | null) => {
+      if (!ctx || !ctx.selectedText) {
+        aiSelectionRef.current = null;
+        return;
+      }
+      aiSelectionRef.current = {
+        pageId: pageIdRef.current,
+        blockId: ctx.blockId,
+        selectedText: ctx.selectedText,
+        occurrence: ctx.occurrence || 1,
+      };
+    },
+    []
+  );
+  useEffect(() => {
+    aiSelectionRef.current = null;
+  }, [page.id]);
+  useEffect(() => {
+    if (!aiBridgeRef) return;
+    const bridge: BlockEditorAiBridge = {
+      getPageId: () => pageIdRef.current,
+      getBlocks: () => blocksRef.current,
+      isLoading: () => loadingRef.current,
+      getSelectionContext: () => {
+        const sel = aiSelectionRef.current;
+        if (!sel) return null;
+        return {
+          pageId: sel.pageId,
+          blockId: sel.blockId,
+          selectedText: sel.selectedText,
+          occurrence: sel.occurrence,
+        };
+      },
+      applyAiBlocks: (nextBlocks, label, beforeBlocks) => {
+        const targetPageId = pageIdRef.current;
+        if (loadingRef.current) return false;
+        const current = blocksRef.current;
+        const before = beforeBlocks ?? current;
+        pushUndo(before);
+        setBlocks(nextBlocks);
+        blocksRef.current = nextBlocks;
+        setPreviewSnapshot(null);
+        void persistDocBlocks(targetPageId, nextBlocks)
+          .then((saved) => {
+            if (saved) {
+              saveDocSnapshot(targetPageId, before, 'AI 应用前');
+              saveDocSnapshot(targetPageId, nextBlocks, label || 'AI 编辑');
+            }
+          })
+          .catch((err) => {
+            console.warn('[BlockEditor] applyAiBlocks persist failed:', err);
+          });
+        return true;
+      },
+      restoreAiBlocks: (restoredBlocks, label) => {
+        const targetPageId = pageIdRef.current;
+        if (loadingRef.current) return false;
+        const current = blocksRef.current;
+        pushUndo(current);
+        setBlocks(restoredBlocks);
+        blocksRef.current = restoredBlocks;
+        setPreviewSnapshot(null);
+        void persistDocBlocks(targetPageId, restoredBlocks)
+          .then((saved) => {
+            if (saved) {
+              saveDocSnapshot(targetPageId, current, 'AI 撤回前');
+              saveDocSnapshot(targetPageId, restoredBlocks, label || 'AI 撤回');
+            }
+          })
+          .catch((err) => {
+            console.warn('[BlockEditor] restoreAiBlocks persist failed:', err);
+          });
+        return true;
+      },
+    };
+    aiBridgeRef.current = bridge;
+    return () => {
+      if (aiBridgeRef.current === bridge) {
+        aiBridgeRef.current = null;
+      }
+    };
+  }, [aiBridgeRef, pushUndo, persistDocBlocks]);
   const hasPendingChangesRef = useRef(false);
 
   useEffect(() => {
@@ -1583,10 +1704,13 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 ? activeSelectionRangeRef.current.toString()
                 : '';
             const selText = (customSel || window.getSelection()?.toString() || '').trim();
+            const blockHost = target?.closest('[id^="block-"]');
+            const contextBlockId = blockHost ? blockHost.id.replace(/^block-/, '') : undefined;
             setEditorContextMenu({
               x: e.clientX,
               y: e.clientY,
               selectionText: selText,
+              ...(contextBlockId ? { blockId: contextBlockId } : {}),
             });
           }}
           className="flex-1 overflow-y-auto min-w-0 doc-typography custom-scrollbar"
@@ -1832,6 +1956,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                       onAddComment={handleAddComment}
                       onSelectTemplate={previewSnapshot ? undefined : handleSelectTemplate}
                       isCrossSelected={crossSelectedBlockIds.has(block.id)}
+                      onRequestAiAction={onRequestAiAction}
+                      onSelectionCapture={handleAiSelectionCapture}
                     />
                   );
                 })
@@ -2109,7 +2235,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           </div>
         </DialogContent>
       </Dialog>
-      {/* 编辑区右键上下文菜单（模板载入 + 快捷文档操作） */}
+      {/* 编辑区右键上下文菜单（模板载入 + AI 快捷动作 + 快捷文档操作） */}
       <DocEditorContextMenu
         position={editorContextMenu ? { x: editorContextMenu.x, y: editorContextMenu.y } : null}
         triggerRef={templateTriggerBtnRef}
@@ -2126,6 +2252,31 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         }}
         onOpenFind={() => setIsFindOpen(true)}
         onExportMarkdown={handleExportMarkdown}
+        onAiAction={(actionId) => {
+          const selText = (editorContextMenu?.selectionText || '').trim();
+          const targetBlockId =
+            editorContextMenu?.blockId || blocks[blocks.length - 1]?.id || '';
+          if (selText) {
+            onRequestAiAction?.({
+              blockId: targetBlockId,
+              mode: 'selection',
+              selectedText: selText,
+              occurrence: 1,
+              ...(actionId ? { actionId } : {}),
+            });
+            return;
+          }
+          if (actionId) {
+            onRequestAiAction?.({
+              blockId: targetBlockId,
+              mode: 'prompt',
+              initialPrompt: buildQuickActionPrompt(actionId),
+              autoSend: true,
+            });
+            return;
+          }
+          onRequestAiAction?.({ blockId: targetBlockId, mode: 'prompt' });
+        }}
         onClose={() => setEditorContextMenu(null)}
       />
     </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Download, Search, Sparkles } from 'lucide-react';
 import { DOC_TEMPLATES, DocTemplateDefinition } from '../../../services/docTemplates.ts';
+import { DOCS_AI_QUICK_ACTIONS } from '../ai/docsAiCatalog.ts';
 
 export interface DocEditorContextMenuProps {
   position: { x: number; y: number } | null;
@@ -12,6 +13,7 @@ export interface DocEditorContextMenuProps {
   onCopySelection: () => void;
   onOpenFind: () => void;
   onExportMarkdown: () => void;
+  onAiAction?: (actionId?: string) => void;
   onClose: () => void;
 }
 
@@ -26,6 +28,7 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
   onCopySelection,
   onOpenFind,
   onExportMarkdown,
+  onAiAction,
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -141,6 +144,46 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
           </div>
           <div className="h-px bg-border-subtle my-1.5" />
         </>
+      )}
+
+      {onAiAction && (
+        <div className="mb-1.5 pb-1.5 border-b border-border-subtle">
+          <div className="px-2 py-1 flex items-center justify-between gap-2 text-ui-105 font-medium text-fg-muted">
+            <span className="flex items-center gap-1.5">
+              <Sparkles size={12} className="text-sky-400 shrink-0" />
+              <span>AI 助手</span>
+            </span>
+            <button
+              type="button"
+              data-testid="doc-editor-ctx-ai-open"
+              onClick={() => {
+                onAiAction();
+                onClose();
+              }}
+              className="px-1.5 py-0.5 rounded-control text-ui-2xs text-sky-500 hover:bg-mist-hover transition-colors cursor-pointer"
+            >
+              打开
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1 px-1.5 pb-1">
+            {DOCS_AI_QUICK_ACTIONS.filter((action) =>
+              hasSelection ? action.group === 'selection' : action.group === 'document'
+            ).map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                data-testid={`doc-editor-ctx-ai-${action.id}`}
+                onClick={() => {
+                  onAiAction(action.id);
+                  onClose();
+                }}
+                className="px-2 py-1 rounded-control bg-sky-500/10 hover:bg-sky-500/20 text-ui-xs text-sky-600 transition-colors cursor-pointer"
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       <div className="space-y-0.5">

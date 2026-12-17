@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Bot, Palette, Settings, SlidersHorizontal, X } from 'lucide-react';
+import { Bot, Palette, Settings, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import type { AppearanceSettings, EffectiveTheme } from '../../types/settings.ts';
 import type { WorkbenchKernelStatus } from '../../types/workbench.ts';
 import type { LocalApiStatusInfo } from '../../services/db.ts';
@@ -11,6 +11,7 @@ import {
   type SettingsSectionId,
 } from './settingsCatalog.ts';
 import { AppearanceSettingsSection } from './AppearanceSettingsSection.tsx';
+import { AiSettingsSection } from './AiSettingsSection.tsx';
 import { McpSettingsSection } from './McpSettingsSection.tsx';
 import { GeneralSettingsSection } from './GeneralSettingsSection.tsx';
 
@@ -35,6 +36,8 @@ function renderNavIcon(iconKey: SettingsNavIconKey, isActive: boolean): React.JS
   switch (iconKey) {
     case 'palette':
       return <Palette className={cls} />;
+    case 'sparkles':
+      return <Sparkles className={cls} />;
     case 'bot':
       return <Bot className={cls} />;
     case 'sliders':
@@ -154,6 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={onUpdateAppearance}
               />
             )}
+            {resolvedId === 'ai' && <AiSettingsSection />}
             {resolvedId === 'mcp' && (
               <McpSettingsSection
                 onStatusLoaded={onLocalApiStatusChange}

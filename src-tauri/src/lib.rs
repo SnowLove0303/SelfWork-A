@@ -1,3 +1,4 @@
+pub mod ai_gateway;
 pub mod compare_fs;
 pub mod db;
 pub mod db_migrations;
@@ -1868,6 +1869,12 @@ pub fn run() {
             db_portable::db_create_empty_database,
             db_portable::db_import_database_file,
             db_portable::db_reset_local_data,
+            ai_gateway::ai_get_config,
+            ai_gateway::ai_save_config,
+            ai_gateway::ai_list_models,
+            ai_gateway::ai_test_connection,
+            ai_gateway::ai_chat_stream,
+            ai_gateway::ai_cancel_stream,
             local_api::local_api_get_status,
             local_api::local_api_set_read_only,
             compare_fs::compare_list_directory,

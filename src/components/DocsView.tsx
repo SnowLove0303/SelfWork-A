@@ -26,7 +26,9 @@ import {
   prefetchDocBlocks,
   DEFAULT_BLANK_COLLECTION_SCHEMA,
 } from '../services/docsDb.ts';
-import { BlockEditor } from './docs/editor/BlockEditor.tsx';
+import { BlockEditor, type BlockEditorAiBridge } from './docs/editor/BlockEditor.tsx';
+import { DocsAiPanel } from './docs/ai/DocsAiPanel.tsx';
+import type { DocsAiHost, DocsAiTrigger } from '../types/docsAi.ts';
 import { TableDatabaseView } from './docs/database/TableDatabaseView.tsx';
 import { DocGlobalSearchModal } from './docs/DocGlobalSearchModal.tsx';
 import { DocTrashDrawer } from './docs/DocTrashDrawer.tsx';
@@ -57,6 +59,7 @@ import {
   Copy,
   Network,
   Columns2,
+  Sparkles,
 } from 'lucide-react';
 
 const DOCS_EXPANDED_MINDMAP_GROUPS_KEY = 'sw_docs_expanded_mindmap_groups_v1';
@@ -137,12 +140,21 @@ export const DocsView: React.FC = () => {
   const [isBatchMode, setIsBatchMode] = useState(false);
   const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
   const [isImporterOpen, setIsImporterOpen] = useState(false);
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [aiTrigger, setAiTrigger] = useState<DocsAiTrigger | null>(null);
+  const aiTriggerSeqRef = useRef(0);
+  const aiBridgeRef = useRef<BlockEditorAiBridge | null>(null);
+  const pagesRef = useRef<DocPage[]>(pages);
+  pagesRef.current = pages;
+  const partitionsRef = useRef<DocPartition[]>(partitions);
+  partitionsRef.current = partitions;
   const docsStageRef = useRef<HTMLDivElement>(null);
   const docsStageWidth = useElementWidth(docsStageRef);
   const isCompactDocsHeader =
     resolveToolbarDensity(docsStageWidth, DOCS_HEADER_DENSITY_POLICY, 'compact') === 'compact';
 
   const handleNavigatePage = useCallback((pId: string) => {
+    activeSelectionRef.current = { type: 'page', id: pId };
     setActiveId(pId);
     setActiveType('page');
   }, []);
@@ -156,19 +168,25 @@ export const DocsView: React.FC = () => {
     }
   };
 
-  // 全局快捷键监听 Ctrl+Shift+F 唤起全库全局搜索
+  // 全局快捷键监听 Ctrl+Shift+F 唤起全库全局搜索 / Alt+A 切换 AI 助手
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'F' || e.key === 'f')) {
         e.preventDefault();
         setIsGlobalSearchOpen(true);
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setIsAiPanelOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleNavigateToBlock = (pageId: string, blockId?: string) => {
+  const handleNavigateToBlock = useCallback((pageId: string, blockId?: string) => {
+    activeSelectionRef.current = { type: 'page', id: pageId };
     setActiveType('page');
     setActiveId(pageId);
     if (blockId) {
@@ -181,7 +199,126 @@ export const DocsView: React.FC = () => {
         }
       }, 300);
     }
-  };
+  }, []);
+
+  const aiHost = useMemo<DocsAiHost>(
+    () => ({
+      getPages: () => pagesRef.current,
+      getPartitions: () => partitionsRef.current,
+      getActivePageId: () => {
+        const sel = activeSelectionRef.current;
+        return sel.type === 'page' && sel.id ? sel.id : null;
+      },
+      getActiveBlocks: () => {
+        const sel = activeSelectionRef.current;
+        const bridge = aiBridgeRef.current;
+        if (!bridge || sel.type !== 'page' || sel.id !== bridge.getPageId()) return null;
+        return bridge.getBlocks();
+      },
+      getSelection: () => {
+        const sel = activeSelectionRef.current;
+        const bridge = aiBridgeRef.current;
+        if (!bridge || sel.type !== 'page' || sel.id !== bridge.getPageId()) return null;
+        const ctx = bridge.getSelectionContext();
+        if (!ctx || !ctx.selectedText) return null;
+        const page = pagesRef.current.find((p) => p.id === sel.id);
+        return {
+          ...ctx,
+          ...(page?.title ? { pageTitle: page.title } : {}),
+        };
+      },
+      navigateToPage: (pageId) => handleNavigatePage(pageId),
+      navigateToBlock: (pageId, blockId) => handleNavigateToBlock(pageId, blockId),
+      applyBlocksToActive: async (pageId, nextBlocks, label, beforeBlocks) => {
+        const sel = activeSelectionRef.current;
+        const bridge = aiBridgeRef.current;
+        if (
+          !bridge ||
+          sel.type !== 'page' ||
+          sel.id !== pageId ||
+          bridge.getPageId() !== pageId
+        ) {
+          return { ok: false, error: 'ACTIVE_PAGE_MISMATCH' };
+        }
+        if (bridge.isLoading()) return { ok: false, error: 'EDITOR_LOADING' };
+        const ok = bridge.applyAiBlocks(nextBlocks, label, beforeBlocks);
+        return ok ? { ok: true } : { ok: false, error: 'BRIDGE_APPLY_FAILED' };
+      },
+      restoreBlocksToActive: async (pageId, blocks, label) => {
+        const sel = activeSelectionRef.current;
+        const bridge = aiBridgeRef.current;
+        if (
+          !bridge ||
+          sel.type !== 'page' ||
+          sel.id !== pageId ||
+          bridge.getPageId() !== pageId
+        ) {
+          return { ok: false, error: 'ACTIVE_PAGE_MISMATCH' };
+        }
+        if (bridge.isLoading()) return { ok: false, error: 'EDITOR_LOADING' };
+        const ok = bridge.restoreAiBlocks(blocks, label);
+        return ok ? { ok: true } : { ok: false, error: 'BRIDGE_RESTORE_FAILED' };
+      },
+      onPagesChanged: async () => {
+        try {
+          const loaded = await loadDocPages();
+          setPages(loaded);
+        } catch (err) {
+          console.warn('[DocsView] refresh pages after AI change failed:', err);
+        }
+      },
+    }),
+    [handleNavigatePage, handleNavigateToBlock]
+  );
+
+  const handleRequestAiAction = useCallback(
+    (payload: {
+      blockId: string;
+      mode: 'slash' | 'selection' | 'prompt';
+      initialPrompt?: string;
+      selectedText?: string;
+      occurrence?: number;
+      actionId?: string;
+      autoSend?: boolean;
+    }) => {
+      aiTriggerSeqRef.current += 1;
+      const key = aiTriggerSeqRef.current;
+      if (payload.mode === 'selection') {
+        const selectedText = (payload.selectedText || '').trim();
+        if (!selectedText) return;
+        setIsAiPanelOpen(true);
+        setAiTrigger({
+          key,
+          mode: 'selection',
+          blockId: payload.blockId,
+          selectedText,
+          occurrence: payload.occurrence ?? 1,
+          ...(payload.actionId ? { actionId: payload.actionId } : {}),
+          ...(payload.initialPrompt ? { initialPrompt: payload.initialPrompt } : {}),
+        });
+        return;
+      }
+      if (payload.mode === 'slash') {
+        setIsAiPanelOpen(true);
+        setAiTrigger({
+          key,
+          mode: 'slash',
+          blockId: payload.blockId,
+          ...(payload.initialPrompt ? { initialPrompt: payload.initialPrompt } : {}),
+        });
+        return;
+      }
+      setIsAiPanelOpen(true);
+      setAiTrigger({
+        key,
+        mode: 'prompt',
+        blockId: payload.blockId,
+        ...(payload.initialPrompt ? { initialPrompt: payload.initialPrompt } : {}),
+        ...(payload.autoSend ? { autoSend: true } : {}),
+      });
+    },
+    []
+  );
 
   // 子分区新建与重命名状态
   const [isCreatingSubPart, setIsCreatingSubPart] = useState(false);
@@ -1567,7 +1704,7 @@ export const DocsView: React.FC = () => {
       {/* 右侧主工作区 */}
       <div
         ref={docsStageRef}
-        className="flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient"
+        className="relative flex-1 flex flex-col h-full overflow-hidden min-w-0 vk-stage-ambient"
       >
         {/* 面包屑与顶部导航栏：统一 L1 呼吸留白，长路径安全截断不挤占右侧动作区 */}
         <div className="h-header border-b border-border-subtle vk-stage-gutter-x vk-header-bar flex items-center justify-between gap-3 shrink-0 min-w-0 select-none">
@@ -1594,6 +1731,22 @@ export const DocsView: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 text-xs text-fg-secondary shrink-0">
+            <button
+              type="button"
+              data-testid="docs-ai-toggle-btn"
+              onClick={() => setIsAiPanelOpen((prev) => !prev)}
+              aria-pressed={isAiPanelOpen}
+              className={`flex items-center justify-center gap-1.5 h-7 rounded-control text-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                isAiPanelOpen
+                  ? 'bg-brand-subtle border border-brand-border text-fg-primary'
+                  : 'vk-btn-ghost'
+              } ${isCompactDocsHeader ? 'w-7 px-0' : 'px-2.5'}`}
+              title="AI 助手 (Alt+A)"
+            >
+              <Sparkles size={12} className="text-brand-sky shrink-0" />
+              {!isCompactDocsHeader && <span>AI</span>}
+            </button>
+
             {activeType === 'page' && selectedPage && (
               <button
                 type="button"
@@ -1689,6 +1842,8 @@ export const DocsView: React.FC = () => {
               onUpdatePageCover={handleUpdatePageCover}
               pages={pages}
               onNavigatePage={handleNavigatePage}
+              aiBridgeRef={aiBridgeRef}
+              onRequestAiAction={handleRequestAiAction}
             />
           ) : activeType === 'collection' && selectedCollection ? (
             <TableDatabaseView
@@ -1705,6 +1860,13 @@ export const DocsView: React.FC = () => {
             />
           )}
         </div>
+
+        <DocsAiPanel
+          isOpen={isAiPanelOpen}
+          onClose={() => setIsAiPanelOpen(false)}
+          host={aiHost}
+          initialTrigger={aiTrigger}
+        />
       </div>
 
       {/* 全库块级全局模糊检索模态框 */}
@@ -1721,10 +1883,7 @@ export const DocsView: React.FC = () => {
         onClose={() => setIsTrashOpen(false)}
         pages={pages}
         onPagesChange={setPages}
-        onNavigatePage={(pId) => {
-          setActiveType('page');
-          setActiveId(pId);
-        }}
+        onNavigatePage={handleNavigatePage}
       />
 
       {/* 侧栏多选批量管理浮动手柄 */}
