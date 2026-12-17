@@ -123,52 +123,63 @@ export const AiSettingsSection: React.FC = () => {
     setFeedback(null);
   };
 
-  const handleSave = async () => {
-    if (saving) return;
+  const buildConfigInput = (): DocsAiConfigInput | null => {
     const trimmedUrl = baseUrl.trim();
-    const trimmedModel = model.trim();
     if (!trimmedUrl) {
       setFeedback({ kind: 'error', message: '请填写 Base URL' });
-      return;
-    }
-    if (!trimmedModel) {
-      setFeedback({ kind: 'error', message: '请填写模型 ID' });
-      return;
+      return null;
     }
     const parsedTemp = Number(temperature);
     const parsedMaxTokens = Number(maxTokens);
     const parsedTimeout = Number(timeoutMs);
-    const safeTemp = Number.isFinite(parsedTemp) ? Math.max(0, Math.min(2, parsedTemp)) : DOCS_AI_DEFAULT_CONFIG.temperature;
-    const safeMaxTokens = Number.isFinite(parsedMaxTokens)
-      ? Math.max(128, Math.min(32768, Math.floor(parsedMaxTokens)))
-      : DOCS_AI_DEFAULT_CONFIG.maxTokens;
-    const safeTimeout = Number.isFinite(parsedTimeout)
-      ? Math.max(5000, Math.min(180000, Math.floor(parsedTimeout)))
-      : DOCS_AI_DEFAULT_CONFIG.timeoutMs;
-
     const input: DocsAiConfigInput = {
       providerPreset,
       baseUrl: trimmedUrl,
-      model: trimmedModel,
-      temperature: safeTemp,
-      maxTokens: safeMaxTokens,
-      timeoutMs: safeTimeout,
+      model: model.trim(),
+      temperature: Number.isFinite(parsedTemp)
+        ? Math.max(0, Math.min(2, parsedTemp))
+        : DOCS_AI_DEFAULT_CONFIG.temperature,
+      maxTokens: Number.isFinite(parsedMaxTokens)
+        ? Math.max(128, Math.min(32768, Math.floor(parsedMaxTokens)))
+        : DOCS_AI_DEFAULT_CONFIG.maxTokens,
+      timeoutMs: Number.isFinite(parsedTimeout)
+        ? Math.max(5000, Math.min(180000, Math.floor(parsedTimeout)))
+        : DOCS_AI_DEFAULT_CONFIG.timeoutMs,
       autoApplyLowRisk,
       defaultLanguage: config?.defaultLanguage || DOCS_AI_DEFAULT_CONFIG.defaultLanguage,
     };
     if (apiKey.trim()) {
       input.apiKey = apiKey.trim();
     }
+    return input;
+  };
 
+  const persistCurrentForm = async (input: DocsAiConfigInput): Promise<DocsAiConfigPublic> => {
+    const next = await saveAiConfig(input);
+    setApiKey('');
+    persistFieldFromConfig(next);
+    window.dispatchEvent(new CustomEvent(DOCS_AI_CONFIG_EVENT));
+    syncAuditAndSessions();
+    return next;
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+    const input = buildConfigInput();
+    if (!input) return;
+    const pickedModel = input.model;
     setSaving(true);
     setFeedback(null);
     try {
-      const next = await saveAiConfig(input);
-      setApiKey('');
-      persistFieldFromConfig(next);
-      window.dispatchEvent(new CustomEvent(DOCS_AI_CONFIG_EVENT));
-      syncAuditAndSessions();
-      setFeedback({ kind: 'ok', message: next.hasApiKey ? '已保存配置，API Key 已安全存储' : '已保存配置（尚未设置 API Key）' });
+      const next = await persistCurrentForm(input);
+      setFeedback({
+        kind: 'ok',
+        message: next.hasApiKey
+          ? pickedModel
+            ? '已保存配置，API Key 已安全存储'
+            : '已保存配置，API Key 已安全存储（模型 ID 可稍后拉取选择）'
+          : '已保存配置（尚未设置 API Key）',
+      });
     } catch (err) {
       const parsed = parseGatewayError(err);
       const label = AI_ERROR_LABELS[parsed.code] || parsed.code;
@@ -198,9 +209,12 @@ export const AiSettingsSection: React.FC = () => {
 
   const handleFetchModels = async () => {
     if (fetchingModels) return;
+    const input = buildConfigInput();
+    if (!input) return;
     setFetchingModels(true);
     setFeedback(null);
     try {
+      await persistCurrentForm(input);
       const list = await listAiModels();
       setModels(list);
       setFeedback(
@@ -219,9 +233,12 @@ export const AiSettingsSection: React.FC = () => {
 
   const handleTestConnection = async () => {
     if (testing) return;
+    const input = buildConfigInput();
+    if (!input) return;
     setTesting(true);
     setFeedback(null);
     try {
+      await persistCurrentForm(input);
       const result = await testAiConnection();
       if (result.ok) {
         setFeedback({
@@ -384,6 +401,9 @@ export const AiSettingsSection: React.FC = () => {
               <span>拉取模型</span>
             </button>
           </div>
+          <span className="block text-ui-2xs text-fg-muted">
+            模型 ID 可稍后填写：直接点拉取模型也可以，拉取/测试会自动保存当前填写的 API Key 与 Base URL。
+          </span>
         </label>
 
         {models.length > 0 && (
