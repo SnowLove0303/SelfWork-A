@@ -229,6 +229,15 @@ pub enum AiStreamEvent {
         request_id: String,
         content: String,
     },
+    #[serde(rename = "tool_progress")]
+    ToolProgress {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        index: usize,
+        name: String,
+        #[serde(rename = "argBytes")]
+        arg_bytes: usize,
+    },
     #[serde(rename = "done")]
     Done {
         #[serde(rename = "requestId")]
@@ -358,6 +367,11 @@ pub fn classify_http_error(status: u16, body: &str, secret: &str) -> (String, St
 pub enum AccumEvent {
     Delta(String),
     Reasoning(String),
+    ToolProgress {
+        index: usize,
+        name: String,
+        arg_bytes: usize,
+    },
     Done {
         message: AiAssistantMessage,
         finish_reason: Option<String>,
@@ -374,6 +388,8 @@ struct ToolCallAcc {
     id: String,
     name: String,
     arguments: String,
+    last_reported_bytes: usize,
+    reported_name: bool,
 }
 
 /// Stateful SSE / OpenAI-compatible chunk accumulator (pure, no IO).
@@ -482,11 +498,28 @@ impl StreamAccumulator {
                     }
                 }
                 if let Some(func) = call.get("function") {
+                    let mut name_updated = false;
                     if let Some(name) = func.get("name").and_then(|x| x.as_str()) {
-                        entry.name.push_str(name);
+                        if !name.is_empty() {
+                            entry.name.push_str(name);
+                            name_updated = true;
+                        }
                     }
                     if let Some(args) = func.get("arguments").and_then(|x| x.as_str()) {
                         entry.arguments.push_str(args);
+                    }
+                    let arg_bytes = entry.arguments.len();
+                    let delta_bytes = arg_bytes.saturating_sub(entry.last_reported_bytes);
+                    if !entry.name.is_empty()
+                        && ((!entry.reported_name && name_updated) || delta_bytes >= 128)
+                    {
+                        entry.reported_name = true;
+                        entry.last_reported_bytes = arg_bytes;
+                        events.push(AccumEvent::ToolProgress {
+                            index: idx,
+                            name: entry.name.clone(),
+                            arg_bytes,
+                        });
                     }
                 }
             }
@@ -1320,6 +1353,15 @@ async fn run_chat_stream(
                                 content,
                             },
                         )?,
+                        AccumEvent::ToolProgress { index, name, arg_bytes } => emit_event(
+                            on_event,
+                            AiStreamEvent::ToolProgress {
+                                request_id: request_id.to_string(),
+                                index,
+                                name,
+                                arg_bytes,
+                            },
+                        )?,
                         AccumEvent::Done { message, finish_reason } => {
                             emit_event(
                                 on_event,
@@ -1420,6 +1462,28 @@ mod tests {
         assert_eq!(done.0.tool_calls[1].id, "call_1");
         assert_eq!(done.0.tool_calls[1].name, "read_document");
         assert_eq!(done.1.as_deref(), Some("tool_calls"));
+        let progress_count = events
+            .iter()
+            .filter(|e| matches!(e, AccumEvent::ToolProgress { .. }))
+            .count();
+        assert!(progress_count >= 2, "expected throttled tool_progress events");
+    }
+
+    #[test]
+    fn finalizes_stream_without_done_marker_at_eof() {
+        let mut acc = StreamAccumulator::new();
+        let mut events = acc.push("data: {\"choices\":[{\"delta\":{\"content\":\"尾\"}}]}\n");
+        events.extend(acc.push("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n"));
+        if let Some(eof_ev) = acc.finish(None) {
+            events.push(eof_ev);
+        }
+        let done = events.iter().find_map(|e| match e {
+            AccumEvent::Done { message, finish_reason } => Some((message, finish_reason)),
+            _ => None,
+        });
+        let (msg, fr) = done.expect("eof done");
+        assert_eq!(msg.content, "尾");
+        assert_eq!(fr.as_deref(), Some("length"));
     }
 
     #[test]

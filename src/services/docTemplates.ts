@@ -1,4 +1,4 @@
-import { DocBlock } from '../types/docs.ts';
+import type { DocBlock } from '../types/docs.ts';
 
 export interface DocTemplateDefinition {
   id: string;

@@ -83,6 +83,13 @@ export type AiStreamEvent =
   | { type: 'delta'; requestId: string; content: string }
   | { type: 'reasoning'; requestId: string; content: string }
   | {
+      type: 'tool_progress';
+      requestId: string;
+      index: number;
+      name: string;
+      argBytes: number;
+    }
+  | {
       type: 'done';
       requestId: string;
       message: {
@@ -196,6 +203,7 @@ export interface DocsAiUiMessage {
   reasoning?: string;
   createdAt: number;
   status?: 'streaming' | 'done' | 'error' | 'stopped';
+  streamingToolStatus?: string;
   steps?: DocsAiToolStep[];
   proposalId?: string;
   choices?: DocsAiChoice[];

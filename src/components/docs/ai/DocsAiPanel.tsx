@@ -65,6 +65,7 @@ import {
 } from '../../../services/docsAiStore.ts';
 import {
   applyProposal,
+  buildRuntimeDocumentDigest,
   buildSlashProposal,
   createDocsAiToolExecutor,
   getProposal,
@@ -351,7 +352,14 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
   const lastTriggerKeyRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const messageListRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const streamBufRef = useRef<{
+    assistantId: string | null;
+    content: string;
+    reasoning: string;
+    rafId: number | null;
+  }>({ assistantId: null, content: '', reasoning: '', rafId: null });
 
   const activePageId = host.getActivePageId();
   const activePage = activePageId ? host.getPages().find((p) => p.id === activePageId) : undefined;
@@ -372,6 +380,48 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
       updateMessages((prev) => prev.map((m) => (m.id === id ? updater(m) : m)));
     },
     [updateMessages]
+  );
+
+  const flushStreamBuffer = useCallback(() => {
+    const buf = streamBufRef.current;
+    if (buf.rafId !== null) {
+      cancelAnimationFrame(buf.rafId);
+      buf.rafId = null;
+    }
+    const targetId = buf.assistantId;
+    const deltaContent = buf.content;
+    const deltaReasoning = buf.reasoning;
+    buf.content = '';
+    buf.reasoning = '';
+    if (!targetId || (!deltaContent && !deltaReasoning)) return;
+    updateAssistant(targetId, (m) => ({
+      ...m,
+      content: (m.content || '') + deltaContent,
+      ...(deltaReasoning ? { reasoning: (m.reasoning || '') + deltaReasoning } : {}),
+      streamingToolStatus: undefined,
+    }));
+  }, [updateAssistant]);
+
+  const queueStreamChunk = useCallback(
+    (targetId: string, kind: 'content' | 'reasoning', text: string) => {
+      if (!text) return;
+      const buf = streamBufRef.current;
+      if (buf.assistantId && buf.assistantId !== targetId) {
+        flushStreamBuffer();
+      }
+      buf.assistantId = targetId;
+      if (kind === 'content') {
+        buf.content += text;
+      } else {
+        buf.reasoning += text;
+      }
+      if (buf.rafId === null) {
+        buf.rafId = requestAnimationFrame(() => {
+          flushStreamBuffer();
+        });
+      }
+    },
+    [flushStreamBuffer]
   );
 
   const setSelection = useCallback((next: DocsAiSelectionContext | null) => {
@@ -533,14 +583,17 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
       void cancelAiStream(rid);
     }
     const assistantId = streamingAssistantIdRef.current;
+    flushStreamBuffer();
     if (assistantId) {
       updateMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, status: 'stopped' as const } : m))
+        prev.map((m) =>
+          m.id === assistantId ? { ...m, status: 'stopped' as const, streamingToolStatus: undefined } : m
+        )
       );
     }
     isStreamingRef.current = false;
     if (mountedRef.current) setIsStreaming(false);
-  }, [updateMessages]);
+  }, [flushStreamBuffer, updateMessages]);
 
   const openSettings = useCallback(() => {
     window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { section: 'ai' } }));
@@ -556,6 +609,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
       handlers: {
         onDelta: (text: string) => void;
         onReasoning: (text: string) => void;
+        onToolProgress?: (info: { index: number; name: string; argBytes: number }) => void;
         isCancelled: () => boolean;
       }
     ): Promise<{
@@ -599,6 +653,14 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
           } else if (event.type === 'reasoning') {
             acc.reasoning += event.content;
             if (!handlers.isCancelled()) handlers.onReasoning(event.content);
+          } else if (event.type === 'tool_progress') {
+            if (!handlers.isCancelled()) {
+              handlers.onToolProgress?.({
+                index: event.index,
+                name: event.name,
+                argBytes: event.argBytes,
+              });
+            }
           } else if (event.type === 'done') {
             acc.doneContent = event.message.content || '';
             acc.doneReasoning = event.message.reasoning || acc.reasoning || undefined;
@@ -835,12 +897,14 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
 
     cancelRequestedRef.current = false;
     streamingAssistantIdRef.current = assistantId;
+    shouldAutoScrollRef.current = true;
     isStreamingRef.current = true;
     setIsStreaming(true);
 
     const systemContent = `${DOCS_AI_SYSTEM_PROMPT}\n\n${buildDocsAiRuntimeContext({
       pageId: activeIdSnapshot || undefined,
       pageTitle: activePageSnapshot?.title || (activeIdSnapshot ? '未命名笔记' : undefined),
+      docDigest: buildRuntimeDocumentDigest(host.getActiveBlocks()),
       selection: selSnapshot
         ? {
             blockId: selSnapshot.blockId,
@@ -873,16 +937,18 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         isCancelled: () => cancelRequestedRef.current,
         onEvent: (event) => {
           if (event.type === 'delta') {
-            updateAssistant(assistantId, (m) => ({
-              ...m,
-              content: (m.content || '') + event.text,
-            }));
+            queueStreamChunk(assistantId, 'content', event.text);
           } else if (event.type === 'reasoning') {
+            queueStreamChunk(assistantId, 'reasoning', event.text);
+          } else if (event.type === 'tool_progress') {
+            const label = AI_TOOL_LABELS[event.name] || event.name;
+            const kb = (event.argBytes / 1024).toFixed(1);
             updateAssistant(assistantId, (m) => ({
               ...m,
-              reasoning: (m.reasoning || '') + event.text,
+              streamingToolStatus: `正在生成 ${label} 参数（${kb} KB）…`,
             }));
           } else if (event.type === 'tool_start') {
+            flushStreamBuffer();
             const label = AI_TOOL_LABELS[event.call.name] || event.call.name;
             const argsSummary = event.argsValid
               ? summarizeToolCall(event.call.name, event.args)
@@ -903,7 +969,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
               } else {
                 steps.push(nextStep);
               }
-              return { ...m, steps };
+              return { ...m, steps, streamingToolStatus: undefined };
             });
           } else if (event.type === 'tool_end') {
             const outcome = event.outcome;
@@ -975,9 +1041,10 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         },
       });
 
+      flushStreamBuffer();
       if (result.status === 'cancelled' || cancelRequestedRef.current) {
         llmHistoryRef.current = historyBeforeRun;
-        updateAssistant(assistantId, (m) => ({ ...m, status: 'stopped' }));
+        updateAssistant(assistantId, (m) => ({ ...m, status: 'stopped', streamingToolStatus: undefined }));
       } else if (result.status === 'error') {
         llmHistoryRef.current = historyBeforeRun;
         const info = result.error || {
@@ -1018,15 +1085,17 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
       }
       persistSession();
     } catch (err) {
+      flushStreamBuffer();
       const info = errorToInfo(err);
       llmHistoryRef.current = historyBeforeRun;
       if (cancelRequestedRef.current || info.code === 'cancelled') {
-        updateAssistant(assistantId, (m) => ({ ...m, status: 'stopped' }));
+        updateAssistant(assistantId, (m) => ({ ...m, status: 'stopped', streamingToolStatus: undefined }));
       } else {
-        updateAssistant(assistantId, (m) => ({ ...m, status: 'error', error: info }));
+        updateAssistant(assistantId, (m) => ({ ...m, status: 'error', error: info, streamingToolStatus: undefined }));
       }
       persistSession();
     } finally {
+      flushStreamBuffer();
       cancelRequestedRef.current = false;
       requestIdRef.current = null;
       streamingAssistantIdRef.current = null;
@@ -1302,9 +1371,9 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, showSessions, onClose]);
 
-  // Auto-scroll messages to bottom.
+  // Auto-scroll messages to bottom only when user is near the bottom.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !shouldAutoScrollRef.current) return;
     const el = messageListRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [isOpen, messages, isStreaming]);
@@ -1462,6 +1531,10 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
       <div
         ref={messageListRef}
         data-testid="ai-message-list"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+        }}
         className="flex-1 overflow-y-auto px-3 py-3 space-y-3 min-h-0"
       >
         {messages.length === 0 ? (
@@ -1539,7 +1612,13 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
 
                 {(msg.content || isMsgStreaming) && (
                   <div className="text-ui-sm text-fg-primary whitespace-pre-wrap break-words leading-relaxed">
-                    {msg.content || (isMsgStreaming ? '正在思考…' : '')}
+                    {msg.content || (isMsgStreaming ? msg.streamingToolStatus || '正在思考…' : '')}
+                    {msg.content && isMsgStreaming && msg.streamingToolStatus && (
+                      <div className="mt-1 text-ui-2xs text-brand-sky flex items-center gap-1">
+                        <Loader2 size={10} className="animate-spin shrink-0" />
+                        <span>{msg.streamingToolStatus}</span>
+                      </div>
+                    )}
                     {isMsgStreaming && (
                       <span className="inline-block w-1.5 h-3 bg-brand-sky ml-0.5 align-middle animate-pulse" />
                     )}

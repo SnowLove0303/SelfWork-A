@@ -1,4 +1,4 @@
-import { DocBlock, DocSnapshot } from '../types/docs.ts';
+import type { DocBlock, DocSnapshot } from '../types/docs.ts';
 
 const DOC_SNAPSHOTS_PREFIX = 'selfwork_doc_snapshots_';
 const MAX_SNAPSHOTS_PER_PAGE = 25;

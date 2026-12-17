@@ -1,4 +1,4 @@
-import { DocComment, DocCommentReply } from '../types/docs.ts';
+import type { DocComment, DocCommentReply } from '../types/docs.ts';
 
 const STORAGE_PREFIX = 'selfwork_doc_comments_';
 

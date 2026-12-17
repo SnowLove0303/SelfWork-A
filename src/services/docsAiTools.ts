@@ -17,6 +17,7 @@ import {
   AI_ERROR_LABELS,
   AI_REASON_LABELS,
   DOCS_AI_POLICY,
+  type RuntimeDocumentDigest,
 } from '../components/docs/ai/docsAiCatalog.ts';
 import {
   applyDocEditOperations,
@@ -27,7 +28,7 @@ import {
 import { findContentMatches, type ContentLocator } from '../utils/docContentLocator.ts';
 import { rankDocumentCandidates, type DocCandidate, type SearchableDoc } from '../utils/docSearchEngine.ts';
 import { parseMarkdownToDocBlocks } from '../utils/docMarkdownBlockEngine.ts';
-import { htmlToPlainText } from '../utils/docInlineHtmlEngine.ts';
+import { blockToPlainText, htmlToPlainText } from '../utils/docInlineHtmlEngine.ts';
 import { loadDocBlocks, saveDocBlocks, saveDocPage } from './docsDb.ts';
 import { saveDocSnapshot } from './docHistory.ts';
 import { addComment, removeComment } from './docComments.ts';
@@ -113,6 +114,50 @@ function toolError(code: string, message?: string): ToolOutcome {
 
 function toolOk(payload: Record<string, unknown>, extra?: Partial<ToolOutcome>): ToolOutcome {
   return { content: JSON.stringify({ ok: true, ...payload }), ...extra };
+}
+
+export function buildRuntimeDocumentDigest(blocks: readonly DocBlock[] | null | undefined): RuntimeDocumentDigest | null {
+  if (!Array.isArray(blocks) || blocks.length === 0) return null;
+  const first = blocks[0];
+  const firstPlain = blockToPlainText(first).trim();
+  const isEmpty =
+    blocks.length === 1 &&
+    firstPlain === '' &&
+    !first.properties?.url &&
+    !first.properties?.latex &&
+    !Array.isArray(first.properties?.rows) &&
+    !Array.isArray(first.properties?.columns);
+  if (isEmpty) {
+    return {
+      blockCount: 1,
+      isEmpty: true,
+      firstBlockId: first.id,
+      outline: [],
+      preview: [],
+    };
+  }
+  const outline: string[] = [];
+  const preview: string[] = [];
+  let previewChars = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const b = blocks[i];
+    const text = blockToPlainText(b).replace(/\s+/g, ' ').trim();
+    if ((b.blockType === 'h1' || b.blockType === 'h2' || b.blockType === 'h3') && text && outline.length < 12) {
+      outline.push(`${b.blockType}:${text.slice(0, 40)}[${b.id}]`);
+    }
+    if (preview.length < 8 && previewChars < 600 && text) {
+      const line = `- [${b.id}] (${b.blockType}) ${text.slice(0, 90)}`;
+      preview.push(line);
+      previewChars += line.length;
+    }
+  }
+  return {
+    blockCount: blocks.length,
+    isEmpty: false,
+    ...(first ? { firstBlockId: first.id } : {}),
+    outline,
+    preview,
+  };
 }
 
 export function getProposal(id: string): DocsAiProposal | null {

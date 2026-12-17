@@ -1,4 +1,4 @@
-import { DocBlock } from '../types/docs.ts';
+import type { DocBlock } from '../types/docs.ts';
 
 /**
  * 判断某个 Block 是否为外部（如 Notion 网页复制）产生的扁平汇总残屑段落

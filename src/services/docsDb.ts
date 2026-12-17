@@ -3,7 +3,7 @@ import {
   DEFAULT_DOC_RENDER_POLICY,
   DocRecordCache,
 } from '../utils/docRenderPipeline.ts';
-import {
+import type {
   DocPage,
   DocBlock,
   DbCollection,

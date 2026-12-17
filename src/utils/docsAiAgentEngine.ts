@@ -19,6 +19,7 @@ export interface AgentModelResponse {
 export interface AgentModelStreamHandlers {
   onDelta: (text: string) => void;
   onReasoning: (text: string) => void;
+  onToolProgress?: (info: { index: number; name: string; argBytes: number }) => void;
   isCancelled: () => boolean;
 }
 
@@ -35,6 +36,7 @@ export type AgentLoopEvent =
   | { type: 'turn_start'; step: number }
   | { type: 'delta'; step: number; text: string }
   | { type: 'reasoning'; step: number; text: string }
+  | { type: 'tool_progress'; step: number; index: number; name: string; argBytes: number }
   | { type: 'tool_start'; step: number; call: AiToolCall; args: unknown; argsValid: boolean }
   | { type: 'tool_end'; step: number; call: AiToolCall; outcome: AgentToolOutcome }
   | { type: 'done'; finalText: string; steps: number; status: AgentRunStatus }
@@ -224,6 +226,8 @@ export async function runDocsAiAgent(
         {
           onDelta: (text) => emit({ type: 'delta', step, text }),
           onReasoning: (text) => emit({ type: 'reasoning', step, text }),
+          onToolProgress: (info) =>
+            emit({ type: 'tool_progress', step, index: info.index, name: info.name, argBytes: info.argBytes }),
           isCancelled,
         }
       );

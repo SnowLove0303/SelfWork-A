@@ -71,7 +71,7 @@ export interface DocsAiPolicy {
 }
 
 export const DOCS_AI_POLICY: DocsAiPolicy = {
-  maxSteps: 8,
+  maxSteps: 12,
   maxSearchLimit: 8,
   minScore: 35,
   ambiguousGapRatio: 0.25,
@@ -453,9 +453,18 @@ export function buildQuickActionPrompt(actionId: string, selectionText?: string)
   return action.prompt;
 }
 
+export interface RuntimeDocumentDigest {
+  blockCount: number;
+  isEmpty: boolean;
+  firstBlockId?: string;
+  outline: string[];
+  preview: string[];
+}
+
 export interface RuntimeContextInput {
   pageId?: string;
   pageTitle?: string;
+  docDigest?: RuntimeDocumentDigest | null;
   selection?: { blockId?: string; selectedText?: string; occurrence?: number } | null;
   pinnedChoice?: { kind: 'document' | 'content'; pageId: string; title?: string; blockId?: string; headingPath?: string[]; preview?: string } | null;
   autoApplyLowRisk?: boolean;
@@ -465,6 +474,22 @@ export function buildDocsAiRuntimeContext(input: RuntimeContextInput): string {
   const lines: string[] = ['[运行时上下文]'];
   if (input.pageId) {
     lines.push(`当前文档：pageId=${input.pageId}，标题=${input.pageTitle || '未命名笔记'}`);
+    const d = input.docDigest;
+    if (d) {
+      if (d.isEmpty) {
+        lines.push(
+          `文档状态：空白占位（${d.blockCount} 个块${d.firstBlockId ? `，firstBlockId=${d.firstBlockId}` : ''}）。可直接调用 propose_doc_edits 使用 insert_blocks（可用 replaceBlockId=${d.firstBlockId || ''}）生成正文。`
+        );
+      } else {
+        lines.push(`文档块数：${d.blockCount}${d.firstBlockId ? `，首块=${d.firstBlockId}` : ''}`);
+        if (d.outline.length > 0) {
+          lines.push(`文档大纲：${d.outline.join(' | ')}`);
+        }
+        if (d.preview.length > 0) {
+          lines.push(`内容摘要：\n${d.preview.join('\n')}`);
+        }
+      }
+    }
   } else {
     lines.push('当前文档：无');
   }
