@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Current SQLite schema version persisted in `PRAGMA user_version`.
-pub const CURRENT_DB_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_DB_SCHEMA_VERSION: i32 = 3;
 
 /// L0 SQLite 3 binary file header magic bytes.
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
@@ -363,9 +363,60 @@ fn migrate_v1_to_v2(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn migrate_v2_to_v3(conn: &Connection) -> Result<(), String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("DB_MIGRATION_V3_TX_FAILED: {}", e))?;
+    let ts = now_ms();
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS docs_ai_proposals (
+             id TEXT PRIMARY KEY,
+             payload_json TEXT NOT NULL,
+             status TEXT NOT NULL,
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_docs_ai_proposals_status
+             ON docs_ai_proposals (status, updated_at DESC);
+         CREATE TABLE IF NOT EXISTS docs_ai_state (
+             kind TEXT NOT NULL,
+             id TEXT NOT NULL,
+             payload_json TEXT NOT NULL,
+             updated_at INTEGER NOT NULL,
+             PRIMARY KEY (kind, id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_docs_ai_state_kind
+             ON docs_ai_state (kind, updated_at DESC);",
+    )
+    .map_err(|e| format!("DB_MIGRATION_V3_DDL_FAILED: {}", e))?;
+
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (3, 'docs_ai_harness_persistence', ?1)",
+        params![ts],
+    )
+    .map_err(|e| format!("DB_MIGRATION_V3_LOG_FAILED: {}", e))?;
+    tx.pragma_update(None, "user_version", CURRENT_DB_SCHEMA_VERSION)
+        .map_err(|e| format!("DB_MIGRATION_V3_VER_FAILED: {}", e))?;
+    if table_exists(&tx, "db_metadata").unwrap_or(false) {
+        tx.execute(
+            "INSERT INTO db_metadata (key, value, updated_at) VALUES ('schema_version', ?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;",
+            params![CURRENT_DB_SCHEMA_VERSION.to_string(), ts],
+        )
+        .map_err(|e| format!("DB_MIGRATION_V3_META_FAILED: {}", e))?;
+    }
+    tx.commit()
+        .map_err(|e| format!("DB_MIGRATION_V3_COMMIT_FAILED: {}", e))?;
+    Ok(())
+}
+
 type MigrationFn = fn(&Connection) -> Result<(), String>;
 
-const SCHEMA_MIGRATIONS: &[(i32, MigrationFn)] = &[(1, migrate_v0_to_v1), (2, migrate_v1_to_v2)];
+const SCHEMA_MIGRATIONS: &[(i32, MigrationFn)] = &[
+    (1, migrate_v0_to_v1),
+    (2, migrate_v1_to_v2),
+    (3, migrate_v2_to_v3),
+];
 
 /// Apply pending versioned migrations idempotently with forward-version guard and pre-upgrade backup.
 pub fn apply_pending_migrations(

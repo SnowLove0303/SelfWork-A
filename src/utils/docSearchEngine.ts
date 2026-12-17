@@ -4,6 +4,13 @@
  */
 import type { DocBlock, DocPage } from '../types/docs.ts';
 import { blockToPlainText, countPlainOccurrences, htmlToPlainText } from './docInlineHtmlEngine.ts';
+import {
+  rankRetrievalSources,
+  tokenizeSearchText,
+  type RetrievalDocumentInput,
+  type RetrievalPolicy,
+  type RetrievalSource,
+} from './docRetrievalEngine.ts';
 
 export interface SearchableDoc {
   page: DocPage;
@@ -26,6 +33,7 @@ export interface DocSearchPolicy {
   limit: number;
   minScore: number;
   ambiguousGapRatio: number;
+  retrieval?: RetrievalPolicy;
 }
 
 export interface DocCandidate {
@@ -46,16 +54,11 @@ export interface DocSearchResult {
   ambiguous: boolean;
   notFound: boolean;
   browseMode: boolean;
+  sources?: RetrievalSource[];
 }
 
-const TOKEN_SPLIT = /[\s,，。、;；:：!?！？/|()（）[\]【】"“”'‘’]+/;
-
 function tokenize(text: string): string[] {
-  const trimmed = (text || '').trim().toLowerCase();
-  if (!trimmed) return [];
-  const parts = trimmed.split(TOKEN_SPLIT).map((t) => t.trim()).filter((t) => t.length > 0);
-  const set = new Set<string>(parts);
-  return Array.from(set);
+  return tokenizeSearchText(text);
 }
 
 function getPageTags(page: DocPage): string[] {
@@ -307,11 +310,25 @@ export function rankDocumentCandidates(
     filtered.length >= 2 &&
     filtered[1].score >= topScore * (1 - policy.ambiguousGapRatio);
 
+  let sources: RetrievalSource[] | undefined;
+  if (policy.retrieval && allSearchTerms.length > 0) {
+    const retrievalDocs: RetrievalDocumentInput[] = docs.map((d) => ({
+      page: d.page,
+      blocks: d.blocks,
+    }));
+    sources = rankRetrievalSources(
+      contentHint || query || titleHint || allSearchTerms.join(' '),
+      retrievalDocs,
+      policy.retrieval
+    );
+  }
+
   return {
     candidates: filtered,
     topScore,
     ambiguous,
     notFound: filtered.length === 0,
     browseMode: !hasTargetedInput,
+    ...(sources ? { sources } : {}),
   };
 }

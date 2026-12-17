@@ -35,6 +35,14 @@ import {
   loadAiAudit,
   loadAiSessions,
 } from '../../services/docsAiStore.ts';
+import {
+  DOCS_AI_AUTO_APPLY_OPT_IN_NOTE,
+  DOCS_AI_MAX_CUSTOM_INSTRUCTIONS_CHARS,
+  DOCS_AI_SKILL_TEMPLATES,
+  resolveModelHint,
+  resolveSkillTemplate,
+  sanitizeCustomInstructions,
+} from '../docs/ai/docsAiPolicies.ts';
 
 interface FeedbackState {
   kind: 'ok' | 'error' | 'info';
@@ -69,6 +77,8 @@ export const AiSettingsSection: React.FC = () => {
   const [maxTokens, setMaxTokens] = useState(String(DOCS_AI_DEFAULT_CONFIG.maxTokens));
   const [timeoutMs, setTimeoutMs] = useState(String(DOCS_AI_DEFAULT_CONFIG.timeoutMs));
   const [autoApplyLowRisk, setAutoApplyLowRisk] = useState(DOCS_AI_DEFAULT_CONFIG.autoApplyLowRisk);
+  const [customInstructions, setCustomInstructions] = useState('');
+  const [skillTemplateId, setSkillTemplateId] = useState('');
   const [models, setModels] = useState<DocsAiModelInfo[]>([]);
   const [audit, setAudit] = useState<DocsAiAuditEntry[]>(() => loadAiAudit());
   const [sessionCount, setSessionCount] = useState(() => loadAiSessions().length);
@@ -87,6 +97,7 @@ export const AiSettingsSection: React.FC = () => {
     setMaxTokens(String(next.maxTokens));
     setTimeoutMs(String(next.timeoutMs));
     setAutoApplyLowRisk(next.autoApplyLowRisk === true);
+    setCustomInstructions(sanitizeCustomInstructions(next.customInstructions || ''));
   }, []);
 
   useEffect(() => {
@@ -147,6 +158,7 @@ export const AiSettingsSection: React.FC = () => {
         : DOCS_AI_DEFAULT_CONFIG.timeoutMs,
       autoApplyLowRisk,
       defaultLanguage: config?.defaultLanguage || DOCS_AI_DEFAULT_CONFIG.defaultLanguage,
+      customInstructions: sanitizeCustomInstructions(customInstructions),
     };
     if (apiKey.trim()) {
       input.apiKey = apiKey.trim();
@@ -271,6 +283,19 @@ export const AiSettingsSection: React.FC = () => {
     clearAiSessions();
     setSessionCount(0);
     setFeedback({ kind: 'ok', message: '已清空 AI 历史会话' });
+  };
+
+  const handleApplySkillTemplate = () => {
+    const tpl = resolveSkillTemplate(skillTemplateId);
+    if (!tpl) {
+      setFeedback({ kind: 'info', message: '请先选择技能模板' });
+      return;
+    }
+    const merged = sanitizeCustomInstructions(
+      customInstructions ? `${customInstructions}\n\n${tpl.prompt}` : tpl.prompt
+    );
+    setCustomInstructions(merged);
+    setFeedback({ kind: 'ok', message: `已填入技能模板「${tpl.name}」，保存配置后生效` });
   };
 
   return (
@@ -406,6 +431,50 @@ export const AiSettingsSection: React.FC = () => {
           </span>
         </label>
 
+        {(() => {
+          const hint = resolveModelHint(providerPreset);
+          return (
+            <div
+              data-testid="ai-settings-model-hints"
+              className="rounded-control border border-border-subtle bg-canvas-default/60 px-2.5 py-2 space-y-1.5"
+            >
+              <div className="text-ui-2xs text-fg-muted leading-relaxed">{hint.note}</div>
+              <div className="flex flex-wrap items-center gap-1">
+                {hint.recommended && (
+                  <button
+                    type="button"
+                    data-testid="ai-settings-model-hint-recommended"
+                    onClick={() => {
+                      setModel(hint.recommended);
+                      setFeedback(null);
+                    }}
+                    className="px-1.5 py-0.5 rounded-micro border border-brand-border bg-brand-subtle text-ui-2xs font-mono text-fg-primary hover:border-border-emphasis cursor-pointer"
+                  >
+                    推荐：{hint.recommended}
+                  </button>
+                )}
+                {hint.examples
+                  .filter((ex) => ex !== hint.recommended)
+                  .map((ex) => (
+                    <button
+                      key={ex}
+                      type="button"
+                      data-testid="ai-settings-model-hint-example"
+                      data-model={ex}
+                      onClick={() => {
+                        setModel(ex);
+                        setFeedback(null);
+                      }}
+                      className="px-1.5 py-0.5 rounded-micro border border-border-subtle bg-canvas-inset text-ui-2xs font-mono text-fg-secondary hover:text-fg-primary hover:border-border-emphasis cursor-pointer"
+                    >
+                      {ex}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {models.length > 0 && (
           <div className="space-y-1" data-testid="ai-settings-model-list">
             <div className="text-ui-2xs text-fg-muted">可选模型（{models.length}）</div>
@@ -463,7 +532,7 @@ export const AiSettingsSection: React.FC = () => {
           <h3 className="text-ui font-medium text-fg-primary">确认与安全策略</h3>
         </div>
 
-        <label className="flex items-start gap-2.5 cursor-pointer select-none">
+        <div className="flex items-start gap-2.5">
           <input
             data-testid="ai-settings-auto-apply"
             type="checkbox"
@@ -477,7 +546,13 @@ export const AiSettingsSection: React.FC = () => {
               仅自动应用低风险提案（保留撤回与审计）；中、高风险操作仍需确认。
             </span>
           </span>
-        </label>
+        </div>
+        <div
+          data-testid="ai-settings-auto-apply-warning"
+          className="px-2.5 py-2 rounded-control border border-border-subtle bg-canvas-default/60 text-ui-2xs text-fg-muted leading-relaxed"
+        >
+          {DOCS_AI_AUTO_APPLY_OPT_IN_NOTE}
+        </div>
 
         <details className="pt-2 border-t border-border-subtle">
           <summary className="text-ui-xs text-fg-secondary cursor-pointer select-none">高级参数</summary>
@@ -521,6 +596,61 @@ export const AiSettingsSection: React.FC = () => {
             </label>
           </div>
         </details>
+      </section>
+
+      {/* AI 行为与技能模板 */}
+      <section className={CARD_CLASS}>
+        <h3 className="text-ui font-medium text-fg-primary">AI 行为与技能模板</h3>
+        <label className="block space-y-1">
+          <span className="text-ui-xs text-fg-secondary flex items-center justify-between gap-2">
+            <span>自定义指令（附加到系统提示）</span>
+            <span className="font-mono text-ui-2xs text-fg-muted tabular-nums">
+              {customInstructions.length}/{DOCS_AI_MAX_CUSTOM_INSTRUCTIONS_CHARS}
+            </span>
+          </span>
+          <textarea
+            data-testid="ai-settings-custom-instructions"
+            rows={3}
+            maxLength={DOCS_AI_MAX_CUSTOM_INSTRUCTIONS_CHARS}
+            value={customInstructions}
+            onChange={(e) => setCustomInstructions(e.target.value)}
+            placeholder="例如：回答尽量简洁；涉及科研记录时保留原始数据编号…"
+            className="w-full resize-y vk-input rounded-panel px-2.5 py-2 text-ui-sm text-fg-primary placeholder-fg-muted outline-none"
+          />
+          <span className="block text-ui-2xs text-fg-muted">
+            仅随请求发送给已配置的模型服务，不会写入日志或会话存储。
+          </span>
+        </label>
+        <div className="space-y-1">
+          <span className="text-ui-xs text-fg-secondary">技能模板</span>
+          <div className="flex items-center gap-1.5">
+            <select
+              data-testid="ai-settings-skill-template"
+              value={skillTemplateId}
+              onChange={(e) => setSkillTemplateId(e.target.value)}
+              className="flex-1 min-w-0 h-8 vk-input rounded-control px-2 text-ui-sm text-fg-primary outline-none"
+            >
+              <option value="">选择技能模板…</option>
+              {DOCS_AI_SKILL_TEMPLATES.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name} — {tpl.description}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              data-testid="ai-settings-apply-template"
+              disabled={!skillTemplateId}
+              onClick={handleApplySkillTemplate}
+              className="h-8 px-2.5 rounded-control vk-btn text-ui-xs shrink-0 cursor-pointer disabled:opacity-40"
+            >
+              填入指令
+            </button>
+          </div>
+          <span className="block text-ui-2xs text-fg-muted">
+            将模板内容追加到自定义指令，可继续编辑；点击“保存配置”后生效。
+          </span>
+        </div>
       </section>
 
       {/* 最近 AI 操作记录与历史数据 */}

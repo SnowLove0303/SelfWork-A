@@ -10,6 +10,7 @@ export interface DocsAiConfigPublic {
   timeoutMs: number;
   autoApplyLowRisk: boolean;
   defaultLanguage: string;
+  customInstructions?: string;
 }
 
 export interface DocsAiConfigInput {
@@ -23,6 +24,13 @@ export interface DocsAiConfigInput {
   autoApplyLowRisk?: boolean;
   defaultLanguage?: string;
   clearApiKey?: boolean;
+  customInstructions?: string;
+}
+
+export interface AiUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
 }
 
 export interface DocsAiModelInfo {
@@ -90,6 +98,21 @@ export type AiStreamEvent =
       argBytes: number;
     }
   | {
+      type: 'retry';
+      requestId: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      code: string;
+      message: string;
+    }
+  | {
+      type: 'capability_degraded';
+      requestId: string;
+      feature: string;
+      message: string;
+    }
+  | {
       type: 'done';
       requestId: string;
       message: {
@@ -98,6 +121,7 @@ export type AiStreamEvent =
         toolCalls: AiToolCall[];
       };
       finishReason?: string | null;
+      usage?: AiUsage;
     }
   | {
       type: 'error';
@@ -194,6 +218,30 @@ export interface DocsAiToolStep {
   errorCode?: string;
   choices?: DocsAiChoice[];
   proposalId?: string;
+  argsRepaired?: string[];
+}
+
+export interface DocsAiCitation {
+  id: string;
+  pageId: string;
+  blockId?: string;
+  label: string;
+  href: string;
+  valid: boolean;
+  reason?: string;
+}
+
+export interface DocsAiContextTelemetry {
+  estimatedTokens: number;
+  budgetTokens: number;
+  usageRatio: number;
+  saturated: boolean;
+  nearLimit: boolean;
+  messageCount: number;
+  toolMessageCount: number;
+  prunedCount?: number;
+  compacted?: boolean;
+  compactionCount?: number;
 }
 
 export interface DocsAiUiMessage {
@@ -208,6 +256,11 @@ export interface DocsAiUiMessage {
   proposalId?: string;
   choices?: DocsAiChoice[];
   error?: DocsAiGatewayError;
+  citations?: DocsAiCitation[];
+  usage?: AiUsage;
+  finishReason?: string | null;
+  contextTelemetry?: DocsAiContextTelemetry;
+  source?: 'chat' | 'slash' | 'inline';
 }
 
 export interface DocsAiSession {
@@ -217,6 +270,27 @@ export interface DocsAiSession {
   createdAt: number;
   updatedAt: number;
   messages: DocsAiUiMessage[];
+  llmHistory?: AiChatMessage[];
+  contextSummary?: string;
+  usage?: AiUsage;
+  contextTelemetry?: DocsAiContextTelemetry;
+  policyVersion?: number;
+}
+
+export interface DocsAiInlineReviewState {
+  id: string;
+  pageId: string;
+  blockId: string;
+  selectedText: string;
+  occurrence?: number;
+  instruction: string;
+  status: 'streaming' | 'ready' | 'applying' | 'applied' | 'discarded' | 'undone' | 'error' | 'stopped';
+  content: string;
+  reasoning?: string;
+  proposalId?: string;
+  error?: DocsAiGatewayError;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface DocsAiAuditEntry {

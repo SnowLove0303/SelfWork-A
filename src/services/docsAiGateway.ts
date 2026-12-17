@@ -13,6 +13,7 @@ import type {
   DocsAiModelInfo,
 } from '../types/docsAi.ts';
 import { DOCS_AI_DEFAULT_CONFIG } from '../components/docs/ai/docsAiCatalog.ts';
+import { sanitizeCustomInstructions } from '../components/docs/ai/docsAiPolicies.ts';
 
 export interface DocsAiGatewayHook {
   getConfig?: () => DocsAiConfigPublic | Promise<DocsAiConfigPublic>;
@@ -114,6 +115,7 @@ function defaultPublicConfig(): DocsAiConfigPublic {
     timeoutMs: DOCS_AI_DEFAULT_CONFIG.timeoutMs,
     autoApplyLowRisk: DOCS_AI_DEFAULT_CONFIG.autoApplyLowRisk,
     defaultLanguage: DOCS_AI_DEFAULT_CONFIG.defaultLanguage,
+    customInstructions: '',
   };
 }
 
@@ -130,6 +132,7 @@ function normalizePublicConfig(raw: DocsAiConfigPublic | null | undefined): Docs
     timeoutMs: typeof raw.timeoutMs === 'number' ? raw.timeoutMs : base.timeoutMs,
     autoApplyLowRisk: raw.autoApplyLowRisk === true,
     defaultLanguage: typeof raw.defaultLanguage === 'string' && raw.defaultLanguage ? raw.defaultLanguage : base.defaultLanguage,
+    customInstructions: sanitizeCustomInstructions(raw.customInstructions),
   };
 }
 
@@ -173,6 +176,7 @@ function toWireRequest(request: AiChatRequest): {
   tools?: unknown[];
   temperature?: number;
   maxTokens?: number;
+  sessionId?: string;
 } {
   return {
     ...(request.model ? { model: request.model } : {}),
@@ -180,6 +184,7 @@ function toWireRequest(request: AiChatRequest): {
     ...(request.tools && request.tools.length > 0 ? { tools: request.tools } : {}),
     ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}),
     ...(typeof request.maxTokens === 'number' ? { maxTokens: request.maxTokens } : {}),
+    ...(request.sessionId ? { sessionId: request.sessionId } : {}),
   };
 }
 

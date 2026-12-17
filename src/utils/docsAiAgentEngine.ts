@@ -1,19 +1,32 @@
 /**
  * L2 Pure Engine: generic multi-turn LLM tool-calling loop.
- * Provider/tool/business agnostic: schemas, model caller, tool executor, limits and callbacks are injected.
+ * Provider/tool/business agnostic: schemas, model caller, tool executor, limits,
+ * context/retry policies and callbacks are injected.
  */
 import type {
   AiChatMessage,
   AiToolCall,
   AiToolSchema,
+  AiUsage,
   DocsAiChoice,
+  DocsAiContextTelemetry,
 } from '../types/docsAi.ts';
+import {
+  compactMessages,
+  computeContextTelemetry,
+  detectContextOverflow,
+  mergeUsage,
+  prepareContextMessages,
+  type DocsAiContextPolicy,
+} from './docsAiContextEngine.ts';
 
 export interface AgentModelResponse {
   content: string;
   reasoning?: string;
   toolCalls: AiToolCall[];
   finishReason?: string | null;
+  usage?: AiUsage;
+  truncated?: boolean;
 }
 
 export interface AgentModelStreamHandlers {
@@ -32,8 +45,19 @@ export interface AgentToolOutcome {
   summary?: string;
 }
 
+export interface AgentRetryPolicy {
+  maxAttempts: number;
+  baseDelayMs: number;
+  maxDelayMs: number;
+  retryableCodes: readonly string[];
+  maxOverflowRecoveries: number;
+}
+
 export type AgentLoopEvent =
   | { type: 'turn_start'; step: number }
+  | { type: 'context'; step: number; telemetry: DocsAiContextTelemetry; prunedCount: number; compacted: boolean }
+  | { type: 'context_compacted'; step: number; droppedCount: number; summaryChars: number }
+  | { type: 'model_retry'; step: number; attempt: number; maxAttempts: number; delayMs: number; code: string; message: string }
   | { type: 'delta'; step: number; text: string }
   | { type: 'reasoning'; step: number; text: string }
   | { type: 'tool_progress'; step: number; index: number; name: string; argBytes: number }
@@ -68,6 +92,11 @@ export interface AgentRunResult {
     stopAgent?: boolean;
     proposalId?: string;
   }>;
+  usage?: AiUsage;
+  finishReason?: string | null;
+  truncated?: boolean;
+  telemetry?: DocsAiContextTelemetry;
+  compacted?: boolean;
 }
 
 export interface RunDocsAiAgentDeps {
@@ -86,9 +115,21 @@ export interface RunDocsAiAgentDeps {
   parseToolArguments?: (raw: string) => unknown;
   isCancelled?: () => boolean;
   onEvent?: (event: AgentLoopEvent) => void;
+  contextPolicy?: DocsAiContextPolicy;
+  retryPolicy?: AgentRetryPolicy;
+  sleep?: (ms: number, isCancelled: () => boolean) => Promise<void>;
 }
 
-function normalizeThrownError(err: unknown): { code: string; message: string; retryable: boolean } {
+const CANCEL_POLL_MS = 25;
+const DEFAULT_MAX_OVERFLOW_RECOVERIES = 1;
+const LENGTH_FINISH_REASON = 'length';
+
+function normalizeThrownError(err: unknown): {
+  code: string;
+  message: string;
+  retryable: boolean;
+  nonRetryable?: boolean;
+} {
   if (err && typeof err === 'object') {
     const obj = err as { code?: unknown; message?: unknown; retryable?: unknown };
     if (typeof obj.code === 'string' && obj.code) {
@@ -96,6 +137,7 @@ function normalizeThrownError(err: unknown): { code: string; message: string; re
         code: obj.code,
         message: typeof obj.message === 'string' ? obj.message : String(err),
         retryable: obj.retryable === true,
+        ...(obj.retryable === false ? { nonRetryable: true } : {}),
       };
     }
     if (typeof obj.message === 'string') {
@@ -117,18 +159,18 @@ function stripJsonFence(raw: string): string {
   return trimmed;
 }
 
-function sanitizeToolCallArgumentsForHistory(raw: string): string {
+export function sanitizeToolCallArgumentsForHistory(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '{}';
   try {
     JSON.parse(trimmed);
     return trimmed;
-  } catch {
-    return JSON.stringify({ _invalid_json: true, rawPreview: trimmed.slice(0, 200) });
+  } catch (err) {
+    return JSON.stringify({ _invalid_json: true, rawPreview: trimmed.slice(0, 200), parseError: err instanceof Error ? err.message : String(err) });
   }
 }
 
-function safeParseToolArgs(
+export function safeParseToolArgs(
   raw: string,
   customParser?: (raw: string) => unknown
 ): { ok: true; args: unknown } | { ok: false; message: string } {
@@ -159,8 +201,12 @@ function safeParseToolArgs(
         if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
           return { ok: true, args: parsed };
         }
-      } catch {
-        // fall through to original parse error
+      } catch (nestedErr) {
+        // fall through to original parse error, annotate nested failure for debugging
+        return {
+          ok: false,
+          message: `${err instanceof Error ? err.message : String(err)} (fence retry: ${nestedErr instanceof Error ? nestedErr.message : String(nestedErr)})`,
+        };
       }
     }
     return { ok: false, message: err instanceof Error ? err.message : String(err) };
@@ -183,11 +229,28 @@ function structuredToolError(code: string, message: string): AgentToolOutcome {
   };
 }
 
+function computeRetryDelayMs(policy: AgentRetryPolicy, attemptIndex: number): number {
+  const base = Math.max(0, policy.baseDelayMs);
+  const max = Math.max(base, policy.maxDelayMs);
+  const raw = base * Math.pow(2, Math.max(0, attemptIndex));
+  return Math.min(max, Math.floor(raw));
+}
+
+async function defaultSleep(ms: number, isCancelled: () => boolean): Promise<void> {
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (isCancelled()) return;
+    const left = end - Date.now();
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(CANCEL_POLL_MS, Math.max(0, left))));
+  }
+}
+
 export async function runDocsAiAgent(
   initialMessages: readonly AiChatMessage[],
   deps: RunDocsAiAgentDeps
 ): Promise<AgentRunResult> {
-  const messages: AiChatMessage[] = initialMessages.map((m) => ({
+  let messages: AiChatMessage[] = initialMessages.map((m) => ({
     ...m,
     ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {}),
   }));
@@ -200,82 +263,206 @@ export async function runDocsAiAgent(
   const proposalIds: string[] = [];
   const choices: DocsAiChoice[] = [];
   const stepsLog: AgentRunResult['stepsLog'] = [];
+  const contextPolicy = deps.contextPolicy ?? null;
+  const retryPolicy = deps.retryPolicy ?? null;
+  const sleepFn = deps.sleep ?? defaultSleep;
+  const maxAttempts = retryPolicy ? Math.max(1, Math.floor(retryPolicy.maxAttempts)) : 1;
+  const maxOverflowRecoveries = retryPolicy
+    ? Math.max(0, Math.floor(retryPolicy.maxOverflowRecoveries))
+    : DEFAULT_MAX_OVERFLOW_RECOVERIES;
   let finalText = '';
   let completedSteps = 0;
   let consecutiveFailedTurns = 0;
   let lastToolErrorDetail = '';
+  let totalUsage: AiUsage | undefined;
+  let lastFinishReason: string | null | undefined;
+  let lastTruncated: boolean | undefined;
+  let lastTelemetry: DocsAiContextTelemetry | undefined;
+  let compactionCount = 0;
+  let anyCompacted = false;
+
+  const decorate = (result: AgentRunResult): AgentRunResult => ({
+    ...result,
+    ...(totalUsage ? { usage: { ...totalUsage } } : {}),
+    ...(lastFinishReason !== undefined ? { finishReason: lastFinishReason } : {}),
+    ...(lastTruncated !== undefined ? { truncated: lastTruncated } : {}),
+    ...(lastTelemetry ? { telemetry: lastTelemetry } : {}),
+    ...(anyCompacted ? { compacted: true } : {}),
+  });
+
+  const cancelledResult = (): AgentRunResult => {
+    emit({ type: 'cancelled', steps: completedSteps });
+    return decorate({
+      status: 'cancelled',
+      messages,
+      finalText,
+      steps: completedSteps,
+      proposalIds,
+      choices,
+      stepsLog,
+    });
+  };
+
+  const errorResult = (error: { code: string; message: string; retryable: boolean; nonRetryable?: boolean }): AgentRunResult => {
+    const publicError = { code: error.code, message: error.message, retryable: error.retryable };
+    emit({ type: 'error', steps: completedSteps, error: publicError });
+    return decorate({
+      status: 'error',
+      messages,
+      finalText,
+      steps: completedSteps,
+      proposalIds,
+      choices,
+      error: publicError,
+      stepsLog,
+    });
+  };
 
   for (let step = 1; step <= maxSteps; step += 1) {
-    if (isCancelled()) {
-      emit({ type: 'cancelled', steps: completedSteps });
-      return {
-        status: 'cancelled',
-        messages,
-        finalText,
-        steps: completedSteps,
-        proposalIds,
-        choices,
-        stepsLog,
-      };
-    }
+    if (isCancelled()) return cancelledResult();
     emit({ type: 'turn_start', step });
-    let response: AgentModelResponse;
-    try {
-      response = await deps.callModel(
-        { messages, tools },
-        {
-          onDelta: (text) => emit({ type: 'delta', step, text }),
-          onReasoning: (text) => emit({ type: 'reasoning', step, text }),
-          onToolProgress: (info) =>
-            emit({ type: 'tool_progress', step, index: info.index, name: info.name, argBytes: info.argBytes }),
-          isCancelled,
-        }
-      );
-    } catch (err) {
-      if (isCancelled()) {
-        emit({ type: 'cancelled', steps: completedSteps });
-        return {
-          status: 'cancelled',
-          messages,
-          finalText,
-          steps: completedSteps,
-          proposalIds,
-          choices,
-          stepsLog,
-        };
+
+    if (contextPolicy) {
+      const prep = prepareContextMessages(messages, contextPolicy, { compactionCount });
+      messages = prep.messages;
+      if (prep.compacted) {
+        compactionCount += 1;
+        anyCompacted = true;
       }
-      const error = normalizeThrownError(err);
-      emit({ type: 'error', steps: completedSteps, error });
-      return {
-        status: 'error',
-        messages,
-        finalText,
-        steps: completedSteps,
-        proposalIds,
-        choices,
-        error,
-        stepsLog,
-      };
-    }
-    if (isCancelled()) {
-      emit({ type: 'cancelled', steps: completedSteps });
-      return {
-        status: 'cancelled',
-        messages,
-        finalText,
-        steps: completedSteps,
-        proposalIds,
-        choices,
-        stepsLog,
-      };
+      const preparedTelemetry =
+        compactionCount > 0
+          ? computeContextTelemetry(messages, contextPolicy, {
+              prunedCount: prep.prunedCount,
+              compacted: true,
+              compactionCount,
+            })
+          : prep.telemetry;
+      lastTelemetry = preparedTelemetry;
+      emit({
+        type: 'context',
+        step,
+        telemetry: preparedTelemetry,
+        prunedCount: prep.prunedCount,
+        compacted: prep.compacted,
+      });
+      if (prep.compacted) {
+        emit({
+          type: 'context_compacted',
+          step,
+          droppedCount: prep.droppedCount,
+          summaryChars: prep.summary.length,
+        });
+      }
     }
 
+    let response: AgentModelResponse | null = null;
+    let modelError: { code: string; message: string; retryable: boolean } | null = null;
+    let retriesUsed = 0;
+    let overflowRecoveries = 0;
+
+    while (response === null) {
+      let streamedAny = false;
+      try {
+        response = await deps.callModel(
+          { messages, tools },
+          {
+            onDelta: (text) => {
+              if (text) streamedAny = true;
+              emit({ type: 'delta', step, text });
+            },
+            onReasoning: (text) => {
+              if (text) streamedAny = true;
+              emit({ type: 'reasoning', step, text });
+            },
+            onToolProgress: (info) => {
+              streamedAny = true;
+              emit({ type: 'tool_progress', step, index: info.index, name: info.name, argBytes: info.argBytes });
+            },
+            isCancelled,
+          }
+        );
+        break;
+      } catch (err) {
+        if (isCancelled()) return cancelledResult();
+        const error = normalizeThrownError(err);
+        const isOverflow =
+          error.code === 'context_overflow' ||
+          (contextPolicy ? detectContextOverflow(error.message, contextPolicy.overflowPatterns) : false);
+        if (isOverflow && contextPolicy && overflowRecoveries < maxOverflowRecoveries) {
+          overflowRecoveries += 1;
+          const cp = compactMessages(messages, contextPolicy, { force: true });
+          if (cp.compacted) {
+            messages = cp.messages;
+            compactionCount += 1;
+            anyCompacted = true;
+            lastTelemetry = computeContextTelemetry(messages, contextPolicy, {
+              compacted: true,
+              compactionCount,
+            });
+            emit({
+              type: 'context',
+              step,
+              telemetry: lastTelemetry,
+              prunedCount: 0,
+              compacted: true,
+            });
+            emit({
+              type: 'context_compacted',
+              step,
+              droppedCount: cp.droppedCount,
+              summaryChars: cp.summary.length,
+            });
+            continue;
+          }
+        }
+        if (streamedAny) {
+          modelError = error;
+          break;
+        }
+        const retryable =
+          !error.nonRetryable &&
+          Boolean(retryPolicy) &&
+          retriesUsed < maxAttempts - 1 &&
+          Boolean(retryPolicy && retryPolicy.retryableCodes.includes(error.code));
+        if (retryable && retryPolicy) {
+          const delayMs = computeRetryDelayMs(retryPolicy, retriesUsed);
+          retriesUsed += 1;
+          emit({
+            type: 'model_retry',
+            step,
+            attempt: retriesUsed + 1,
+            maxAttempts,
+            delayMs,
+            code: error.code,
+            message: error.message,
+          });
+          await sleepFn(delayMs, isCancelled);
+          if (isCancelled()) return cancelledResult();
+          continue;
+        }
+        modelError = error;
+        break;
+      }
+    }
+
+    if (modelError) return errorResult(modelError);
+    if (!response) return errorResult({ code: 'model_error', message: 'empty_model_response', retryable: false });
+    if (isCancelled()) return cancelledResult();
+
+    const resolvedResponse = response;
+    totalUsage = mergeUsage(totalUsage, resolvedResponse.usage);
+    if (resolvedResponse.finishReason !== undefined) {
+      lastFinishReason = resolvedResponse.finishReason;
+    }
+    lastTruncated =
+      resolvedResponse.truncated === true || resolvedResponse.finishReason === LENGTH_FINISH_REASON;
+
     completedSteps = step;
-    const toolCalls = Array.isArray(response.toolCalls) ? response.toolCalls : [];
+    const toolCalls = Array.isArray(resolvedResponse.toolCalls) ? resolvedResponse.toolCalls : [];
     const assistantMsg: AiChatMessage = {
       role: 'assistant',
-      content: response.content || '',
-      ...(response.reasoning ? { reasoning: response.reasoning } : {}),
+      content: resolvedResponse.content || '',
+      ...(resolvedResponse.reasoning ? { reasoning: resolvedResponse.reasoning } : {}),
       ...(toolCalls.length > 0
         ? {
             toolCalls: toolCalls.map((tc) => ({
@@ -288,9 +475,9 @@ export async function runDocsAiAgent(
     messages.push(assistantMsg);
 
     if (toolCalls.length === 0) {
-      finalText = response.content || '';
+      finalText = resolvedResponse.content || '';
       emit({ type: 'done', finalText, steps: completedSteps, status: 'completed' });
-      return {
+      return decorate({
         status: 'completed',
         messages,
         finalText,
@@ -298,7 +485,7 @@ export async function runDocsAiAgent(
         proposalIds,
         choices,
         stepsLog,
-      };
+      });
     }
 
     let stopRequested = false;
@@ -306,18 +493,7 @@ export async function runDocsAiAgent(
     let turnHadFailure = false;
     let turnTruncatedInvalidArgs = false;
     for (const call of toolCalls) {
-      if (isCancelled()) {
-        emit({ type: 'cancelled', steps: completedSteps });
-        return {
-          status: 'cancelled',
-          messages,
-          finalText,
-          steps: completedSteps,
-          proposalIds,
-          choices,
-          stepsLog,
-        };
-      }
+      if (isCancelled()) return cancelledResult();
       if (stopRequested) {
         const skipped = structuredToolError('SKIPPED_AFTER_STOP', 'stopped for user confirmation');
         messages.push({
@@ -340,7 +516,7 @@ export async function runDocsAiAgent(
 
       const parsed = safeParseToolArgs(call.arguments || '', deps.parseToolArguments);
       if (!parsed.ok) {
-        const truncatedByLength = response.finishReason === 'length';
+        const truncatedByLength = resolvedResponse.finishReason === LENGTH_FINISH_REASON;
         const reasonMsg = truncatedByLength
           ? `arguments_truncated_by_max_tokens: ${parsed.message}`
           : parsed.message;
@@ -416,7 +592,7 @@ export async function runDocsAiAgent(
     }
 
     if (consecutiveFailedTurns >= 2) {
-      finalText = response.content || '';
+      finalText = resolvedResponse.content || '';
       const circuitError = turnTruncatedInvalidArgs
         ? {
             code: 'OUTPUT_TRUNCATED',
@@ -430,23 +606,13 @@ export async function runDocsAiAgent(
               : '工具连续失败已停止自动重试，请修正参数后重试。',
             retryable: false,
           };
-      emit({ type: 'error', steps: completedSteps, error: circuitError });
-      return {
-        status: 'error',
-        messages,
-        finalText,
-        steps: completedSteps,
-        proposalIds,
-        choices,
-        error: circuitError,
-        stepsLog,
-      };
+      return errorResult(circuitError);
     }
 
     if (stopRequested) {
-      finalText = response.content || '';
+      finalText = resolvedResponse.content || '';
       emit({ type: 'done', finalText, steps: completedSteps, status: 'awaiting_confirmation' });
-      return {
+      return decorate({
         status: 'awaiting_confirmation',
         messages,
         finalText,
@@ -454,13 +620,13 @@ export async function runDocsAiAgent(
         proposalIds,
         choices,
         stepsLog,
-      };
+      });
     }
-    finalText = response.content || '';
+    finalText = resolvedResponse.content || '';
   }
 
   emit({ type: 'max_steps', steps: completedSteps });
-  return {
+  return decorate({
     status: 'max_steps',
     messages,
     finalText,
@@ -469,5 +635,5 @@ export async function runDocsAiAgent(
     choices,
     error: { code: 'MAX_STEPS', message: `max_steps_${maxSteps}`, retryable: false },
     stepsLog,
-  };
+  });
 }

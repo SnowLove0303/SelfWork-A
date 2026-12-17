@@ -16,7 +16,26 @@ const TEST_SECRET = 'sk-test-secret-docs-ai-9999';
 const HOOK_SOURCE = `(() => {
   let apiKeyMemory = '';
   let slowAttempt = 0;
+  let stopResendAttempt = 0;
+  let inlineAttempt = 0;
+  let richAttempt = 0;
+  let retryRecoverAttempt = 0;
+  let streamCalls = 0;
+  let lastSystem = '';
   const activeStreams = new Map();
+  try {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText(t) {
+          window.__copiedText = String(t);
+          return Promise.resolve();
+        },
+      },
+    });
+  } catch (err) {
+    // Clipboard override is best-effort in headless Chromium.
+  }
   let configState = {
     providerPreset: 'opencode_go',
     baseUrl: 'https://opencode.ai/zen/go/v1',
@@ -27,6 +46,7 @@ const HOOK_SOURCE = `(() => {
     timeoutMs: 60000,
     autoApplyLowRisk: false,
     defaultLanguage: 'zh-CN',
+    customInstructions: '',
   };
 
   function publicConfig() {
@@ -79,6 +99,9 @@ const HOOK_SOURCE = `(() => {
     getConfig() {
       return publicConfig();
     },
+    getDebug() {
+      return { streamCalls, lastSystem, customInstructions: configState.customInstructions || '' };
+    },
     saveConfig(input) {
       if (input.clearApiKey) {
         apiKeyMemory = '';
@@ -107,6 +130,9 @@ const HOOK_SOURCE = `(() => {
       }
       if (typeof input.defaultLanguage === 'string' && input.defaultLanguage) {
         configState.defaultLanguage = input.defaultLanguage;
+      }
+      if (typeof input.customInstructions === 'string') {
+        configState.customInstructions = input.customInstructions.trim().slice(0, 4000);
       }
       if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
         apiKeyMemory = input.apiKey.trim();
@@ -151,13 +177,19 @@ const HOOK_SOURCE = `(() => {
         message: '已停止生成',
         retryable: false,
       });
-      entry.resolve();
+      if (entry.delayedCancel) {
+        setTimeout(() => entry.resolve(), 450);
+      } else {
+        entry.resolve();
+      }
       return true;
     },
     streamChat({ requestId, request, onEvent }) {
       return new Promise((resolve) => {
+        streamCalls += 1;
         const msgs = Array.isArray(request.messages) ? request.messages : [];
         const systemText = msgs[0]?.role === 'system' ? String(msgs[0].content || '') : '';
+        lastSystem = systemText;
         const nonSystem = msgs.slice(1);
         let lastUserIdx = -1;
         for (let i = nonSystem.length - 1; i >= 0; i -= 1) {
@@ -171,6 +203,28 @@ const HOOK_SOURCE = `(() => {
         const lastTool = toolsAfterUser.length > 0 ? toolsAfterUser[toolsAfterUser.length - 1] : null;
         const activePageId = parseActivePageId(systemText);
         const sel = parseSelection(systemText);
+
+        // 0. Inline selection rewrite (no tools, inline-review system prompt)
+        if (systemText.includes('行内选区改写助手')) {
+          inlineAttempt += 1;
+          const rewrite = inlineAttempt === 1 ? '行内改写建议文本' : '行内改写建议 v2';
+          setTimeout(() => {
+            onEvent({ type: 'delta', requestId, content: rewrite.slice(0, 3) });
+            setTimeout(() => {
+              onEvent({ type: 'delta', requestId, content: rewrite.slice(3) });
+              setTimeout(() => {
+                onEvent({
+                  type: 'done',
+                  requestId,
+                  message: { content: '', toolCalls: [] },
+                  finishReason: 'stop',
+                });
+                resolve();
+              }, 380);
+            }, 20);
+          }, 10);
+          return;
+        }
 
         // 1. Slash generation (no tools passed)
         if (!request.tools || request.tools.length === 0) {
@@ -209,6 +263,29 @@ const HOOK_SOURCE = `(() => {
             emitDone(onEvent, requestId, '慢速生成已完成', []);
             resolve();
           }, 10);
+          return;
+        }
+
+        // 2.1 Stop then immediate resend race (old cancelled run settles late)
+        if (lastUserText.includes('停止后立即重发示例')) {
+          stopResendAttempt += 1;
+          if (stopResendAttempt === 1) {
+            onEvent({ type: 'delta', requestId, content: '旧任务输出中…' });
+            const timer = setTimeout(() => {
+              activeStreams.delete(requestId);
+              emitDone(onEvent, requestId, '旧任务迟到的输出', []);
+              resolve();
+            }, 3000);
+            activeStreams.set(requestId, { onEvent, resolve, timer, delayedCancel: true });
+            return;
+          }
+          onEvent({ type: 'delta', requestId, content: '新任务重新开始…' });
+          const timer = setTimeout(() => {
+            activeStreams.delete(requestId);
+            emitDone(onEvent, requestId, '立即重发已完成', []);
+            resolve();
+          }, 900);
+          activeStreams.set(requestId, { onEvent, resolve, timer });
           return;
         }
 
@@ -267,6 +344,156 @@ const HOOK_SOURCE = `(() => {
                 }),
               },
             ]);
+            resolve();
+          }, 10);
+          return;
+        }
+
+        // 4.5 Rich markdown, citations & XSS sanitization verification
+        if (lastUserText.includes('渲染富文本与引用示例')) {
+          richAttempt += 1;
+          setTimeout(() => {
+            if (richAttempt === 1) {
+              const NL = String.fromCharCode(10);
+              const FENCE = String.fromCharCode(96).repeat(3);
+              const md = [
+                '## 富文本渲染验证',
+                '',
+                '| 项目 | 状态 |',
+                '| --- | --- |',
+                '| 表格 | 正常 |',
+                '',
+                FENCE + 'js',
+                'const safe = 1 < 2 && "ok";',
+                FENCE,
+                '',
+                '行内公式 $E = mc^2$ 与块公式：',
+                '',
+                '$$',
+                'a^2 + b^2 = c^2',
+                '$$',
+                '',
+                '<script>window.__aiXss = 99</script>',
+                '<img src="x" onerror="window.__aiXss = 98">',
+                '[危险链接](javascript:window.__aiXss=7)',
+                '',
+                '[引用文档](swdoc://' + activePageId + '#b_sel)',
+                '[大写引用](SWDOC://' + activePageId + '#b_sel)',
+                '[无效引用](swdoc://missing_page)',
+                '[语法无效引用](swdoc://bad_page!)',
+              ].join(NL);
+              onEvent({ type: 'delta', requestId, content: md.slice(0, 24) });
+              onEvent({ type: 'delta', requestId, content: md.slice(24) });
+              onEvent({
+                type: 'done',
+                requestId,
+                message: { content: md, toolCalls: [] },
+                finishReason: 'stop',
+                usage: { promptTokens: 120, completionTokens: 80, totalTokens: 200 },
+              });
+            } else {
+              emitDone(onEvent, requestId, '重新生成后的回复：安全 Markdown 正常。', []);
+            }
+            resolve();
+          }, 15);
+          return;
+        }
+
+        // 4.6 Truncated output (finishReason=length)
+        if (lastUserText.includes('触发长度截断示例')) {
+          setTimeout(() => {
+            onEvent({ type: 'delta', requestId, content: '截断输出内容…' });
+            onEvent({
+              type: 'done',
+              requestId,
+              message: { content: '截断输出内容…', toolCalls: [] },
+              finishReason: 'length',
+              usage: { totalTokens: 512 },
+            });
+            resolve();
+          }, 10);
+          return;
+        }
+
+        // 4.7 Auth failure error action card
+        if (lastUserText.includes('触发认证失败示例')) {
+          setTimeout(() => {
+            onEvent({
+              type: 'error',
+              requestId,
+              code: 'auth_failed',
+              message: 'API Key 无效或已过期',
+              retryable: false,
+            });
+            resolve();
+          }, 10);
+          return;
+        }
+
+        // 4.8 Context overflow error action card (agent may auto-compact once)
+        if (lastUserText.includes('触发上下文溢出示例')) {
+          setTimeout(() => {
+            onEvent({
+              type: 'error',
+              requestId,
+              code: 'context_overflow',
+              message: '上下文超出模型窗口',
+              retryable: false,
+            });
+            resolve();
+          }, 10);
+          return;
+        }
+
+        // 4.9 Retryable provider error auto-recovery
+        if (lastUserText.includes('触发模型重试恢复示例')) {
+          retryRecoverAttempt += 1;
+          setTimeout(() => {
+            if (retryRecoverAttempt === 1) {
+              onEvent({
+                type: 'error',
+                requestId,
+                code: 'provider_error',
+                message: '上游服务暂时不可用',
+                retryable: true,
+              });
+              resolve();
+            } else {
+              emitDone(onEvent, requestId, '模型重试后已恢复', []);
+              resolve();
+            }
+          }, 10);
+          return;
+        }
+
+        // 4.10 Pending proposal for reload persistence verification
+        if (lastUserText.includes('待持久化提案示例')) {
+          if (!lastTool) {
+            setTimeout(() => {
+              emitDone(onEvent, requestId, '', [
+                {
+                  id: 'tc_persist_' + Date.now(),
+                  name: 'propose_doc_edits',
+                  arguments: JSON.stringify({
+                    pageId: activePageId,
+                    summary: '持久化待确认提案',
+                    operations: [
+                      {
+                        op: 'replace_text',
+                        blockId: 'b_sel',
+                        search: '旧文案',
+                        replacement: '持久化提案已应用',
+                      },
+                    ],
+                  }),
+                },
+              ]);
+              resolve();
+            }, 10);
+            return;
+          }
+          setTimeout(() => {
+            emitDone(onEvent, requestId, '已生成待确认提案。', []);
             resolve();
           }, 10);
           return;
@@ -462,6 +689,23 @@ async function setInputValue(cdp, selector, value) {
   assert.equal(ok, true);
 }
 
+async function setSelectValue(cdp, selector, value) {
+  const ok = await waitFor(
+    cdp,
+    `(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      if (setter) setter.call(el, ${JSON.stringify(value)});
+      else el.value = ${JSON.stringify(value)};
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`,
+    `set select value on ${selector}`
+  );
+  assert.equal(ok, true);
+}
+
 async function sendAiPrompt(cdp, text) {
   await setInputValue(cdp, '[data-testid="ai-input"]', text);
   await clickTestId(cdp, 'ai-send-btn');
@@ -606,6 +850,42 @@ async function main() {
       );
       assert.equal(navCurrent, 'page', 'AI settings nav item should be active');
 
+      // 2.1 New settings affordances: default auto-apply off + opt-in warning + model hints
+      const settingsDefaults = await cdp.evalJson(`({
+        autoApplyChecked: Boolean(document.querySelector('[data-testid="ai-settings-auto-apply"]')?.checked),
+        warning: document.querySelector('[data-testid="ai-settings-auto-apply-warning"]')?.textContent || '',
+        hints: document.querySelector('[data-testid="ai-settings-model-hints"]')?.textContent || '',
+        hasCustomInstructions: Boolean(document.querySelector('[data-testid="ai-settings-custom-instructions"]')),
+        hasSkillTemplate: Boolean(document.querySelector('[data-testid="ai-settings-skill-template"]')),
+      })`);
+      assert.equal(settingsDefaults.autoApplyChecked, false, 'Auto-apply low risk must default off');
+      assert.equal(settingsDefaults.warning.includes('默认关闭'), true, 'Auto-apply opt-in warning must be visible');
+      assert.equal(settingsDefaults.hints.includes('muse-ember-1.1'), true, 'Model hints must show recommended model');
+      assert.equal(settingsDefaults.hasCustomInstructions, true, 'Custom instructions textarea must exist');
+      assert.equal(settingsDefaults.hasSkillTemplate, true, 'Skill template select must exist');
+
+      await clickTestId(cdp, 'ai-settings-preset-custom');
+      await waitFor(
+        cdp,
+        `(() => {
+          const hints = document.querySelector('[data-testid="ai-settings-model-hints"]');
+          return Boolean(hints && !hints.querySelector('[data-testid="ai-settings-model-hint-recommended"]'));
+        })()`,
+        'custom preset must hide empty recommended model button'
+      );
+      await clickTestId(cdp, 'ai-settings-preset-opencode_go');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-settings-model-hint-recommended"]'))`,
+        'recommended model button restored for opencode_go preset'
+      );
+
+      await clickTestId(cdp, 'ai-settings-model-hint-recommended');
+      const hintedModel = await cdp.evalJson(
+        `document.querySelector('[data-testid="ai-settings-model"]')?.value || ''`
+      );
+      assert.equal(hintedModel, 'muse-ember-1.1', 'Clicking recommended model hint must fill model ID');
+
       await clickTestId(cdp, 'ai-settings-fetch-models');
       await waitFor(
         cdp,
@@ -624,6 +904,46 @@ async function main() {
         `document.querySelector('[data-testid="ai-settings-api-key"]')?.value ?? null`
       );
       assert.equal(keyInputAfterSave, '', 'API key input must be cleared after save');
+      await assertNoSecretLeak(cdp);
+
+      // 2.2 Custom instructions + skill template + explicit opt-in toggle persist
+      await setInputValue(cdp, '[data-testid="ai-settings-custom-instructions"]', '回复保持简洁。');
+      await setSelectValue(cdp, '[data-testid="ai-settings-skill-template"]', 'meeting_minutes');
+      await clickTestId(cdp, 'ai-settings-apply-template');
+      const mergedInstructions = await waitFor(
+        cdp,
+        `(() => {
+          const v = document.querySelector('[data-testid="ai-settings-custom-instructions"]')?.value || '';
+          return v.includes('回复保持简洁。') && v.length > '回复保持简洁。'.length ? v : null;
+        })()`,
+        'skill template appended to custom instructions'
+      );
+      assert.equal(mergedInstructions.startsWith('回复保持简洁。'), true, 'Existing custom instructions must be kept');
+      await clickTestId(cdp, 'ai-settings-save');
+      await waitFor(
+        cdp,
+        `window.__SELFWORK_AI_TEST_HOOK__.getConfig().customInstructions.includes('回复保持简洁。')`,
+        'custom instructions saved'
+      );
+      const savedInstructions = await cdp.evalJson(
+        `window.__SELFWORK_AI_TEST_HOOK__.getConfig().customInstructions || ''`
+      );
+      assert.equal(savedInstructions.length > '回复保持简洁。'.length, true, 'Skill template must persist with instructions');
+
+      await clickTestId(cdp, 'ai-settings-auto-apply');
+      await clickTestId(cdp, 'ai-settings-save');
+      await waitFor(
+        cdp,
+        `window.__SELFWORK_AI_TEST_HOOK__.getConfig().autoApplyLowRisk === true`,
+        'explicit auto-apply opt-in persisted'
+      );
+      await clickTestId(cdp, 'ai-settings-auto-apply');
+      await clickTestId(cdp, 'ai-settings-save');
+      await waitFor(
+        cdp,
+        `window.__SELFWORK_AI_TEST_HOOK__.getConfig().autoApplyLowRisk === false`,
+        'auto-apply reset to default off'
+      );
       await assertNoSecretLeak(cdp);
 
       await clickTestId(cdp, 'ai-settings-test');
@@ -884,6 +1204,463 @@ async function main() {
         cdp,
         `(document.querySelector('[data-testid="ai-message-list"]')?.innerText || '').includes('慢速生成已完成')`,
         'retry completed cleanly'
+      );
+
+      // 9.1 Return to doc_main & new session for harness feature verification
+      await clickByText(cdp, '[role="button"]', '主文档 发布复盘', 'switch back to doc_main for harness checks');
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('旧文案 需要润色')`,
+        'doc_main ready for harness checks'
+      );
+      await clickTestId(cdp, 'ai-new-session');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-empty-hint"]'))`, 'new session for harness checks');
+
+      // 9.1.1 Stop then immediate resend must not let the cancelled run clobber the new stream
+      const blocksBeforeResend = JSON.stringify(await readBlocksStorage(cdp, 'doc_main'));
+      await sendAiPrompt(cdp, '停止后立即重发示例');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-stop-btn"]'))`, 'stop button visible before resend race');
+      await clickTestId(cdp, 'ai-stop-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-stopped-status"]'))`, 'stopped status visible before resend');
+      await sendAiPrompt(cdp, '停止后立即重发示例');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-stop-btn"]'))`, 'second stream stop button visible');
+      await sleep(650);
+      const midResendRace = await cdp.evalJson(`(() => {
+        const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+        const last = list[list.length - 1];
+        return {
+          hasStopBtn: Boolean(document.querySelector('[data-testid="ai-stop-btn"]')),
+          lastStatus: last ? last.getAttribute('data-status') || '' : '',
+          lastText: last ? last.innerText || '' : '',
+        };
+      })()`);
+      assert.equal(midResendRace.hasStopBtn, true, 'New stream must stay active after old cancelled run settles');
+      assert.equal(midResendRace.lastStatus, 'streaming', 'New assistant message must remain streaming');
+      await waitFor(
+        cdp,
+        `(() => {
+          const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+          const last = list[list.length - 1];
+          return Boolean(last && last.getAttribute('data-status') === 'done' && (last.innerText || '').includes('立即重发已完成'));
+        })()`,
+        'resend completed cleanly'
+      );
+      const resendDone = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="ai-stop-btn"]'))`);
+      assert.equal(resendDone, false, 'Stop button must hide after resend completes');
+      const blocksAfterResend = JSON.stringify(await readBlocksStorage(cdp, 'doc_main'));
+      assert.equal(blocksAfterResend, blocksBeforeResend, 'Stop+resend race must not mutate document blocks');
+
+      // 9.2 Rich markdown (table/code/math), XSS sanitization, citations & navigation
+      await sendAiPrompt(cdp, '渲染富文本与引用示例');
+      await waitFor(
+        cdp,
+        `(() => {
+          const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+          const last = list[list.length - 1];
+          return Boolean(last && last.getAttribute('data-status') === 'done' && (last.innerText || '').includes('富文本渲染验证') && last.querySelector('[data-testid="ai-citation-link"]'));
+        })()`,
+        'rich markdown message done'
+      );
+      const richState = await cdp.evalJson(`(() => {
+        const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+        const last = list[list.length - 1];
+        const md = last ? last.querySelector('[data-testid="ai-markdown"]') : null;
+        const citationLink = md ? md.querySelector('[data-testid="ai-citation-link"]') : null;
+        const citationLinkCount = md ? md.querySelectorAll('[data-testid="ai-citation-link"]').length : -1;
+        const citationItems = Array.from(document.querySelectorAll('[data-testid="ai-citation-item"]')).map((el) => ({
+          valid: el.getAttribute('data-valid'),
+          page: el.getAttribute('data-citation-page'),
+          block: el.getAttribute('data-citation-block'),
+        }));
+        const badAttrs = md ? Array.from(md.querySelectorAll('*')).some((el) =>
+          Array.from(el.attributes).some((a) => a.name.toLowerCase().startsWith('on'))
+        ) : true;
+        const jsHrefs = md ? Array.from(md.querySelectorAll('a')).filter((a) => {
+          const h = (a.getAttribute('href') || '').trim().toLowerCase();
+          return h.startsWith('javascript:') || h.startsWith('data:') || h.startsWith('vbscript:');
+        }).length : -1;
+        return {
+          hasMarkdown: Boolean(md),
+          hasTable: Boolean(md && md.querySelector('table')),
+          hasCode: Boolean(md && md.querySelector('pre code')),
+          hasKatex: Boolean(md && md.querySelector('.katex')),
+          hasCitationLink: Boolean(citationLink),
+          citationLinkCount,
+          citationPage: citationLink ? citationLink.getAttribute('data-swdoc-page') : '',
+          citationBlock: citationLink ? citationLink.getAttribute('data-swdoc-block') : '',
+          hasInvalidCitation: Boolean(md && md.querySelector('[data-testid="ai-citation-invalid"]')),
+          scriptCount: md ? md.querySelectorAll('script').length : -1,
+          badAttrs,
+          jsHrefs,
+          xss: window.__aiXss ?? null,
+          citationItems,
+        };
+      })()`);
+      assert.equal(richState.hasMarkdown, true, 'Assistant response must render markdown container');
+      assert.equal(richState.hasTable, true, 'Markdown table must render');
+      assert.equal(richState.hasCode, true, 'Fenced code block must render');
+      assert.equal(richState.hasKatex, true, 'KaTeX math must render');
+      assert.equal(richState.hasCitationLink, true, 'swdoc citation link must render');
+      assert.ok(richState.citationLinkCount >= 2, `Uppercase SWDOC citation link must render too (got ${richState.citationLinkCount})`);
+      assert.equal(richState.citationPage, 'doc_main', 'Citation link must target cited page');
+      assert.equal(richState.citationBlock, 'b_sel', 'Citation link must target cited block');
+      assert.equal(richState.hasInvalidCitation, true, 'Invalid citation must be marked');
+      const invalidCitationClick = await cdp.evalJson(`(() => {
+        const md = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]')).pop()?.querySelector('[data-testid="ai-markdown"]');
+        const link = md?.querySelector('[data-testid="ai-citation-invalid"]');
+        if (!link) return { found: false, defaultPrevented: false };
+        const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+        link.dispatchEvent(ev);
+        return { found: true, defaultPrevented: ev.defaultPrevented };
+      })()`);
+      assert.equal(invalidCitationClick.found, true, 'Invalid citation anchor must be present');
+      assert.equal(invalidCitationClick.defaultPrevented, true, 'Clicking invalid citation anchor must prevent default');
+      assert.equal(richState.scriptCount, 0, 'Script tags must be stripped');
+      assert.equal(richState.badAttrs, false, 'Inline event handler attributes must be stripped');
+      assert.equal(richState.jsHrefs, 0, 'Unsafe href schemes must be neutralized');
+      assert.equal(richState.xss, null, 'XSS payload must never execute');
+      assert.equal(
+        richState.citationItems.some((c) => c.valid === 'true' && c.page === 'doc_main' && c.block === 'b_sel'),
+        true,
+        'Valid citation item must be listed'
+      );
+      assert.equal(
+        richState.citationItems.some((c) => c.valid === 'false'),
+        true,
+        'Invalid citation item must be listed as invalid'
+      );
+      const customInSystem = await cdp.evalJson(
+        `window.__SELFWORK_AI_TEST_HOOK__.getDebug().lastSystem.includes('回复保持简洁。')`
+      );
+      assert.equal(customInSystem, true, 'Custom instructions must be sent in system prompt');
+
+      const citationClicked = await cdp.evalJson(`(() => {
+        const md = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]')).pop()?.querySelector('[data-testid="ai-markdown"]');
+        const link = md?.querySelector('[data-testid="ai-citation-link"]');
+        if (!link) return false;
+        link.click();
+        return true;
+      })()`);
+      assert.equal(citationClicked, true, 'Citation link must be clickable');
+      await waitFor(
+        cdp,
+        `Boolean(document.getElementById('block-b_sel')?.classList.contains('ring-2'))`,
+        'citation navigation highlights target block'
+      );
+
+      // 9.3 Per-message copy & regenerate
+      await cdp.evalJson(`(window.__copiedText = null, true)`);
+      await clickTestId(cdp, 'ai-msg-copy', { last: true });
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-msg-copy-status"]'))`,
+        'copy status shown'
+      );
+      const copiedText = await cdp.evalJson(`window.__copiedText || ''`);
+      assert.equal(copiedText.includes('富文本渲染验证'), true, 'Copy must write assistant content to clipboard');
+
+      await clickTestId(cdp, 'ai-msg-retry', { last: true });
+      await waitFor(
+        cdp,
+        `(() => {
+          const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+          if (list.length < 2) return false;
+          const last = list[list.length - 1];
+          return last.getAttribute('data-status') === 'done' && (last.innerText || '').includes('重新生成后的回复');
+        })()`,
+        'per-message regenerate completed'
+      );
+
+      // 9.4 Output length truncation notice
+      await sendAiPrompt(cdp, '触发长度截断示例');
+      await waitFor(
+        cdp,
+        `(() => {
+          const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+          const last = list[list.length - 1];
+          return Boolean(last && last.getAttribute('data-status') === 'done' && (last.innerText || '').includes('截断输出内容') && last.querySelector('[data-testid="ai-output-truncated"]'));
+        })()`,
+        'truncated output notice'
+      );
+
+      // 9.5 Error action cards & retryable recovery
+      await sendAiPrompt(cdp, '触发认证失败示例');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-error-box"][data-error-code="auth_failed"]'))`,
+        'auth failure error card'
+      );
+      const authCard = await cdp.evalJson(`(() => {
+        const box = document.querySelector('[data-testid="ai-error-box"][data-error-code="auth_failed"]');
+        return {
+          action: box?.getAttribute('data-error-action') || '',
+          hasSettingsBtn: Boolean(box?.querySelector('[data-testid="ai-error-open-settings"]')),
+          hint: box?.querySelector('[data-testid="ai-error-hint"]')?.textContent || '',
+        };
+      })()`);
+      assert.equal(authCard.action, 'open-settings', 'auth_failed card must direct to settings');
+      assert.equal(authCard.hasSettingsBtn, true, 'auth_failed card must show open settings button');
+      assert.equal(authCard.hint.length > 0, true, 'auth_failed card must show actionable hint');
+      await clickTestId(cdp, 'ai-error-open-settings');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-settings-section"]'))`, 'error card opens AI settings');
+      await clickTestId(cdp, 'settings-modal-close-btn');
+      await waitFor(cdp, `!document.querySelector('[data-testid="global-settings-modal"]')`, 'settings closed after error card action');
+
+      await sendAiPrompt(cdp, '触发上下文溢出示例');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-error-box"][data-error-code="context_overflow"]'))`,
+        'context overflow error card',
+        9000
+      );
+      const overflowCard = await cdp.evalJson(`(() => {
+        const box = document.querySelector('[data-testid="ai-error-box"][data-error-code="context_overflow"]');
+        return {
+          action: box?.getAttribute('data-error-action') || '',
+          hasCompactBtn: Boolean(box?.querySelector('[data-testid="ai-error-compact-btn"]')),
+        };
+      })()`);
+      assert.equal(overflowCard.action, 'compact', 'context_overflow card must direct to compact');
+      assert.equal(overflowCard.hasCompactBtn, true, 'context_overflow card must show compact button');
+      await clickTestId(cdp, 'ai-error-compact-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-context-compacted-notice"]'))`, 'compact notice shown from error card');
+
+      await sendAiPrompt(cdp, '触发模型重试恢复示例');
+      await waitFor(
+        cdp,
+        `(() => {
+          const list = Array.from(document.querySelectorAll('[data-testid="ai-msg-assistant"]'));
+          const last = list[list.length - 1];
+          return Boolean(last && last.getAttribute('data-status') === 'done' && (last.innerText || '').includes('模型重试后已恢复'));
+        })()`,
+        'retryable model error recovered after backoff',
+        9000
+      );
+
+      // 9.6 Context telemetry & manual /compact (no model call)
+      const meterBefore = await cdp.evalJson(`(() => {
+        const el = document.querySelector('[data-testid="ai-context-meter"]');
+        return el ? {
+          ratio: el.getAttribute('data-usage-ratio'),
+          saturated: el.getAttribute('data-saturated'),
+          compacted: el.getAttribute('data-compacted'),
+        } : null;
+      })()`);
+      assert.equal(Boolean(meterBefore && meterBefore.ratio !== null), true, 'Context telemetry meter must render');
+      assert.equal(Number(meterBefore.ratio) > 0, true, 'Context usage ratio must be positive');
+      const callsBeforeCompact = await cdp.evalJson(
+        `window.__SELFWORK_AI_TEST_HOOK__.getDebug().streamCalls`
+      );
+      await sendAiPrompt(cdp, '/compact');
+      await waitFor(
+        cdp,
+        `document.querySelector('[data-testid="ai-input"]')?.value === '' && (document.querySelector('[data-testid="ai-context-compacted-notice"]')?.textContent || '').includes('未调用模型') && !document.querySelector('[data-testid="ai-stop-btn"]')`,
+        'manual /compact handled'
+      );
+      const compactState = await cdp.evalJson(`(() => {
+        const meter = document.querySelector('[data-testid="ai-context-meter"]');
+        return {
+          notice: document.querySelector('[data-testid="ai-context-compacted-notice"]')?.textContent || '',
+          compacted: meter?.getAttribute('data-compacted') || '',
+          inputValue: document.querySelector('[data-testid="ai-input"]')?.value ?? null,
+          calls: window.__SELFWORK_AI_TEST_HOOK__.getDebug().streamCalls,
+        };
+      })()`);
+      assert.equal(compactState.calls, callsBeforeCompact, '/compact must not call the model');
+      assert.equal(compactState.inputValue, '', '/compact must clear the input');
+      assert.equal(compactState.notice.includes('未调用模型'), true, '/compact must show compaction notice');
+      assert.equal(compactState.compacted, 'true', 'Telemetry must mark context compacted');
+
+      // 9.7 Inline selection review: streaming preview, discard, try-again, accept, undo
+      await selectBlockSubstring(cdp, 'b_sel', '需要润色');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="floating-ai-btn"]'))`, 'floating AI button for inline review');
+      await clickTestId(cdp, 'floating-ai-btn');
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="ai-selection-chip"]')?.textContent || '').includes('需要润色')`,
+        'selection chip for inline review'
+      );
+      await clickTestId(cdp, 'ai-inline-review-btn');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-inline-review"][data-status="streaming"]'))`,
+        'inline review streaming'
+      );
+      await waitFor(
+        cdp,
+        `(() => {
+          const card = document.querySelector('[data-testid="ai-inline-review"]');
+          return Boolean(card && card.getAttribute('data-status') === 'ready' && (card.querySelector('[data-testid="ai-inline-preview"]')?.textContent || '').includes('行内改写建议文本'));
+        })()`,
+        'inline review preview ready',
+        9000
+      );
+      await clickTestId(cdp, 'ai-inline-discard');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-inline-review"][data-status="discarded"]') && document.querySelector('[data-testid="ai-inline-discarded"]'))`,
+        'inline review discarded'
+      );
+      const blocksAfterInlineDiscard = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksAfterInlineDiscard.find((b) => b.id === 'b_sel')?.content,
+        '旧文案 需要润色',
+        'Discarding inline review must leave document untouched'
+      );
+
+      await clickTestId(cdp, 'ai-inline-retry');
+      await waitFor(
+        cdp,
+        `(() => {
+          const card = document.querySelector('[data-testid="ai-inline-review"]');
+          return Boolean(card && card.getAttribute('data-status') === 'ready' && (card.querySelector('[data-testid="ai-inline-preview"]')?.textContent || '').includes('行内改写建议 v2'));
+        })()`,
+        'inline review retry ready with new suggestion',
+        9000
+      );
+      await clickTestId(cdp, 'ai-inline-accept');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-inline-review"][data-status="applied"]') && document.querySelector('[data-testid="ai-inline-applied"]'))`,
+        'inline review applied'
+      );
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('行内改写建议 v2')`,
+        'inline review accepted into canvas'
+      );
+      const blocksAfterInlineAccept = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksAfterInlineAccept.find((b) => b.id === 'b_sel')?.content.includes('行内改写建议 v2'),
+        true,
+        'Accepting inline review must update the selected block'
+      );
+      await clickTestId(cdp, 'ai-inline-undo');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-inline-review"][data-status="undone"]') && document.querySelector('[data-testid="ai-inline-undone"]'))`,
+        'inline review undone'
+      );
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('旧文案 需要润色')`,
+        'inline review undo restored canvas'
+      );
+      const blocksAfterInlineUndo = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksAfterInlineUndo.find((b) => b.id === 'b_sel')?.content,
+        '旧文案 需要润色',
+        'Undo inline review must restore the selected block'
+      );
+      await clickTestId(cdp, 'ai-inline-close');
+      await waitFor(cdp, `!document.querySelector('[data-testid="ai-inline-review"]')`, 'inline review closed');
+
+      // 9.8 No-model preflight: notice, disabled send, Enter yields model_required without network
+      const callsBeforeNoModel = await cdp.evalJson(
+        `window.__SELFWORK_AI_TEST_HOOK__.getDebug().streamCalls`
+      );
+      await clickTestId(cdp, 'ai-settings-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-settings-section"]'))`, 'settings open for no-model test');
+      await setInputValue(cdp, '[data-testid="ai-settings-model"]', '');
+      await clickTestId(cdp, 'ai-settings-save');
+      await waitFor(cdp, `window.__SELFWORK_AI_TEST_HOOK__.getConfig().model === ''`, 'empty model persisted');
+      await clickTestId(cdp, 'settings-modal-close-btn');
+      await waitFor(cdp, `!document.querySelector('[data-testid="global-settings-modal"]')`, 'settings closed for no-model test');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-no-model-notice"]'))`, 'no-model notice shown');
+      await setInputValue(cdp, '[data-testid="ai-input"]', '没有模型时发送');
+      const sendDisabledNoModel = await cdp.evalJson(
+        `Boolean(document.querySelector('[data-testid="ai-send-btn"]')?.disabled)`
+      );
+      assert.equal(sendDisabledNoModel, true, 'Send must stay disabled without model');
+      await cdp.evalJson(`(() => {
+        const el = document.querySelector('[data-testid="ai-input"]');
+        if (!el) return false;
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-error-box"][data-error-code="model_required"]'))`,
+        'model_required preflight error card'
+      );
+      const preflightState = await cdp.evalJson(`(() => {
+        const box = document.querySelector('[data-testid="ai-error-box"][data-error-code="model_required"]');
+        return {
+          action: box?.getAttribute('data-error-action') || '',
+          input: document.querySelector('[data-testid="ai-input"]')?.value ?? null,
+          calls: window.__SELFWORK_AI_TEST_HOOK__.getDebug().streamCalls,
+        };
+      })()`);
+      assert.equal(preflightState.action, 'open-settings', 'model_required must direct to settings');
+      assert.equal(preflightState.input, '没有模型时发送', 'Preflight error must preserve user input');
+      assert.equal(preflightState.calls, callsBeforeNoModel, 'Preflight error must not call the model');
+
+      await clickTestId(cdp, 'ai-settings-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-settings-section"]'))`, 'settings open to restore model');
+      await setInputValue(cdp, '[data-testid="ai-settings-model"]', 'mock-model');
+      await clickTestId(cdp, 'ai-settings-save');
+      await waitFor(cdp, `window.__SELFWORK_AI_TEST_HOOK__.getConfig().model === 'mock-model'`, 'model restored');
+      await clickTestId(cdp, 'settings-modal-close-btn');
+      await waitFor(cdp, `!document.querySelector('[data-testid="global-settings-modal"]')`, 'settings closed after restore');
+      await waitFor(cdp, `!document.querySelector('[data-testid="ai-no-model-notice"]')`, 'no-model notice cleared');
+      await setInputValue(cdp, '[data-testid="ai-input"]', '');
+
+      // 9.9 Pending proposal survives reload and can still be applied
+      await clickTestId(cdp, 'ai-new-session');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="ai-empty-hint"]'))`, 'new session before persistence test');
+      await sendAiPrompt(cdp, '待持久化提案示例');
+      await waitFor(
+        cdp,
+        `document.querySelectorAll('[data-testid="ai-proposal-card"][data-proposal-status="pending"]').length === 1`,
+        'pending proposal created before reload'
+      );
+      const persistedProposalId = await cdp.evalJson(
+        `document.querySelector('[data-testid="ai-proposal-card"][data-proposal-status="pending"]')?.getAttribute('data-proposal-id') || ''`
+      );
+      assert.equal(persistedProposalId.length > 0, true, 'Proposal id must exist');
+      const blocksBeforeReloadApply = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksBeforeReloadApply.find((b) => b.id === 'b_sel')?.content.includes('持久化提案已应用'),
+        false,
+        'Pending proposal must not mutate document before apply'
+      );
+
+      await cdp.send('Page.reload', { ignoreCache: false });
+      await waitFor(cdp, `document.querySelectorAll('aside nav button').length >= 4`, 'app remount before proposal restore');
+      await clickByText(cdp, 'aside nav button', '文档表格', 'Docs nav after reload for proposal restore');
+      await clickByText(cdp, '[role="button"]', '主文档 发布复盘', 'select doc_main after reload');
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('旧文案 需要润色')`,
+        'doc_main ready after reload'
+      );
+      await clickTestId(cdp, 'docs-ai-toggle-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="docs-ai-panel"]'))`, 'AI panel reopened after reload');
+      await clickTestId(cdp, 'ai-history-btn');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-session-menu"]')) && document.querySelectorAll('[data-testid="ai-session-item"]').length >= 1`,
+        'session list after reload'
+      );
+      await clickTestId(cdp, 'ai-session-item');
+      const proposalSelector = `[data-testid="ai-proposal-card"][data-proposal-id="${persistedProposalId}"][data-proposal-status="pending"]`;
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector(${JSON.stringify(proposalSelector)}))`,
+        'pending proposal restored after reload'
+      );
+      await clickTestId(cdp, 'ai-proposal-apply', { withinSelector: proposalSelector });
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('持久化提案已应用')`,
+        'restored proposal applied after reload'
+      );
+      const blocksAfterReloadApply = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksAfterReloadApply.find((b) => b.id === 'b_sel')?.content,
+        '持久化提案已应用 需要润色',
+        'Restored proposal apply must persist block update'
       );
 
       // 10. Session history, audit log, secret check, reload persistence

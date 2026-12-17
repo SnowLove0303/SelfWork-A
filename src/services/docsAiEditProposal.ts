@@ -1,0 +1,211 @@
+/**
+ * L3 Service: propose_doc_edits / propose_create_document tool handlers.
+ * Expects arguments already normalized via L1 `DOCS_AI_ARG_NORMALIZE_CONFIG` ACL.
+ */
+import type { DocsAiHost, DocsAiProposal } from '../types/docsAi.ts';
+import { DOCS_AI_POLICY } from '../components/docs/ai/docsAiCatalog.ts';
+import {
+  applyDocEditOperations,
+  computeBlocksSignature,
+  diffBlockSnapshots,
+  shouldAutoApplyProposal,
+} from '../utils/docEditEngine.ts';
+import { parseMarkdownToDocBlocks } from '../utils/docMarkdownBlockEngine.ts';
+import { DOC_TEMPLATES } from './docTemplates.ts';
+import { persistProposal } from './docsAiPersistence.ts';
+import {
+  applyProposal,
+  registerProposal,
+} from './docsAiProposalStore.ts';
+import {
+  cloneBlocks,
+  findLivePage,
+  genId,
+  resolvePageBlocks,
+  strArg,
+  toolError,
+  toolOk,
+  type ToolOutcome,
+} from './docsAiRuntimeContext.ts';
+
+export interface DocsAiToolExecutorOptions {
+  autoApplyLowRisk?: boolean;
+}
+
+export async function runProposeDocEdits(
+  host: DocsAiHost,
+  args: Record<string, unknown>,
+  options: DocsAiToolExecutorOptions = {}
+): Promise<ToolOutcome> {
+  const pageId = (strArg(args, 'pageId') || '').trim();
+  if (!pageId) return toolError('OPERATION_INVALID', 'pageId_required');
+  const page = findLivePage(host, pageId);
+  if (!page) return toolError('PAGE_NOT_FOUND', pageId);
+  const rawOps = Array.isArray(args.operations)
+    ? (args.operations as unknown[])
+    : args.operations && typeof args.operations === 'object'
+      ? [args.operations]
+      : [];
+  if (rawOps.length === 0) return toolError('OPERATION_INVALID', 'operations_required');
+
+  const expandedOps: unknown[] = [];
+  for (const rawOp of rawOps) {
+    if (rawOp && typeof rawOp === 'object' && (rawOp as Record<string, unknown>).op === 'insert_template') {
+      const opObj = rawOp as Record<string, unknown>;
+      const templateId = String(opObj.templateId || '').trim();
+      const tmpl = DOC_TEMPLATES.find((t) => t.id === templateId);
+      if (!tmpl) return toolError('TEMPLATE_NOT_FOUND', templateId || 'empty');
+      const tplBlocks = tmpl.buildBlocks(pageId);
+      const insertOp: Record<string, unknown> = {
+        op: 'insert_blocks',
+        blocks: tplBlocks.map((b) => ({
+          blockType: b.blockType,
+          content: b.content,
+          properties: b.properties,
+          format: b.format,
+        })),
+      };
+      if (typeof opObj.replaceBlockId === 'string' && opObj.replaceBlockId) insertOp.replaceBlockId = opObj.replaceBlockId;
+      if (typeof opObj.afterBlockId === 'string' && opObj.afterBlockId) insertOp.afterBlockId = opObj.afterBlockId;
+      if (typeof opObj.beforeBlockId === 'string' && opObj.beforeBlockId) insertOp.beforeBlockId = opObj.beforeBlockId;
+      expandedOps.push(insertOp);
+    } else {
+      expandedOps.push(rawOp);
+    }
+  }
+
+  const currentBlocks = cloneBlocks(await resolvePageBlocks(host, pageId));
+  const now = Date.now();
+  const res = applyDocEditOperations(currentBlocks, expandedOps, {
+    pageId,
+    now,
+    idFactory: () => genId('blk_ai'),
+    maxBlocks: DOCS_AI_POLICY.maxBlocks,
+  });
+  if (!res.ok) {
+    return toolError(res.code, res.message);
+  }
+
+  const summary =
+    (strArg(args, 'summary') || '').trim() || `文档修改（${res.operationsSummary.length} 步）`;
+  const proposal: DocsAiProposal = {
+    id: genId('prop'),
+    kind: 'edit',
+    pageId,
+    pageTitle: page.title || '未命名笔记',
+    summary: summary.slice(0, 160),
+    operationsSummary: res.operationsSummary,
+    risk: res.risk,
+    diff: res.diff,
+    beforeBlocks: cloneBlocks(currentBlocks),
+    nextBlocks: cloneBlocks(res.nextBlocks),
+    baseSignature: computeBlocksSignature(currentBlocks),
+    nextSignature: computeBlocksSignature(res.nextBlocks),
+    ...(res.sideEffects ? { sideEffects: res.sideEffects } : {}),
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  };
+  registerProposal(proposal);
+
+  let autoApplied = false;
+  if (shouldAutoApplyProposal(proposal.risk, { autoApplyLowRisk: options.autoApplyLowRisk === true })) {
+    const applied = await applyProposal(proposal.id, host, { actor: 'auto-policy' });
+    if (applied.ok) {
+      proposal.autoApplied = true;
+      autoApplied = true;
+      persistProposal(proposal);
+    }
+  }
+
+  return toolOk(
+    {
+      proposalId: proposal.id,
+      risk: proposal.risk,
+      summary: proposal.summary,
+      operationsSummary: proposal.operationsSummary,
+      diff: proposal.diff.slice(0, 16),
+      autoApplied,
+    },
+    {
+      proposalId: proposal.id,
+      stopAgent: true,
+      summary: autoApplied ? `已按低风险策略应用：${proposal.summary}` : `待确认：${proposal.summary}`,
+    }
+  );
+}
+
+export async function runProposeCreateDocument(
+  host: DocsAiHost,
+  args: Record<string, unknown>
+): Promise<ToolOutcome> {
+  const title = (strArg(args, 'title') || '').trim();
+  if (!title) return toolError('OPERATION_INVALID', 'title_required');
+  if (title.length > 120) return toolError('OPERATION_INVALID', 'title_too_long');
+  const markdown = strArg(args, 'markdown') ?? '';
+  if (markdown.length > 60000) return toolError('OPERATION_INVALID', 'markdown_too_large');
+  const partitions = host.getPartitions();
+  const requestedPart = (strArg(args, 'partitionId') || '').trim();
+  let partitionId: string;
+  if (requestedPart) {
+    if (partitions.length > 0 && !partitions.some((p) => p.id === requestedPart)) {
+      return toolError('PARTITION_NOT_FOUND', requestedPart);
+    }
+    partitionId = requestedPart;
+  } else {
+    const activeId = host.getActivePageId();
+    const activePage = activeId ? host.getPages().find((p) => p.id === activeId) : null;
+    partitionId = activePage?.partitionId || partitions[0]?.id || 'part_private';
+  }
+
+  const now = Date.now();
+  let previewBlocks = parseMarkdownToDocBlocks(markdown, {
+    pageId: '__preview__',
+    idFactory: () => genId('blk_preview'),
+    now,
+  });
+  if (previewBlocks.length === 0) {
+    previewBlocks = [
+      {
+        id: genId('blk_preview'),
+        pageId: '__preview__',
+        blockType: 'p',
+        content: '',
+        sortOrder: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+  }
+  const diff = diffBlockSnapshots([], previewBlocks);
+  const reason = (strArg(args, 'reason') || '').trim();
+  const proposal: DocsAiProposal = {
+    id: genId('prop'),
+    kind: 'create',
+    title,
+    partitionId,
+    summary: (reason || `新建文档《${title}》`).slice(0, 160),
+    operationsSummary: [`create_document:${previewBlocks.length}`],
+    risk: 'medium',
+    diff,
+    createMarkdown: markdown,
+    createBlocks: previewBlocks,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  };
+  registerProposal(proposal);
+  return toolOk(
+    {
+      proposalId: proposal.id,
+      risk: proposal.risk,
+      title,
+      blockCount: previewBlocks.length,
+    },
+    {
+      proposalId: proposal.id,
+      stopAgent: true,
+      summary: `待确认新建：${title}`,
+    }
+  );
+}

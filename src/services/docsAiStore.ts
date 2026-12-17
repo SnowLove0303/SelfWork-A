@@ -4,9 +4,46 @@
  */
 import type { DocsAiAuditEntry, DocsAiSession, DocsAiUiMessage } from '../types/docsAi.ts';
 import { DOCS_AI_POLICY } from '../components/docs/ai/docsAiCatalog.ts';
+import {
+  DOCS_AI_POLICY_VERSION,
+  DOCS_AI_RUNTIME_PERSIST_POLICY,
+} from '../components/docs/ai/docsAiPolicies.ts';
+import { sanitizeHistoryMessages } from '../utils/docsAiContextEngine.ts';
+import {
+  clearPersistedRuntimeStates,
+  hasDesktopRuntime,
+  hydratePersistedRuntimeStatesAsync,
+  loadLocalRuntimeStates,
+  mergeLocalRuntimeStates,
+  persistRuntimeState,
+  removePersistedRuntimeState,
+  sanitizeCitationsField,
+  sanitizeTelemetryField,
+  sanitizeUsageField,
+  type DocsAiPersistedRuntimeState,
+} from './docsAiPersistence.ts';
 
 export const DOCS_AI_SESSIONS_KEY = 'selfwork_docs_ai_sessions_v1';
 export const DOCS_AI_AUDIT_KEY = 'selfwork_docs_ai_audit_v1';
+
+const storeListeners = new Set<() => void>();
+
+export function subscribeDocsAiStore(listener: () => void): () => void {
+  storeListeners.add(listener);
+  return () => {
+    storeListeners.delete(listener);
+  };
+}
+
+function notifyStoreListeners(): void {
+  for (const listener of Array.from(storeListeners)) {
+    try {
+      listener();
+    } catch (err) {
+      console.warn('[docsAiStore] listener failed:', err);
+    }
+  }
+}
 
 function safeStorage(): Storage | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
@@ -19,18 +56,29 @@ function sanitizeMessage(raw: unknown): DocsAiUiMessage | null {
   if (typeof m.id !== 'string' || !m.id) return null;
   if (m.role !== 'user' && m.role !== 'assistant') return null;
   const steps = Array.isArray(m.steps)
-    ? m.steps.map((s) => ({
-        id: String(s.id || ''),
-        callId: String(s.callId || ''),
-        tool: String(s.tool || ''),
-        label: String(s.label || ''),
-        argsSummary: String(s.argsSummary || ''),
-        status: s.status === 'error' ? 'error' : s.status === 'running' ? 'done' : 'done',
-        ...(s.summary ? { summary: String(s.summary) } : {}),
-        ...(s.errorCode ? { errorCode: String(s.errorCode) } : {}),
-        ...(s.proposalId ? { proposalId: String(s.proposalId) } : {}),
-      }))
+    ? m.steps
+        .filter((s) => Boolean(s && typeof s === 'object'))
+        .slice(0, DOCS_AI_RUNTIME_PERSIST_POLICY.maxStepsPerMessage)
+        .map((s) => ({
+          id: String(s.id || ''),
+          callId: String(s.callId || ''),
+          tool: String(s.tool || ''),
+          label: String(s.label || ''),
+          argsSummary: String(s.argsSummary || ''),
+          status: s.status === 'error' ? 'error' : s.status === 'running' ? 'done' : 'done',
+          ...(s.summary ? { summary: String(s.summary) } : {}),
+          ...(s.errorCode ? { errorCode: String(s.errorCode) } : {}),
+          ...(s.proposalId ? { proposalId: String(s.proposalId) } : {}),
+          ...(Array.isArray(s.argsRepaired) && s.argsRepaired.length > 0
+            ? { argsRepaired: s.argsRepaired.filter((r): r is string => typeof r === 'string').slice(0, 12) }
+            : {}),
+        }))
     : undefined;
+  const citations = sanitizeCitationsField(m.citations);
+  const usage = sanitizeUsageField(m.usage);
+  const contextTelemetry = sanitizeTelemetryField(m.contextTelemetry);
+  const finishReason =
+    typeof m.finishReason === 'string' || m.finishReason === null ? m.finishReason : undefined;
   return {
     id: m.id,
     role: m.role,
@@ -40,8 +88,17 @@ function sanitizeMessage(raw: unknown): DocsAiUiMessage | null {
     ...(m.status ? { status: m.status === 'streaming' ? 'stopped' : m.status } : {}),
     ...(steps && steps.length > 0 ? { steps: steps as DocsAiUiMessage['steps'] } : {}),
     ...(typeof m.proposalId === 'string' && m.proposalId ? { proposalId: m.proposalId } : {}),
-    ...(Array.isArray(m.choices) && m.choices.length > 0 ? { choices: m.choices.slice(0, 12) } : {}),
+    ...(Array.isArray(m.choices) && m.choices.length > 0
+      ? { choices: m.choices.slice(0, DOCS_AI_RUNTIME_PERSIST_POLICY.maxChoicesPerMessage) }
+      : {}),
     ...(m.error ? { error: m.error } : {}),
+    ...(citations ? { citations } : {}),
+    ...(usage ? { usage } : {}),
+    ...(finishReason !== undefined ? { finishReason } : {}),
+    ...(contextTelemetry ? { contextTelemetry } : {}),
+    ...(m.source === 'chat' || m.source === 'slash' || m.source === 'inline'
+      ? { source: m.source }
+      : {}),
   };
 }
 
@@ -53,6 +110,17 @@ function sanitizeSession(raw: unknown): DocsAiSession | null {
     ? s.messages.map(sanitizeMessage).filter((m): m is DocsAiUiMessage => Boolean(m))
     : [];
   const capped = messages.slice(-DOCS_AI_POLICY.maxMessagesPerSession);
+  const rawHistory = Array.isArray(s.llmHistory)
+    ? s.llmHistory.filter(
+        (h) => Boolean(h && typeof h === 'object' && typeof (h as { role?: unknown }).role === 'string')
+      )
+    : [];
+  const llmHistory =
+    rawHistory.length > 0
+      ? sanitizeHistoryMessages(rawHistory).slice(-DOCS_AI_RUNTIME_PERSIST_POLICY.maxLlmHistoryMessages)
+      : [];
+  const usage = sanitizeUsageField(s.usage);
+  const contextTelemetry = sanitizeTelemetryField(s.contextTelemetry);
   return {
     id: s.id,
     title: typeof s.title === 'string' && s.title.trim() ? s.title.slice(0, 60) : '新对话',
@@ -60,6 +128,15 @@ function sanitizeSession(raw: unknown): DocsAiSession | null {
     createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
     updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now(),
     messages: capped,
+    ...(llmHistory.length > 0 ? { llmHistory } : {}),
+    ...(typeof s.contextSummary === 'string' && s.contextSummary
+      ? { contextSummary: s.contextSummary.slice(0, DOCS_AI_RUNTIME_PERSIST_POLICY.maxContextSummaryChars) }
+      : {}),
+    ...(usage ? { usage } : {}),
+    ...(contextTelemetry ? { contextTelemetry } : {}),
+    ...(typeof s.policyVersion === 'number' && Number.isFinite(s.policyVersion)
+      ? { policyVersion: Math.floor(s.policyVersion) }
+      : {}),
   };
 }
 
@@ -71,8 +148,24 @@ export function loadAiSessions(): DocsAiSession[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
+    const runtimeMap = new Map(loadLocalRuntimeStates().map((r) => [r.sessionId, r]));
     return parsed
-      .map(sanitizeSession)
+      .map((item) => {
+        const cleaned = sanitizeSession(item);
+        if (!cleaned) return null;
+        const rt = runtimeMap.get(cleaned.id);
+        if (!rt) return cleaned;
+        return {
+          ...cleaned,
+          llmHistory:
+            cleaned.llmHistory && cleaned.llmHistory.length > 0 ? cleaned.llmHistory : rt.llmHistory,
+          ...(cleaned.contextSummary || !rt.contextSummary
+            ? {}
+            : { contextSummary: rt.contextSummary }),
+          ...(cleaned.usage || !rt.usage ? {} : { usage: rt.usage }),
+          ...(cleaned.policyVersion || !rt.policyVersion ? {} : { policyVersion: rt.policyVersion }),
+        };
+      })
       .filter((s): s is DocsAiSession => Boolean(s))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, DOCS_AI_POLICY.sessionCap);
@@ -80,6 +173,10 @@ export function loadAiSessions(): DocsAiSession[] {
     console.warn('[docsAiStore] failed to parse sessions:', err);
     return [];
   }
+}
+
+export function getStoredRuntimeState(sessionId: string): DocsAiPersistedRuntimeState | null {
+  return loadLocalRuntimeStates().find((s) => s.sessionId === sessionId) ?? null;
 }
 
 function writeSessions(sessions: DocsAiSession[]): void {
@@ -103,12 +200,23 @@ export function saveAiSession(session: DocsAiSession): DocsAiSession[] {
   if (!cleaned) return existing;
   const next = [cleaned, ...existing.filter((s) => s.id !== cleaned.id)];
   writeSessions(next);
+  if (cleaned.llmHistory && cleaned.llmHistory.length > 0) {
+    persistRuntimeState({
+      sessionId: cleaned.id,
+      llmHistory: cleaned.llmHistory,
+      ...(cleaned.contextSummary ? { contextSummary: cleaned.contextSummary } : {}),
+      ...(cleaned.usage ? { usage: cleaned.usage } : {}),
+      policyVersion: cleaned.policyVersion ?? DOCS_AI_POLICY_VERSION,
+      updatedAt: cleaned.updatedAt,
+    });
+  }
   return loadAiSessions();
 }
 
 export function deleteAiSession(id: string): DocsAiSession[] {
   const existing = loadAiSessions();
   writeSessions(existing.filter((s) => s.id !== id));
+  removePersistedRuntimeState(id);
   return loadAiSessions();
 }
 
@@ -121,6 +229,7 @@ export function clearAiSessions(): DocsAiSession[] {
       console.warn('[docsAiStore] failed to clear sessions:', err);
     }
   }
+  clearPersistedRuntimeStates();
   return [];
 }
 
@@ -205,4 +314,14 @@ export function clearAiAudit(): DocsAiAuditEntry[] {
     }
   }
   return [];
+}
+
+// Desktop SQLite runtime-state hydration: merge newest states into the local mirror
+// so resumed sessions can restore history after reload.
+if (hasDesktopRuntime()) {
+  void hydratePersistedRuntimeStatesAsync().then((states) => {
+    if (!Array.isArray(states) || states.length === 0) return;
+    mergeLocalRuntimeStates(states);
+    notifyStoreListeners();
+  });
 }

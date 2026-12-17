@@ -60,6 +60,8 @@ export interface BlockEditorAiBridge {
   } | null;
   applyAiBlocks(nextBlocks: DocBlock[], label: string, beforeBlocks?: DocBlock[]): boolean;
   restoreAiBlocks(blocks: DocBlock[], label: string): boolean;
+  /** Optional: expand progressive render limit so `blockId` is mounted for navigation/highlight. */
+  revealBlock?(blockId: string): boolean;
 }
 
 export interface BlockEditorAiActionPayload {
@@ -607,6 +609,12 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           .catch((err) => {
             console.warn('[BlockEditor] restoreAiBlocks persist failed:', err);
           });
+        return true;
+      },
+      revealBlock: (blockId: string) => {
+        const idx = blocksRef.current.findIndex((b) => b.id === blockId);
+        if (idx < 0) return false;
+        setRenderLimit((prev) => Math.max(prev, idx + 1));
         return true;
       },
     };

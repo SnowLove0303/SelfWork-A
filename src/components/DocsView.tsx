@@ -144,6 +144,23 @@ export const DocsView: React.FC = () => {
   const [aiTrigger, setAiTrigger] = useState<DocsAiTrigger | null>(null);
   const aiTriggerSeqRef = useRef(0);
   const aiBridgeRef = useRef<BlockEditorAiBridge | null>(null);
+  const navPollTimerRef = useRef<number | null>(null);
+  const navHighlightTimerRef = useRef<number | null>(null);
+  const navHighlightElRef = useRef<HTMLElement | null>(null);
+  const clearPendingBlockNav = useCallback(() => {
+    if (navPollTimerRef.current !== null) {
+      window.clearInterval(navPollTimerRef.current);
+      navPollTimerRef.current = null;
+    }
+    if (navHighlightTimerRef.current !== null) {
+      window.clearTimeout(navHighlightTimerRef.current);
+      navHighlightTimerRef.current = null;
+    }
+    if (navHighlightElRef.current) {
+      navHighlightElRef.current.classList.remove('ring-2', 'ring-sky-400/60');
+      navHighlightElRef.current = null;
+    }
+  }, []);
   const pagesRef = useRef<DocPage[]>(pages);
   pagesRef.current = pages;
   const partitionsRef = useRef<DocPartition[]>(partitions);
@@ -189,17 +206,52 @@ export const DocsView: React.FC = () => {
     activeSelectionRef.current = { type: 'page', id: pageId };
     setActiveType('page');
     setActiveId(pageId);
-    if (blockId) {
-      setTimeout(() => {
-        const el = document.getElementById(`block-${blockId}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          el.classList.add('ring-2', 'ring-sky-400/60');
-          setTimeout(() => el.classList.remove('ring-2', 'ring-sky-400/60'), 2000);
+    clearPendingBlockNav();
+    if (!blockId) return;
+    const startedAt = Date.now();
+    const maxWaitMs = 2500;
+    let settled = false;
+    const attempt = () => {
+      if (settled) return;
+      aiBridgeRef.current?.revealBlock?.(blockId);
+      const el = document.getElementById(`block-${blockId}`);
+      if (!el) {
+        if (Date.now() - startedAt >= maxWaitMs) {
+          settled = true;
+          if (navPollTimerRef.current !== null) {
+            window.clearInterval(navPollTimerRef.current);
+            navPollTimerRef.current = null;
+          }
+          console.warn('[DocsView] block element not found for navigation:', blockId);
         }
-      }, 300);
+        return;
+      }
+      settled = true;
+      if (navPollTimerRef.current !== null) {
+        window.clearInterval(navPollTimerRef.current);
+        navPollTimerRef.current = null;
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('ring-2', 'ring-sky-400/60');
+      navHighlightElRef.current = el;
+      navHighlightTimerRef.current = window.setTimeout(() => {
+        el.classList.remove('ring-2', 'ring-sky-400/60');
+        navHighlightTimerRef.current = null;
+        if (navHighlightElRef.current === el) navHighlightElRef.current = null;
+      }, 2000);
+    };
+    attempt();
+    if (!settled) {
+      navPollTimerRef.current = window.setInterval(attempt, 50);
     }
-  }, []);
+  }, [clearPendingBlockNav]);
+
+  useEffect(
+    () => () => {
+      clearPendingBlockNav();
+    },
+    [clearPendingBlockNav]
+  );
 
   const aiHost = useMemo<DocsAiHost>(
     () => ({
