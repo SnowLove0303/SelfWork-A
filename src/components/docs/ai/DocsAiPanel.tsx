@@ -558,7 +558,12 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         onReasoning: (text: string) => void;
         isCancelled: () => boolean;
       }
-    ): Promise<{ content: string; reasoning?: string; toolCalls: AiToolCall[] }> => {
+    ): Promise<{
+      content: string;
+      reasoning?: string;
+      toolCalls: AiToolCall[];
+      finishReason?: string | null;
+    }> => {
       requestIdRef.current = requestId;
       const acc = {
         content: '',
@@ -566,6 +571,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         doneContent: null as string | null,
         doneReasoning: undefined as string | undefined,
         toolCalls: [] as AiToolCall[],
+        finishReason: null as string | null,
         error: null as DocsAiErrorInfo | null,
       };
       const request: AiChatRequest = {
@@ -596,6 +602,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
           } else if (event.type === 'done') {
             acc.doneContent = event.message.content || '';
             acc.doneReasoning = event.message.reasoning || acc.reasoning || undefined;
+            acc.finishReason = event.finishReason ?? null;
             acc.toolCalls = Array.isArray(event.message.toolCalls)
               ? event.message.toolCalls.map((tc) => ({ ...tc }))
               : [];
@@ -617,6 +624,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         content,
         ...(reasoning ? { reasoning } : {}),
         toolCalls: acc.toolCalls,
+        finishReason: acc.finishReason,
       };
     },
     []
@@ -699,6 +707,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         ],
         temperature: cfg.temperature,
         maxTokens: cfg.maxTokens,
+        ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {}),
       };
       await streamAiChat({
         requestId,

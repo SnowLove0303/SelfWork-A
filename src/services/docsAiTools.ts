@@ -516,7 +516,11 @@ async function runProposeDocEdits(
   if (!pageId) return toolError('OPERATION_INVALID', 'pageId_required');
   const page = findLivePage(host, pageId);
   if (!page) return toolError('PAGE_NOT_FOUND', pageId);
-  const rawOps = Array.isArray(args.operations) ? (args.operations as unknown[]) : [];
+  const rawOps = Array.isArray(args.operations)
+    ? (args.operations as unknown[])
+    : args.operations && typeof args.operations === 'object'
+      ? [args.operations]
+      : [];
   if (rawOps.length === 0) return toolError('OPERATION_INVALID', 'operations_required');
 
   const expandedOps: unknown[] = [];
@@ -540,6 +544,18 @@ async function runProposeDocEdits(
       if (typeof opObj.afterBlockId === 'string' && opObj.afterBlockId) insertOp.afterBlockId = opObj.afterBlockId;
       if (typeof opObj.beforeBlockId === 'string' && opObj.beforeBlockId) insertOp.beforeBlockId = opObj.beforeBlockId;
       expandedOps.push(insertOp);
+    } else if (rawOp && typeof rawOp === 'object' && (rawOp as Record<string, unknown>).op === 'insert_blocks') {
+      // L3 ACL normalization: accept `content` as alias for `markdown` and plain strings inside `blocks`.
+      const opObj = { ...(rawOp as Record<string, unknown>) };
+      if (typeof opObj.markdown !== 'string' && !Array.isArray(opObj.blocks) && typeof opObj.content === 'string') {
+        opObj.markdown = opObj.content;
+      }
+      if (Array.isArray(opObj.blocks)) {
+        opObj.blocks = opObj.blocks.map((item) =>
+          typeof item === 'string' ? { blockType: 'p', content: item } : item
+        );
+      }
+      expandedOps.push(opObj);
     } else {
       expandedOps.push(rawOp);
     }

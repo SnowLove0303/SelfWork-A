@@ -133,6 +133,17 @@ function normalizePublicConfig(raw: DocsAiConfigPublic | null | undefined): Docs
   };
 }
 
+function sanitizeWireToolArguments(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '{}';
+  try {
+    JSON.parse(trimmed);
+    return trimmed;
+  } catch {
+    return JSON.stringify({ _invalid_json: true, rawPreview: trimmed.slice(0, 200) });
+  }
+}
+
 function toWireMessage(msg: AiChatMessage): Record<string, unknown> {
   if (msg.role === 'assistant') {
     const out: Record<string, unknown> = { role: 'assistant', content: msg.content || '' };
@@ -140,7 +151,7 @@ function toWireMessage(msg: AiChatMessage): Record<string, unknown> {
       out.tool_calls = msg.toolCalls.map((tc) => ({
         id: tc.id,
         type: 'function',
-        function: { name: tc.name, arguments: tc.arguments || '{}' },
+        function: { name: tc.name, arguments: sanitizeWireToolArguments(tc.arguments) },
       }));
     }
     return out;

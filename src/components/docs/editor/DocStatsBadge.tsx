@@ -104,7 +104,7 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
 
   return (
     <>
-      <div className="fixed bottom-4 right-6 z-40 select-none">
+      <div className="absolute bottom-4 right-6 z-20 select-none">
         <div
           role="button"
           tabIndex={0}

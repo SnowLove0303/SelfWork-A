@@ -713,25 +713,36 @@ await testAsync('agent: model errors normalized, tool result truncated safely, g
   assert.equal(JSON.parse(toolMsg.content).truncated, true);
 });
 
-await testAsync('agent: consecutive tool failures trip loop breaker before maxSteps', async () => {
+await testAsync('agent: consecutive failed turns trip loop breaker & sanitize invalid JSON in history', async () => {
   let calls = 0;
+  const seenInvalidInHistory = [];
   const result = await runDocsAiAgent([{ role: 'user', content: 'x' }], {
     tools: SAMPLE_TOOLS,
     maxSteps: 6,
-    callModel: async () => {
+    callModel: async (input) => {
       calls += 1;
+      for (const msg of input.messages) {
+        if (msg.role === 'assistant' && Array.isArray(msg.toolCalls)) {
+          for (const tc of msg.toolCalls) {
+            // Every toolCall argument sent back to model MUST parse as valid JSON.
+            JSON.parse(tc.arguments);
+            seenInvalidInHistory.push(tc.arguments);
+          }
+        }
+      }
       return {
-        content: 'I will retry with a different tool',
-        toolCalls: [{ id: `f${calls}`, name: 'propose_doc_edits', arguments: '{}' }],
+        content: 'retrying',
+        finishReason: 'length',
+        toolCalls: [{ id: `f${calls}`, name: 'propose_doc_edits', arguments: '{"pageId":"p1","operations":[{"op":"insert_blocks","markdown":"unterminated' }],
       };
     },
-    executeTool: async () => ({
-      content: JSON.stringify({ ok: false, errorCode: 'OPERATION_INVALID', message: 'bad_op' }),
-      errorCode: 'OPERATION_INVALID',
-    }),
+    executeTool: async () => ({ content: '{"ok":true}' }),
   });
-  assert.equal(result.status, 'max_steps');
-  assert.equal(calls, 6);
+  assert.equal(result.status, 'error');
+  assert.equal(result.error.code, 'OUTPUT_TRUNCATED');
+  assert.equal(calls, 2);
+  assert.equal(seenInvalidInHistory.length, 1);
+  assert.equal(JSON.parse(seenInvalidInHistory[0])._invalid_json, true);
 });
 
 console.log(`ALL_PASSED (${passed} tests)`);

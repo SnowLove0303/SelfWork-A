@@ -103,6 +103,29 @@ function normalizeThrownError(err: unknown): { code: string; message: string; re
   return { code: 'model_error', message: String(err), retryable: false };
 }
 
+function stripJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  if (fenceMatch) return fenceMatch[1].trim();
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+function sanitizeToolCallArgumentsForHistory(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '{}';
+  try {
+    JSON.parse(trimmed);
+    return trimmed;
+  } catch {
+    return JSON.stringify({ _invalid_json: true, rawPreview: trimmed.slice(0, 200) });
+  }
+}
+
 function safeParseToolArgs(
   raw: string,
   customParser?: (raw: string) => unknown
@@ -127,6 +150,17 @@ function safeParseToolArgs(
     }
     return { ok: true, args: parsed };
   } catch (err) {
+    const extracted = stripJsonFence(trimmed);
+    if (extracted !== trimmed) {
+      try {
+        const parsed = JSON.parse(extracted);
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return { ok: true, args: parsed };
+        }
+      } catch {
+        // fall through to original parse error
+      }
+    }
     return { ok: false, message: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -166,7 +200,8 @@ export async function runDocsAiAgent(
   const stepsLog: AgentRunResult['stepsLog'] = [];
   let finalText = '';
   let completedSteps = 0;
-  let consecutiveToolFailures = 0;
+  let consecutiveFailedTurns = 0;
+  let lastToolErrorDetail = '';
 
   for (let step = 1; step <= maxSteps; step += 1) {
     if (isCancelled()) {
@@ -237,7 +272,14 @@ export async function runDocsAiAgent(
       role: 'assistant',
       content: response.content || '',
       ...(response.reasoning ? { reasoning: response.reasoning } : {}),
-      ...(toolCalls.length > 0 ? { toolCalls: toolCalls.map((tc) => ({ ...tc })) } : {}),
+      ...(toolCalls.length > 0
+        ? {
+            toolCalls: toolCalls.map((tc) => ({
+              ...tc,
+              arguments: sanitizeToolCallArgumentsForHistory(tc.arguments),
+            })),
+          }
+        : {}),
     };
     messages.push(assistantMsg);
 
@@ -256,6 +298,9 @@ export async function runDocsAiAgent(
     }
 
     let stopRequested = false;
+    let turnHadSuccess = false;
+    let turnHadFailure = false;
+    let turnTruncatedInvalidArgs = false;
     for (const call of toolCalls) {
       if (isCancelled()) {
         emit({ type: 'cancelled', steps: completedSteps });
@@ -291,7 +336,11 @@ export async function runDocsAiAgent(
 
       const parsed = safeParseToolArgs(call.arguments || '', deps.parseToolArguments);
       if (!parsed.ok) {
-        const invalid = structuredToolError('TOOL_ARGUMENT_INVALID', parsed.message);
+        const truncatedByLength = response.finishReason === 'length';
+        const reasonMsg = truncatedByLength
+          ? `arguments_truncated_by_max_tokens: ${parsed.message}`
+          : parsed.message;
+        const invalid = structuredToolError('TOOL_ARGUMENT_INVALID', reasonMsg);
         emit({ type: 'tool_start', step, call, args: null, argsValid: false });
         messages.push({
           role: 'tool',
@@ -307,7 +356,9 @@ export async function runDocsAiAgent(
           argsValid: false,
           errorCode: 'TOOL_ARGUMENT_INVALID',
         });
-        consecutiveToolFailures += 1;
+        turnHadFailure = true;
+        if (truncatedByLength) turnTruncatedInvalidArgs = true;
+        lastToolErrorDetail = reasonMsg;
         continue;
       }
 
@@ -347,24 +398,34 @@ export async function runDocsAiAgent(
       });
       emit({ type: 'tool_end', step, call, outcome: finalOutcome });
       if (outcome.errorCode && outcome.errorCode !== 'cancelled') {
-        consecutiveToolFailures += 1;
+        turnHadFailure = true;
+        lastToolErrorDetail = outcome.summary || outcome.errorCode;
       } else if (!outcome.errorCode) {
-        consecutiveToolFailures = 0;
+        turnHadSuccess = true;
       }
     }
 
-    const modelGaveUpAfterFailures =
-      consecutiveToolFailures >= 2 &&
-      (response.content || '').trim().length > 0 &&
-      !toolCalls.some((c) => c.name === 'propose_doc_edits' || c.name === 'propose_create_document');
-    if (modelGaveUpAfterFailures) {
+    if (turnHadSuccess) {
+      consecutiveFailedTurns = 0;
+    } else if (turnHadFailure) {
+      consecutiveFailedTurns += 1;
+    }
+
+    if (consecutiveFailedTurns >= 2) {
       finalText = response.content || '';
-      const circuitError = {
-        code: 'TOOL_LOOP_BREAKER',
-        message:
-          '工具连续失败已停止自动重试，请根据最近的工具错误修正参数，或直接说明问题。',
-        retryable: false,
-      };
+      const circuitError = turnTruncatedInvalidArgs
+        ? {
+            code: 'OUTPUT_TRUNCATED',
+            message: '模型输出过长导致工具参数被截断，请在设置中调大最大 Tokens，或分段生成。',
+            retryable: false,
+          }
+        : {
+            code: 'TOOL_LOOP_BREAKER',
+            message: lastToolErrorDetail
+              ? `工具连续失败已停止自动重试（${lastToolErrorDetail}）。`
+              : '工具连续失败已停止自动重试，请修正参数后重试。',
+            retryable: false,
+          };
       emit({ type: 'error', steps: completedSteps, error: circuitError });
       return {
         status: 'error',

@@ -79,7 +79,7 @@ fn default_temperature() -> f32 {
     0.4
 }
 fn default_max_tokens() -> u32 {
-    2048
+    8192
 }
 fn default_timeout_ms() -> u64 {
     60000

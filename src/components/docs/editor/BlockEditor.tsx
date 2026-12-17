@@ -1465,7 +1465,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       ref={rootContainerRef}
       tabIndex={-1}
       data-testid="doc-block-editor"
-      className="flex-1 flex flex-col h-full bg-canvas-default text-fg-primary overflow-hidden select-text outline-none"
+      className="relative flex-1 flex flex-col h-full bg-canvas-default text-fg-primary overflow-hidden select-text outline-none"
     >
       {/* 顶部状态与动作栏 (49px 高度对齐基准线；compact 分屏态精简尾部块数与大纲文字以保证 380px 零溢出) */}
       <div

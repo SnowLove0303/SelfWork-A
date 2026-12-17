@@ -47,7 +47,7 @@ export const DOCS_AI_DEFAULT_CONFIG: DocsAiDefaultConfig = {
   baseUrl: 'https://opencode.ai/zen/go/v1',
   model: '',
   temperature: 0.4,
-  maxTokens: 2048,
+  maxTokens: 8192,
   timeoutMs: 60000,
   autoApplyLowRisk: false,
   defaultLanguage: 'zh-CN',
@@ -327,7 +327,7 @@ export const DOCS_AI_TOOLS: readonly AiToolSchema[] = [
     function: {
       name: 'propose_doc_edits',
       description:
-        '对指定文档提交原子编辑提案（不直接写入）。操作包括：replace_text、insert_text、format_text、insert_blocks、delete_blocks、move_block、change_block_type、set_todo_checked、update_table_cells、add_table_row、delete_table_row、add_table_col、delete_table_col、insert_page_link、insert_template、add_comment。生成预览与风险等级，等待用户确认。',
+        '对指定文档提交原子编辑提案（不直接写入）。操作包括：replace_text、insert_text、format_text、insert_blocks、delete_blocks、move_block、change_block_type、set_todo_checked、update_table_cells、add_table_row、delete_table_row、add_table_col、delete_table_col、insert_page_link、insert_template、add_comment。生成预览与风险等级，等待用户确认。新建整段/整篇正文请用单个操作：{"op":"insert_blocks","markdown":"# 标题\\n正文..."}。',
       parameters: {
         type: 'object',
         properties: {
@@ -420,6 +420,7 @@ export const AI_ERROR_LABELS: Record<string, string> = {
   TOOL_ARGUMENT_INVALID: '工具参数解析失败',
   TOOL_EXECUTION_FAILED: '工具执行失败',
   TOOL_LOOP_BREAKER: '工具连续失败已停止',
+  OUTPUT_TRUNCATED: '模型输出过长被截断，请调大最大 Tokens 或分段生成',
 };
 
 export const AI_SLASH_SHORTCUT_LABEL = 'Alt+A';
