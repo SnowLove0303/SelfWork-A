@@ -76,6 +76,7 @@ export interface AiChatRequest {
   tools?: AiToolSchema[];
   temperature?: number;
   maxTokens?: number;
+  sessionId?: string;
 }
 
 export type AiStreamEvent =

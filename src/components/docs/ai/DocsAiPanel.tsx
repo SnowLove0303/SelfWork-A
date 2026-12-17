@@ -571,6 +571,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         ...(tools.length > 0 ? { tools: [...tools] } : {}),
         temperature: cfg.temperature,
         maxTokens: cfg.maxTokens,
+        ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {}),
       };
 
       await streamAiChat({

@@ -27,6 +27,44 @@ const MAX_MODEL_LEN: usize = 200;
 const MAX_BASE_URL_LEN: usize = 512;
 const ERROR_BODY_LIMIT: usize = 4096;
 const CANCEL_POLL_MS: u64 = 120;
+const OPENCODE_SESSION_HEADER: &str = "x-opencode-session";
+const PROCESS_SESSION_ID_PREFIX: &str = "selfwork-";
+
+fn process_session_id() -> &'static String {
+    static PROCESS_SESSION_ID: OnceLock<String> = OnceLock::new();
+    PROCESS_SESSION_ID.get_or_init(|| {
+        format!("{}{}", PROCESS_SESSION_ID_PREFIX, std::process::id())
+    })
+}
+
+fn sanitize_session_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn resolve_opencode_session_id(base_url: &str, explicit: Option<&str>) -> Option<String> {
+    let lower = base_url.to_ascii_lowercase();
+    if !lower.contains("opencode.ai") {
+        return None;
+    }
+    explicit
+        .and_then(sanitize_session_id)
+        .or_else(|| Some(process_session_id().clone()))
+}
+
+fn apply_opencode_session_header(
+    mut req: reqwest::RequestBuilder,
+    cfg: &StoredAiConfig,
+    explicit: Option<&str>,
+) -> reqwest::RequestBuilder {
+    if let Some(session_id) = resolve_opencode_session_id(&cfg.base_url, explicit) {
+        req = req.header(OPENCODE_SESSION_HEADER, session_id);
+    }
+    req
+}
 
 fn default_provider_preset() -> String {
     DEFAULT_PROVIDER_PRESET.to_string()
@@ -155,6 +193,8 @@ pub struct AiChatRequest {
     pub tools: Option<Vec<Value>>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -841,11 +881,9 @@ async fn fetch_models_with_config(
         .map_err(|e| parse_encoded_err(&e))?;
     let url = format!("{}/models", cfg.base_url.trim_end_matches('/'));
     let timeout = Duration::from_millis(cfg.timeout_ms.min(20_000));
-    let fut = client
-        .get(&url)
-        .bearer_auth(key)
-        .header("Accept", "application/json")
-        .send();
+    let mut cmd_req = client.get(&url).bearer_auth(key).header("Accept", "application/json");
+    cmd_req = apply_opencode_session_header(cmd_req, cfg, None);
+    let fut = cmd_req.send();
     let resp = match tokio::time::timeout(timeout, fut).await {
         Err(_) => {
             return Err((
@@ -1155,13 +1193,13 @@ async fn run_chat_stream(
     let url = format!("{}/chat/completions", cfg.base_url.trim_end_matches('/'));
 
     // Send with cancel-aware polling around the request future.
-    let request_fut = client
+    let mut chat_req = client
         .post(&url)
         .bearer_auth(&key)
         .header("Content-Type", "application/json")
-        .header("Accept", "text/event-stream, application/json")
-        .body(body)
-        .send();
+        .header("Accept", "text/event-stream, application/json");
+    chat_req = apply_opencode_session_header(chat_req, &cfg, request.session_id.as_deref());
+    let request_fut = chat_req.body(body).send();
     tokio::pin!(request_fut);
     let send_timeout = Duration::from_millis(cfg.timeout_ms.clamp(2_000, 300_000));
     let send_started = Instant::now();
@@ -1482,6 +1520,27 @@ mod tests {
         assert!(next.auto_apply_low_risk);
         assert_eq!(key.as_deref(), Some("sk-abc"));
         assert!(!clear);
+    }
+
+    #[test]
+    fn opencode_session_header_resolution_is_scoped_and_stable() {
+        assert_eq!(
+            resolve_opencode_session_id("https://opencode.ai/zen/go/v1", Some(" chat-42 ")).as_deref(),
+            Some("chat-42")
+        );
+        let fallback = resolve_opencode_session_id("https://opencode.ai/zen/go/v1", None)
+            .expect("opencode endpoints must receive a session header");
+        assert!(fallback.starts_with(PROCESS_SESSION_ID_PREFIX));
+        assert_eq!(
+            fallback,
+            resolve_opencode_session_id("https://opencode.ai/zen/go/v1", None).expect("stable")
+        );
+        assert_eq!(
+            resolve_opencode_session_id("https://example.com/v1", Some("chat-42")),
+            None
+        );
+        assert!(sanitize_session_id("  ").is_none());
+        assert!(sanitize_session_id(&"x".repeat(129)).is_none());
     }
 
     #[cfg(windows)]
