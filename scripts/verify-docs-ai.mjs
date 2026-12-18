@@ -721,11 +721,14 @@ async function readBlocksStorage(cdp, pageId) {
 async function selectBlockSubstring(cdp, blockId, needle) {
   const ok = await waitFor(
     cdp,
-    `(() => {
-      const editor = document.querySelector('#block-' + ${JSON.stringify(blockId)} + ' [contenteditable="true"]');
+    `(async () => {
+      const blockHost = document.getElementById('block-' + ${JSON.stringify(blockId)});
+      const editor = blockHost?.querySelector('[contenteditable="true"]') || blockHost;
       if (!editor) return false;
+      const focusTarget = editor.closest('[contenteditable="true"]') || editor;
       editor.scrollIntoView({ block: 'center' });
-      editor.focus();
+      focusTarget.focus();
+      await new Promise((r) => requestAnimationFrame(() => r()));
       const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
@@ -995,7 +998,8 @@ async function main() {
       // Context menu AI quick action on selection
       await selectBlockSubstring(cdp, 'b_sel', '需要润色');
       const ctxOpened = await cdp.evalJson(`(() => {
-        const ed = document.querySelector('#block-b_sel [contenteditable="true"]');
+        const host = document.getElementById('block-b_sel');
+        const ed = host?.querySelector('[contenteditable="true"]') || host;
         if (!ed) return false;
         const r = ed.getBoundingClientRect();
         ed.dispatchEvent(new MouseEvent('contextmenu', {
@@ -1128,10 +1132,18 @@ async function main() {
       const focusedEmpty = await waitFor(
         cdp,
         `(() => {
-          const ed = document.querySelector('#block-b_empty [contenteditable="true"]');
+          const host = document.getElementById('block-b_empty');
+          const ed = host?.querySelector('[contenteditable="true"]') || host;
           if (!ed) return false;
           ed.scrollIntoView({ block: 'center' });
-          ed.focus();
+          const focusTarget = ed.closest('[contenteditable="true"]') || ed;
+          focusTarget.focus();
+          const range = document.createRange();
+          range.selectNodeContents(ed);
+          range.collapse(false);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
           return true;
         })()`,
         'focus b_empty'

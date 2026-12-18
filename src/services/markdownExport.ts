@@ -1,4 +1,6 @@
-import { DocBlock } from '../types/docs.ts';
+import type { DocBlock } from '../types/docs.ts';
+import { DOC_ORDERED_LIST_POLICY } from '../components/docs/editor/docEditorPolicies.ts';
+import { computeOrderedListNumbers } from '../utils/docListNumberingEngine.ts';
 
 // 将 HTML 富文本清理为纯 Markdown 文本
 function htmlToMarkdown(html: string): string {
@@ -33,6 +35,8 @@ export function exportBlocksToMarkdown(
   lines.push(`# ${icon ? icon + ' ' : ''}${title || '无标题'}`);
   lines.push('');
 
+  const orderedNumbers = computeOrderedListNumbers(blocks, DOC_ORDERED_LIST_POLICY);
+
   for (const block of blocks) {
     const text = htmlToMarkdown(block.content);
     switch (block.blockType) {
@@ -54,10 +58,11 @@ export function exportBlocksToMarkdown(
       case 'bullet':
         lines.push(`- ${text}`);
         break;
-      case 'numbered':
-        // 简单递增，不追踪序号
-        lines.push(`1. ${text}`);
+      case 'numbered': {
+        const seq = orderedNumbers.get(block.id) ?? 1;
+        lines.push(`${seq}. ${text}`);
         break;
+      }
       case 'todo': {
         const checked = block.properties?.checked ? 'x' : ' ';
         lines.push(`- [${checked}] ${text}`);

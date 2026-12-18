@@ -79,7 +79,7 @@ export function splitMarkdownTableRow(line: string): string[] {
   return cells;
 }
 
-function isTableSeparatorRow(line: string): boolean {
+export function isTableSeparatorRow(line: string): boolean {
   const trimmed = line.trim();
   if (!trimmed.includes('-') || !trimmed.includes('|')) return false;
   const cells = splitMarkdownTableRow(trimmed);

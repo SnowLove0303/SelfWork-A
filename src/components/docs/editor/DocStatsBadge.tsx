@@ -16,6 +16,7 @@ import { Dialog, DialogContent } from '../../ui/Dialog.tsx';
 
 interface DocStatsBadgeProps {
   blocks: DocBlock[];
+  inline?: boolean;
 }
 
 /**
@@ -23,7 +24,7 @@ interface DocStatsBadgeProps {
  * - 底部紧凑收敛暗黑微光磨砂胶囊
  * - 点击唤出全景透视卡片 (中文、英文、代码行、多媒体、双速阅读时长)
  */
-export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
+export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks, inline = false }) => {
   const deferredBlocks = useDeferredValue(blocks);
   const [selectedStats, setSelectedStats] = useState<{ words: number; chars: number } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -104,7 +105,7 @@ export const DocStatsBadge: React.FC<DocStatsBadgeProps> = ({ blocks }) => {
 
   return (
     <>
-      <div className="absolute bottom-4 right-6 z-20 select-none">
+      <div className={inline ? 'select-none' : 'absolute bottom-4 right-6 z-20 select-none'}>
         <div
           role="button"
           tabIndex={0}

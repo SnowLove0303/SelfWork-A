@@ -1,4 +1,4 @@
-import { DocBlock } from '../types/docs.ts';
+import type { DocBlock } from '../types/docs.ts';
 import { healTableRows, isNotionFlatSummaryBlock } from './docHealingService.ts';
 
 export interface ParsedMarkdownResult {
@@ -273,6 +273,8 @@ export function parseMarkdownToBlocks(
     }
 
     // 4. 任务清单待办 (- [ ] 或 - [x])
+    const leadingSpaces = rawLine.length - rawLine.trimStart().length;
+    const indentLevel = Math.floor(leadingSpaces / 2);
     const todoMatch = trimmed.match(/^-\s*\[([ xX])\]\s*(.*)$/);
     if (todoMatch) {
       const isChecked = todoMatch[1].toLowerCase() === 'x';
@@ -281,7 +283,7 @@ export function parseMarkdownToBlocks(
         pageId,
         blockType: 'todo',
         content: todoMatch[2].trim(),
-        properties: { checked: isChecked },
+        properties: { checked: isChecked, ...(indentLevel > 0 ? { indent: indentLevel } : {}) },
         sortOrder: blocks.length,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -296,6 +298,7 @@ export function parseMarkdownToBlocks(
         pageId,
         blockType: 'bullet',
         content: trimmed.substring(2).trim(),
+        ...(indentLevel > 0 ? { properties: { indent: indentLevel } } : {}),
         sortOrder: blocks.length,
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -304,13 +307,18 @@ export function parseMarkdownToBlocks(
     }
 
     // 6. 有序列表 (1. 2. 3.)
-    const numMatch = trimmed.match(/^\d+\.\s*(.*)$/);
+    const numMatch = trimmed.match(/^(\d+)\.\s*(.*)$/);
     if (numMatch) {
+      const parsedNum = Number.parseInt(numMatch[1], 10);
       blocks.push({
         id: `blk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         pageId,
         blockType: 'numbered',
-        content: numMatch[1].trim(),
+        content: numMatch[2].trim(),
+        properties: {
+          ...(Number.isFinite(parsedNum) && parsedNum >= 1 ? { listNumber: parsedNum } : {}),
+          ...(indentLevel > 0 ? { indent: indentLevel } : {}),
+        },
         sortOrder: blocks.length,
         createdAt: Date.now(),
         updatedAt: Date.now(),

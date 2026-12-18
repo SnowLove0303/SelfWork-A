@@ -47,6 +47,19 @@ import {
 } from 'lucide-react';
 import { FindReplaceBar } from './FindReplaceBar.tsx';
 import { DocStatsBadge } from './DocStatsBadge.tsx';
+import {
+  DOC_EDITOR_SELECT_ALL_POLICY,
+  DOC_ORDERED_LIST_POLICY,
+} from './docEditorPolicies.ts';
+import { computeOrderedListNumbers } from '../../../utils/docListNumberingEngine.ts';
+import {
+  isIgnoredSelectAllTarget,
+  serializeBlocksForClipboard,
+} from '../../../utils/docSelectAllEngine.ts';
+import { useDocEditorViewport } from './useDocEditorViewport.ts';
+import { DocHeaderViewportControls, DocZoomPill } from './DocEditorControlsBar.tsx';
+import { useBlockModeSelectAll } from './useBlockModeSelectAll.ts';
+import { MilkdownDocSurface, type MilkdownDocSurfaceHandle } from './MilkdownDocSurface.tsx';
 
 export interface BlockEditorAiBridge {
   getPageId(): string;
@@ -210,6 +223,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     });
   };
   const rootContainerRef = useRef<HTMLDivElement>(null);
+  const milkdownRef = useRef<MilkdownDocSurfaceHandle | null>(null);
   const onBlocksChangeRef = useRef(onBlocksChange);
   onBlocksChangeRef.current = onBlocksChange;
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -254,6 +268,14 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     setCrossSelectedBlockIds((prev) => (prev.size > 0 ? new Set() : prev));
   }, []);
 
+  // 视口缩放、宽屏/居中切换与 Markdown/块级模式调度（L2 docViewportEngine 驱动）
+  const viewport = useDocEditorViewport({
+    blocks,
+    compact,
+    rootContainerRef,
+    canvasRef: scrollContainerRef,
+  });
+
   // 右键菜单与版本历史状态（模板选择收纳至编辑区右键菜单与顶栏浮层，绝不侵占空白文档正文）
   const templateTriggerBtnRef = useRef<HTMLButtonElement>(null);
   const [editorContextMenu, setEditorContextMenu] = useState<{
@@ -265,6 +287,13 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
   const [previewSnapshot, setPreviewSnapshot] = useState<DocSnapshot | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
+
+  // 有序列表连续序号映射（支持穿插无序子项/段落后连续递增，修复 1. 1. 1. 问题）
+  const activeBlocksForRender = previewSnapshot ? previewSnapshot.blocks : blocks;
+  const orderedListNumbers = useMemo(
+    () => computeOrderedListNumbers(activeBlocksForRender, DOC_ORDERED_LIST_POLICY),
+    [activeBlocksForRender]
+  );
 
   // 行内批注与评论流状态
   const [showCommentDrawer, setShowCommentDrawer] = useState(false);
@@ -408,6 +437,9 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
   // 执行撤销 (Ctrl+Z)
   const handleUndo = useCallback(async () => {
+    if (viewport.effectiveMode === 'markdown' && milkdownRef.current?.undo()) {
+      return;
+    }
     if (undoStackRef.current.length === 0) return;
     const previous = undoStackRef.current.pop()!;
     redoStackRef.current.push(JSON.parse(JSON.stringify(blocksRef.current)));
@@ -415,10 +447,13 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = previous;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     await persistDocBlocks(page.id, previous);
-  }, [page.id, persistDocBlocks]);
+  }, [page.id, persistDocBlocks, viewport.effectiveMode]);
 
   // 执行重做 (Ctrl+Y / Ctrl+Shift+Z)
   const handleRedo = useCallback(async () => {
+    if (viewport.effectiveMode === 'markdown' && milkdownRef.current?.redo()) {
+      return;
+    }
     if (redoStackRef.current.length === 0) return;
     const next = redoStackRef.current.pop()!;
     undoStackRef.current.push(JSON.parse(JSON.stringify(blocksRef.current)));
@@ -426,7 +461,52 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = next;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     await persistDocBlocks(page.id, next);
-  }, [page.id, persistDocBlocks]);
+  }, [page.id, persistDocBlocks, viewport.effectiveMode]);
+
+  // Milkdown 正文编辑同步回调（写回规范 DocBlock[] 并触发防抖落盘）
+  const handleMilkdownBlocksChange = useCallback(
+    (nextBlocks: DocBlock[]) => {
+      setBlocks(nextBlocks);
+      blocksRef.current = nextBlocks;
+      hasPendingChangesRef.current = true;
+      pendingPersistRef.current = { pageId: page.id, blocks: nextBlocks };
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        const pending = pendingPersistRef.current;
+        if (pending && pending.pageId === page.id) {
+          pendingPersistRef.current = null;
+          hasPendingChangesRef.current = false;
+          void persistDocBlocks(page.id, pending.blocks);
+        }
+      }, 350);
+    },
+    [page.id, persistDocBlocks]
+  );
+
+  // 块级模式 Ctrl+A 全选/剪切/粘贴替换闭环（含单步撤销压栈）
+  const handleReplaceAllBlocks = useCallback(
+    (nextBlocks: DocBlock[], focusId: string | null) => {
+      pushUndo(blocksRef.current);
+      setBlocks(nextBlocks);
+      blocksRef.current = nextBlocks;
+      setFocusedBlockId(focusId);
+      void persistDocBlocks(page.id, nextBlocks);
+    },
+    [page.id, pushUndo, persistDocBlocks]
+  );
+
+  useBlockModeSelectAll({
+    enabled: viewport.effectiveMode === 'blocks',
+    compact,
+    readOnly: Boolean(previewSnapshot),
+    pageId: page.id,
+    blocks,
+    crossSelectedBlockIds,
+    setCrossSelectedBlockIds,
+    rootContainerRef,
+    onReplaceAllBlocks: handleReplaceAllBlocks,
+  });
 
   // 导出为 Markdown 文件
   const handleExportMarkdown = useCallback(() => {
@@ -501,7 +581,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
       if (compact && !rootContainerRef.current?.contains(document.activeElement)) {
         return;
       }
-      // 当焦点处于普通文本输入框(非文档内容)时，优先允许默认行为
+      // 当焦点处于普通文本输入框(非文档内容)或 ProseMirror 已处理该事件时，不重复拦截
+      if (e.defaultPrevented) return;
       const activeEl = document.activeElement;
       if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
         return;
@@ -615,6 +696,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         const idx = blocksRef.current.findIndex((b) => b.id === blockId);
         if (idx < 0) return false;
         setRenderLimit((prev) => Math.max(prev, idx + 1));
+        milkdownRef.current?.highlightBlock(blockId);
         return true;
       },
     };
@@ -630,6 +712,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
   useEffect(() => {
     if (!flushRef) return;
     flushRef.current = async () => {
+      milkdownRef.current?.flush();
       const pending = pendingPersistRef.current;
       const hadTimer = Boolean(saveTimerRef.current);
       if (saveTimerRef.current) {
@@ -998,9 +1081,14 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     };
   }, [blocks]);
 
-  // 3.2 跨块批量复制接管 (Ctrl+C / Cmd+C) - 字符级所见即所得（compact 嵌入态按焦点作用域隔离）
+  // 3.2 跨块批量复制接管 (Ctrl+C / Cmd+C) - 字符级所见即所得（仅块级模式生效；Milkdown 由 ProseMirror 原生处理）
   useEffect(() => {
+    if (viewport.effectiveMode !== 'blocks') return;
     const handleCopy = (e: ClipboardEvent) => {
+      const activeTarget = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+      if (isIgnoredSelectAllTarget(activeTarget?.tagName, DOC_EDITOR_SELECT_ALL_POLICY)) {
+        return;
+      }
       if (compact && !rootContainerRef.current?.contains(document.activeElement)) {
         return;
       }
@@ -1014,20 +1102,11 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
         }
       }
 
-      if (crossSelectedBlockIds.size <= 1) return;
+      if (crossSelectedBlockIds.size === 0) return;
       const selectedBlocks = blocks.filter((b) => crossSelectedBlockIds.has(b.id));
       if (selectedBlocks.length === 0) return;
 
-      const fullText = selectedBlocks
-        .map((b) => {
-          let text = b.content.replace(/<[^>]*>/g, '').trim();
-          if (b.blockType === 'bullet') text = `• ${text}`;
-          else if (b.blockType === 'todo') text = `[${b.properties?.checked ? 'x' : ' '}] ${text}`;
-          else if (b.blockType === 'quote') text = `> ${text}`;
-          else if (b.blockType === 'code') text = (b.properties?.code as string) || text;
-          return text;
-        })
-        .join('\n');
+      const fullText = serializeBlocksForClipboard(selectedBlocks, orderedListNumbers);
 
       e.preventDefault();
       e.clipboardData?.setData('text/plain', fullText);
@@ -1035,21 +1114,27 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
     window.addEventListener('copy', handleCopy);
     return () => window.removeEventListener('copy', handleCopy);
-  }, [compact, blocks, crossSelectedBlockIds]);
+  }, [compact, blocks, crossSelectedBlockIds, orderedListNumbers, viewport.effectiveMode]);
 
-  // 3.3 跨块批量删除与按键接管（compact 嵌入态按焦点作用域隔离）
+  // 3.3 跨块批量删除与按键接管（仅块级模式生效；compact 嵌入态按焦点作用域隔离）
   useEffect(() => {
+    if (viewport.effectiveMode !== 'blocks') return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      const activeTarget = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+      if (isIgnoredSelectAllTarget(activeTarget?.tagName, DOC_EDITOR_SELECT_ALL_POLICY)) {
+        return;
+      }
       if (compact && !rootContainerRef.current?.contains(document.activeElement)) {
         return;
       }
-      if (crossSelectedBlockIds.size <= 1) return;
+      if (crossSelectedBlockIds.size === 0) return;
 
       if (e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault();
         const firstSelected = blocks.find((b) => crossSelectedBlockIds.has(b.id));
         if (!firstSelected) return;
 
+        pushUndo(blocks);
         const remainingBlocks = blocks.filter((b) => !crossSelectedBlockIds.has(b.id));
         const newBlock: DocBlock = {
           id: `blk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -1077,7 +1162,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [compact, blocks, crossSelectedBlockIds, page.id, clearWordSelection, persistDocBlocks]);
+  }, [compact, blocks, crossSelectedBlockIds, page.id, clearWordSelection, persistDocBlocks, pushUndo, viewport.effectiveMode]);
 
   // 4. ScrollSpy: 监听正文滚动，rAF 节流计算视口内当前正在阅读的章节标题
   const scrollSpyRafRef = useRef<number | null>(null);
@@ -1600,6 +1685,16 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               <Search size={13} />
             </button>
 
+            <DocHeaderViewportControls
+              compact={compact}
+              widthMode={viewport.widthMode}
+              onToggleWidth={viewport.toggleWidth}
+              effectiveMode={viewport.effectiveMode}
+              forcedModeReason={viewport.forcedModeReason}
+              unsupportedCustomTypes={viewport.unsupportedCustomTypes}
+              onToggleEditorMode={viewport.toggleEditorMode}
+            />
+
             {/* 导出菜单组 (Markdown / HTML / 打印与PDF) */}
             <div className="relative">
               <button
@@ -1763,10 +1858,17 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             </div>
           )}
 
-          <div className={`px-8 lg:px-12 ${page.cover ? 'pb-48 pt-0' : 'pt-8 pb-48'}`}>
+          <div
+            data-testid="doc-editor-zoom-surface"
+            data-width-mode={viewport.widthMode}
+            data-editor-mode={viewport.effectiveMode}
+            style={{ '--doc-zoom': viewport.zoom } as React.CSSProperties}
+            className={`doc-editor-zoom-surface px-6 lg:px-10 ${page.cover ? 'pb-48 pt-0' : 'pt-8 pb-48'}`}
+          >
             <div
-              className={`space-y-4 ${
-                showOutline ? 'max-w-3xl lg:max-w-4xl' : 'max-w-4xl xl:max-w-5xl'
+              data-testid="doc-editor-content-column"
+              className={`space-y-4 transition-[max-width] duration-150 ${
+                viewport.widthMode === 'full' ? 'w-full' : 'max-w-4xl mx-auto'
               }`}
             >
               {/* 文档图标与大标题 (若有 cover，Emoji 使用 -mt-7 ml-8 浮空重叠在封面上) */}
@@ -1825,7 +1927,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                   value={page.title}
                   onChange={(e) => onUpdatePageTitle(e.target.value)}
                   placeholder="无标题文档"
-                  className="w-full text-3xl font-bold text-white bg-transparent border-none outline-none placeholder-slate-600 leading-snug tracking-tight"
+                  className="doc-title-input w-full font-bold text-white bg-transparent border-none outline-none placeholder-slate-600 tracking-tight"
                 />
                 {/* 标题与正文黄金过渡层 */}
                 <div className="mt-4 mb-2 border-b border-white/[0.04]" />
@@ -1867,6 +1969,7 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
             <div
               className="min-h-editor-lg"
               onMouseDown={(e) => {
+                if (viewport.effectiveMode !== 'blocks') return;
                 if (e.button !== 0) return;
                 const target = e.target as HTMLElement;
                 if (target.closest('button') || target.closest('input') || target.closest('[draggable="true"]')) {
@@ -1912,31 +2015,37 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
                 }
               }}
             >
-              {loading && showColdSkeleton ? (
+            {loading && showColdSkeleton ? (
                 <div className="space-y-3 py-2" aria-busy="true" aria-label="文档加载中">
                   <div className="h-5 w-1/3 rounded-md bg-canvas-elevated/70" />
                   <div className="h-4 w-5/6 rounded-md bg-canvas-elevated/50" />
                   <div className="h-4 w-2/3 rounded-md bg-canvas-elevated/40" />
                 </div>
+              ) : viewport.effectiveMode === 'markdown' ? (
+                <MilkdownDocSurface
+                  ref={milkdownRef}
+                  pageId={page.id}
+                  blocks={activeBlocksForRender}
+                  readOnly={Boolean(previewSnapshot)}
+                  compact={compact}
+                  onChangeBlocks={handleMilkdownBlocksChange}
+                  onFlushPageBlocks={(targetPageId, nextBlocks) => {
+                    void persistDocBlocks(targetPageId, nextBlocks);
+                  }}
+                  onNavigatePage={onNavigatePage}
+                  onAddComment={handleAddComment}
+                  onRequestAiAction={onRequestAiAction}
+                  onSelectionCapture={handleAiSelectionCapture}
+                />
               ) : (
                 (previewSnapshot
                   ? previewSnapshot.blocks
                   : blocks.slice(0, renderLimit)
-                ).map((block, idx) => {
-                  // 计算有序列表块的连续序号（遇到非 numbered 块重置计数）
-                  let seqNumber: number | undefined;
-                  if (block.blockType === 'numbered') {
-                    let count = 0;
-                    const sourceList = previewSnapshot ? previewSnapshot.blocks : blocks;
-                    for (let i = idx; i >= 0; i--) {
-                      if (sourceList[i]?.blockType === 'numbered') {
-                        count++;
-                      } else {
-                        break;
-                      }
-                    }
-                    seqNumber = count;
-                  }
+                ).map((block) => {
+                  const seqNumber =
+                    block.blockType === 'numbered'
+                      ? (orderedListNumbers.get(block.id) ?? 1)
+                      : undefined;
 
                   return (
                     <BlockItem
@@ -2150,8 +2259,19 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           onClose={() => setShowCommentDrawer(false)}
         />
 
-        {/* 实时字数、字符数与阅读时长微光统计胶囊 */}
-        <DocStatsBadge blocks={blocks} />
+        {/* 底部右下角浮层：自由缩放胶囊 + 实时字数阅读时长统计胶囊 */}
+        <div className="absolute bottom-4 right-6 z-20 flex items-center gap-2">
+          <DocZoomPill
+            zoomLabel={viewport.zoomLabel}
+            zoom={viewport.zoom}
+            canZoomIn={viewport.canZoomIn}
+            canZoomOut={viewport.canZoomOut}
+            onZoomIn={viewport.zoomIn}
+            onZoomOut={viewport.zoomOut}
+            onResetZoom={viewport.resetZoom}
+          />
+          <DocStatsBadge blocks={blocks} inline />
+        </div>
       </div>
 
       {/* 封面选择器弹窗 (CoverPicker) */}

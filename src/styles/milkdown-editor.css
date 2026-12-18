@@ -1,0 +1,241 @@
+/* ==========================================================================
+   Milkdown (ProseMirror) Unified Document Editor Theme & Proportional Zoom
+   Uses semantic design tokens + --doc-zoom CSS custom property so scaling
+   70%-200% reflows text cleanly with zero horizontal overflow and exact
+   ProseMirror caret/selection coordinates.
+   ========================================================================== */
+
+.doc-editor-zoom-surface {
+  --doc-zoom: 1;
+  font-size: calc(15px * var(--doc-zoom));
+  line-height: 1.7;
+}
+
+.doc-editor-zoom-surface .doc-title-input {
+  font-size: 2em;
+  line-height: 1.3;
+}
+
+/* Block-mode text proportional zoom support */
+.doc-editor-zoom-surface [data-block-content="true"] {
+  font-size: inherit;
+}
+
+/* Milkdown / ProseMirror root */
+.sw-milkdown-root {
+  width: 100%;
+  min-height: 360px;
+}
+
+.sw-milkdown-root .milkdown {
+  width: 100%;
+}
+
+.sw-milkdown-root .ProseMirror {
+  outline: none;
+  width: 100%;
+  min-height: 360px;
+  color: var(--color-fg-primary);
+  font-size: 1em;
+  line-height: 1.72;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  caret-color: var(--color-brand-primary);
+}
+
+.sw-milkdown-root .ProseMirror > * + * {
+  margin-top: 0.65em;
+}
+
+.sw-milkdown-root .ProseMirror p {
+  margin: 0.45em 0;
+}
+
+.sw-milkdown-root .ProseMirror h1 {
+  font-size: 1.75em;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--color-fg-primary);
+  margin: 1.2em 0 0.45em;
+}
+
+.sw-milkdown-root .ProseMirror h2 {
+  font-size: 1.35em;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--color-fg-primary);
+  margin: 1.1em 0 0.4em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.sw-milkdown-root .ProseMirror h3 {
+  font-size: 1.14em;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-fg-primary);
+  margin: 0.9em 0 0.35em;
+}
+
+.sw-milkdown-root .ProseMirror ul,
+.sw-milkdown-root .ProseMirror ol {
+  padding-left: 1.6em;
+  margin: 0.45em 0;
+}
+
+.sw-milkdown-root .ProseMirror ul {
+  list-style-type: disc;
+}
+
+.sw-milkdown-root .ProseMirror ol {
+  list-style-type: decimal;
+}
+
+.sw-milkdown-root .ProseMirror li {
+  margin: 0.25em 0;
+}
+
+.sw-milkdown-root .ProseMirror li > p {
+  margin: 0.15em 0;
+}
+
+.sw-milkdown-root .ProseMirror li[data-item-type="task"] {
+  list-style: none;
+  margin-left: -1.2em;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+.sw-milkdown-root .ProseMirror blockquote {
+  margin: 0.7em 0;
+  padding: 0.45em 1em;
+  border-left: 3px solid var(--color-brand-primary);
+  background: var(--color-canvas-elevated);
+  border-radius: 0 8px 8px 0;
+  color: var(--color-fg-secondary);
+}
+
+.sw-milkdown-root .ProseMirror code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 0.12em 0.42em;
+  margin: 0 0.12em;
+  border-radius: 5px;
+  background: var(--color-canvas-elevated);
+  border: 1px solid var(--color-border-subtle);
+  color: #f5d08a;
+}
+
+.sw-milkdown-root .ProseMirror pre {
+  margin: 0.85em 0;
+  padding: 0.9em 1.05em;
+  border-radius: 10px;
+  background: var(--color-canvas-code, #0d1117);
+  border: 1px solid var(--color-border-default);
+  overflow-x: auto;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  line-height: 1.6;
+}
+
+.sw-milkdown-root .ProseMirror pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  color: var(--color-fg-primary);
+  font-size: inherit;
+  white-space: pre;
+}
+
+.sw-milkdown-root .ProseMirror hr {
+  border: none;
+  border-top: 1px solid var(--color-border-default);
+  margin: 1.3em 0;
+}
+
+.sw-milkdown-root .ProseMirror a {
+  color: var(--color-brand-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.sw-milkdown-root .ProseMirror a[href^="#/page/"] {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05em 0.45em;
+  margin: 0 0.15em;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  text-decoration: none;
+  font-size: 0.92em;
+}
+
+.sw-milkdown-root .ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.9em 0;
+  font-size: 0.92em;
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.sw-milkdown-root .ProseMirror th,
+.sw-milkdown-root .ProseMirror td {
+  border: 1px solid var(--color-border-default);
+  padding: 0.45em 0.7em;
+  text-align: left;
+  vertical-align: top;
+  min-width: 84px;
+}
+
+.sw-milkdown-root .ProseMirror th {
+  background: var(--color-canvas-elevated);
+  font-weight: 600;
+  color: var(--color-fg-primary);
+}
+
+.sw-milkdown-root .ProseMirror img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: 0.5em 0;
+}
+
+.sw-milkdown-root .ProseMirror .ProseMirror-selectednode {
+  outline: 2px solid var(--color-brand-primary);
+  border-radius: 6px;
+}
+
+.sw-milkdown-root .ProseMirror [id^="block-"].ring-2 {
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.sw-milkdown-root .ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(56, 189, 248, 0.16);
+  pointer-events: none;
+}
+
+.sw-milkdown-root .ProseMirror th,
+.sw-milkdown-root .ProseMirror td {
+  position: relative;
+}
+
+/* Placeholder when document has a single empty paragraph (pure CSS — never mutate ProseMirror child attributes) */
+.sw-milkdown-root .ProseMirror.sw-milkdown-empty > p:first-child::before {
+  content: "输入正文，或按 '/' 唤出快捷命令...";
+  color: var(--color-fg-muted);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
