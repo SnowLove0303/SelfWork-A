@@ -3885,6 +3885,19 @@ await test('Xmind Drag-Merge Preview Geometry: inside/before/after/detach + Sche
   const withNote = getNodeDimensions(2, '标题', noteNode, { expandAllNotes: true });
   const withoutNote = getNodeDimensions(2, '标题', noteNode, { expandAllNotes: false });
   assert.ok(withNote.height > withoutNote.height + 34, 'expanded note height exceeds the old flat 34px allowance');
+  // MM-05 regression: short title + long note lines. The node must widen
+  // to fit the note (capped by policy) and height must be measured at the
+  // FINAL width -- the old ceiling estimate overflowed narrow cards.
+  const longNote = Array(12).fill('鉴于项目长周期推进与多方协作细节繁杂，需要提前梳理全部注意事项').join('\n');
+  const regNode = leaf('子分支', { note: longNote });
+  const regOn = getNodeDimensions(2, '子分支', regNode, { expandAllNotes: true });
+  const regOff = getNodeDimensions(2, '子分支', regNode, { expandAllNotes: false });
+  assert.ok(regOn.width > regOff.width, 'expanded note widens a short-title node instead of overflowing it');
+  assert.ok(regOn.width > 300, 'expanded note node is wide enough to hold its lines');
+  assert.ok(regOn.height > regOff.height + 100, 'expanded note height is measured at final width');
+  const regFixed = getNodeDimensions(2, '子分支', { ...regNode, style: { fixedWidth: 200 } }, { expandAllNotes: true });
+  assert.equal(regFixed.width, 200);
+  assert.ok(regFixed.height > regOn.height, 'fixed narrow width wraps expanded note to more lines');
   passed += 1;
   console.log('PASS: node wrapping, width policy clamp and note-height derivation (MM-01..05)');
 }

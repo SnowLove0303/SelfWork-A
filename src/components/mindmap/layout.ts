@@ -399,20 +399,14 @@ export function getNodeDimensions(
   const widthPolicy = dimCtx?.widthPolicy ?? DEFAULT_NODE_WIDTH_POLICY;
   const fixedW = clampTopicFixedWidth(node?.style?.fixedWidth, widthPolicy);
   const maxCardW = fixedW ?? widthPolicy.defaultMaxWidth;
-  const maxInnerTextW = Math.max(40, maxCardW - padW - leftExtraW - rightExtraW);
   const caseFactor = node?.style?.textTransform === 'uppercase' ? 1.05 : 1;
 
   const lines = (effectiveTitle || ' ').split('\n');
   /** Estimated wrapped width of one explicit segment at this node's font. */
   const segmentWidth = (ln: string) =>
     Math.ceil(estimateTextWidth(ln, fontSize, isBold) * fontFactor * caseFactor);
-  const longestLineW = Math.max(...lines.map(segmentWidth));
-  let visualLines = 0;
-  for (const ln of lines) {
-    const lw = segmentWidth(ln);
-    visualLines += Math.max(1, Math.ceil(lw / maxInnerTextW));
-  }
-  const multiLineExtraH = Math.max(0, visualLines - 1) * Math.round(fontSize * 1.42);
+  const titleSegWidths = lines.map(segmentWidth);
+  const longestLineW = Math.max(...titleSegWidths);
 
   const imageW = node?.image ? Math.min(200, Math.max(60, node.image.width)) : 0;
   const imageH = node?.image ? Math.min(130, Math.max(36, node.image.height)) + 8 : 0;
@@ -421,33 +415,57 @@ export function getNodeDimensions(
   const labelCount = node?.labels?.length ?? 0;
   const labelsH = labelCount > 0 ? Math.max(1, Math.ceil(labelCount / 3)) * 19 : 0;
   const taskRowH = hasTaskInfo || hasTodoRollup ? 18 : 0;
-  // Full-note height must be derived from the note text itself, measured at
-  // the note's own typography (10px, 1.375 line height, 12px horizontal
-  // padding inside the slot) and the node's final content width.
-  let expandedNoteH = 0;
-  if (dimCtx?.expandAllNotes && hasNote) {
-    const noteLines = (node?.note ?? '').split('\n');
-    const noteInnerW = Math.max(40, maxCardW - leftExtraW - rightExtraW - 12);
-    let noteVisualLines = 0;
-    for (const ln of noteLines) {
-      const nw = Math.ceil(estimateTextWidth(ln, 10, false));
-      noteVisualLines += Math.max(1, Math.ceil(nw / noteInnerW));
-    }
-    expandedNoteH = noteVisualLines * 14 + 8;
-  }
 
-  const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
-  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH + multiLineExtraH;
-  const totalH = titleRowH + imageH + eqH + labelsH + taskRowH + expandedNoteH;
 
-  const contentW = Math.max(longestLineW + padW + leftExtraW + rightExtraW, imageW + 24, eqW + 24);
+  // The expanded note must be measured at the node's FINAL width, not at
+  // the policy ceiling: a short-title node is narrow, so its note wraps to
+  // far more lines than a ceiling-width estimate predicts (MM-05 overflow).
+  // When unfixed, the longest note line also widens the node (capped by the
+  // same policy ceiling) so expanded notes stay readable instead of
+  // becoming a tall tower. Note typography: 10px, ~14px line height,
+  // 12px slot padding; +12 covers slot padding/border and the flex gap.
+  const expandNote = Boolean(dimCtx?.expandAllNotes && hasNote);
+  const noteLineWidths = expandNote
+    ? (node?.note ?? '').split('\n').map((ln) => Math.ceil(estimateTextWidth(ln, 10, false)))
+    : [];
+  const longestNoteW = noteLineWidths.length > 0 ? Math.max(...noteLineWidths) : 0;
+
+  const contentW = Math.max(
+    longestLineW + padW + leftExtraW + rightExtraW,
+    imageW + 24,
+    eqW + 24,
+    expandNote ? longestNoteW + padW + 12 : 0
+  );
   void textW;
 
   // Same-width derivation: the reported width is the width the wrapped
-  // line count above was measured against (fixed width, or the natural
-  // width / policy ceiling), so displayed height always matches the box.
+  // line counts (title and expanded note) were measured against, so
+  // displayed height always matches the box.
+  const finalWidth = fixedW ?? Math.min(maxCardW, Math.max(minBaseW, contentW));
+  // Title wrapping must be re-measured at final width too: an expanded
+  // note can widen the node beyond the width used for the first pass.
+  const baseHeight = depth === 0 ? 44 : depth === 1 ? 38 : 32;
+  const finalInnerW = Math.max(40, finalWidth - padW - leftExtraW - rightExtraW);
+  let finalVisualLines = 0;
+  for (const lw of titleSegWidths) {
+    finalVisualLines += Math.max(1, Math.ceil(lw / finalInnerW));
+  }
+  const multiLineExtraH = Math.max(0, finalVisualLines - 1) * Math.round(fontSize * 1.42);
+  const titleRowH = Math.max(baseHeight, Math.round(fontSize * 1.9 + 12)) + shapeExtraH + multiLineExtraH;
+  let expandedNoteH = 0;
+  if (expandNote) {
+    const noteInnerW = Math.max(40, finalWidth - padW - 12);
+    let noteVisualLines = 0;
+    for (const nw of noteLineWidths) {
+      noteVisualLines += Math.max(1, Math.ceil(nw / noteInnerW));
+    }
+    expandedNoteH = noteVisualLines * 14 + 12;
+  }
+
+  const totalH = titleRowH + imageH + eqH + labelsH + taskRowH + expandedNoteH;
+
   return {
-    width: fixedW ?? Math.min(maxCardW, Math.max(minBaseW, contentW)),
+    width: finalWidth,
     height: totalH,
   };
 }
