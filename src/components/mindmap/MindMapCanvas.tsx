@@ -65,6 +65,8 @@ import {
   MindMapLayoutResult,
 } from './layout.ts';
 import {
+  DEFAULT_NODE_WIDTH_POLICY,
+  type NodeWidthPolicy,
   resolveArrowMarkerGeometry,
   resolveBranchStrokeWidth,
   resolveEffectiveThemeProfile,
@@ -334,6 +336,9 @@ interface MindMapCanvasProps {
   onToggleTodo?: (nodeId: string) => void;
   onUpdateLabels?: (nodeId: string, labels: string[]) => void;
   onUpdateImage?: (nodeId: string, image?: MindMapNodeImage) => void;
+  /** Commit drag-resized fixed width for a node (px, already clamped by policy at the card). */
+  onResizeNodeWidth?: (nodeId: string, width: number) => void;
+  widthPolicy?: NodeWidthPolicy;
   onOpenPopover?: (
     kind: 'note' | 'label' | 'topicLink' | 'equation' | 'task' | 'attachment',
     nodeId: string
@@ -448,6 +453,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onToggleTodo,
   onUpdateLabels,
   onUpdateImage,
+  onResizeNodeWidth,
+  widthPolicy = DEFAULT_NODE_WIDTH_POLICY,
   onOpenPopover,
   onJumpTopicLink,
   onJumpCrossSheetLink,
@@ -540,6 +547,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       expandAllNotes,
       liveTextOverrides,
       themeProfile,
+      widthPolicy,
     });
   }, [
     root,
@@ -2634,6 +2642,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       width: w,
                       height: h,
                     })
+                : undefined
+            }
+            widthPolicy={widthPolicy}
+            onResizeNodeWidth={
+              onResizeNodeWidth
+                ? (w) => onResizeNodeWidth(layout.node.id, w)
                 : undefined
             }
           />

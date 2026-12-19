@@ -22,9 +22,13 @@ import {
 } from './focusAndFilter.ts';
 import { MindMapStickerGlyph } from './MindMapStickerGlyph.tsx';
 import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
+import { getNodeDimensions } from './layout.ts';
 import {
+  clampTopicFixedWidth,
   composeFontStack,
+  DEFAULT_NODE_WIDTH_POLICY,
   type EffectiveThemeProfile,
+  type NodeWidthPolicy,
   resolveEffectiveNodeStyle,
   resolveStrokeDashArray,
 } from './styleEngine.ts';
@@ -105,6 +109,9 @@ export interface NodeCardItemProps {
   onFilterLabel?: (label: string) => void;
   onRemoveLabel?: (label: string) => void;
   onResizeImage?: (width: number, height: number) => void;
+  /** Commit a new fixed width (px) on drag release; omit to hide the handle. */
+  onResizeNodeWidth?: (width: number) => void;
+  widthPolicy?: NodeWidthPolicy;
   numberingLabel?: string;
   numberingGap?: number;
   isSpotlightDimmed?: boolean;
@@ -222,6 +229,8 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
   onFilterLabel,
   onRemoveLabel,
   onResizeImage,
+  onResizeNodeWidth,
+  widthPolicy = DEFAULT_NODE_WIDTH_POLICY,
   numberingLabel,
   numberingGap = DEFAULT_NUMBERING_GAP,
   isSpotlightDimmed = false,
@@ -241,6 +250,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
   const committedRef = useRef(false);
   const dblClickCaretOffsetRef = useRef<number | null>(null);
   const [imgSizePreview, setImgSizePreview] = useState<{ w: number; h: number } | null>(null);
+  const [nodeWidthPreview, setNodeWidthPreview] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isEditing) {
@@ -474,6 +484,20 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
 
   const cssBorderStyle = toCssBorderStyle(resolved.lineStyle);
 
+  // While width-dragging, height must follow the preview width so the box
+  // only ever shows rows that fit; released width re-derives via layout.
+  const previewHeight = (() => {
+    if (nodeWidthPreview === null) return null;
+    try {
+      const applied = clampTopicFixedWidth(nodeWidthPreview, widthPolicy);
+      if (applied === undefined) return null;
+      const probe = { ...node, style: { ...(node.style ?? {}), fixedWidth: applied } };
+      return getNodeDimensions(depth, node.title, probe, { widthPolicy, expandAllNotes }).height;
+    } catch {
+      return null;
+    }
+  })();
+
   const elevationTokens = NODE_ELEVATION_SHADOW_TOKENS[themeProfile.surfaceMode];
   const cardBackground =
     isSvgPolygonShape || effBg === 'transparent'
@@ -509,8 +533,8 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
   const cardStyle: React.CSSProperties = {
     left: `${x}px`,
     top: `${y}px`,
-    width: `${width}px`,
-    height: `${height}px`,
+    width: `${nodeWidthPreview ?? width}px`,
+    height: `${previewHeight ?? height}px`,
     color: resolved.color,
     fontFamily: composeFontStack(resolved.fontFamily, cjkFontFamily),
     fontSize: `${resolved.fontSize}px`,
@@ -725,6 +749,64 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
         );
       })()}
 
+      {/* 节点宽度拉伸手柄（选中时出现，拖右缘/右下角改宽，松手写回 fixedWidth） */}
+      {isSelected && !isEditing && onResizeNodeWidth && (
+        <>
+          <div
+            title="拖拽调整节点宽度"
+            data-node-width-handle="ew"
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              const startX = e.clientX;
+              const origW = width;
+              let finalW = origW;
+              const cl = (v: number) =>
+                Math.max(widthPolicy.minFixedWidth, Math.min(widthPolicy.maxFixedWidth, Math.round(v)));
+              const onMove = (me: MouseEvent) => {
+                finalW = cl(origW + (me.clientX - startX));
+                setNodeWidthPreview(finalW);
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                setNodeWidthPreview(null);
+                if (finalW !== origW) onResizeNodeWidth(finalW);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
+            className="absolute top-0 right-0 bottom-0 w-1.5 translate-x-1/2 cursor-ew-resize z-40 hover:bg-sky-400/40 rounded-r"
+          />
+          <div
+            title="拖拽调整节点宽度"
+            data-node-width-handle="se"
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              const startX = e.clientX;
+              const origW = width;
+              let finalW = origW;
+              const cl = (v: number) =>
+                Math.max(widthPolicy.minFixedWidth, Math.min(widthPolicy.maxFixedWidth, Math.round(v)));
+              const onMove = (me: MouseEvent) => {
+                finalW = cl(origW + (me.clientX - startX));
+                setNodeWidthPreview(finalW);
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                setNodeWidthPreview(null);
+                if (finalW !== origW) onResizeNodeWidth(finalW);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
+            className="absolute -right-1.5 -bottom-1.5 w-2.5 h-2.5 rounded-[2px] bg-white border border-sky-500 cursor-nwse-resize opacity-85 hover:opacity-100 z-40"
+          />
+        </>
+      )}
+
       {/* 主标题与徽章行 */}
       <div className={`w-full flex items-center ${justifyContentClass} gap-1.5 min-w-0`}>
         {node.todo && (
@@ -842,6 +924,8 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
                 ref={inputRef}
                 data-node-inline-editor="true"
                 rows={1}
+                title="Shift+Enter 换行，Enter 提交"
+                placeholder={editText ? undefined : 'Shift+Enter 换行'}
                 value={editText}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -865,7 +949,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
                   textAlign: resolved.textAlign,
                   lineHeight: `${exactLineHeight}px`,
                 }}
-                className="vk-inline-editor col-start-1 row-start-1 w-full h-full p-0 m-0 text-inherit resize-none overflow-hidden whitespace-pre-wrap break-words select-text cursor-text"
+                className="vk-inline-editor col-start-1 row-start-1 w-full h-full p-0 m-0 text-inherit resize-none overflow-y-auto whitespace-pre-wrap break-words select-text cursor-text"
               />
             </div>
           ) : (
@@ -884,9 +968,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
                   .join(' ') || undefined,
               }}
               className={`${
-                node.title.includes('\n') || resolved.fixedWidth
-                  ? 'whitespace-pre-wrap break-words'
-                  : 'truncate'
+                'whitespace-pre-wrap break-words'
               } ${numberingLabel ? 'min-w-0' : 'flex-1 min-w-0'} ${
                 node.todo?.checked || resolved.strikethrough ? 'opacity-65' : ''
               } ${dataMasking || node.masked ? 'blur-[4px] select-none' : ''}`}
@@ -1060,7 +1142,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
             e.stopPropagation();
             onOpenPopover?.('note');
           }}
-          className={`w-full px-1.5 py-0.5 rounded border text-[10px] text-left line-clamp-2 leading-snug ${
+          className={`w-full px-1.5 py-0.5 rounded border text-[10px] text-left whitespace-pre-wrap break-words leading-snug ${
             isLightSurface
               ? 'bg-amber-500/15 border-amber-500/40 text-amber-900'
               : 'bg-amber-500/10 border-amber-400/25 text-amber-100/90'

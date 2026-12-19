@@ -32,6 +32,8 @@ import {
   buildCalloutOutlinePath,
   buildCloudBoundaryPath,
   calculateFullDocumentLayout,
+  estimateTextWidth,
+  getNodeDimensions,
 } from '../src/components/mindmap/layout.ts';
 import {
   estimateRelationshipLabelSize,
@@ -127,6 +129,7 @@ import {
   buildQuickStylePatch,
   clampTopicFixedWidth,
   composeFontStack,
+  DEFAULT_NODE_WIDTH_POLICY,
   findSameDepthNodeIds,
   FONT_FAMILY_OPTIONS,
   mergeNodeStylePatch,
@@ -1392,7 +1395,7 @@ await test('styleEngine: resolveStrokeDashArray & resolveArrowMarkerGeometry cov
   }
 });
 
-await test('styleEngine: composeFontStack separates Latin+CJK cleanly and clampTopicFixedWidth enforces [80, 600]', async () => {
+await test('styleEngine: composeFontStack separates Latin+CJK cleanly and clampTopicFixedWidth enforces the width policy bounds', async () => {
   assert.equal(composeFontStack('system', undefined), 'inherit');
   assert.equal(composeFontStack('sans', 'sans'), composeFontStack('sans', undefined));
   const systemCjk = composeFontStack('system', 'serif');
@@ -1402,8 +1405,8 @@ await test('styleEngine: composeFontStack separates Latin+CJK cleanly and clampT
   assert.equal(clampTopicFixedWidth(undefined), undefined);
   assert.equal(clampTopicFixedWidth(0), undefined);
   assert.equal(clampTopicFixedWidth(-40), undefined);
-  assert.equal(clampTopicFixedWidth(30), 80);
-  assert.equal(clampTopicFixedWidth(999), 600);
+  assert.equal(clampTopicFixedWidth(30), DEFAULT_NODE_WIDTH_POLICY.minFixedWidth);
+  assert.equal(clampTopicFixedWidth(999), DEFAULT_NODE_WIDTH_POLICY.maxFixedWidth);
   assert.equal(clampTopicFixedWidth(185.6), 186);
 });
 
@@ -3852,5 +3855,38 @@ await test('Xmind Drag-Merge Preview Geometry: inside/before/after/detach + Sche
   assert.equal(customRes.ghostRect.x, target.x + target.width + 80);
   assert.equal(customRes.accentColor, '#111111');
 });
+
+// --- Node text wrapping / width policy / note height (MM-01..05) ---
+{
+  const leaf = (title, extra = {}) => ({ id: 'n1', title, style: {}, children: [], ...extra });
+  const longTitle = '字'.repeat(120);
+  const oneLineH = getNodeDimensions(2, '短标题', leaf('短标题')).height;
+  const longAuto = getNodeDimensions(2, longTitle, leaf(longTitle));
+  assert.ok(longAuto.width <= DEFAULT_NODE_WIDTH_POLICY.defaultMaxWidth, 'natural width capped by policy');
+  assert.ok(longAuto.height > oneLineH, 'long title wraps to multiple lines and grows height');
+  const explicit = getNodeDimensions(2, '第一行\n第二行\n第三行', leaf('第一行\n第二行\n第三行'));
+  assert.ok(explicit.height > oneLineH, 'explicit line breaks increase height');
+  const narrowProbe = { ...leaf(longTitle), style: { fixedWidth: 200 } };
+  const narrow = getNodeDimensions(2, longTitle, narrowProbe);
+  assert.equal(narrow.width, 200);
+  assert.ok(narrow.height > longAuto.height, 'narrower fixed width wraps to more lines');
+  const wideProbe = { ...leaf(longTitle), style: { fixedWidth: 500 } };
+  const wide = getNodeDimensions(2, longTitle, wideProbe);
+  assert.equal(wide.width, 500);
+  assert.ok(wide.height < narrow.height, 'wider fixed width wraps to fewer lines');
+  assert.equal(estimateTextWidth('字'.repeat(10), 12, false) > 0, true);
+  // Clamp policy: min/max/rounding/invalid
+  assert.equal(clampTopicFixedWidth(9000), DEFAULT_NODE_WIDTH_POLICY.maxFixedWidth);
+  assert.equal(clampTopicFixedWidth(10), DEFAULT_NODE_WIDTH_POLICY.minFixedWidth);
+  assert.equal(clampTopicFixedWidth(undefined), undefined);
+  assert.equal(clampTopicFixedWidth(Number.NaN), undefined);
+  // Note height derived from content, not a flat allowance
+  const noteNode = leaf('标题', { note: Array(12).fill('备注行内容').join('\n') });
+  const withNote = getNodeDimensions(2, '标题', noteNode, { expandAllNotes: true });
+  const withoutNote = getNodeDimensions(2, '标题', noteNode, { expandAllNotes: false });
+  assert.ok(withNote.height > withoutNote.height + 34, 'expanded note height exceeds the old flat 34px allowance');
+  passed += 1;
+  console.log('PASS: node wrapping, width policy clamp and note-height derivation (MM-01..05)');
+}
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

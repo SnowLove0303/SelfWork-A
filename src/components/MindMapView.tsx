@@ -4842,6 +4842,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   onToggleTodo={handleToggleTodo}
                   onUpdateLabels={handleUpdateLabels}
                   onUpdateImage={handleUpdateImage}
+                  onResizeNodeWidth={(nodeId, w) =>
+                    handleUpdateNodeStyle(nodeId, { fixedWidth: w })
+                  }
                   onOpenPopover={(kind, nodeId) => setPopover({ type: kind, nodeId })}
                   onJumpTopicLink={(targetId) => focusNodeInViewport(targetId)}
                   onJumpCrossSheetLink={handleJumpCrossSheetLink}

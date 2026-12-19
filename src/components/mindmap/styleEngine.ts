@@ -637,9 +637,31 @@ export function resolveArrowMarkerGeometry(
   }
 }
 
-export function clampTopicFixedWidth(raw?: number): number | undefined {
+/**
+ * L1 node width policy (single bounds source for layout measurement,
+ * the drag-resize handle, and the style panel). Values only: no node
+ * titles, shapes, or other business literals live here.
+ */
+export interface NodeWidthPolicy {
+  /** Minimum committed `fixedWidth` (px). */
+  minFixedWidth: number;
+  /** Maximum committed `fixedWidth` (px). */
+  maxFixedWidth: number;
+  /** Default natural (auto) node width ceiling (px) when no fixed width is set. */
+  defaultMaxWidth: number;
+}
+
+export const DEFAULT_NODE_WIDTH_POLICY: NodeWidthPolicy = {
+  minFixedWidth: 80,
+  maxFixedWidth: 800,
+  defaultMaxWidth: 800,
+};
+
+export function clampTopicFixedWidth(raw?: number, policy: NodeWidthPolicy = DEFAULT_NODE_WIDTH_POLICY): number | undefined {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return undefined;
-  return Math.max(80, Math.min(600, Math.round(raw)));
+  const min = Math.max(1, Math.round(policy.minFixedWidth));
+  const max = Math.max(min, Math.round(policy.maxFixedWidth));
+  return Math.max(min, Math.min(max, Math.round(raw)));
 }
 
 function mergeDefined<T extends object>(base: T, ...overrides: Array<Partial<T> | undefined>): T {

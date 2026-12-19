@@ -244,7 +244,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
 
         {/* 1. 笔记 (Notes - 支持 Markdown 富文本预览与源码编辑切换) */}
         {popover.type === 'note' && (
-          <div className="p-3.5 flex flex-col gap-3" data-testid="mindmap-note-popover">
+          <div data-note-body="true" className="p-3.5 flex flex-col gap-3 min-h-0 overflow-y-auto" data-testid="mindmap-note-popover">
             <div className="flex items-center justify-between text-ui-xs">
               <span className="text-slate-400">支持 Markdown 标题 / 列表 / 待办 / 代码块</span>
               <button
@@ -260,7 +260,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             {notePreviewMode ? (
               <div
                 data-testid="mindmap-note-markdown-preview"
-                className="min-h-40 max-h-64 overflow-y-auto p-3 rounded-lg bg-black/35 border border-white/10 text-xs text-slate-200 space-y-1.5 select-text"
+                className="min-h-40 max-h-[50vh] overflow-y-auto resize-y p-3 rounded-lg bg-black/35 border border-white/10 text-xs text-slate-200 space-y-1.5 select-text"
               >
                 {noteDraft.trim() ? (
                   parseMemoBlocks(noteDraft).map((block, bIdx) => {
@@ -340,7 +340,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
             ) : (
               <textarea
                 ref={textareaRef}
-                rows={7}
+                rows={Math.min(18, Math.max(7, noteDraft.split('\n').length))}
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -351,7 +351,7 @@ export const MindMapPopovers: React.FC<MindMapPopoversProps> = ({
                   }
                 }}
                 placeholder="输入 Markdown 节点笔记（Ctrl+Enter 保存）"
-                className="w-full p-2.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 resize-y select-text"
+                className="w-full max-h-[50vh] overflow-y-auto p-2.5 rounded-lg bg-black/40 border border-white/10 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400/60 resize-y select-text"
               />
             )}
             <div className="flex items-center justify-between">
