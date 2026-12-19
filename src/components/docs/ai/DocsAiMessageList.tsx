@@ -39,6 +39,7 @@ export interface DocsAiMessageListProps {
   onApplyProposal: (id: string) => void;
   onRejectProposal: (id: string) => void;
   onUndoProposal: (id: string) => void;
+  onOpenWideDiff?: (id: string) => void;
   onRetry: () => void;
   onRetryMessage: (messageId: string) => void;
   onCopyMessage: (messageId: string) => void;
@@ -61,6 +62,7 @@ export const DocsAiMessageList: React.FC<DocsAiMessageListProps> = ({
   onApplyProposal,
   onRejectProposal,
   onUndoProposal,
+  onOpenWideDiff,
   onRetry,
   onRetryMessage,
   onCopyMessage,
@@ -286,6 +288,11 @@ export const DocsAiMessageList: React.FC<DocsAiMessageListProps> = ({
                   onApply={() => onApplyProposal(proposal.id)}
                   onReject={() => onRejectProposal(proposal.id)}
                   onUndo={() => onUndoProposal(proposal.id)}
+                  onOpenWideDiff={
+                    onOpenWideDiff && proposal.diff.length > 0
+                      ? () => onOpenWideDiff(proposal.id)
+                      : undefined
+                  }
                 />
               )}
 

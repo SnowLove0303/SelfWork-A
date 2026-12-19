@@ -2,6 +2,7 @@
  * L3 Service: propose_doc_edits / propose_create_document tool handlers.
  * Expects arguments already normalized via L1 `DOCS_AI_ARG_NORMALIZE_CONFIG` ACL.
  */
+import type { DocBlock } from '../types/docs.ts';
 import type { DocsAiHost, DocsAiProposal } from '../types/docsAi.ts';
 import { DOCS_AI_POLICY } from '../components/docs/ai/docsAiCatalog.ts';
 import {
@@ -208,4 +209,62 @@ export async function runProposeCreateDocument(
       summary: `待确认新建：${title}`,
     }
   );
+}
+
+/**
+ * Pure L2 helper: applies only the user-selected diff entries from a DocsAiProposal
+ * onto `baseBlocks` while preserving block order and single-step undoability.
+ */
+export function applySelectedDiffEntries(
+  baseBlocks: readonly DocBlock[],
+  proposal: DocsAiProposal,
+  selectedBlockIds: ReadonlySet<string>
+): DocBlock[] {
+  if (proposal.kind === 'create') {
+    const createBlocks = proposal.createBlocks ?? [];
+    const filtered = createBlocks.filter((b) => selectedBlockIds.has(b.id));
+    return (filtered.length > 0 ? filtered : createBlocks).map((b, idx) => ({
+      ...b,
+      sortOrder: idx + 1,
+    }));
+  }
+
+  const nextBlocks = proposal.nextBlocks ?? [];
+  const nextById = new Map(nextBlocks.map((b) => [b.id, b]));
+  const diffKindById = new Map(proposal.diff.map((d) => [d.blockId, d.kind]));
+
+  const merged: DocBlock[] = [];
+  for (const base of baseBlocks) {
+    const kind = diffKindById.get(base.id);
+    if (kind === 'removed' && selectedBlockIds.has(base.id)) {
+      continue;
+    }
+    if (kind === 'changed' && selectedBlockIds.has(base.id)) {
+      const updated = nextById.get(base.id);
+      if (updated) {
+        merged.push({ ...updated });
+        continue;
+      }
+    }
+    merged.push({ ...base });
+  }
+
+  // Insert selected 'added' blocks in their relative order from proposal.nextBlocks
+  for (let i = 0; i < nextBlocks.length; i += 1) {
+    const nb = nextBlocks[i];
+    if (diffKindById.get(nb.id) !== 'added' || !selectedBlockIds.has(nb.id)) continue;
+    if (merged.some((m) => m.id === nb.id)) continue;
+
+    let insertAt = merged.length;
+    for (let k = i - 1; k >= 0; k -= 1) {
+      const prevIdx = merged.findIndex((m) => m.id === nextBlocks[k].id);
+      if (prevIdx >= 0) {
+        insertAt = prevIdx + 1;
+        break;
+      }
+    }
+    merged.splice(insertAt, 0, { ...nb });
+  }
+
+  return merged.map((b, idx) => ({ ...b, sortOrder: idx + 1 }));
 }

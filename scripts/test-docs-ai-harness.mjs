@@ -1446,4 +1446,70 @@ await testAsync('agent engine: explicit retryable=false from stream adapter supp
   }
 });
 
+await testAsync('phase0: applySelectedDiffEntries selectively applies checked blocks and preserves unchecked', async () => {
+  const { applySelectedDiffEntries } = await import('../src/services/docsAiEditProposal.ts');
+  const baseBlocks = [
+    { id: 'b1', pageId: 'p1', parentBlockId: null, sortOrder: 1, blockType: 'paragraph', content: '原文1', properties: {}, createdAt: 1, updatedAt: 1 },
+    { id: 'b2', pageId: 'p1', parentBlockId: null, sortOrder: 2, blockType: 'paragraph', content: '原文2', properties: {}, createdAt: 1, updatedAt: 1 },
+    { id: 'b3', pageId: 'p1', parentBlockId: null, sortOrder: 3, blockType: 'paragraph', content: '待删3', properties: {}, createdAt: 1, updatedAt: 1 },
+  ];
+  const nextBlocks = [
+    { id: 'b1', pageId: 'p1', parentBlockId: null, sortOrder: 1, blockType: 'paragraph', content: '新文1', properties: {}, createdAt: 1, updatedAt: 2 },
+    { id: 'b2', pageId: 'p1', parentBlockId: null, sortOrder: 2, blockType: 'paragraph', content: '新文2', properties: {}, createdAt: 1, updatedAt: 2 },
+    { id: 'b4', pageId: 'p1', parentBlockId: null, sortOrder: 4, blockType: 'paragraph', content: '新增4', properties: {}, createdAt: 2, updatedAt: 2 },
+  ];
+  const proposal = {
+    id: 'prop_sel_1',
+    sessionId: 's1',
+    pageId: 'p1',
+    pageTitle: '测试',
+    kind: 'edit',
+    status: 'pending',
+    summary: '批量修改',
+    risk: 'medium',
+    baseSignature: 'sig1',
+    beforeBlocks: baseBlocks,
+    nextBlocks,
+    diff: [
+      { kind: 'changed', blockId: 'b1', blockType: 'paragraph', before: '原文1', after: '新文1' },
+      { kind: 'changed', blockId: 'b2', blockType: 'paragraph', before: '原文2', after: '新文2' },
+      { kind: 'removed', blockId: 'b3', blockType: 'paragraph', before: '待删3', after: '' },
+      { kind: 'added', blockId: 'b4', blockType: 'paragraph', before: '', after: '新增4' },
+    ],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  // Select only b1 (changed) and b4 (added); leave b2 (changed) and b3 (removed) unselected
+  const partial = applySelectedDiffEntries(baseBlocks, proposal, new Set(['b1', 'b4']));
+  assert.equal(partial.find((b) => b.id === 'b1')?.content, '新文1');
+  assert.equal(partial.find((b) => b.id === 'b2')?.content, '原文2');
+  assert.equal(partial.find((b) => b.id === 'b3')?.content, '待删3');
+  assert.equal(partial.find((b) => b.id === 'b4')?.content, '新增4');
+
+  const emptySel = applySelectedDiffEntries(baseBlocks, proposal, new Set());
+  assert.deepEqual(emptySel.map((b) => b.content), ['原文1', '原文2', '待删3']);
+});
+
+await testAsync('phase0: query_database tool schema & executor return structured result', async () => {
+  const { createDocsAiToolExecutor } = await import('../src/services/docsAiToolExecutors.ts');
+  const toolDef = DOCS_AI_TOOLS.find((t) => t.function?.name === 'query_database');
+  assert.ok(toolDef, 'DOCS_AI_TOOLS must include query_database');
+  assert.ok(DOCS_AI_TOOL_META.query_database, 'DOCS_AI_TOOL_META must include query_database');
+  const exec = createDocsAiToolExecutor({
+    getActivePageId: () => null,
+    listPages: () => [],
+    getBlocksForPage: async () => [],
+    applyBlocksToActive: async () => ({ ok: true }),
+    createPageWithBlocks: async () => ({ ok: true, page: { id: 'p', title: 't', parentId: null, isDatabase: false, icon: '', sortOrder: 1, createdAt: 1, updatedAt: 1 } }),
+    navigateToPage: () => {},
+    navigateToBlock: () => {},
+    getCommentsForPage: () => [],
+  });
+  const res = await exec({ id: 'tc_qdb', name: 'query_database' }, {});
+  const parsed = JSON.parse(res.content);
+  assert.equal(parsed.ok, true);
+  assert.ok(Array.isArray(parsed.collections));
+});
+
 console.log(`ALL_PASSED (${passed} tests)`);

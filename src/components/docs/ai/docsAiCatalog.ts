@@ -275,6 +275,21 @@ export const DOCS_AI_TOOLS: readonly AiToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'query_database',
+      description: '读取文档库中多维表格（TableDatabaseView）的列 Schema 与行数据，用于分析或问答。',
+      parameters: {
+        type: 'object',
+        properties: {
+          collectionId: { type: 'string', description: '指定多维表 ID；省略则返回多维表列表' },
+          limit: { type: 'number', description: '最多返回行数，默认 40' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'read_document',
       description: '读取指定文档（或当前文档）的块结构与文本大纲，返回块 ID、类型、排序与截断后的内容。',
       parameters: {

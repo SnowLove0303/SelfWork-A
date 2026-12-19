@@ -22,6 +22,7 @@ import {
   defaultValueCtx,
   editorViewCtx,
   editorViewOptionsCtx,
+  parserCtx,
   rootCtx,
 } from '@milkdown/kit/core';
 import {
@@ -52,7 +53,7 @@ import { $prose, callCommand, replaceAll } from '@milkdown/kit/utils';
 import { AllSelection, Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet, type EditorView } from '@milkdown/kit/prose/view';
 import { keymap } from '@milkdown/kit/prose/keymap';
-import type { Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
+import { Slice, type Node as ProseMirrorNode } from '@milkdown/kit/prose/model';
 import { Milkdown, MilkdownProvider, useEditor } from '@milkdown/react';
 import '@milkdown/kit/prose/view/style/prosemirror.css';
 import '@milkdown/kit/prose/tables/style/tables.css';
@@ -81,6 +82,15 @@ import {
   MilkdownSelectionContextMenu,
   MilkdownSlashMenu,
 } from './MilkdownFloatingUi.tsx';
+import {
+  MilkdownInlineAiBar,
+  type MilkdownInlineAiStatus,
+} from './MilkdownInlineAiBar.tsx';
+import {
+  cancelAiStream,
+  parseGatewayError,
+  streamAiChat,
+} from '../../../services/docsAiGateway.ts';
 
 export interface MilkdownDocSurfaceHandle {
   undo(): boolean;
@@ -125,6 +135,35 @@ interface SlashMenuState {
 
 const blockAnchorPluginKey = new PluginKey<DecorationSet>('sw-milkdown-block-anchors');
 const BLOCK_ANCHOR_REFRESH_META = 'sw-refresh-block-anchors';
+
+interface InlineAiPluginState {
+  pos: number;
+  text: string;
+  streaming: boolean;
+}
+
+const inlineAiPluginKey = new PluginKey<InlineAiPluginState | null>('sw-milkdown-inline-ai');
+
+function createInlineAiPreviewDom(state: InlineAiPluginState): HTMLElement {
+  const box = document.createElement('div');
+  box.setAttribute('data-testid', 'milkdown-inline-ai-preview');
+  box.setAttribute('contenteditable', 'false');
+  box.className =
+    'my-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-[13px] leading-relaxed text-fg-primary select-none';
+
+  const header = document.createElement('div');
+  header.className = 'text-[11px] font-medium text-sky-300 mb-1';
+  header.textContent = state.streaming
+    ? 'AI 正在流式预览（未写入正文与撤销栈）…'
+    : 'AI 生成预览（Enter 插入 · Esc 放弃）';
+  box.appendChild(header);
+
+  const body = document.createElement('div');
+  body.className = 'whitespace-pre-wrap break-words text-fg-primary/95';
+  body.textContent = state.text || '…';
+  box.appendChild(body);
+  return box;
+}
 
 function collectSemanticBlockPositions(
   doc: ProseMirrorNode
@@ -298,6 +337,243 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
     const slashMenuRef = useRef<SlashMenuState | null>(null);
     slashMenuRef.current = slashMenu;
 
+    const [inlineAi, setInlineAi] = useState<{
+      pos: number;
+      blockId: string;
+      status: MilkdownInlineAiStatus;
+      prompt: string;
+      text: string;
+      errorMessage: string | null;
+      top: number;
+      left: number;
+    } | null>(null);
+    const inlineAiRef = useRef(inlineAi);
+    inlineAiRef.current = inlineAi;
+    const inlineAiReqIdRef = useRef<string | null>(null);
+    const inlineAiSeqRef = useRef(0);
+
+    const syncInlineAiDecoration = useCallback((next: InlineAiPluginState | null) => {
+      const editor = getEditorRef.current?.();
+      if (!editor) return;
+      try {
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          view.dispatch(view.state.tr.setMeta(inlineAiPluginKey, next));
+        });
+      } catch (err) {
+        console.warn('[MilkdownDocSurface] syncInlineAiDecoration failed:', err);
+      }
+    }, []);
+
+    const discardInlineAi = useCallback(() => {
+      inlineAiSeqRef.current += 1;
+      const activeReq = inlineAiReqIdRef.current;
+      inlineAiReqIdRef.current = null;
+      if (activeReq) {
+        void cancelAiStream(activeReq);
+      }
+      syncInlineAiDecoration(null);
+      setInlineAi(null);
+      const editor = getEditorRef.current?.();
+      if (editor) {
+        try {
+          editor.action((ctx) => {
+            ctx.get(editorViewCtx).focus();
+          });
+        } catch (err) {
+          console.warn('[MilkdownDocSurface] discardInlineAi focus failed:', err);
+        }
+      }
+    }, [syncInlineAiDecoration]);
+
+    const startInlineAiStream = useCallback(
+      async (promptText: string, pos: number, blockId: string, top: number, left: number) => {
+        const cleanPrompt = promptText.trim();
+        if (!cleanPrompt) return;
+        inlineAiSeqRef.current += 1;
+        const seq = inlineAiSeqRef.current;
+        const reqId = `inline_${Date.now()}_${seq}`;
+        inlineAiReqIdRef.current = reqId;
+
+        setInlineAi({
+          pos,
+          blockId,
+          status: 'streaming',
+          prompt: cleanPrompt,
+          text: '',
+          errorMessage: null,
+          top,
+          left,
+        });
+        syncInlineAiDecoration({ pos, text: '', streaming: true });
+
+        const docContext = blocksRef.current
+          .slice(0, 24)
+          .map((b) => b.content)
+          .filter(Boolean)
+          .join('\n');
+
+        let accumulated = '';
+        try {
+          await streamAiChat({
+            requestId: reqId,
+            request: {
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    '你是文档行内写作助手。请直接输出可直接插入当前文档的 Markdown 正文内容，不要寒暄或解释。',
+                },
+                {
+                  role: 'user',
+                  content: docContext
+                    ? `参考上下文：\n${docContext.slice(0, 2400)}\n\n写作指令：${cleanPrompt}`
+                    : cleanPrompt,
+                },
+              ],
+              temperature: 0.5,
+              maxTokens: 1200,
+            },
+            onEvent: (ev) => {
+              if (inlineAiSeqRef.current !== seq) return;
+              if (ev.type === 'delta' && ev.content) {
+                accumulated += ev.content;
+                setInlineAi((prev) => (prev ? { ...prev, text: accumulated } : prev));
+                syncInlineAiDecoration({ pos, text: accumulated, streaming: true });
+              } else if (ev.type === 'error') {
+                throw new Error(ev.message || ev.code);
+              }
+            },
+          });
+          if (inlineAiSeqRef.current !== seq) return;
+          inlineAiReqIdRef.current = null;
+          setInlineAi((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: accumulated.trim() ? 'preview' : 'error',
+                  text: accumulated,
+                  errorMessage: accumulated.trim() ? null : '模型未返回有效内容',
+                }
+              : prev
+          );
+          if (accumulated.trim()) {
+            syncInlineAiDecoration({ pos, text: accumulated, streaming: false });
+          } else {
+            syncInlineAiDecoration(null);
+          }
+        } catch (err) {
+          if (inlineAiSeqRef.current !== seq) return;
+          inlineAiReqIdRef.current = null;
+          syncInlineAiDecoration(null);
+          const info = parseGatewayError(err);
+          setInlineAi((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'error',
+                  errorMessage: info.message || '生成失败',
+                }
+              : prev
+          );
+        }
+      },
+      [syncInlineAiDecoration]
+    );
+
+    const openInlineAi = useCallback(
+      (pos: number, blockId: string, initialPrompt?: string) => {
+        const editor = getEditorRef.current?.();
+        let top = 160;
+        let left = 240;
+        if (editor) {
+          try {
+            editor.action((ctx) => {
+              const view = ctx.get(editorViewCtx);
+              const safePos = Math.max(0, Math.min(pos, view.state.doc.content.size));
+              const coords = view.coordsAtPos(safePos);
+              top = Math.min(Math.max(64, coords.bottom + 8), window.innerHeight - 180);
+              left = Math.min(Math.max(24, coords.left), window.innerWidth - 480);
+            });
+          } catch (err) {
+            console.warn('[MilkdownDocSurface] openInlineAi coords failed:', err);
+          }
+        }
+
+        if (initialPrompt && initialPrompt.trim()) {
+          void startInlineAiStream(initialPrompt, pos, blockId, top, left);
+          return;
+        }
+        syncInlineAiDecoration(null);
+        setInlineAi({
+          pos,
+          blockId,
+          status: 'prompt',
+          prompt: '',
+          text: '',
+          errorMessage: null,
+          top,
+          left,
+        });
+      },
+      [startInlineAiStream, syncInlineAiDecoration]
+    );
+
+    const acceptInlineAi = useCallback(() => {
+      const cur = inlineAiRef.current;
+      const editor = getEditorRef.current?.();
+      if (!cur || !cur.text.trim() || !editor) return;
+      try {
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const safePos = Math.max(0, Math.min(cur.pos, view.state.doc.content.size));
+          const text = cur.text.trim();
+          const $pos = view.state.doc.resolve(safePos);
+          const insertPos = $pos.parent.isTextblock ? safePos : TextSelection.near($pos).from;
+          let tr = view.state.tr.setMeta(inlineAiPluginKey, null);
+          if (!text.includes('\n')) {
+            tr = tr.insertText(text, insertPos);
+          } else {
+            try {
+              const parser = ctx.get(parserCtx);
+              const parsed = parser(text);
+              if (parsed && parsed.content && parsed.content.size > 0) {
+                tr = tr.replaceRange(insertPos, insertPos, new Slice(parsed.content, 0, 0));
+              } else {
+                tr = tr.insertText(text, insertPos);
+              }
+            } catch {
+              tr = tr.insertText(text, insertPos);
+            }
+          }
+          view.dispatch(tr.scrollIntoView());
+          view.focus();
+        });
+        setInlineAi(null);
+      } catch (err) {
+        console.warn('[MilkdownDocSurface] acceptInlineAi failed:', err);
+      }
+    }, []);
+
+    const continueInlineAiInPanel = useCallback(() => {
+      const cur = inlineAiRef.current;
+      if (!cur) return;
+      const { blockId, prompt } = cur;
+      discardInlineAi();
+      onRequestAiActionRef.current?.({
+        blockId,
+        mode: 'slash',
+        ...(prompt.trim() ? { initialPrompt: prompt.trim(), autoSend: true } : {}),
+      });
+    }, [discardInlineAi]);
+
+    const openInlineAiRef = useRef(openInlineAi);
+    openInlineAiRef.current = openInlineAi;
+    const acceptInlineAiRef = useRef(acceptInlineAi);
+    acceptInlineAiRef.current = acceptInlineAi;
+    const discardInlineAiRef = useRef(discardInlineAi);
+    discardInlineAiRef.current = discardInlineAi;
+
     const initialMarkdown = useMemo(
       () =>
         docBlocksToMilkdownMarkdown(blocks, {
@@ -389,6 +665,50 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
     filteredSlashItemsRef.current = filteredSlashItems;
 
     const executeSlashItemRef = useRef<(item: DocMilkdownSlashItem) => void>(() => {});
+
+    const inlineAiPlugin = useMemo(
+      () =>
+        $prose(() => {
+          return new Plugin<InlineAiPluginState | null>({
+            key: inlineAiPluginKey,
+            state: {
+              init() {
+                return null;
+              },
+              apply(tr, prev) {
+                const meta = tr.getMeta(inlineAiPluginKey) as
+                  | InlineAiPluginState
+                  | null
+                  | undefined;
+                if (meta !== undefined) {
+                  return meta;
+                }
+                if (prev && tr.docChanged) {
+                  return {
+                    ...prev,
+                    pos: tr.mapping.map(prev.pos),
+                  };
+                }
+                return prev;
+              },
+            },
+            props: {
+              decorations(state) {
+                const pluginState = inlineAiPluginKey.getState(state);
+                if (!pluginState) return DecorationSet.empty;
+                const safePos = Math.max(0, Math.min(pluginState.pos, state.doc.content.size));
+                return DecorationSet.create(state.doc, [
+                  Decoration.widget(safePos, () => createInlineAiPreviewDom(pluginState), {
+                    side: 1,
+                    key: 'sw-inline-ai-preview',
+                  }),
+                ]);
+              },
+            },
+          });
+        }),
+      []
+    );
 
     const blockAnchorPlugin = useMemo(
       () =>
@@ -506,6 +826,10 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
               return true;
             },
             Escape: () => {
+              if (inlineAiRef.current) {
+                discardInlineAiRef.current();
+                return true;
+              }
               if (!slashMenuRef.current) return false;
               setSlashMenu(null);
               return true;
@@ -513,7 +837,12 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
             Enter: (state, dispatch, view) => {
               if (readOnlyRef.current) return false;
 
-              // 1. Direct `/ai <instruction>` + Enter (instant structured AI block generation)
+              if (inlineAiRef.current?.status === 'preview') {
+                acceptInlineAiRef.current();
+                return true;
+              }
+
+              // 1. Direct `/ai <instruction>` + Enter (instant inline AI preview)
               const { $from, empty } = state.selection;
               if (empty && $from.parent.type.name === 'paragraph') {
                 const paraText = $from.parent.textContent.trim();
@@ -523,17 +852,13 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
                   const blockId = view
                     ? findEnclosingBlockId(view, $from.pos, blocksRef.current[blocksRef.current.length - 1]?.id || '')
                     : blocksRef.current[blocksRef.current.length - 1]?.id || '';
+                  const start = $from.start();
+                  const end = $from.end();
                   if (dispatch) {
-                    const start = $from.start();
-                    const end = $from.end();
                     dispatch(state.tr.delete(start, end));
                   }
                   setSlashMenu(null);
-                  onRequestAiActionRef.current?.({
-                    blockId,
-                    mode: 'slash',
-                    ...(instruction ? { initialPrompt: instruction, autoSend: true } : {}),
-                  });
+                  openInlineAiRef.current(start, blockId, instruction || undefined);
                   return true;
                 }
               }
@@ -685,10 +1010,11 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
           .use(trailing)
           .use(listener)
           .use(blockAnchorPlugin)
+          .use(inlineAiPlugin)
           .use(interactionKeymapPlugin)
           .use(domInteractionPlugin);
       },
-      [blockAnchorPlugin, interactionKeymapPlugin, domInteractionPlugin, initialMarkdown]
+      [blockAnchorPlugin, inlineAiPlugin, interactionKeymapPlugin, domInteractionPlugin, initialMarkdown]
     );
 
     getEditorRef.current = get;
@@ -836,10 +1162,7 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
         });
 
         if (item.kind === 'ai') {
-          onRequestAiActionRef.current?.({
-            blockId: cur.blockId,
-            mode: 'slash',
-          });
+          openInlineAiRef.current(cur.from, cur.blockId);
           return;
         }
 
@@ -1201,6 +1524,39 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
             activeIndex={slashMenu.activeIndex}
             onHover={(idx) => setSlashMenu((prev) => (prev ? { ...prev, activeIndex: idx } : null))}
             onSelect={executeSlashItem}
+          />
+        )}
+
+        {inlineAi && (
+          <MilkdownInlineAiBar
+            position={{ top: inlineAi.top, left: inlineAi.left }}
+            status={inlineAi.status}
+            prompt={inlineAi.prompt}
+            errorMessage={inlineAi.errorMessage}
+            onPromptChange={(v) => setInlineAi((prev) => (prev ? { ...prev, prompt: v } : prev))}
+            onSubmit={() => {
+              if (!inlineAi) return;
+              void startInlineAiStream(
+                inlineAi.prompt,
+                inlineAi.pos,
+                inlineAi.blockId,
+                inlineAi.top,
+                inlineAi.left
+              );
+            }}
+            onAccept={acceptInlineAi}
+            onDiscard={discardInlineAi}
+            onRetry={() => {
+              if (!inlineAi) return;
+              void startInlineAiStream(
+                inlineAi.prompt,
+                inlineAi.pos,
+                inlineAi.blockId,
+                inlineAi.top,
+                inlineAi.left
+              );
+            }}
+            onContinueInPanel={continueInlineAiInPanel}
           />
         )}
       </div>

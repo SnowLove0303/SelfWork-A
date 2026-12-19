@@ -204,6 +204,39 @@ const HOOK_SOURCE = `(() => {
         const activePageId = parseActivePageId(systemText);
         const sel = parseSelection(systemText);
 
+        // 0a. Phase 0: Milkdown inline /ai stream (check before docContext-matching handlers)
+        if (lastUserText.includes('生成一行测试总结')) {
+          setTimeout(() => {
+            onEvent({ type: 'delta', requestId, content: '行内 AI 生成测试总结' });
+            onEvent({
+              type: 'done',
+              requestId,
+              message: { content: '行内 AI 生成测试总结', toolCalls: [] },
+              finishReason: 'stop',
+              usage: { totalTokens: 32 },
+            });
+            resolve();
+          }, 10);
+          return;
+        }
+
+        // 0b. Phase 0: TableDatabaseView AI Autofill
+        if (lastUserText.includes('批量归纳状态标签')) {
+          setTimeout(() => {
+            const payload = JSON.stringify([{ rowId: 'db_row_1', value: '已完成' }]);
+            onEvent({ type: 'delta', requestId, content: payload });
+            onEvent({
+              type: 'done',
+              requestId,
+              message: { content: payload, toolCalls: [] },
+              finishReason: 'stop',
+              usage: { totalTokens: 28 },
+            });
+            resolve();
+          }, 10);
+          return;
+        }
+
         // 0. Inline selection rewrite (no tools, inline-review system prompt)
         if (systemText.includes('行内选区改写助手')) {
           inlineAttempt += 1;
@@ -462,6 +495,46 @@ const HOOK_SOURCE = `(() => {
               emitDone(onEvent, requestId, '模型重试后已恢复', []);
               resolve();
             }
+          }, 10);
+          return;
+        }
+
+        // 4.10b Phase 0: Wide Diff two-block edit, and DB Autofill
+
+        if (lastUserText.includes('生成两块差异测试')) {
+          if (!lastTool) {
+            setTimeout(() => {
+              emitDone(onEvent, requestId, '', [
+                {
+                  id: 'tc_widediff_' + Date.now(),
+                  name: 'propose_doc_edits',
+                  arguments: JSON.stringify({
+                    pageId: activePageId,
+                    summary: '两块差异提案',
+                    operations: [
+                      {
+                        op: 'replace_text',
+                        blockId: 'b_sel',
+                        search: '持久化提案已应用',
+                        replacement: '宽屏选择一已应用',
+                      },
+                      {
+                        op: 'replace_text',
+                        blockId: 'b_dup1',
+                        search: '第一处',
+                        replacement: '未勾选不应改',
+                      },
+                    ],
+                  }),
+                },
+              ]);
+              resolve();
+            }, 10);
+            return;
+          }
+          setTimeout(() => {
+            emitDone(onEvent, requestId, '已生成两块差异提案。', []);
+            resolve();
           }, 10);
           return;
         }
@@ -805,7 +878,25 @@ async function main() {
         localStorage.setItem('selfwork_doc_pages', JSON.stringify([
           { id: 'doc_main', partitionId: 'part_private', title: '主文档 发布复盘', icon: '📄', isFavorite: false, isArchived: false, createdAt: now - 3000, updatedAt: now - 1000 },
           { id: 'doc_amb_a', partitionId: 'part_private', title: '项目复盘', icon: '📘', isFavorite: false, isArchived: false, createdAt: now - 2000, updatedAt: now - 2000 },
-          { id: 'doc_amb_b', partitionId: 'part_private', title: '项目复盘', icon: '📙', isFavorite: false, isArchived: false, createdAt: now - 2000, updatedAt: now - 2000 }
+          { id: 'doc_amb_b', partitionId: 'part_private', title: '项目复盘', icon: '📙', isFavorite: false, isArchived: false, createdAt: now - 2000, updatedAt: now - 2000 },
+          { id: 'doc_db_phase0', partitionId: 'part_private', title: 'AI填充测试表', icon: '📊', isDatabase: true, dbCollectionId: 'col_phase0', isFavorite: false, isArchived: false, createdAt: now - 4000, updatedAt: now - 4000 }
+        ]));
+        localStorage.setItem('selfwork_db_collections', JSON.stringify([
+          {
+            id: 'col_phase0',
+            name: 'AI填充测试表',
+            format: 'table',
+            schema: {
+              c_title: { id: 'c_title', name: '任务名称', type: 'text', width: 180 },
+              c_status: { id: 'c_status', name: 'AI状态', type: 'text', width: 160 }
+            },
+            views: [{ id: 'v1', name: '默认视图', type: 'table', filterRules: [], sortRules: [] }],
+            createdAt: now,
+            updatedAt: now
+          }
+        ]));
+        localStorage.setItem('selfwork_db_rows_col_phase0', JSON.stringify([
+          { id: 'db_row_1', collectionId: 'col_phase0', cells: { c_title: '发布清单', c_status: '' }, sortOrder: 1, createdAt: now, updatedAt: now }
         ]));
         localStorage.setItem('selfwork_doc_blocks_doc_main', JSON.stringify([
           { id: 'b_h1', pageId: 'doc_main', blockType: 'h1', content: '发布复盘', sortOrder: 1, createdAt: now, updatedAt: now },
@@ -1168,6 +1259,12 @@ async function main() {
       await cdp.send('Input.insertText', { text: '/ai 生成待办清单和对比表' });
       await sleep(30);
       await cdp.pressEnter();
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="milkdown-inline-ai-panel"]'))`,
+        'inline /ai bar opened for slash'
+      );
+      await clickTestId(cdp, 'milkdown-inline-ai-panel');
       await waitFor(
         cdp,
         `document.querySelectorAll('[data-testid="ai-proposal-card"][data-proposal-status="pending"]').length === 1`,
@@ -1690,6 +1787,150 @@ async function main() {
         '持久化提案已应用 需要润色',
         'Restored proposal apply must persist block update'
       );
+
+      // 9b. Phase 0 Wide Diff Drawer selective apply (re-hydrate test hook key after step 9 reload)
+      await cdp.evalJson(`window.__SELFWORK_AI_TEST_HOOK__.saveConfig({ apiKey: 'sk-test-1234', model: 'glm-4.7' })`);
+      await clickTestId(cdp, 'docs-ai-toggle-btn');
+      await waitFor(cdp, `!document.querySelector('[data-testid="docs-ai-panel"]')`, 'close AI panel to refresh config');
+      await clickTestId(cdp, 'docs-ai-toggle-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="docs-ai-panel"]'))`, 'reopen AI panel with config');
+      await sendAiPrompt(cdp, '生成两块差异测试');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-proposal-card"][data-proposal-status="pending"] [data-testid="ai-proposal-wide-diff-btn"]'))`,
+        'wide diff button rendered for pending proposal'
+      );
+      await clickTestId(cdp, 'ai-proposal-wide-diff-btn', {
+        withinSelector: '[data-testid="ai-proposal-card"][data-proposal-status="pending"]',
+      });
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="ai-wide-diff-drawer"]'))`,
+        'wide diff drawer opened'
+      );
+      await clickTestId(cdp, 'ai-wide-diff-check-b_dup1');
+      await clickTestId(cdp, 'ai-wide-diff-apply-selected');
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('宽屏选择一已应用')`,
+        'selective wide diff applied b_sel'
+      );
+      const blocksAfterWideDiff = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksAfterWideDiff.find((b) => b.id === 'b_sel')?.content,
+        '宽屏选择一已应用 需要润色',
+        'Checked block b_sel must be updated'
+      );
+      assert.equal(
+        blocksAfterWideDiff.find((b) => b.id === 'b_dup1')?.content,
+        '第一处 重复提示',
+        'Unchecked block b_dup1 must remain untouched'
+      );
+
+      // 9c. Phase 0 ProseMirror Inline /ai Decoration.widget (Discard zero Undo pollution + Accept)
+      await clickTestId(cdp, 'docs-ai-toggle-btn');
+      await waitFor(cdp, `!document.querySelector('[data-testid="docs-ai-panel"]')`, 'AI panel closed for inline /ai');
+      await cdp.evalJson(`(() => {
+        const pm = document.querySelector('[data-testid="milkdown-editor-content"]');
+        if (!pm) return false;
+        pm.focus();
+        const target = document.getElementById('block-b_empty') || pm.lastElementChild;
+        if (!target) return false;
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        return true;
+      })()`);
+      await cdp.send('Input.insertText', { text: '/ai 生成一行测试总结' });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="milkdown-inline-ai-preview"]')) && Boolean(document.querySelector('[data-testid="milkdown-inline-ai-accept"]'))`,
+        'inline /ai Decoration.widget preview rendered'
+      );
+      await clickTestId(cdp, 'milkdown-inline-ai-discard');
+      await waitFor(
+        cdp,
+        `!document.querySelector('[data-testid="milkdown-inline-ai-preview"]')`,
+        'inline /ai preview discarded'
+      );
+      const blocksAfterSlashInlineDiscard = await readBlocksStorage(cdp, 'doc_main');
+      assert.equal(
+        blocksAfterSlashInlineDiscard.some((b) => (b.content || '').includes('行内 AI 生成测试总结')),
+        false,
+        'Discarded inline /ai preview must leave zero doc/Undo pollution'
+      );
+
+      await cdp.evalJson(`(() => {
+        const pm = document.querySelector('[data-testid="milkdown-editor-content"]');
+        if (!pm) return false;
+        pm.focus();
+        const target = document.getElementById('block-b_empty') || pm.lastElementChild;
+        if (!target) return false;
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        return true;
+      })()`);
+      await cdp.send('Input.insertText', { text: '/ai 生成一行测试总结' });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="milkdown-inline-ai-accept"]'))`,
+        'inline /ai accept ready'
+      );
+      await clickTestId(cdp, 'milkdown-inline-ai-accept');
+      await waitFor(
+        cdp,
+        `(document.querySelector('[data-testid="doc-block-editor-canvas"]')?.innerText || '').includes('行内 AI 生成测试总结')`,
+        'inline /ai accepted into document'
+      );
+
+      // 9d. Phase 0 TableDatabaseView column AI Autofill
+      await clickByText(cdp, '[role="button"]', 'AI填充测试表', 'select db page');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="db-col-menu-c_status"]'))`,
+        'db column menu ready'
+      );
+      await clickTestId(cdp, 'db-col-menu-c_status');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="db-col-ai-autofill-c_status"]'))`,
+        'db AI autofill menu item visible'
+      );
+      await clickTestId(cdp, 'db-col-ai-autofill-c_status');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="db-ai-autofill-modal"]'))`,
+        'db AI autofill modal opened'
+      );
+      await setInputValue(cdp, '[data-testid="db-ai-autofill-prompt"]', '批量归纳状态标签');
+      await clickTestId(cdp, 'db-ai-autofill-generate');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="db-ai-autofill-preview"]')) && !document.querySelector('[data-testid="db-ai-autofill-apply"]')?.disabled`,
+        'db AI autofill preview generated'
+      );
+      await clickTestId(cdp, 'db-ai-autofill-apply');
+      await waitFor(
+        cdp,
+        `!document.querySelector('[data-testid="db-ai-autofill-modal"]') && (document.body.innerText || '').includes('已完成')`,
+        'db AI autofill written back to table'
+      );
+
+      // Return to doc_main and reopen AI panel for step 10
+      await clickByText(cdp, '[role="button"]', '主文档 发布复盘', 'return to doc_main');
+      await clickTestId(cdp, 'docs-ai-toggle-btn');
+      await waitFor(cdp, `Boolean(document.querySelector('[data-testid="docs-ai-panel"]'))`, 'AI panel reopened for step 10');
 
       // 10. Session history, audit log, secret check, reload persistence
       const auditActions = await cdp.evalJson(

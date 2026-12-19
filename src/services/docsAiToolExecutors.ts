@@ -3,6 +3,7 @@
  * Arguments are normalized via L1 `DOCS_AI_ARG_NORMALIZE_CONFIG` before dispatch.
  */
 import type { DocBlock } from '../types/docs.ts';
+import { loadDbCollectionRows, loadDbCollections } from './docsDb.ts';
 import type {
   AiToolCall,
   DocsAiChoice,
@@ -375,6 +376,51 @@ async function runReadBlocks(
   );
 }
 
+async function runQueryDatabase(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const collectionId = (strArg(args, 'collectionId') || '').trim();
+  const limit = Math.max(1, Math.min(80, numArg(args, 'limit') ?? 40));
+  const collections = await loadDbCollections();
+  const mapCols = (schema: Record<string, { name?: string; type?: string }>) =>
+    Object.entries(schema || {}).map(([colId, col]) => ({
+      id: colId,
+      name: col?.name || colId,
+      type: col?.type || 'text',
+    }));
+  if (!collectionId) {
+    return toolOk(
+      {
+        collections: collections.map((c) => {
+          const cols = mapCols(c.schema);
+          return {
+            id: c.id,
+            name: c.name,
+            columnCount: cols.length,
+            columns: cols,
+          };
+        }),
+      },
+      { summary: `多维表目录 (${collections.length} 张)` }
+    );
+  }
+  const target = collections.find((c) => c.id === collectionId);
+  if (!target) return toolError('COLLECTION_NOT_FOUND', collectionId);
+  const rows = await loadDbCollectionRows(collectionId);
+  const sorted = [...rows].sort((a, b) => a.sortOrder - b.sortOrder).slice(0, limit);
+  const cols = mapCols(target.schema);
+  return toolOk(
+    {
+      collection: {
+        id: target.id,
+        name: target.name,
+        columns: cols,
+      },
+      totalRows: rows.length,
+      rows: sorted.map((r) => ({ id: r.id, cells: r.cells })),
+    },
+    { summary: `读取多维表《${target.name}》(${sorted.length}/${rows.length} 行)` }
+  );
+}
+
 export function createDocsAiToolExecutor(
   host: DocsAiHost,
   options: { autoApplyLowRisk?: boolean } = {}
@@ -405,6 +451,9 @@ export function createDocsAiToolExecutor(
         break;
       case 'propose_create_document':
         outcome = await runProposeCreateDocument(host, obj);
+        break;
+      case 'query_database':
+        outcome = await runQueryDatabase(obj);
         break;
       default:
         outcome = toolError('UNKNOWN_TOOL', String(call.name || 'unknown'));
@@ -462,6 +511,9 @@ export function summarizeToolCall(toolName: string, args: unknown): string {
       break;
     case 'propose_create_document':
       text = s('title');
+      break;
+    case 'query_database':
+      text = s('collectionId') || '列表';
       break;
     default:
       text = '';

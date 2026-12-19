@@ -51,13 +51,13 @@ export function useDocsAiProposalActions({
     return res.message || errorLabel(res.code);
   };
 
-  const handleApplyProposal = async (id: string) => {
+  const handleApplyProposal = async (id: string, selectedBlockIds?: ReadonlySet<string>) => {
     if (busyRef.current) return;
     busyRef.current = id;
     setProposalBusyId(id);
     clearProposalNotice(id);
     try {
-      const res = await applyProposal(id, host, { actor: 'human' });
+      const res = await applyProposal(id, host, { actor: 'human', selectedBlockIds });
       if (!res.ok) {
         setProposalNotices((prev) => ({ ...prev, [id]: failureMessage(res) }));
       }

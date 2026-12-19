@@ -3,7 +3,7 @@
  * Preserves all existing test ids and apply/reject/undo behavior.
  */
 import React from 'react';
-import { ChevronRight, Undo2 } from 'lucide-react';
+import { ChevronRight, Columns2, Undo2 } from 'lucide-react';
 import type { DocsAiProposal } from '../../../types/docsAi.ts';
 import {
   AI_DIFF_KIND_LABELS,
@@ -23,6 +23,7 @@ export interface DocsAiProposalCardProps {
   onApply: () => void;
   onReject: () => void;
   onUndo: () => void;
+  onOpenWideDiff?: () => void;
 }
 
 export const DocsAiProposalCard: React.FC<DocsAiProposalCardProps> = ({
@@ -32,6 +33,7 @@ export const DocsAiProposalCard: React.FC<DocsAiProposalCardProps> = ({
   onApply,
   onReject,
   onUndo,
+  onOpenWideDiff,
 }) => {
   const riskClass =
     proposal.risk === 'low'
@@ -140,7 +142,18 @@ export const DocsAiProposalCard: React.FC<DocsAiProposalCardProps> = ({
         </div>
       )}
 
-      <div className="flex items-center gap-1.5 pt-0.5">
+      <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+        {onOpenWideDiff && proposal.diff.length > 0 && (
+          <button
+            type="button"
+            data-testid="ai-proposal-wide-diff-btn"
+            onClick={onOpenWideDiff}
+            className="px-2 py-1 rounded-control vk-btn text-ui-xs flex items-center gap-1 cursor-pointer"
+          >
+            <Columns2 size={11} />
+            展开对比
+          </button>
+        )}
         {proposal.status === 'pending' && (
           <>
             <button

@@ -8,6 +8,7 @@ import {
 import { TableHeaderCell } from './TableHeaderCell.tsx';
 import { TableRowCell } from './TableRowCell.tsx';
 import { AddColumnModal } from './AddColumnModal.tsx';
+import { DbAiAutofillModal } from './DbAiAutofillModal.tsx';
 import { SidePeekDrawer } from '../SidePeekDrawer.tsx';
 import {
   getCachedDbCollectionRows,
@@ -48,6 +49,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddColModalOpen, setIsAddColModalOpen] = useState(false);
+  const [aiAutofillColumn, setAiAutofillColumn] = useState<ColumnSchema | null>(null);
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [isSidePeekMaximized, setIsSidePeekMaximized] = useState(false);
   const [activeViewId, setActiveViewId] = useState<string>(
@@ -159,6 +161,28 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
     const targetRow = updatedRows.find((r) => r.id === rowId);
     if (targetRow) {
       await saveDbCollectionRow(targetRow);
+    }
+  };
+
+  const handleBatchAutofill = async (
+    colId: string,
+    updates: Array<{ rowId: string; value: string }>
+  ) => {
+    const updateMap = new Map(updates.map((u) => [u.rowId, u.value]));
+    const now = Date.now();
+    const updatedRows = rows.map((r) => {
+      if (!updateMap.has(r.id)) return r;
+      return {
+        ...r,
+        cells: { ...r.cells, [colId]: updateMap.get(r.id) },
+        updatedAt: now,
+      };
+    });
+    setRows(updatedRows);
+    for (const r of updatedRows) {
+      if (updateMap.has(r.id)) {
+        await saveDbCollectionRow(r);
+      }
     }
   };
 
@@ -350,6 +374,7 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
                       isFirst={idx === 0}
                       onUpdateColumn={handleUpdateColumn}
                       onDeleteColumn={handleDeleteColumn}
+                      onAiAutofill={(targetCol) => setAiAutofillColumn(targetCol)}
                     />
                   </th>
                 ))}
@@ -480,6 +505,17 @@ export const TableDatabaseView: React.FC<TableDatabaseViewProps> = ({
         isOpen={isAddColModalOpen}
         onClose={() => setIsAddColModalOpen(false)}
         onAdd={handleAddColumn}
+      />
+
+      <DbAiAutofillModal
+        column={aiAutofillColumn}
+        columns={columns}
+        rows={filteredRows}
+        onClose={() => setAiAutofillColumn(null)}
+        onApplyCells={async (updates) => {
+          if (!aiAutofillColumn) return;
+          await handleBatchAutofill(aiAutofillColumn.id, updates);
+        }}
       />
     </div>
   );

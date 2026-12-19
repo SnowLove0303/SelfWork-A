@@ -226,6 +226,7 @@ export const DOCS_AI_TOOL_META: Record<string, DocsAiToolMeta> = {
   read_blocks: { name: 'read_blocks', tier: 'read', label: '读取块' },
   propose_doc_edits: { name: 'propose_doc_edits', tier: 'propose', label: '生成编辑提案' },
   propose_create_document: { name: 'propose_create_document', tier: 'propose', label: '生成新建提案' },
+  query_database: { name: 'query_database', tier: 'read', label: '读取多维表' },
 };
 
 // ==================== Error Action Hints ====================

@@ -8,6 +8,7 @@ import {
   Calendar,
   Activity,
   MoreHorizontal,
+  Sparkles,
   Trash2,
   Edit2,
   Plus,
@@ -18,6 +19,7 @@ interface TableHeaderCellProps {
   isFirst: boolean;
   onUpdateColumn: (updated: ColumnSchema) => void;
   onDeleteColumn: (columnId: string) => void;
+  onAiAutofill?: (column: ColumnSchema) => void;
 }
 
 export const getColumnTypeIcon = (type: ColumnType) => {
@@ -45,6 +47,7 @@ export const TableHeaderCell: React.FC<TableHeaderCellProps> = ({
   isFirst,
   onUpdateColumn,
   onDeleteColumn,
+  onAiAutofill,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
@@ -110,6 +113,7 @@ export const TableHeaderCell: React.FC<TableHeaderCellProps> = ({
       </div>
 
       <button
+        data-testid={`db-col-menu-${column.id}`}
         onClick={() => setIsOpen(!isOpen)}
         className="opacity-0 group-hover/col:opacity-100 p-1 hover:bg-white/10 rounded transition-all text-slate-400 hover:text-white"
         title="字段配置"
@@ -228,6 +232,23 @@ export const TableHeaderCell: React.FC<TableHeaderCellProps> = ({
                   <Plus size={13} />
                 </button>
               </div>
+            </div>
+          )}
+
+          {onAiAutofill && (
+            <div className="border-t border-white/5 pt-2 mb-2">
+              <button
+                type="button"
+                data-testid={`db-col-ai-autofill-${column.id}`}
+                onClick={() => {
+                  setIsOpen(false);
+                  onAiAutofill(column);
+                }}
+                className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 rounded-md transition-colors font-medium text-xs cursor-pointer"
+              >
+                <Sparkles size={12} />
+                <span>AI 自动填充…</span>
+              </button>
             </div>
           )}
 

@@ -10,6 +10,7 @@ import {
   applyDocEditOperations,
   computeBlocksSignature,
 } from '../utils/docEditEngine.ts';
+import { applySelectedDiffEntries } from './docsAiEditProposal.ts';
 import { parseMarkdownToDocBlocks } from '../utils/docMarkdownBlockEngine.ts';
 import { saveDocBlocks, saveDocPage } from './docsDb.ts';
 import { saveDocSnapshot } from './docHistory.ts';
@@ -147,7 +148,7 @@ export async function rejectProposal(
 export async function applyProposal(
   proposalId: string,
   host: DocsAiHost,
-  options: { actor?: 'human' | 'agent-proxy' | 'auto-policy' } = {}
+  options: { actor?: 'human' | 'agent-proxy' | 'auto-policy'; selectedBlockIds?: ReadonlySet<string> } = {}
 ): Promise<ProposalActionResult> {
   const prop = proposalRegistry.get(proposalId);
   if (!prop) return { ok: false, code: 'PROPOSAL_NOT_FOUND' };
@@ -197,7 +198,18 @@ export async function applyProposal(
       return { ok: false, code: 'STALE_TARGET', status: 'stale', proposal: prop };
     }
 
-    const nextBlocks = cloneBlocks(prop.nextBlocks || []);
+    const isSelective = Boolean(options.selectedBlockIds);
+    const nextBlocks = options.selectedBlockIds
+      ? applySelectedDiffEntries(currentBlocks, prop, options.selectedBlockIds)
+      : cloneBlocks(prop.nextBlocks || []);
+    if (isSelective && options.selectedBlockIds) {
+      prop.nextBlocks = cloneBlocks(nextBlocks);
+      prop.nextSignature = computeBlocksSignature(nextBlocks);
+      if (Array.isArray(prop.diff)) {
+        const selected = options.selectedBlockIds;
+        prop.diff = prop.diff.filter((d) => selected.has(d.blockId));
+      }
+    }
     const label = `AI 应用：${prop.summary}`.slice(0, 60);
     const activeId = host.getActivePageId();
     if (activeId === pageId) {

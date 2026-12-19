@@ -3,15 +3,17 @@
  * Thin composition layer over `useDocsAiConversation`; all sub-views live in
  * dedicated components (MessageList, ContextBar, Composer, InlineReview).
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { History, Loader2, Plus, Settings, Sparkles, Trash2, X } from 'lucide-react';
 import type { DocsAiHost, DocsAiSession, DocsAiTrigger } from '../../../types/docsAi.ts';
+import { getProposal } from '../../../services/docsAiTools.ts';
 import { useDocsAiConversation } from './useDocsAiConversation.ts';
 import { formatUsageCompact } from './docsAiPolicies.ts';
 import { DocsAiMessageList } from './DocsAiMessageList.tsx';
 import { DocsAiContextBar } from './DocsAiContextBar.tsx';
 import { DocsAiComposer } from './DocsAiComposer.tsx';
 import { DocsAiInlineReview } from './DocsAiInlineReview.tsx';
+import { DocsAiWideDiffDrawer } from './DocsAiWideDiffDrawer.tsx';
 
 export interface DocsAiPanelProps {
   isOpen: boolean;
@@ -41,12 +43,15 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
   initialTrigger,
 }) => {
   const ai = useDocsAiConversation({ host, isOpen, initialTrigger });
+  const [wideDiffProposalId, setWideDiffProposalId] = useState<string | null>(null);
+  const wideDiffProposal = wideDiffProposalId ? getProposal(wideDiffProposalId) ?? null : null;
 
   // Esc closes the panel (or the history menu first) unless another modal is open.
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (wideDiffProposalId) return;
       if (document.querySelector('[data-testid="global-settings-modal"]')) return;
       if (ai.showSessions) {
         ai.setShowSessions(false);
@@ -56,7 +61,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, ai.showSessions, ai.setShowSessions, onClose]);
+  }, [isOpen, wideDiffProposalId, ai.showSessions, ai.setShowSessions, onClose]);
 
   // Auto-scroll messages to bottom only when user is near the bottom.
   useEffect(() => {
@@ -262,6 +267,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
             onApplyProposal={(id) => void ai.handleApplyProposal(id)}
             onRejectProposal={(id) => void ai.handleRejectProposal(id)}
             onUndoProposal={(id) => void ai.handleUndoProposal(id)}
+            onOpenWideDiff={(id) => setWideDiffProposalId(id)}
             onRetry={() => void ai.handleRetry()}
             onRetryMessage={(id) => void ai.handleRetryMessage(id)}
             onCopyMessage={(id) => void ai.handleCopyMessage(id)}
@@ -312,6 +318,14 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
         onCancel={ai.cancelInlineReview}
         onClose={ai.closeInlineReview}
         onOpenSettings={ai.openSettings}
+      />
+
+      <DocsAiWideDiffDrawer
+        proposal={wideDiffProposal}
+        busy={Boolean(wideDiffProposal && ai.proposalBusyId === wideDiffProposal.id)}
+        onClose={() => setWideDiffProposalId(null)}
+        onApplySelected={(id, selectedBlockIds) => void ai.handleApplyProposal(id, selectedBlockIds)}
+        onReject={(id) => void ai.handleRejectProposal(id)}
       />
     </>
   );
