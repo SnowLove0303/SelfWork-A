@@ -2155,24 +2155,13 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               )}
             </div>
 
-            {/* 双向反向链接底栏与底部新增区（冷读期间隐藏防跳变） */}
+            {/* 双向反向链接底栏（冷读期间隐藏防跳变） */}
             {!loading && (
-              <>
-                <BacklinksPanel
-                  pageId={page.id}
-                  allPages={pages}
-                  onNavigatePage={onNavigatePage}
-                />
-
-                {/* 底部打字机留白与点击空白插入块 */}
-                <button
-                  type="button"
-                  onClick={() => handleInsertBelow(blocks[blocks.length - 1]?.id || '', 'p')}
-                  className="w-full py-10 mt-6 cursor-text flex items-center justify-center text-xs font-mono text-fg-muted hover:text-fg-secondary transition-colors border border-dashed border-transparent hover:border-border-default rounded-xl select-none"
-                >
-                  + 点击此处添加新段落，或按 '/' 唤出快捷菜单...
-                </button>
-              </>
+              <BacklinksPanel
+                pageId={page.id}
+                allPages={pages}
+                onNavigatePage={onNavigatePage}
+              />
             )}
           </div>
         </div>
