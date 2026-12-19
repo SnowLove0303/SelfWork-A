@@ -1417,7 +1417,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         hit.node.title = newTitle;
         const updatedTitle =
           id === nextSnap.root.id && currentDoc.title === '未命名导图'
-            ? newTitle
+            ? newTitle.split('\n')[0]
             : currentDoc.title;
         return {
           ...prev,

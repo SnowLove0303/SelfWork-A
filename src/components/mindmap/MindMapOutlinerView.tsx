@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -73,7 +73,8 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
     targetId: string | null;
     zone: NodeDropPosition | null;
   } | null>(null);
-  const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const inputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const composingRef = useRef(false);
 
   const groups = useMemo(
     () => buildDocumentOutlineGroups({ root, floatingTopics, zones, searchQuery: query }),
@@ -94,6 +95,24 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
       setPendingFocusId(null);
     }
   }, [pendingFocusId, rows]);
+
+  // Auto-grow is also needed on mount / view re-entry: an untouched row
+  // otherwise stays at rows=1 and hides wrapped lines (OL-01/03).
+  // Width changes (format panel toggle) re-run the same settle so heights
+  // measured in a narrow column shrink back instead of staying inflated.
+  const growRows = useCallback(() => {
+    inputRefs.current.forEach((el) => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    });
+  }, []);
+  useEffect(growRows, [rows, growRows]);
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => growRows());
+    inputRefs.current.forEach((el) => ro.observe(el));
+    return () => ro.disconnect();
+  }, [rows, growRows]);
 
   return (
     <div
@@ -239,7 +258,7 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
                       }
                       setDragState(null);
                     }}
-                    className={`group flex items-center gap-2 pr-2 py-1.5 rounded-[7px] transition-colors ${
+                    className={`group flex items-start gap-2 pr-2 py-1.5 rounded-[7px] transition-colors ${
                       dropZone === 'inside'
                         ? 'bg-emerald-500/20 border border-emerald-400/80'
                         : isSelected
@@ -336,31 +355,42 @@ export const MindMapOutlinerView: React.FC<MindMapOutlinerViewProps> = ({
                         </span>
                       )}
 
-                      {/* Inline Editable Title Input */}
-                      <input
+                      {/* Inline Editable Title (multiline; Shift+Enter inserts a line break) */}
+                      <textarea
                         ref={(el) => {
                           if (el) inputRefs.current.set(node.id, el);
                           else inputRefs.current.delete(node.id);
                         }}
                         data-outliner-input={node.id}
-                        type="text"
+                        rows={1}
                         value={node.title}
+                        title="Shift+Enter 换行，Enter 新增同级"
                         onFocus={() => onSelectNode(node.id)}
-                        onChange={(e) => onUpdateTitle(node.id, e.target.value)}
+                        onChange={(e) => {
+                          onUpdateTitle(node.id, e.target.value);
+                          const ta = e.currentTarget;
+                          ta.style.height = 'auto';
+                          ta.style.height = `${ta.scrollHeight}px`;
+                        }}
+                        onCompositionStart={() => { composingRef.current = true; }}
+                        onCompositionEnd={() => { composingRef.current = false; }}
                         onKeyDown={(e) => {
+                          if (composingRef.current || e.nativeEvent.isComposing) return;
                           if (e.key === 'Tab') {
                             e.preventDefault();
                             e.stopPropagation();
                             if (e.shiftKey) onOutdent(node.id);
                             else onIndent(node.id);
-                          } else if (e.key === 'Enter') {
+                          } else if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
                             e.stopPropagation();
-                            const created = e.shiftKey ? onAddChild(node.id) : onAddNext(node.id);
+                            const created = onAddNext(node.id);
                             if (created) setPendingFocusId(created);
-                        }
-                      }}
-                        className={`vk-inline-editor flex-1 min-w-0 select-text cursor-text ${
+                          }
+                          // Shift+Enter: native newline (canvas parity);
+                          // this outliner no longer binds it to add-child.
+                        }}
+                        className={`vk-inline-editor flex-1 min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words select-text cursor-text leading-snug ${
                           depth === 0
                             ? 'text-[15px] font-semibold text-fg-primary'
                             : depth === 1

@@ -1,6 +1,6 @@
 # Change: MindMap Outliner Multiline Titles
 
-- **Status**: Gate 1 approved by user (2026-12-19, three rulings in `rtm-gate1.md` §6); Gate 2 pending approval.
+- **Status**: Gate 1 and Gate 2 approved by user; implemented and browser-verified (2026-12-19, `localhost:1420`, OL-01..04 all PASS; see `closure.md`). Baseline `022f7d8`.
 - **Gate 1 record**: `openspec/changes/2026-12-19-mindmap-outliner-multiline/rtm-gate1.md`.
 - **Baseline**: `69d0827`.
 - **Scope**: [ISSUE-OL-01..04] only — outliner title rows wrap long text, allow manual line breaks, keep cross-view newline consistency, and preserve existing keyboard navigation. No new persisted fields; titles keep storing `\n` as-is.
