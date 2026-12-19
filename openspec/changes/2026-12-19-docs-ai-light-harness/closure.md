@@ -71,5 +71,5 @@
 
 - Phase B–D 未施工：完整 IntentRouter、复合工具目录、PolicyGate、统一预算、完整 Trace Store、MCP 工具总线。
 - 确定性生成轨道（模型直接输出 Markdown → 转块）未在本轮扩大，属 Phase B/C。
-- 真实模型链路冒烟未跑（需消耗真实额度）；mock/单元全绿 ≠ 真实模型可用，最终验收仍需真实文档冒烟。
+- 真实模型链路冒烟：已补测（2026-12-19，见 `smoke-record.md`）。`muse-ember-1.1` 与 `deepseek-v4.1-flash` 在 `tool_choice=auto` 下均真实调用 `propose_doc_edits`；注意 OpenCode Go 仅支持 `auto`，`required` 由网关降级为省略字段后重试。应用内完整点击验收仍待人工执行。
 - 文本流双轨、能力探测延后。
