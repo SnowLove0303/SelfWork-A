@@ -475,15 +475,21 @@ async function main() {
       );
 
       // 6. Toggleable Formatting Toolbar + Rich Selection Context Menu
-      const toolbarDefaultHidden = await cdp.evalJson(
-        `!document.querySelector('[data-testid="doc-format-toolbar"]')`
+      const toolbarDefaultVisible = await cdp.evalJson(
+        `Boolean(document.querySelector('[data-testid="doc-format-toolbar"]'))`
       );
-      assert.equal(toolbarDefaultHidden, true, 'Format toolbar must default to collapsed');
+      assert.equal(toolbarDefaultVisible, true, 'Format toolbar must default to visible');
+      await clickTestId(cdp, 'doc-format-toolbar-toggle');
+      await waitFor(
+        cdp,
+        `!document.querySelector('[data-testid="doc-format-toolbar"]')`,
+        'format toolbar collapsed'
+      );
       await clickTestId(cdp, 'doc-format-toolbar-toggle');
       await waitFor(
         cdp,
         `Boolean(document.querySelector('[data-testid="doc-format-toolbar"]'))`,
-        'format toolbar expanded'
+        'format toolbar re-expanded'
       );
       await clickByText(cdp, '[role="button"]', '产出提示词', 'switch back to Milkdown doc');
       await waitFor(

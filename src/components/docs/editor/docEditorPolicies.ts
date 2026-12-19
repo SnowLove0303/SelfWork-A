@@ -148,5 +148,5 @@ export interface DocFormatToolbarPolicy {
 
 export const DOC_FORMAT_TOOLBAR_POLICY: DocFormatToolbarPolicy = {
   storageKey: 'selfwork_doc_format_toolbar_open_v1',
-  defaultOpen: false,
+  defaultOpen: true,
 };

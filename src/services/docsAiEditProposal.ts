@@ -5,6 +5,7 @@
 import type { DocBlock } from '../types/docs.ts';
 import type { DocsAiHost, DocsAiProposal } from '../types/docsAi.ts';
 import { DOCS_AI_POLICY } from '../components/docs/ai/docsAiCatalog.ts';
+import { DOCS_AI_BLOCK_TYPE_ALIASES } from '../components/docs/ai/docsAiPolicies.ts';
 import {
   applyDocEditOperations,
   computeBlocksSignature,
@@ -33,6 +34,26 @@ export interface DocsAiToolExecutorOptions {
   autoApplyLowRisk?: boolean;
 }
 
+function normalizeInsertBlockInput(raw: unknown): unknown {
+  if (typeof raw === 'string') {
+    return { blockType: 'p', content: raw };
+  }
+  if (!raw || typeof raw !== 'object') return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (typeof obj.blockType !== 'string' && typeof obj.type === 'string') {
+    obj.blockType = obj.type;
+  }
+  if (typeof obj.blockType === 'string') {
+    const key = obj.blockType.trim().toLowerCase();
+    obj.blockType = DOCS_AI_BLOCK_TYPE_ALIASES[key] || obj.blockType.trim();
+  }
+  if (typeof obj.content !== 'string') {
+    if (typeof obj.text === 'string') obj.content = obj.text;
+    else if (typeof obj.markdown === 'string') obj.content = obj.markdown;
+  }
+  return obj;
+}
+
 export async function runProposeDocEdits(
   host: DocsAiHost,
   args: Record<string, unknown>,
@@ -42,11 +63,24 @@ export async function runProposeDocEdits(
   if (!pageId) return toolError('OPERATION_INVALID', 'pageId_required');
   const page = findLivePage(host, pageId);
   if (!page) return toolError('PAGE_NOT_FOUND', pageId);
-  const rawOps = Array.isArray(args.operations)
+  let rawOps = Array.isArray(args.operations)
     ? (args.operations as unknown[])
     : args.operations && typeof args.operations === 'object'
       ? [args.operations]
       : [];
+  if (rawOps.length === 0) {
+    const topMarkdown = typeof args.markdown === 'string' ? args.markdown : '';
+    const topBlocks = Array.isArray(args.blocks) ? args.blocks : [];
+    if (topMarkdown.trim() || topBlocks.length > 0) {
+      const wrapped: Record<string, unknown> = { op: 'insert_blocks' };
+      if (topMarkdown.trim()) wrapped.markdown = topMarkdown;
+      if (topBlocks.length > 0) wrapped.blocks = topBlocks;
+      if (typeof args.replaceBlockId === 'string' && args.replaceBlockId) wrapped.replaceBlockId = args.replaceBlockId;
+      if (typeof args.afterBlockId === 'string' && args.afterBlockId) wrapped.afterBlockId = args.afterBlockId;
+      if (typeof args.beforeBlockId === 'string' && args.beforeBlockId) wrapped.beforeBlockId = args.beforeBlockId;
+      rawOps = [wrapped];
+    }
+  }
   if (rawOps.length === 0) return toolError('OPERATION_INVALID', 'operations_required');
 
   const expandedOps: unknown[] = [];
@@ -70,6 +104,17 @@ export async function runProposeDocEdits(
       if (typeof opObj.afterBlockId === 'string' && opObj.afterBlockId) insertOp.afterBlockId = opObj.afterBlockId;
       if (typeof opObj.beforeBlockId === 'string' && opObj.beforeBlockId) insertOp.beforeBlockId = opObj.beforeBlockId;
       expandedOps.push(insertOp);
+    } else if (
+      rawOp &&
+      typeof rawOp === 'object' &&
+      (rawOp as Record<string, unknown>).op === 'insert_blocks' &&
+      Array.isArray((rawOp as Record<string, unknown>).blocks)
+    ) {
+      const opObj = rawOp as Record<string, unknown>;
+      expandedOps.push({
+        ...opObj,
+        blocks: (opObj.blocks as unknown[]).map(normalizeInsertBlockInput),
+      });
     } else {
       expandedOps.push(rawOp);
     }

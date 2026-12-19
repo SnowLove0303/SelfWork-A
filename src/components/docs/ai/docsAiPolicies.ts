@@ -101,6 +101,7 @@ export const DOCS_AI_ARG_ALIASES: Record<string, string> = {
   around_block_id: 'aroundBlockId',
   radius: 'radius',
   block_type: 'blockType',
+  type: 'blockType',
   block_types: 'blockTypes',
   after_block_id: 'afterBlockId',
   before_block_id: 'beforeBlockId',
@@ -136,6 +137,11 @@ export const DOCS_AI_OP_ALIASES: Record<string, string> = {
   replace: 'replace_text',
   insert: 'insert_blocks',
   add_block: 'insert_blocks',
+  add_blocks: 'insert_blocks',
+  append: 'insert_blocks',
+  append_blocks: 'insert_blocks',
+  insert_markdown: 'insert_blocks',
+  write_blocks: 'insert_blocks',
   update_cells: 'update_table_cells',
   update_table: 'update_table_cells',
   comment: 'add_comment',
@@ -189,7 +195,7 @@ export const DOCS_AI_ARG_NORMALIZE_CONFIG: ArgsNormalizeConfig = {
     {
       whenField: 'op',
       whenValues: ['insert_blocks'],
-      aliases: { content: 'markdown' },
+      aliases: { content: 'markdown', text: 'markdown' },
       onlyWhenFieldsAbsent: ['markdown', 'blocks'],
     },
     {
@@ -208,6 +214,33 @@ export const DOCS_AI_ARG_NORMALIZE_CONFIG: ArgsNormalizeConfig = {
   blockShape: { typeKey: 'blockType', contentKey: 'content', defaultType: 'p' },
   maxDepth: 12,
   errorCode: 'TOOL_ARGUMENT_INVALID',
+};
+
+export const DOCS_AI_BLOCK_TYPE_ALIASES: Record<string, string> = {
+  paragraph: 'p',
+  text: 'p',
+  heading: 'h2',
+  heading1: 'h1',
+  heading_1: 'h1',
+  heading2: 'h2',
+  heading_2: 'h2',
+  heading3: 'h3',
+  heading_3: 'h3',
+  bullet_list: 'bullet',
+  bulleted_list: 'bullet',
+  ul: 'bullet',
+  ordered_list: 'numbered',
+  numbered_list: 'numbered',
+  ol: 'numbered',
+  to_do: 'todo',
+  task: 'todo',
+  checkbox: 'todo',
+  code_block: 'code',
+  blockquote: 'quote',
+  hr: 'divider',
+  horizontal_rule: 'divider',
+  latex: 'math',
+  formula: 'math',
 };
 
 // ==================== Tool Metadata ====================

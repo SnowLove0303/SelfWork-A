@@ -70,13 +70,14 @@ export const DocHeaderViewportControls: React.FC<DocHeaderViewportControlsProps>
           onClick={onToggleFormatToolbar}
           aria-label={formatToolbarOpen ? '收起排版工具栏' : '展开排版工具栏'}
           title={formatToolbarOpen ? '收起排版工具栏' : '展开排版工具栏'}
-          className={`p-1 rounded transition-colors cursor-pointer ${
+          className={`flex items-center gap-1 px-1.5 py-1 rounded text-ui-xs whitespace-nowrap transition-colors cursor-pointer ${
             formatToolbarOpen
               ? 'bg-sky-500/15 text-sky-400'
               : 'hover:bg-white/10 text-slate-400 hover:text-slate-200'
           }`}
         >
-          <Type size={13} />
+          <Type size={13} className="shrink-0" />
+          {!compact && <span>工具栏</span>}
         </button>
       )}
 

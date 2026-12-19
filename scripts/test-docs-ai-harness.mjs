@@ -1512,4 +1512,61 @@ await testAsync('phase0: query_database tool schema & executor return structured
   assert.ok(Array.isArray(parsed.collections));
 });
 
+await testAsync('issue02: propose_doc_edits normalizes top-level markdown and block type/text aliases via L1+L3 ACL', async () => {
+  const { createDocsAiToolExecutor } = await import('../src/services/docsAiToolExecutors.ts');
+  const pages = [
+    { id: 'p_empty', partitionId: 'part_1', title: '未命名笔记', icon: '', isFavorite: false, isArchived: false, createdAt: 1, updatedAt: 1 },
+  ];
+  const emptyBlocks = [
+    { id: 'b0', pageId: 'p_empty', blockType: 'p', content: '', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+  ];
+  const exec = createDocsAiToolExecutor({
+    getPages: () => pages,
+    getPartitions: () => [{ id: 'part_1', name: '私人', type: 'private', sortOrder: 1, isCollapsed: false, createdAt: 1, updatedAt: 1 }],
+    getActivePageId: () => 'p_empty',
+    getActiveBlocks: () => emptyBlocks,
+    getSelection: () => null,
+    navigateToPage: () => {},
+    navigateToBlock: () => {},
+    applyBlocksToActive: async () => ({ ok: true }),
+    restoreBlocksToActive: async () => ({ ok: true }),
+  });
+
+  // 1. Top-level markdown without operations wrapper
+  const topMdRes = JSON.parse((await exec({ id: 'tc_md', name: 'propose_doc_edits' }, {
+    pageId: 'p_empty',
+    summary: '软考中项指南',
+    markdown: '# 软考中项指南\n\n第一部分概述',
+  })).content);
+  assert.equal(topMdRes.ok, true, 'top-level markdown must normalize to insert_blocks');
+
+  // 2. insert_blocks with type/text aliases + add_blocks op alias
+  const aliasRes = JSON.parse((await exec({ id: 'tc_alias', name: 'propose_doc_edits' }, {
+    pageId: 'p_empty',
+    summary: '结构化写入',
+    operations: [{
+      op: 'add_blocks',
+      replaceBlockId: 'b0',
+      blocks: [
+        { type: 'heading_1', text: '软考中项备考指南' },
+        { type: 'paragraph', text: '核心考点梳理' },
+        { type: 'bullet_list', text: '十大管理' },
+      ],
+    }],
+  })).content);
+  assert.equal(aliasRes.ok, true, 'block type/text aliases must normalize to valid DocBlock types');
+
+  // 3. Negative case: unknown blockType still rejects with OPERATION_INVALID
+  const badRes = JSON.parse((await exec({ id: 'tc_bad', name: 'propose_doc_edits' }, {
+    pageId: 'p_empty',
+    summary: '非法块',
+    operations: [{
+      op: 'insert_blocks',
+      blocks: [{ type: 'unknown_widget', text: 'x' }],
+    }],
+  })).content);
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.errorCode, 'OPERATION_INVALID');
+});
+
 console.log(`ALL_PASSED (${passed} tests)`);
