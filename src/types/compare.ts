@@ -278,6 +278,8 @@ export interface ExplorerPaneSlotState {
   currentDir: string;
   parentDir: string | null;
   entries: DirectoryEntryItem[];
+  siblingDirs?: DirectoryEntryItem[];
+  siblingIndex?: number;
   loading: boolean;
   error: string | null;
   filterGroup: CompareFilterGroupId;

@@ -62,6 +62,9 @@ interface ComparePaneProps {
   onTogglePin: (paneId: string) => void;
   onStepFolder: (paneId: string, delta: number) => void;
   onSelectFolderIndex: (paneId: string, index: number) => void;
+  siblingCount?: number;
+  siblingIndex?: number;
+  onStepSiblingFolder?: (paneId: string, delta: number) => void;
   onOpenLocalFile: (paneId: string) => void;
   onBindFolderToPane: (paneId: string) => void;
   onBindFolderPathToPane: (paneId: string, dirPath: string, includeSubdirs?: boolean) => void;
@@ -111,6 +114,9 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
   onTogglePin,
   onStepFolder,
   onSelectFolderIndex,
+  siblingCount = 0,
+  siblingIndex = -1,
+  onStepSiblingFolder,
   onOpenLocalFile,
   onBindFolderToPane,
   onBindFolderPathToPane,
@@ -439,6 +445,33 @@ export const ComparePane: React.FC<ComparePaneProps> = ({
                 onClick={() => onStepFolder(pane.id, 1)}
                 title="下一份文档 (Alt+→)"
                 className="h-5 w-4 shrink-0 flex items-center justify-center rounded hover:bg-mist-hover text-fg-primary disabled:opacity-35"
+              >
+                <ChevronRight className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          {siblingCount > 1 && siblingIndex >= 0 && onStepSiblingFolder && (
+            <div
+              className="flex items-center gap-0.5 rounded-control bg-canvas-elevated border border-border-default px-0.5 py-0.5 shrink-0"
+              title={`同级文件夹 ${siblingIndex + 1}/${siblingCount}`}
+            >
+              <button
+                type="button"
+                data-testid={`pane-prev-sibling-btn-${pane.id}`}
+                onClick={() => onStepSiblingFolder(pane.id, -1)}
+                title="上一个同级文件夹"
+                className="h-5 w-4 flex items-center justify-center rounded hover:bg-mist-hover text-fg-primary active:scale-95 transition-transform"
+              >
+                <ChevronLeft className="w-3 h-3" />
+              </button>
+              <Folder className="w-3 h-3 text-intent-amber shrink-0" />
+              <button
+                type="button"
+                data-testid={`pane-next-sibling-btn-${pane.id}`}
+                onClick={() => onStepSiblingFolder(pane.id, 1)}
+                title="下一个同级文件夹"
+                className="h-5 w-4 flex items-center justify-center rounded hover:bg-mist-hover text-fg-primary active:scale-95 transition-transform"
               >
                 <ChevronRight className="w-3 h-3" />
               </button>

@@ -47,6 +47,9 @@ import {
 import { createChannelCoalescer } from '../utils/switchCoalesceEngine.ts';
 import {
   buildBoundFolderQueue,
+  normalizeDirPathKey,
+  resolveChildDrillTarget,
+  resolveSiblingFolders,
   selectFolderQueueIndex,
   stepFolderQueue,
 } from '../utils/folderQueueEngine.ts';
@@ -421,6 +424,38 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   }, []);
 
+  const refreshSiblingDirsForSlot = useCallback(
+    (paneId: string, dirPath: string, parentPath: string | null, seq: number) => {
+      if (!parentPath) {
+        setExplorerSlotsByPaneId((prev) =>
+          patchExplorerSlot(prev, paneId, { siblingDirs: [], siblingIndex: -1 })
+        );
+        return;
+      }
+      void listCompareDirectory(parentPath)
+        .then((parentRes) => {
+          if (explorerNavSeqRef.current[paneId] !== seq) return;
+          const resolvedSiblings = resolveSiblingFolders({
+            parentEntries: parentRes.entries,
+            currentDirPath: dirPath,
+          });
+          setExplorerSlotsByPaneId((prev) =>
+            patchExplorerSlot(prev, paneId, {
+              siblingDirs: resolvedSiblings.siblings,
+              siblingIndex: resolvedSiblings.currentIndex,
+            })
+          );
+        })
+        .catch(() => {
+          if (explorerNavSeqRef.current[paneId] !== seq) return;
+          setExplorerSlotsByPaneId((prev) =>
+            patchExplorerSlot(prev, paneId, { siblingDirs: [], siblingIndex: -1 })
+          );
+        });
+    },
+    []
+  );
+
   const applyResolvedDirectoryToPane = useCallback(
     async (
       paneIdx: number,
@@ -446,19 +481,22 @@ export const CompareView: React.FC<CompareViewProps> = ({
         options?.includeSubdirs ?? targetPane.boundFolder?.includeSubdirs ?? false;
 
       prewarmOfficePdfsInDirectory(res.dirPath, res.entries);
-      explorerNavSeqRef.current[targetPane.id] =
-        (explorerNavSeqRef.current[targetPane.id] ?? 0) + 1;
+      const nextSeq = (explorerNavSeqRef.current[targetPane.id] ?? 0) + 1;
+      explorerNavSeqRef.current[targetPane.id] = nextSeq;
 
       setExplorerSlotsByPaneId((prev) =>
         patchExplorerSlot(prev, targetPane.id, {
           currentDir: res.dirPath,
           parentDir: res.parentPath,
           entries: res.entries,
+          siblingDirs: [],
+          siblingIndex: -1,
           filterGroup: slotFilterGroup,
           loading: false,
           error: null,
         })
       );
+      refreshSiblingDirsForSlot(targetPane.id, res.dirPath, res.parentPath, nextSeq);
       setPersisted((prev) => ({
         ...prev,
         lastDirectory: res.dirPath,
@@ -554,10 +592,19 @@ export const CompareView: React.FC<CompareViewProps> = ({
     [cancelPendingPaneLoad, explorerSlotsByPaneId, loadFileIntoPane, panes]
   );
 
+  const rememberedChildDirByPaneRef = useRef<Record<string, string>>({});
+
   const navigateExplorerDirForPane = useCallback(
-    async (paneIdx: number, dirPath: string, options?: { autoBind?: boolean }) => {
+    async (
+      paneIdx: number,
+      dirPath: string,
+      options?: { autoBind?: boolean; rememberChildDir?: string }
+    ) => {
       const targetPane = panes[paneIdx];
       if (!targetPane) return;
+      if (options?.rememberChildDir) {
+        rememberedChildDirByPaneRef.current[targetPane.id] = options.rememberChildDir;
+      }
       const seq = (explorerNavSeqRef.current[targetPane.id] ?? 0) + 1;
       explorerNavSeqRef.current[targetPane.id] = seq;
       setExplorerSlotsByPaneId((prev) =>
@@ -572,11 +619,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
             currentDir: res.dirPath,
             parentDir: res.parentPath,
             entries: res.entries,
+            siblingDirs: [],
+            siblingIndex: -1,
             loading: false,
             error: null,
           })
         );
         prewarmOfficePdfsInDirectory(res.dirPath, res.entries);
+        refreshSiblingDirsForSlot(targetPane.id, res.dirPath, res.parentPath, seq);
         setPersisted((prev) => ({
           ...prev,
           lastDirectory: res.dirPath,
@@ -619,6 +669,41 @@ export const CompareView: React.FC<CompareViewProps> = ({
       }
     },
     [applyResolvedDirectoryToPane, explorerSlotsByPaneId, panes, showToast]
+  );
+
+  const stepSiblingDirForPane = useCallback(
+    async (paneIdx: number, delta: number) => {
+      const targetPane = panes[paneIdx];
+      if (!targetPane) return;
+      const slot = explorerSlotsByPaneId[targetPane.id];
+      const siblings = slot?.siblingDirs ?? [];
+      if (siblings.length <= 1 || slot?.siblingIndex === undefined || slot.siblingIndex < 0) {
+        return;
+      }
+      const nextIdx = (slot.siblingIndex + Math.trunc(delta) + siblings.length) % siblings.length;
+      const nextDir = siblings[nextIdx];
+      if (!nextDir || normalizeDirPathKey(nextDir.path) === normalizeDirPathKey(slot.currentDir)) {
+        return;
+      }
+      await navigateExplorerDirForPane(paneIdx, nextDir.path, { autoBind: true });
+    },
+    [explorerSlotsByPaneId, navigateExplorerDirForPane, panes]
+  );
+
+  const drillDownChildDirForPane = useCallback(
+    async (paneIdx: number) => {
+      const targetPane = panes[paneIdx];
+      if (!targetPane) return;
+      const slot = explorerSlotsByPaneId[targetPane.id];
+      if (!slot) return;
+      const child = resolveChildDrillTarget({
+        entries: slot.entries,
+        rememberedChildPath: rememberedChildDirByPaneRef.current[targetPane.id],
+      });
+      if (!child) return;
+      await navigateExplorerDirForPane(paneIdx, child.path, { autoBind: true });
+    },
+    [explorerSlotsByPaneId, navigateExplorerDirForPane, panes]
   );
 
   const navigateExplorerDir = useCallback(
@@ -1453,9 +1538,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 );
               }
             }}
-            onNavigateDirForPane={(paneIdx, dir) =>
-              void navigateExplorerDirForPane(paneIdx, dir, { autoBind: true })
+            onNavigateDirForPane={(paneIdx, dir, opts) =>
+              void navigateExplorerDirForPane(paneIdx, dir, {
+                autoBind: true,
+                rememberChildDir: opts?.rememberChildDir,
+              })
             }
+            onDrillDownChildDirForPane={(paneIdx) => void drillDownChildDirForPane(paneIdx)}
+            onStepSiblingDirForPane={(paneIdx, delta) => void stepSiblingDirForPane(paneIdx, delta)}
             onPickDirectoryNativeForPane={async (paneIdx) => {
               const target = panes[paneIdx];
               const initDir = target
@@ -1706,6 +1796,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       }
                       onStepFolder={handleStepFolder}
                       onSelectFolderIndex={handleSelectFolderIndex}
+                      siblingCount={explorerSlotsByPaneId[pane.id]?.siblingDirs?.length ?? 0}
+                      siblingIndex={explorerSlotsByPaneId[pane.id]?.siblingIndex ?? -1}
+                      onStepSiblingFolder={(id, delta) => {
+                        const targetIdx = panes.findIndex((p) => p.id === id);
+                        if (targetIdx >= 0) void stepSiblingDirForPane(targetIdx, delta);
+                      }}
                       onOpenLocalFile={(id) => void handleOpenLocalFileForPane(id)}
                       onBindFolderToPane={(id) => void handleBindFolderForPane(id)}
                       onBindFolderPathToPane={(id, dirPath, includeSubdirs) => {

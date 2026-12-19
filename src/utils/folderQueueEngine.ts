@@ -298,3 +298,78 @@ export function selectFolderQueueIndex(
     selectedFile: queue.entries[clamped] ?? null,
   };
 }
+
+/**
+ * Normalizes a Windows/POSIX directory path into a comparison key
+ * (collapsing slashes, stripping trailing slashes except root, and lowercasing).
+ */
+export function normalizeDirPathKey(rawPath: string): string {
+  const cleaned = stripOuterPathQuotes(rawPath).replace(/\\/g, '/');
+  if (!cleaned) return '';
+  if (cleaned === '/') return '/';
+  if (/^[A-Za-z]:\/?$/.test(cleaned)) {
+    return `${cleaned[0].toLowerCase()}:/`;
+  }
+  return cleaned.replace(/\/+$/, '').toLowerCase();
+}
+
+export function sortSubDirectories(entries: readonly DirectoryEntryItem[]): DirectoryEntryItem[] {
+  return entries
+    .filter((e) => e.isDir && Boolean(e.name?.trim()) && Boolean(e.path?.trim()))
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+}
+
+export interface SiblingFolderResolution {
+  siblings: DirectoryEntryItem[];
+  currentIndex: number;
+  prevDir: DirectoryEntryItem | null;
+  nextDir: DirectoryEntryItem | null;
+}
+
+/**
+ * Resolves sorted sibling folders from the parent directory listing and identifies prev/next siblings.
+ */
+export function resolveSiblingFolders(params: {
+  parentEntries: readonly DirectoryEntryItem[];
+  currentDirPath: string;
+}): SiblingFolderResolution {
+  const { parentEntries, currentDirPath } = params;
+  const siblings = sortSubDirectories(parentEntries);
+  const targetKey = normalizeDirPathKey(currentDirPath);
+  if (!targetKey || siblings.length === 0) {
+    return { siblings, currentIndex: -1, prevDir: null, nextDir: null };
+  }
+  const currentIndex = siblings.findIndex((d) => normalizeDirPathKey(d.path) === targetKey);
+  if (currentIndex < 0 || siblings.length <= 1) {
+    return { siblings, currentIndex, prevDir: null, nextDir: null };
+  }
+  const prevIdx = (currentIndex - 1 + siblings.length) % siblings.length;
+  const nextIdx = (currentIndex + 1) % siblings.length;
+  return {
+    siblings,
+    currentIndex,
+    prevDir: siblings[prevIdx] ?? null,
+    nextDir: siblings[nextIdx] ?? null,
+  };
+}
+
+/**
+ * Resolves the child folder target when drilling down (`↓`):
+ * prefers `rememberedChildPath` if it is a direct child of `currentDir`, otherwise picks the first sorted child.
+ */
+export function resolveChildDrillTarget(params: {
+  entries: readonly DirectoryEntryItem[];
+  rememberedChildPath?: string | null;
+}): DirectoryEntryItem | null {
+  const children = sortSubDirectories(params.entries);
+  if (children.length === 0) return null;
+  const rememberedKey = params.rememberedChildPath
+    ? normalizeDirPathKey(params.rememberedChildPath)
+    : '';
+  if (rememberedKey) {
+    const matched = children.find((c) => normalizeDirPathKey(c.path) === rememberedKey);
+    if (matched) return matched;
+  }
+  return children[0] ?? null;
+}

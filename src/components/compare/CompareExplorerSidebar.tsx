@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeftRight,
   ArrowUp,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
   ExternalLink,
   Folder,
@@ -50,7 +53,13 @@ interface CompareExplorerSidebarProps {
   onToggleDualMode: () => void;
   onSyncDirToAllPanes: (dirPath: string) => void;
   onChangeFilterGroupForPane: (paneIdx: number, group: CompareFilterGroupId) => void;
-  onNavigateDirForPane: (paneIdx: number, dirPath: string) => void;
+  onNavigateDirForPane: (
+    paneIdx: number,
+    dirPath: string,
+    options?: { rememberChildDir?: string }
+  ) => void;
+  onDrillDownChildDirForPane?: (paneIdx: number) => void;
+  onStepSiblingDirForPane?: (paneIdx: number, delta: number) => void;
   onPickDirectoryNativeForPane: (paneIdx: number) => void;
   onImportBrowserDirectoryForPane: (paneIdx: number, files: FileList) => void;
   onTogglePinDir: (dirPath: string) => void;
@@ -73,7 +82,9 @@ interface ExplorerSlotPanelProps {
   recentDirs: string[];
   onFocusSlot: () => void;
   onChangeFilterGroup: (group: CompareFilterGroupId) => void;
-  onNavigateDir: (dirPath: string) => void;
+  onNavigateDir: (dirPath: string, options?: { rememberChildDir?: string }) => void;
+  onDrillDownChildDir?: () => void;
+  onStepSiblingDir?: (delta: number) => void;
   onPickDirectoryNative: () => void;
   onSyncDirToAllPanes?: (dirPath: string) => void;
   onTriggerBrowserDir?: () => void;
@@ -97,6 +108,8 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
   onFocusSlot,
   onChangeFilterGroup,
   onNavigateDir,
+  onDrillDownChildDir,
+  onStepSiblingDir,
   onPickDirectoryNative,
   onSyncDirToAllPanes,
   onTriggerBrowserDir,
@@ -107,6 +120,7 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
 }) => {
   const [pathDraft, setPathDraft] = useState(slot.currentDir);
   const [dirPopoverOpen, setDirPopoverOpen] = useState(false);
+  const [siblingPopoverOpen, setSiblingPopoverOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const isDesktop = isDesktopTauriRuntime();
 
@@ -165,17 +179,44 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
         </div>
       )}
 
-      {/* 精简目录选择器 + 筛选行：告别截断长路径输入框与杂乱胶囊墙 */}
+      {/* 精简目录选择器 + 纵深（上下父子）& 同级（前后切换）四向导航 */}
       <div className="px-2 py-2 space-y-1.5 border-b border-border-subtle shrink-0">
         <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
+            data-testid={
+              isPrimaryPanel
+                ? 'compare-explorer-parent-up-btn'
+                : `compare-explorer-parent-up-btn-${slot.paneId}`
+            }
             disabled={!slot.parentDir}
-            onClick={() => slot.parentDir && onNavigateDir(slot.parentDir)}
-            title="上级目录"
-            className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35 disabled:pointer-events-none"
+            onClick={() =>
+              slot.parentDir &&
+              onNavigateDir(slot.parentDir, { rememberChildDir: slot.currentDir || undefined })
+            }
+            title={slot.parentDir ? `上移至父文件夹：${slot.parentDir}` : '已到根目录'}
+            className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35 disabled:pointer-events-none active:scale-95 transition-transform"
           >
             <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid={
+              isPrimaryPanel
+                ? 'compare-explorer-drill-down-btn'
+                : `compare-explorer-drill-down-btn-${slot.paneId}`
+            }
+            disabled={dirFolders.length === 0 || !onDrillDownChildDir}
+            onClick={() => onDrillDownChildDir?.()}
+            title={
+              dirFolders.length > 0
+                ? `下钻子文件夹（共 ${dirFolders.length} 个）`
+                : '当前目录无下级子文件夹'
+            }
+            className="h-7 w-7 shrink-0 flex items-center justify-center rounded-control vk-btn-ghost disabled:opacity-35 disabled:pointer-events-none active:scale-95 transition-transform"
+          >
+            <ArrowDown className="w-3.5 h-3.5" />
           </button>
 
           <Popover open={dirPopoverOpen} onOpenChange={setDirPopoverOpen}>
@@ -396,6 +437,107 @@ const ExplorerSlotPanel: React.FC<ExplorerSlotPanelProps> = ({
           </div>
         </div>
 
+        {/* 同级兄弟文件夹快速切换条（◀ k/N ▶ + 快速跳转列表） */}
+        {slot.currentDir && (() => {
+          const siblings = slot.siblingDirs ?? [];
+          const sibIdx = slot.siblingIndex ?? -1;
+          const canStepSibling = siblings.length > 1 && sibIdx >= 0 && Boolean(onStepSiblingDir);
+          const prevSib =
+            canStepSibling
+              ? siblings[(sibIdx - 1 + siblings.length) % siblings.length]
+              : null;
+          const nextSib =
+            canStepSibling ? siblings[(sibIdx + 1) % siblings.length] : null;
+          return (
+            <div className="flex items-center justify-between gap-1 min-w-0">
+              <span className="text-ui-2xs text-fg-muted truncate pl-0.5">
+                同级切换
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid={
+                    isPrimaryPanel
+                      ? 'compare-explorer-prev-sibling-btn'
+                      : `compare-explorer-prev-sibling-btn-${slot.paneId}`
+                  }
+                  disabled={!canStepSibling}
+                  onClick={() => onStepSiblingDir?.(-1)}
+                  title={prevSib ? `上一个同级文件夹：${prevSib.name}` : '无更多同级文件夹'}
+                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-secondary hover:text-brand-sky disabled:opacity-35 disabled:pointer-events-none active:scale-95 transition-transform"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <Popover open={siblingPopoverOpen} onOpenChange={setSiblingPopoverOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      data-testid={
+                        isPrimaryPanel
+                          ? 'compare-explorer-sibling-jump-btn'
+                          : `compare-explorer-sibling-jump-btn-${slot.paneId}`
+                      }
+                      disabled={siblings.length === 0}
+                      title="展开同级文件夹列表并快速跳转"
+                      className="h-6 px-1.5 rounded-control vk-btn text-ui-2xs font-mono tabular-nums text-fg-primary flex items-center gap-1 disabled:opacity-40"
+                    >
+                      <span>{siblings.length > 0 && sibIdx >= 0 ? `${sibIdx + 1}/${siblings.length}` : '0/0'}</span>
+                      <ChevronDown className="w-2.5 h-2.5 text-fg-muted" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-64 p-1.5 space-y-1">
+                    <div className="px-2 py-1 text-ui-2xs text-fg-muted flex items-center justify-between border-b border-border-subtle">
+                      <span>同级文件夹（{siblings.length}）</span>
+                    </div>
+                    <div className="max-h-56 overflow-y-auto vk-compare-scroll space-y-0.5">
+                      {siblings.map((sib, idx) => {
+                        const isCur = idx === sibIdx;
+                        return (
+                          <button
+                            key={sib.path}
+                            type="button"
+                            onClick={() => {
+                              setSiblingPopoverOpen(false);
+                              if (!isCur) onNavigateDir(sib.path);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-control text-left text-ui-xs ${
+                              isCur
+                                ? 'vk-seg-active text-fg-primary font-medium'
+                                : 'hover:bg-mist-hover text-fg-secondary'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <Folder className="w-3.5 h-3.5 text-intent-amber shrink-0" />
+                              <span className="truncate">{sib.name}</span>
+                            </span>
+                            <span className="text-ui-2xs font-mono text-fg-muted shrink-0">
+                              {idx + 1}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+                <button
+                  type="button"
+                  data-testid={
+                    isPrimaryPanel
+                      ? 'compare-explorer-next-sibling-btn'
+                      : `compare-explorer-next-sibling-btn-${slot.paneId}`
+                  }
+                  disabled={!canStepSibling}
+                  onClick={() => onStepSiblingDir?.(1)}
+                  title={nextSib ? `下一个同级文件夹：${nextSib.name}` : '无更多同级文件夹'}
+                  className="h-6 w-6 flex items-center justify-center rounded-control vk-btn-ghost text-fg-secondary hover:text-brand-sky disabled:opacity-35 disabled:pointer-events-none active:scale-95 transition-transform"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {slot.currentDir && (
           <CompareDirectoryBreadcrumbs
             dirPath={slot.currentDir}
@@ -541,6 +683,8 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
   onSyncDirToAllPanes,
   onChangeFilterGroupForPane,
   onNavigateDirForPane,
+  onDrillDownChildDirForPane,
+  onStepSiblingDirForPane,
   onPickDirectoryNativeForPane,
   onImportBrowserDirectoryForPane,
   onTogglePinDir,
@@ -674,7 +818,13 @@ export const CompareExplorerSidebar: React.FC<CompareExplorerSidebarProps> = ({
               recentDirs={recentDirs}
               onFocusSlot={() => onSelectSlotIdx(slotIdx)}
               onChangeFilterGroup={(g) => onChangeFilterGroupForPane(slotIdx, g)}
-              onNavigateDir={(d) => onNavigateDirForPane(slotIdx, d)}
+              onNavigateDir={(d, opts) => onNavigateDirForPane(slotIdx, d, opts)}
+              onDrillDownChildDir={
+                onDrillDownChildDirForPane ? () => onDrillDownChildDirForPane(slotIdx) : undefined
+              }
+              onStepSiblingDir={
+                onStepSiblingDirForPane ? (delta) => onStepSiblingDirForPane(slotIdx, delta) : undefined
+              }
               onPickDirectoryNative={() => onPickDirectoryNativeForPane(slotIdx)}
               onSyncDirToAllPanes={onSyncDirToAllPanes}
               onTriggerBrowserDir={() => dirInputRef.current?.click()}

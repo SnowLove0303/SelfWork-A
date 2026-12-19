@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import {
   buildBoundFolderQueue,
-  stepFolderQueue,
-  selectFolderQueueIndex,
-  stripOuterPathQuotes,
+  normalizeDirPathKey,
   parseDirectoryBreadcrumbs,
+  resolveChildDrillTarget,
   resolveParentDirectoryPath,
+  resolveSiblingFolders,
+  selectFolderQueueIndex,
+  stepFolderQueue,
+  stripOuterPathQuotes,
 } from '../src/utils/folderQueueEngine.ts';
 import {
   collectSyncTargetPaneIndices,
@@ -464,7 +467,60 @@ async function runTests() {
   assert.equal(clampZoomPercent(500, blindZoomPolicy), 300);
 
   console.log('PASS: viewport fit-width, monotonic shrink to 25% & Schema-Swap blind test pass');
-  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (11 suites)');
+
+  // 12. 2D depth & sibling folder navigation (natural sort, Windows/POSIX path normalization, drill-down memory)
+  assert.equal(normalizeDirPathKey('"F:\\Cat\\PU-2401\\"'), 'f:/cat/pu-2401');
+  assert.equal(normalizeDirPathKey('C:\\'), 'c:/');
+  const dirEntry = (name, path, isDir = true) => ({
+    name,
+    path,
+    parentDir: 'F:/Cat',
+    ext: '',
+    isDir,
+    sizeBytes: 0,
+    modifiedMs: 1000,
+    sourceKind: 'local_file',
+  });
+  const parentEntries = [
+    dirEntry('notes.txt', 'F:/Cat/notes.txt', false),
+    dirEntry('PU-10', 'F:/Cat/PU-10'),
+    dirEntry('PU-2', 'F:/Cat/PU-2'),
+    dirEntry('PU-1', 'F:/Cat/PU-1'),
+  ];
+  const sibRes = resolveSiblingFolders({
+    parentEntries,
+    currentDirPath: 'F:\\Cat\\pu-2\\',
+  });
+  assert.deepEqual(
+    sibRes.siblings.map((d) => d.name),
+    ['PU-1', 'PU-2', 'PU-10'],
+    'Siblings must natural-sort numeric suffixes and exclude files'
+  );
+  assert.equal(sibRes.currentIndex, 1);
+  assert.equal(sibRes.prevDir?.name, 'PU-1');
+  assert.equal(sibRes.nextDir?.name, 'PU-10');
+
+  // Boundary: single folder has no prev/next
+  const singleRes = resolveSiblingFolders({
+    parentEntries: [dirEntry('Only', 'F:/Cat/Only')],
+    currentDirPath: 'F:/Cat/Only',
+  });
+  assert.equal(singleRes.currentIndex, 0);
+  assert.equal(singleRes.prevDir, null);
+  assert.equal(singleRes.nextDir, null);
+
+  // Drill-down: prefers remembered child when present, otherwise falls back to first sorted child
+  assert.equal(
+    resolveChildDrillTarget({ entries: parentEntries, rememberedChildPath: 'F:\\Cat\\pu-10' })?.name,
+    'PU-10'
+  );
+  assert.equal(
+    resolveChildDrillTarget({ entries: parentEntries, rememberedChildPath: 'F:\\Other\\PU-99' })?.name,
+    'PU-1'
+  );
+  assert.equal(resolveChildDrillTarget({ entries: [dirEntry('a.pdf', 'F:/Cat/a.pdf', false)] }), null);
+  console.log('PASS: 2D depth & sibling folder resolution pass');
+  console.log('ALL_COMPARE_ENGINE_TESTS_PASSED (12 suites)');
 }
 
 runTests().catch((err) => {

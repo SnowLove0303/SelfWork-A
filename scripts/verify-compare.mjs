@@ -742,7 +742,48 @@ async function run() {
     })`);
     assert.equal(explorerRootCheck.pane2Dir, 'browser://nav_root');
     assert.equal(explorerRootCheck.pane1Dir, 'browser://baseline_dir');
-    console.log('PASS: Multi-level directory up/down & breadcrumb navigation + per-pane isolation verified');
+
+    // 7d-2. 2D Depth & Sibling Folder Navigation: drill down -> series_a -> drill down -> PU-1001 -> sibling next -> PU-202B -> up -> remembered drill down back to PU-202B
+    const clickExplorerBtn = async (baseId) => {
+      const ok = await cdp.evalJson(`(() => {
+        const el = document.querySelector('[data-testid="' + ${JSON.stringify(baseId + '-pane-2')} + '"]') || document.querySelector('[data-testid="' + ${JSON.stringify(baseId)} + '"]');
+        if (!el || el.disabled) return false;
+        el.click();
+        return true;
+      })()`);
+      assert.equal(ok, true, `Expected clickable ${baseId}`);
+    };
+    const readExplorerText = (baseId) =>
+      cdp.evalJson(`(document.querySelector('[data-testid="' + ${JSON.stringify(baseId + '-pane-2')} + '"]') || document.querySelector('[data-testid="' + ${JSON.stringify(baseId)} + '"]'))?.textContent?.trim() || ''`);
+
+    await clickExplorerBtn('compare-explorer-drill-down-btn');
+    await cdp.waitLayoutSettle(350);
+    await clickExplorerBtn('compare-explorer-drill-down-btn');
+    await cdp.waitLayoutSettle(350);
+    const drillLeaf = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2']`);
+    assert.equal(drillLeaf, 'browser://nav_root/series_a/PU-202B');
+
+    // Sibling next (▶) from PU-202B (1/2) -> PU-1001 (2/2) directly without going up!
+    const siblingJumpTextBefore = await readExplorerText('compare-explorer-sibling-jump-btn');
+    assert.equal(siblingJumpTextBefore, '1/2');
+    await clickExplorerBtn('compare-explorer-next-sibling-btn');
+    await cdp.waitLayoutSettle(400);
+    const afterSiblingNextDir = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2']`);
+    const afterSiblingJumpText = await readExplorerText('compare-explorer-sibling-jump-btn');
+    const paneHeaderNextExists = await cdp.evalJson(`Boolean(document.querySelector('[data-testid="pane-next-sibling-btn-pane-2"]'))`);
+    assert.equal(afterSiblingNextDir, 'browser://nav_root/series_a/PU-1001');
+    assert.equal(afterSiblingJumpText, '2/2');
+    assert.equal(paneHeaderNextExists, true);
+
+    // Up (↑) to series_a, then Down (↓) -> must remember PU-1001!
+    await clickExplorerBtn('compare-explorer-parent-up-btn');
+    await cdp.waitLayoutSettle(350);
+    await clickExplorerBtn('compare-explorer-drill-down-btn');
+    await cdp.waitLayoutSettle(350);
+    const rememberedLeaf = await cdp.evalJson(`JSON.parse(localStorage.getItem('sw_compare_workspace_v1') || '{}')?.paneExplorerDirs?.['pane-2']`);
+    assert.equal(rememberedLeaf, 'browser://nav_root/series_a/PU-1001');
+
+    console.log('PASS: Multi-level directory up/down, 2D sibling stepping, drill-down memory & per-pane isolation verified');
 
     // 7e. Shrink pane-1 to manual 25%, wait for localStorage persist, reload app, and verify manual 25% survives hydration
     await cdp.evalJson(`document.querySelector('[data-testid="pane-more-btn-pane-1"]').click()`);
