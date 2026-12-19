@@ -78,10 +78,17 @@ export interface AiToolDefinition {
 }
 export type AiToolSchema = AiToolDefinition;
 
+export type AiToolChoice =
+  | 'auto'
+  | 'required'
+  | 'none'
+  | { type: 'function'; function: { name: string } };
+
 export interface AiChatRequest {
   model?: string;
   messages: AiChatMessage[];
   tools?: AiToolSchema[];
+  toolChoice?: AiToolChoice;
   temperature?: number;
   maxTokens?: number;
   sessionId?: string;
@@ -132,6 +139,20 @@ export type AiStreamEvent =
     };
 
 export type DocsAiRisk = 'low' | 'medium' | 'high';
+
+export type DocsAiTurnIntent = 'production' | 'question';
+
+export interface DocsAiTurnSummary {
+  intent: DocsAiTurnIntent;
+  toolChoice: 'auto' | 'required' | 'none' | 'named';
+  model?: string;
+  toolCallCount: number;
+  successfulToolCount: number;
+  proposalIds: string[];
+  degradedFeature?: string;
+  errorCode?: string;
+  status: 'completed' | 'awaiting_confirmation' | 'error' | 'cancelled' | 'max_steps';
+}
 
 export interface DocsAiDiffEntry {
   kind: 'added' | 'removed' | 'changed';
@@ -261,6 +282,9 @@ export interface DocsAiUiMessage {
   finishReason?: string | null;
   contextTelemetry?: DocsAiContextTelemetry;
   source?: 'chat' | 'slash' | 'inline';
+  turnIntent?: DocsAiTurnIntent;
+  turnSummary?: DocsAiTurnSummary;
+  degradedFeature?: string;
 }
 
 export interface DocsAiSession {

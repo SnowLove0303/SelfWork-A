@@ -6,6 +6,7 @@
 import type {
   AiChatMessage,
   AiToolCall,
+  AiToolChoice,
   AiToolSchema,
   AiUsage,
   DocsAiChoice,
@@ -24,6 +25,8 @@ export interface AgentModelResponse {
   content: string;
   reasoning?: string;
   toolCalls: AiToolCall[];
+  degradedFeature?: string;
+  degradedMessage?: string;
   finishReason?: string | null;
   usage?: AiUsage;
   truncated?: boolean;
@@ -55,6 +58,7 @@ export interface AgentRetryPolicy {
 
 export type AgentLoopEvent =
   | { type: 'turn_start'; step: number }
+  | { type: 'completion_corrective'; step: number }
   | { type: 'context'; step: number; telemetry: DocsAiContextTelemetry; prunedCount: number; compacted: boolean }
   | { type: 'context_compacted'; step: number; droppedCount: number; summaryChars: number }
   | { type: 'model_retry'; step: number; attempt: number; maxAttempts: number; delayMs: number; code: string; message: string }
@@ -94,6 +98,9 @@ export interface AgentRunResult {
   }>;
   usage?: AiUsage;
   finishReason?: string | null;
+  degradedFeature?: string;
+  correctiveUsed?: boolean;
+  toolChoiceUsed?: AiToolChoice;
   truncated?: boolean;
   telemetry?: DocsAiContextTelemetry;
   compacted?: boolean;
@@ -101,8 +108,13 @@ export interface AgentRunResult {
 
 export interface RunDocsAiAgentDeps {
   tools: readonly AiToolSchema[];
+  toolChoice?: AiToolChoice;
+  requireToolEvidence?: boolean;
+  requireProposalEvidence?: boolean;
+  correctiveToolChoice?: AiToolChoice;
+  correctivePrompt?: string;
   callModel: (
-    input: { messages: AiChatMessage[]; tools: AiToolSchema[] },
+    input: { messages: AiChatMessage[]; tools: AiToolSchema[]; toolChoice?: AiToolChoice },
     handlers: AgentModelStreamHandlers
   ) => Promise<AgentModelResponse>;
   executeTool: (
@@ -272,6 +284,11 @@ export async function runDocsAiAgent(
     : DEFAULT_MAX_OVERFLOW_RECOVERIES;
   let finalText = '';
   let completedSteps = 0;
+  let correctivePending = false;
+  let correctiveTurnsUsed = 0;
+  let successfulToolEvidence = false;
+  let lastDegradedFeature: string | undefined;
+  let toolChoiceUsed: AiToolChoice | undefined;
   let consecutiveFailedTurns = 0;
   let lastToolErrorDetail = '';
   let totalUsage: AiUsage | undefined;
@@ -288,6 +305,9 @@ export async function runDocsAiAgent(
     ...(lastTruncated !== undefined ? { truncated: lastTruncated } : {}),
     ...(lastTelemetry ? { telemetry: lastTelemetry } : {}),
     ...(anyCompacted ? { compacted: true } : {}),
+    ...(correctiveTurnsUsed > 0 ? { correctiveUsed: true } : {}),
+    ...(toolChoiceUsed !== undefined ? { toolChoiceUsed } : {}),
+    ...(lastDegradedFeature ? { degradedFeature: lastDegradedFeature } : {}),
   });
 
   const cancelledResult = (): AgentRunResult => {
@@ -364,7 +384,14 @@ export async function runDocsAiAgent(
       let streamedAny = false;
       try {
         response = await deps.callModel(
-          { messages, tools },
+          {
+            messages,
+            tools,
+            toolChoice:
+              correctivePending
+                ? (deps.correctiveToolChoice ?? 'required')
+                : deps.toolChoice,
+          },
           {
             onDelta: (text) => {
               if (text) streamedAny = true;
@@ -450,6 +477,27 @@ export async function runDocsAiAgent(
     if (isCancelled()) return cancelledResult();
 
     const resolvedResponse = response;
+    toolChoiceUsed = correctivePending
+      ? (deps.correctiveToolChoice ?? 'required')
+      : deps.toolChoice;
+    correctivePending = false;
+    if (resolvedResponse.degradedFeature) {
+      lastDegradedFeature = resolvedResponse.degradedFeature;
+    }
+    const hasEvidenceSoFar = deps.requireProposalEvidence
+      ? proposalIds.length > 0
+      : successfulToolEvidence;
+    if (
+      deps.requireToolEvidence &&
+      resolvedResponse.degradedFeature === 'tools' &&
+      !hasEvidenceSoFar
+    ) {
+      return errorResult({
+        code: 'CAPABILITY_DEGRADED_TOOLS',
+        message: '模型服务不支持工具调用，生产任务已停止；没有生成可确认的文档变更。',
+        retryable: false,
+      });
+    }
     totalUsage = mergeUsage(totalUsage, resolvedResponse.usage);
     if (resolvedResponse.finishReason !== undefined) {
       lastFinishReason = resolvedResponse.finishReason;
@@ -476,6 +524,28 @@ export async function runDocsAiAgent(
 
     if (toolCalls.length === 0) {
       finalText = resolvedResponse.content || '';
+      const hasRequiredEvidence = deps.requireProposalEvidence
+        ? proposalIds.length > 0
+        : successfulToolEvidence;
+      if (deps.requireToolEvidence && !hasRequiredEvidence) {
+        if (correctiveTurnsUsed === 0 && step < maxSteps) {
+          correctiveTurnsUsed += 1;
+          correctivePending = true;
+          messages.push({
+            role: 'user',
+            content:
+              deps.correctivePrompt ??
+              '上一条回复没有产生完成任务所需的可验证结果，因此任务尚未完成。请立即调用工具完成请求，不要只用文字承诺已经完成。',
+          });
+          emit({ type: 'completion_corrective', step });
+          continue;
+        }
+        return errorResult({
+          code: 'COMPLETION_CONTRACT_VIOLATION',
+          message: '模型未调用工具完成任务，已停止并标记失败；没有生成可确认的文档变更。',
+          retryable: true,
+        });
+      }
       emit({ type: 'done', finalText, steps: completedSteps, status: 'completed' });
       return decorate({
         status: 'completed',
@@ -583,9 +653,13 @@ export async function runDocsAiAgent(
       } else if (!outcome.errorCode) {
         turnHadSuccess = true;
       }
+      if (outcome.errorCode === 'cancelled') {
+        return cancelledResult();
+      }
     }
 
     if (turnHadSuccess) {
+      successfulToolEvidence = true;
       consecutiveFailedTurns = 0;
     } else if (turnHadFailure) {
       consecutiveFailedTurns += 1;
@@ -610,6 +684,13 @@ export async function runDocsAiAgent(
     }
 
     if (stopRequested) {
+      if (deps.requireToolEvidence && deps.requireProposalEvidence && proposalIds.length === 0) {
+        return errorResult({
+          code: 'COMPLETION_CONTRACT_VIOLATION',
+          message: '模型未生成可确认的文档变更，已停止并标记失败。',
+          retryable: true,
+        });
+      }
       finalText = resolvedResponse.content || '';
       emit({ type: 'done', finalText, steps: completedSteps, status: 'awaiting_confirmation' });
       return decorate({
@@ -625,6 +706,16 @@ export async function runDocsAiAgent(
     finalText = resolvedResponse.content || '';
   }
 
+  if (
+    deps.requireToolEvidence &&
+    !(deps.requireProposalEvidence ? proposalIds.length > 0 : successfulToolEvidence)
+  ) {
+    return errorResult({
+      code: 'COMPLETION_CONTRACT_VIOLATION',
+      message: '模型未调用工具完成任务，已停止并标记失败；没有生成可确认的文档变更。',
+      retryable: true,
+    });
+  }
   emit({ type: 'max_steps', steps: completedSteps });
   return decorate({
     status: 'max_steps',

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { UIEvent } from 'react';
 import type {
   AiChatMessage,
+  AiToolChoice,
   AiUsage,
   DocsAiChoice,
   DocsAiConfigPublic,
@@ -14,6 +15,8 @@ import type {
   DocsAiGatewayError as DocsAiErrorInfo,
   DocsAiSelectionContext,
   DocsAiSession,
+  DocsAiTurnIntent,
+  DocsAiTurnSummary,
   DocsAiUiMessage,
 } from '../../../types/docsAi.ts';
 import {
@@ -31,7 +34,11 @@ import {
   DOCS_AI_CONTEXT_POLICY,
   DOCS_AI_POLICY_VERSION,
   DOCS_AI_RUNTIME_PERSIST_POLICY,
+  DOCS_AI_TURN_INTENT_POLICY,
+  classifyDocsAiTurnIntent,
 } from './docsAiPolicies.ts';
+
+export { classifyDocsAiTurnIntent };
 import { OPEN_SETTINGS_EVENT } from '../../settings/settingsCatalog.ts';
 import {
   DocsAiGatewayError,
@@ -83,6 +90,38 @@ export type {
   StartInlineReviewParams,
   UseDocsAiConversationInput,
 };
+
+/** L1 turn-intent classifier re-exported from `docsAiPolicies` (wordlists live in L1 policy). */
+
+function buildTurnSummary(input: {
+  intent: DocsAiTurnIntent;
+  model?: string;
+  toolChoiceUsed?: AiToolChoice;
+  toolCallCount: number;
+  successfulToolCount: number;
+  proposalIds: string[];
+  degradedFeature?: string;
+  errorCode?: string;
+  status: DocsAiTurnSummary['status'];
+}): DocsAiTurnSummary {
+  return {
+    intent: input.intent,
+    toolChoice: input.toolChoiceUsed
+      ? typeof input.toolChoiceUsed === 'string'
+        ? input.toolChoiceUsed
+        : 'named'
+      : input.intent === 'production'
+        ? 'auto'
+        : 'none',
+    ...(input.model ? { model: input.model } : {}),
+    toolCallCount: input.toolCallCount,
+    successfulToolCount: input.successfulToolCount,
+    proposalIds: [...input.proposalIds],
+    ...(input.degradedFeature ? { degradedFeature: input.degradedFeature } : {}),
+    ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+    status: input.status,
+  };
+}
 
 export function useDocsAiConversation({
   host,
@@ -644,6 +683,13 @@ export function useDocsAiConversation({
     })}`;
 
     const executor = createDocsAiToolExecutor(host, { autoApplyLowRisk: cfg.autoApplyLowRisk });
+    const turnIntent = classifyDocsAiTurnIntent({
+      text: opts.hiddenHistoryText ?? text,
+      hasSelection: Boolean(selSnapshot?.selectedText),
+      hasPinned: Boolean(pinnedSnapshot),
+    });
+    const isProductionTurn = turnIntent === 'production';
+    let degradedFeature: string | undefined;
     const baseReqId = nextId('aireq');
     let turnCounter = 0;
 
@@ -664,6 +710,11 @@ export function useDocsAiConversation({
     try {
       const result = await runDocsAiAgent([...llmHistoryRef.current], {
         tools: DOCS_AI_TOOLS,
+        toolChoice: isProductionTurn ? 'auto' : 'none',
+        requireToolEvidence: isProductionTurn,
+        requireProposalEvidence: isProductionTurn,
+        correctiveToolChoice: 'required',
+        correctivePrompt: DOCS_AI_TURN_INTENT_POLICY.correctivePrompt,
         maxSteps: DOCS_AI_POLICY.maxSteps,
         maxToolResultChars: DOCS_AI_POLICY.maxToolResultChars,
         contextPolicy: DOCS_AI_CONTEXT_POLICY,
@@ -671,6 +722,13 @@ export function useDocsAiConversation({
         isCancelled: isCancelledRun,
         onEvent: (event) => {
           if (!isCurrentRun() || cancelRequestedRef.current) return;
+          if (event.type === 'completion_corrective') {
+            updateAssistant(assistantId, (m) => ({
+              ...m,
+              streamingToolStatus: '上一条回复未调用工具，正在要求模型实际执行任务…',
+            }));
+            return;
+          }
           projectDocsAiAgentEvent(event, eventDeps);
         },
         callModel: async (modelInput, handlers) => {
@@ -690,6 +748,7 @@ export function useDocsAiConversation({
             systemContent,
             history: modelInput.messages,
             tools: modelInput.tools,
+            toolChoice: modelInput.toolChoice,
             sessionId: sessionIdRef.current,
             isCancelled: isCancelledRun,
             handlers: {
@@ -703,8 +762,10 @@ export function useDocsAiConversation({
               },
               onDegraded: (info) => {
                 if (!isCurrentRun()) return;
+                degradedFeature = info.feature;
                 updateAssistant(assistantId, (m) => ({
                   ...m,
+                  degradedFeature: info.feature,
                   streamingToolStatus: `模型能力降级：${info.message || info.feature}`,
                 }));
               },
@@ -725,24 +786,50 @@ export function useDocsAiConversation({
 
       if (!isCurrentRun()) return;
       flushStreamBuffer();
+      const resultDegradedFeature = result.degradedFeature ?? degradedFeature;
       if (result.status === 'cancelled' || cancelRequestedRef.current) {
         llmHistoryRef.current = historyBeforeRun;
         updateAssistant(assistantId, (m) => ({
           ...m,
           status: 'stopped',
           streamingToolStatus: undefined,
+          turnIntent,
+          degradedFeature: resultDegradedFeature,
+          turnSummary: buildTurnSummary({
+            intent: turnIntent,
+            model: cfg.model,
+            toolChoiceUsed: result.toolChoiceUsed,
+            toolCallCount: result.stepsLog.length,
+            successfulToolCount: result.stepsLog.filter((step) => !step.errorCode).length,
+            proposalIds: result.proposalIds || [],
+            degradedFeature: resultDegradedFeature,
+            status: 'cancelled',
+          }),
         }));
         revertTelemetry(historyBeforeRun);
       } else if (result.status === 'error') {
-        llmHistoryRef.current = historyBeforeRun;
         const info: DocsAiErrorInfo = result.error
           ? { code: result.error.code, message: result.error.message, retryable: result.error.retryable }
           : { code: 'internal_error', message: '未知错误', retryable: false };
+        llmHistoryRef.current = historyBeforeRun;
         updateAssistant(assistantId, (m) => ({
           ...m,
           status: 'error',
           error: info,
           streamingToolStatus: undefined,
+          turnIntent,
+          degradedFeature: resultDegradedFeature,
+          turnSummary: buildTurnSummary({
+            intent: turnIntent,
+            model: cfg.model,
+            toolChoiceUsed: result.toolChoiceUsed,
+            toolCallCount: result.stepsLog.length,
+            successfulToolCount: result.stepsLog.filter((step) => !step.errorCode).length,
+            proposalIds: result.proposalIds || [],
+            degradedFeature: resultDegradedFeature,
+            errorCode: info.code,
+            status: 'error',
+          }),
         }));
         revertTelemetry(historyBeforeRun);
       } else if (result.status === 'max_steps') {
@@ -759,6 +846,19 @@ export function useDocsAiConversation({
           status: 'error',
           error: info,
           streamingToolStatus: undefined,
+          turnIntent,
+          degradedFeature: resultDegradedFeature,
+          turnSummary: buildTurnSummary({
+            intent: turnIntent,
+            model: cfg.model,
+            toolChoiceUsed: result.toolChoiceUsed,
+            toolCallCount: result.stepsLog.length,
+            successfulToolCount: result.stepsLog.filter((step) => !step.errorCode).length,
+            proposalIds: result.proposalIds || [],
+            degradedFeature: resultDegradedFeature,
+            errorCode: info.code,
+            status: 'max_steps',
+          }),
         }));
         revertTelemetry(historyBeforeRun);
       } else {
@@ -806,6 +906,18 @@ export function useDocsAiConversation({
             finishReason: result.finishReason ?? null,
             contextTelemetry: finalTelemetry,
             source: 'chat',
+            turnIntent,
+            degradedFeature: resultDegradedFeature,
+            turnSummary: buildTurnSummary({
+              intent: turnIntent,
+              model: cfg.model,
+              toolChoiceUsed: result.toolChoiceUsed,
+              toolCallCount: result.stepsLog.length,
+              successfulToolCount: result.stepsLog.filter((step) => !step.errorCode).length,
+              proposalIds,
+              degradedFeature: resultDegradedFeature,
+              status: result.status,
+            }),
           };
           if (!next.proposalId && proposalIds.length > 0) {
             next.proposalId = proposalIds[proposalIds.length - 1];
@@ -827,6 +939,18 @@ export function useDocsAiConversation({
           ...m,
           status: 'stopped',
           streamingToolStatus: undefined,
+          turnIntent,
+          degradedFeature,
+          turnSummary: buildTurnSummary({
+            intent: turnIntent,
+            model: cfg.model,
+            toolChoiceUsed: isProductionTurn ? 'auto' : 'none',
+            toolCallCount: m.steps?.length ?? 0,
+            successfulToolCount: (m.steps ?? []).filter((s) => s.status !== 'error').length,
+            proposalIds: m.proposalId ? [m.proposalId] : [],
+            degradedFeature,
+            status: 'cancelled',
+          }),
         }));
       } else {
         updateAssistant(assistantId, (m) => ({
@@ -834,6 +958,19 @@ export function useDocsAiConversation({
           status: 'error',
           error: info,
           streamingToolStatus: undefined,
+          turnIntent,
+          degradedFeature,
+          turnSummary: buildTurnSummary({
+            intent: turnIntent,
+            model: cfg.model,
+            toolChoiceUsed: isProductionTurn ? 'auto' : 'none',
+            toolCallCount: m.steps?.length ?? 0,
+            successfulToolCount: (m.steps ?? []).filter((s) => s.status !== 'error').length,
+            proposalIds: m.proposalId ? [m.proposalId] : [],
+            degradedFeature,
+            errorCode: info.code,
+            status: 'error',
+          }),
         }));
       }
       revertTelemetry(historyBeforeRun);

@@ -46,6 +46,8 @@ import {
   DOCS_AI_RETRIEVAL_POLICY,
   DOCS_AI_TOOL_META,
   DOCS_AI_INLINE_REVIEW_POLICY,
+  DOCS_AI_TURN_INTENT_POLICY,
+  classifyDocsAiTurnIntent,
   resolveDocsAiErrorAction,
   resolveModelHint,
   errorActionRequiresSettings,
@@ -595,6 +597,209 @@ test('search: rankDocumentCandidates keeps ordering/ambiguity and adds determini
 // ==================== Agent Engine Extensions ====================
 
 const SAMPLE_TOOLS = [{ type: 'function', function: { name: 'search_documents', description: 's', parameters: { type: 'object', properties: {} } } }];
+
+await testAsync('agent: completion contract forces one corrective required-tool turn and then fails promise-only turns', async () => {
+  const calls = [];
+  const events = [];
+  const result = await runDocsAiAgent([{ role: 'user', content: '写一篇指南' }], {
+    tools: SAMPLE_TOOLS,
+    toolChoice: 'auto',
+    requireToolEvidence: true,
+    correctiveToolChoice: 'required',
+    maxSteps: 4,
+    callModel: async (input) => {
+      calls.push(input.toolChoice);
+      return { content: '我将为你生成指南。', toolCalls: [], finishReason: 'stop' };
+    },
+    executeTool: async () => ({ content: '{}' }),
+    onEvent: (event) => events.push(event),
+  });
+  assert.deepEqual(calls, ['auto', 'required']);
+  assert.equal(result.status, 'error');
+  assert.equal(result.error.code, 'COMPLETION_CONTRACT_VIOLATION');
+  assert.equal(result.proposalIds.length, 0);
+  assert.ok(events.some((event) => event.type === 'completion_corrective'));
+});
+
+await testAsync('agent: completion contract accepts successful tool evidence and question turns remain text-only', async () => {
+  let calls = 0;
+  const production = await runDocsAiAgent([{ role: 'user', content: '修改文档' }], {
+    tools: SAMPLE_TOOLS,
+    requireToolEvidence: true,
+    requireProposalEvidence: true,
+    maxSteps: 3,
+    callModel: async () => {
+      calls += 1;
+      return calls === 1
+        ? {
+            content: '',
+            toolCalls: [{ id: 'c1', name: 'propose_doc_edits', arguments: '{}' }],
+            finishReason: 'tool_calls',
+          }
+        : { content: '已整理结果', toolCalls: [], finishReason: 'stop' };
+    },
+    executeTool: async (call) => ({
+      content: JSON.stringify({ ok: true }),
+      proposalId: call.name === 'propose_doc_edits' ? 'prop-contract' : undefined,
+      stopAgent: call.name === 'propose_doc_edits',
+      summary: '已生成提案',
+    }),
+  });
+  assert.equal(production.status, 'awaiting_confirmation');
+  assert.deepEqual(production.proposalIds, ['prop-contract']);
+
+  const question = await runDocsAiAgent([{ role: 'user', content: '请解释当前文档标题' }], {
+    tools: SAMPLE_TOOLS,
+    requireToolEvidence: false,
+    maxSteps: 2,
+    callModel: async () => ({ content: '标题在讨论……', toolCalls: [], finishReason: 'stop' }),
+    executeTool: async () => ({ content: '{}' }),
+  });
+  assert.equal(question.status, 'completed');
+});
+
+await testAsync('agent: completion contract rejects readonly-tool success followed by promise-only text', async () => {
+  const choices = [];
+  let turn = 0;
+  const result = await runDocsAiAgent([{ role: 'user', content: '帮我做一篇指南' }], {
+    tools: SAMPLE_TOOLS,
+    toolChoice: 'auto',
+    requireToolEvidence: true,
+    requireProposalEvidence: true,
+    correctiveToolChoice: 'required',
+    maxSteps: 5,
+    callModel: async (input) => {
+      choices.push(input.toolChoice);
+      turn += 1;
+      if (turn === 1) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'c1', name: 'search_documents', arguments: '{}' }],
+          finishReason: 'tool_calls',
+        };
+      }
+      return { content: '我已生成指南。', toolCalls: [], finishReason: 'stop' };
+    },
+    executeTool: async () => ({ content: JSON.stringify({ ok: true }) }),
+  });
+  assert.equal(result.status, 'error');
+  assert.equal(result.error.code, 'COMPLETION_CONTRACT_VIOLATION');
+  assert.equal(result.proposalIds.length, 0);
+  assert.deepEqual(choices, ['auto', 'auto', 'required']);
+});
+
+await testAsync('agent: completion contract corrective required does not stick after a successful corrective tool turn', async () => {
+  const choices = [];
+  let turn = 0;
+  const result = await runDocsAiAgent([{ role: 'user', content: '帮我做一篇指南' }], {
+    tools: SAMPLE_TOOLS,
+    toolChoice: 'auto',
+    requireToolEvidence: true,
+    requireProposalEvidence: true,
+    correctiveToolChoice: 'required',
+    maxSteps: 6,
+    callModel: async (input) => {
+      choices.push(input.toolChoice);
+      turn += 1;
+      if (turn === 1) return { content: '好的，马上生成。', toolCalls: [], finishReason: 'stop' };
+      if (turn === 2) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'c1', name: 'propose_doc_edits', arguments: '{}' }],
+          finishReason: 'tool_calls',
+        };
+      }
+      if (turn === 3) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'c2', name: 'search_documents', arguments: '{}' }],
+          finishReason: 'tool_calls',
+        };
+      }
+      return { content: '已生成指南，请确认提案。', toolCalls: [], finishReason: 'stop' };
+    },
+    executeTool: async (call) => ({
+      content: JSON.stringify({ ok: true }),
+      proposalId: call.name === 'propose_doc_edits' ? 'prop-corrective' : undefined,
+      stopAgent: false,
+      summary: 'ok',
+    }),
+  });
+  assert.deepEqual(choices, ['auto', 'required', 'auto', 'auto']);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.proposalIds, ['prop-corrective']);
+  assert.equal(result.correctiveUsed, true);
+});
+
+await testAsync('agent: tools capability degradation hard-fails production turns before any evidence', async () => {
+  const result = await runDocsAiAgent([{ role: 'user', content: '写一篇指南' }], {
+    tools: SAMPLE_TOOLS,
+    toolChoice: 'auto',
+    requireToolEvidence: true,
+    requireProposalEvidence: true,
+    maxSteps: 3,
+    callModel: async () => ({
+      content: '我将为你生成指南。',
+      toolCalls: [],
+      degradedFeature: 'tools',
+      finishReason: 'stop',
+    }),
+    executeTool: async () => ({ content: '{}' }),
+  });
+  assert.equal(result.status, 'error');
+  assert.equal(result.error.code, 'CAPABILITY_DEGRADED_TOOLS');
+  assert.equal(result.degradedFeature, 'tools');
+});
+
+await testAsync('agent: cancelled tool outcome returns cancelled instead of awaiting confirmation', async () => {
+  const result = await runDocsAiAgent([{ role: 'user', content: '写一篇指南' }], {
+    tools: SAMPLE_TOOLS,
+    requireToolEvidence: true,
+    requireProposalEvidence: true,
+    maxSteps: 3,
+    callModel: async () => ({
+      content: '',
+      toolCalls: [{ id: 'c1', name: 'propose_doc_edits', arguments: '{}' }],
+      finishReason: 'tool_calls',
+    }),
+    executeTool: async () => ({
+      content: JSON.stringify({ ok: false, errorCode: 'cancelled', message: '已停止' }),
+      errorCode: 'cancelled',
+      stopAgent: true,
+    }),
+  });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.proposalIds.length, 0);
+});
+
+test('policy: turn intent classifier handles CN/EN explanation and production adversarial cases', () => {
+  assert.equal(
+    classifyDocsAiTurnIntent({ text: '解释一下这段选区是什么意思', hasSelection: true, hasPinned: false }),
+    'question'
+  );
+  assert.equal(
+    classifyDocsAiTurnIntent({ text: 'What is the difference between TCP and UDP?', hasSelection: false, hasPinned: false }),
+    'question'
+  );
+  assert.equal(
+    classifyDocsAiTurnIntent({ text: 'Explain how this chapter works', hasSelection: true, hasPinned: false }),
+    'question'
+  );
+  assert.equal(
+    classifyDocsAiTurnIntent({ text: '帮我写一篇软考中项的详细指南', hasSelection: false, hasPinned: false }),
+    'production'
+  );
+  assert.equal(
+    classifyDocsAiTurnIntent({ text: 'Create a detailed study guide for me', hasSelection: false, hasPinned: false }),
+    'production'
+  );
+  assert.equal(
+    classifyDocsAiTurnIntent({ text: '把选区改写成正式语气', hasSelection: true, hasPinned: false }),
+    'production'
+  );
+  assert.ok(DOCS_AI_TURN_INTENT_POLICY.productionCues.length > 0);
+  assert.ok(DOCS_AI_TURN_INTENT_POLICY.questionCues.length > 0);
+});
 
 await testAsync('agent: retries retryable model error before any delta with injected backoff and sleep', async () => {
   let calls = 0;

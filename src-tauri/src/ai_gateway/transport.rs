@@ -708,6 +708,7 @@ mod tests {
             model: None,
             messages,
             tools: None,
+            tool_choice: None,
             temperature: None,
             max_tokens: None,
             session_id: None,

@@ -445,6 +445,8 @@ export const AI_ERROR_LABELS: Record<string, string> = {
   TOOL_ARGUMENT_INVALID: '工具参数解析失败',
   TOOL_EXECUTION_FAILED: '工具执行失败',
   TOOL_LOOP_BREAKER: '工具连续失败已停止',
+  COMPLETION_CONTRACT_VIOLATION: '模型未调用工具完成任务',
+  CAPABILITY_DEGRADED_TOOLS: '模型不支持工具调用，生产任务已停止',
   OUTPUT_TRUNCATED: '模型输出过长被截断，请调大最大 Tokens 或分段生成',
 };
 

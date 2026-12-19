@@ -551,3 +551,97 @@ export const DOCS_AI_RETRIEVAL_POLICY: RetrievalPolicy = {
 
 export const DOCS_AI_AUTO_APPLY_OPT_IN_NOTE =
   '默认关闭：所有文档修改先生成提案，由你在文档中预览确认后再应用。仅当你手动勾选并保存后才对低风险修改自动应用；中/高风险操作始终需要确认。';
+
+// ==================== Turn Intent Policy (Phase A completion contract) ====================
+
+/**
+ * L1 strategy for classifying a chat turn as `production` (must yield tool/proposal
+ * evidence) vs `question` (plain-text answer is a valid completion). Wordlists live
+ * here so L2/Hook code stays business-agnostic and the policy can be tuned without
+ * touching engine logic.
+ *
+ * Evaluation order (strong question semantics first, then production actions):
+ * 1. Explicit explanation requests (CN/EN) -> question, even with a selection.
+ * 2. Strong production action verbs -> production.
+ * 3. Question markers (？/?, CN/EN question words) -> question.
+ * 4. Selection/pinned context without an explanation request -> production.
+ * 5. Default -> production.
+ */
+export const DOCS_AI_TURN_INTENT_POLICY = {
+  questionCues: [
+    '什么是',
+    '为什么',
+    '如何理解',
+    '怎么理解',
+    '什么意思',
+    '讲了什么',
+    '请解释',
+    '解释一下',
+    '请问',
+    'what is',
+    'what are',
+    'what does',
+    'why',
+    'explain',
+    'how does',
+    'how do',
+    'how to understand',
+    'meaning of',
+    'summarize what',
+    'tell me about',
+  ],
+  productionCues: [
+    '写',
+    '生成',
+    '创建',
+    '新建',
+    '修改',
+    '改写',
+    '润色',
+    '翻译',
+    '续写',
+    '插入',
+    '整理',
+    '提取',
+    '补充',
+    '扩写',
+    '精简',
+    '纠错',
+    '制作',
+    '起草',
+    '拟定',
+    'create',
+    'write',
+    'generate',
+    'draft',
+    'rewrite',
+    'edit',
+    'insert',
+    'translate',
+    'summarize and write',
+    'turn into',
+  ],
+  questionMarkers: ['？', '?'],
+  correctivePrompt:
+    '上一条回复没有产生完成任务所需的可验证结果，因此任务尚未完成。请立即调用工具完成请求：写文档内容时调用 propose_doc_edits 或 propose_create_document 生成可确认的变更提案；不要只用文字承诺已经完成。',
+} as const;
+
+/** Pure classifier consuming the L1 wordlists above; no business literals beyond policy. */
+export function classifyDocsAiTurnIntent(input: {
+  text: string;
+  hasSelection: boolean;
+  hasPinned: boolean;
+}): 'production' | 'question' {
+  const text = input.text.trim().toLowerCase();
+  const policy = DOCS_AI_TURN_INTENT_POLICY;
+  const hasQuestionCue = policy.questionCues.some((cue) => text.includes(cue));
+  // Strong explanation requests win over selection context and action verbs:
+  // `解释一下这段` on a selection is a question, not a production edit.
+  if (hasQuestionCue) return 'question';
+  const hasProductionCue = policy.productionCues.some((cue) => text.includes(cue));
+  if (hasProductionCue) return 'production';
+  const hasQuestionMarker = policy.questionMarkers.some((marker) => text.includes(marker));
+  if (hasQuestionMarker) return 'question';
+  if (input.hasSelection || input.hasPinned) return 'production';
+  return 'production';
+}

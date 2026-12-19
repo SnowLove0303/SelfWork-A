@@ -235,6 +235,15 @@ export const DocsAiMessageList: React.FC<DocsAiMessageListProps> = ({
                 </div>
               )}
 
+              {msg.degradedFeature === 'tools' && msg.status !== 'error' && (
+                <div
+                  data-testid="ai-degraded-tools"
+                  className="mt-1.5 rounded-panel border border-intent-warning-border bg-intent-warning-bg px-2 py-1.5 text-ui-2xs text-intent-warning-fg"
+                >
+                  当前模型不支持工具调用，本轮仅按文本回答。
+                </div>
+              )}
+
               {msg.choices && msg.choices.length > 0 && (
                 <div className="mt-2 flex flex-col gap-1" data-testid="ai-choice-list">
                   {msg.choices.map((choice) => {

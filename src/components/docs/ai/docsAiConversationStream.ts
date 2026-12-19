@@ -7,6 +7,7 @@ import type {
   AiChatRequest,
   AiStreamEvent,
   AiToolCall,
+  AiToolChoice,
   AiToolSchema,
   AiUsage,
   DocsAiCitation,
@@ -38,6 +39,8 @@ export interface ModelTurnResult {
   content: string;
   reasoning?: string;
   toolCalls: AiToolCall[];
+  degradedFeature?: string;
+  degradedMessage?: string;
   finishReason?: string | null;
   usage?: AiUsage;
   truncated?: boolean;
@@ -50,6 +53,7 @@ export interface StreamDocsAiModelTurnArgs {
   history: AiChatMessage[];
   tools: readonly AiToolSchema[];
   sessionId?: string | null;
+  toolChoice?: AiToolChoice;
   handlers: StreamModelHandlers;
   isCancelled?: () => boolean;
 }
@@ -61,6 +65,7 @@ export async function streamDocsAiModelTurn({
   history,
   tools,
   sessionId,
+  toolChoice,
   handlers,
   isCancelled,
 }: StreamDocsAiModelTurnArgs): Promise<ModelTurnResult> {
@@ -90,6 +95,8 @@ export async function streamDocsAiModelTurn({
     toolCalls: [] as AiToolCall[],
     finishReason: null as string | null,
     usage: undefined as AiUsage | undefined,
+    degradedFeature: undefined as string | undefined,
+    degradedMessage: undefined as string | undefined,
     error: null as DocsAiErrorInfo | null,
   };
   let sawRetryEvent = false;
@@ -100,6 +107,7 @@ export async function streamDocsAiModelTurn({
       ...wireHistory,
     ],
     ...(tools.length > 0 ? { tools: [...tools] } : {}),
+    ...(toolChoice ? { toolChoice } : {}),
     temperature: cfg.temperature,
     maxTokens: cfg.maxTokens,
     ...(sessionId ? { sessionId } : {}),
@@ -135,6 +143,8 @@ export async function streamDocsAiModelTurn({
           });
         }
       } else if (event.type === 'capability_degraded') {
+        acc.degradedFeature = event.feature;
+        acc.degradedMessage = event.message;
         if (!cancelled()) {
           handlers.onDegraded?.({ feature: event.feature, message: event.message });
         }
@@ -169,6 +179,8 @@ export async function streamDocsAiModelTurn({
     content,
     ...(reasoning ? { reasoning } : {}),
     toolCalls: acc.toolCalls,
+    ...(acc.degradedFeature ? { degradedFeature: acc.degradedFeature } : {}),
+    ...(acc.degradedMessage ? { degradedMessage: acc.degradedMessage } : {}),
     finishReason: acc.finishReason,
     ...(acc.usage ? { usage: acc.usage } : {}),
     truncated: acc.finishReason === 'length',

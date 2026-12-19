@@ -176,6 +176,7 @@ function toWireRequest(request: AiChatRequest): {
   tools?: unknown[];
   temperature?: number;
   maxTokens?: number;
+  toolChoice?: unknown;
   sessionId?: string;
 } {
   return {
@@ -184,6 +185,7 @@ function toWireRequest(request: AiChatRequest): {
     ...(request.tools && request.tools.length > 0 ? { tools: request.tools } : {}),
     ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}),
     ...(typeof request.maxTokens === 'number' ? { maxTokens: request.maxTokens } : {}),
+    ...(request.toolChoice !== undefined ? { toolChoice: request.toolChoice } : {}),
     ...(request.sessionId ? { sessionId: request.sessionId } : {}),
   };
 }

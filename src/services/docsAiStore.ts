@@ -2,7 +2,12 @@
  * L3 Store: bounded localStorage persistence for Docs AI sessions and audit entries.
  * Never stores API keys or heavy proposal block snapshots.
  */
-import type { DocsAiAuditEntry, DocsAiSession, DocsAiUiMessage } from '../types/docsAi.ts';
+import type {
+  DocsAiAuditEntry,
+  DocsAiSession,
+  DocsAiTurnSummary,
+  DocsAiUiMessage,
+} from '../types/docsAi.ts';
 import { DOCS_AI_POLICY } from '../components/docs/ai/docsAiCatalog.ts';
 import {
   DOCS_AI_POLICY_VERSION,
@@ -50,6 +55,50 @@ function safeStorage(): Storage | null {
   return window.localStorage;
 }
 
+function sanitizeTurnSummary(raw: unknown): DocsAiTurnSummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Partial<DocsAiTurnSummary>;
+  if (s.intent !== 'production' && s.intent !== 'question') return undefined;
+  if (
+    s.toolChoice !== 'auto' &&
+    s.toolChoice !== 'required' &&
+    s.toolChoice !== 'none' &&
+    s.toolChoice !== 'named'
+  ) {
+    return undefined;
+  }
+  if (
+    s.status !== 'completed' &&
+    s.status !== 'awaiting_confirmation' &&
+    s.status !== 'error' &&
+    s.status !== 'cancelled' &&
+    s.status !== 'max_steps'
+  ) {
+    return undefined;
+  }
+  return {
+    intent: s.intent,
+    toolChoice: s.toolChoice,
+    ...(typeof s.model === 'string' && s.model ? { model: s.model.slice(0, 128) } : {}),
+    toolCallCount:
+      typeof s.toolCallCount === 'number' && Number.isFinite(s.toolCallCount)
+        ? Math.max(0, Math.floor(s.toolCallCount))
+        : 0,
+    successfulToolCount:
+      typeof s.successfulToolCount === 'number' && Number.isFinite(s.successfulToolCount)
+        ? Math.max(0, Math.floor(s.successfulToolCount))
+        : 0,
+    proposalIds: Array.isArray(s.proposalIds)
+      ? s.proposalIds.filter((id): id is string => typeof id === 'string' && Boolean(id)).slice(0, 20)
+      : [],
+    ...(typeof s.degradedFeature === 'string' && s.degradedFeature
+      ? { degradedFeature: s.degradedFeature.slice(0, 64) }
+      : {}),
+    ...(typeof s.errorCode === 'string' && s.errorCode ? { errorCode: s.errorCode.slice(0, 128) } : {}),
+    status: s.status,
+  };
+}
+
 function sanitizeMessage(raw: unknown): DocsAiUiMessage | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Partial<DocsAiUiMessage>;
@@ -77,6 +126,7 @@ function sanitizeMessage(raw: unknown): DocsAiUiMessage | null {
   const citations = sanitizeCitationsField(m.citations);
   const usage = sanitizeUsageField(m.usage);
   const contextTelemetry = sanitizeTelemetryField(m.contextTelemetry);
+  const turnSummary = sanitizeTurnSummary(m.turnSummary);
   const finishReason =
     typeof m.finishReason === 'string' || m.finishReason === null ? m.finishReason : undefined;
   return {
@@ -98,6 +148,13 @@ function sanitizeMessage(raw: unknown): DocsAiUiMessage | null {
     ...(contextTelemetry ? { contextTelemetry } : {}),
     ...(m.source === 'chat' || m.source === 'slash' || m.source === 'inline'
       ? { source: m.source }
+      : {}),
+    ...(m.turnIntent === 'production' || m.turnIntent === 'question'
+      ? { turnIntent: m.turnIntent }
+      : {}),
+    ...(turnSummary ? { turnSummary } : {}),
+    ...(typeof m.degradedFeature === 'string' && m.degradedFeature
+      ? { degradedFeature: m.degradedFeature.slice(0, 64) }
       : {}),
   };
 }

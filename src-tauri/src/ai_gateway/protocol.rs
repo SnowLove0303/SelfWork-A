@@ -159,6 +159,7 @@ pub fn parse_retry_after_ms(raw: Option<&str>) -> Option<u64> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapabilityFeature {
+    ToolChoice,
     Tools,
     Temperature,
     MaxTokens,
@@ -168,6 +169,7 @@ pub enum CapabilityFeature {
 impl CapabilityFeature {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::ToolChoice => "tool_choice",
             Self::Tools => "tools",
             Self::Temperature => "temperature",
             Self::MaxTokens => "max_tokens",
@@ -179,6 +181,7 @@ impl CapabilityFeature {
 #[derive(Debug, Clone, Copy)]
 pub struct PayloadCapabilities {
     pub tools: bool,
+    pub tool_choice: bool,
     pub temperature: bool,
     pub max_tokens: bool,
     pub max_completion_tokens: bool,
@@ -189,6 +192,7 @@ impl Default for PayloadCapabilities {
     fn default() -> Self {
         Self {
             tools: true,
+            tool_choice: true,
             temperature: true,
             max_tokens: true,
             max_completion_tokens: false,
@@ -220,6 +224,10 @@ pub fn degrade_capability(
     if !unsupported {
         return None;
     }
+    if caps.tools && lower.contains("tool_choice") && caps.tool_choice {
+        caps.tool_choice = false;
+        return Some(CapabilityFeature::ToolChoice);
+    }
     if caps.tools
         && (lower.contains("tool_choice")
             || lower.contains("\"tools\"")
@@ -248,6 +256,30 @@ pub fn degrade_capability(
         return Some(CapabilityFeature::Stream);
     }
     None
+}
+
+/// Validate `tool_choice` against the supported shapes. Invalid or null values
+/// fall back to `"auto"` so a provider never receives a malformed parameter.
+pub fn sanitize_tool_choice(value: Option<Value>) -> Value {
+    match value {
+        Some(Value::String(s)) if matches!(s.as_str(), "auto" | "required" | "none") => {
+            Value::String(s)
+        }
+        Some(v @ Value::Object(_)) => {
+            let valid = v.get("type").and_then(Value::as_str) == Some("function")
+                && v.get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(Value::as_str)
+                    .map(|name| !name.trim().is_empty())
+                    .unwrap_or(false);
+            if valid {
+                v
+            } else {
+                Value::String("auto".to_string())
+            }
+        }
+        _ => Value::String("auto".to_string()),
+    }
 }
 
 /// Build the provider chat completions JSON payload according to current capability flags.
@@ -279,7 +311,9 @@ pub fn build_chat_payload(
         if let Some(tools) = request.tools.as_ref() {
             if !tools.is_empty() {
                 payload["tools"] = Value::Array(tools.clone());
-                payload["tool_choice"] = Value::String("auto".to_string());
+                if caps.tool_choice {
+                    payload["tool_choice"] = sanitize_tool_choice(request.tool_choice.clone());
+                }
             }
         }
     }
@@ -453,6 +487,8 @@ pub struct AiChatRequest {
     pub model: Option<String>,
     pub messages: Vec<Value>,
     pub tools: Option<Vec<Value>>,
+    #[serde(default)]
+    pub tool_choice: Option<Value>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
     #[serde(default)]
@@ -961,6 +997,77 @@ mod tests {
         assert!(!caps.stream);
         assert_eq!(degrade_capability(&mut caps, 400, "bad request"), None);
         assert_eq!(degrade_capability(&mut caps, 401, "tools not supported"), None);
+    }
+
+    #[test]
+    fn degrade_capability_drops_only_tool_choice_before_tools() {
+        let mut caps = PayloadCapabilities::default();
+        assert_eq!(
+            degrade_capability(&mut caps, 400, "unsupported parameter: tool_choice"),
+            Some(CapabilityFeature::ToolChoice)
+        );
+        assert!(!caps.tool_choice);
+        assert!(caps.tools, "tools must survive a tool_choice-only rejection");
+        assert_eq!(
+            degrade_capability(&mut caps, 400, "unsupported parameter: tool_choice"),
+            Some(CapabilityFeature::Tools)
+        );
+        assert!(!caps.tools);
+    }
+
+    #[test]
+    fn build_chat_payload_sanitizes_tool_choice_values() {
+        let caps = PayloadCapabilities::default();
+        let tools = vec![json!({"type":"function","function":{"name":"dummy_tool","parameters":{"type":"object"}}})];
+        let mk = |tool_choice: Option<Value>| AiChatRequest {
+            model: None,
+            messages: vec![json!({"role":"user","content":"hi"})],
+            tools: Some(tools.clone()),
+            tool_choice,
+            temperature: None,
+            max_tokens: None,
+            session_id: None,
+        };
+        assert_eq!(
+            build_chat_payload("m", &mk(None), 0.4, 1024, &caps)["tool_choice"],
+            json!("auto")
+        );
+        assert_eq!(
+            build_chat_payload("m", &mk(Some(json!("required"))), 0.4, 1024, &caps)["tool_choice"],
+            json!("required")
+        );
+        assert_eq!(
+            build_chat_payload("m", &mk(Some(json!("none"))), 0.4, 1024, &caps)["tool_choice"],
+            json!("none")
+        );
+        let named = json!({"type":"function","function":{"name":"propose_doc_edits"}});
+        assert_eq!(
+            build_chat_payload("m", &mk(Some(named.clone())), 0.4, 1024, &caps)["tool_choice"],
+            named
+        );
+        assert_eq!(
+            build_chat_payload("m", &mk(Some(json!(null))), 0.4, 1024, &caps)["tool_choice"],
+            json!("auto")
+        );
+        assert_eq!(
+            build_chat_payload("m", &mk(Some(json!("bogus"))), 0.4, 1024, &caps)["tool_choice"],
+            json!("auto")
+        );
+        assert_eq!(
+            build_chat_payload(
+                "m",
+                &mk(Some(json!({"type":"function","function":{"name":""}}))),
+                0.4,
+                1024,
+                &caps
+            )["tool_choice"],
+            json!("auto")
+        );
+        let mut no_choice = PayloadCapabilities::default();
+        no_choice.tool_choice = false;
+        assert!(build_chat_payload("m", &mk(Some(json!("required"))), 0.4, 1024, &no_choice)
+            .get("tool_choice")
+            .is_none());
     }
 
     #[test]
