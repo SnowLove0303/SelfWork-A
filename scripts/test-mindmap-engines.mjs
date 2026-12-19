@@ -127,8 +127,10 @@ import {
 import {
   applyNumberingToSiblings,
   buildQuickStylePatch,
+  clampFontScale,
   clampTopicFixedWidth,
   composeFontStack,
+  DEFAULT_NODE_FONT_SCALE_POLICY,
   DEFAULT_NODE_WIDTH_POLICY,
   findSameDepthNodeIds,
   FONT_FAMILY_OPTIONS,
@@ -3900,6 +3902,52 @@ await test('Xmind Drag-Merge Preview Geometry: inside/before/after/detach + Sche
   assert.ok(regFixed.height > regOn.height, 'fixed narrow width wraps expanded note to more lines');
   passed += 1;
   console.log('PASS: node wrapping, width policy clamp and note-height derivation (MM-01..05)');
+}
+
+// --- Global font scale (display factor, stored sizes untouched) ---
+{
+  const leaf = (title, extra = {}) => ({ id: 'fs1', title, style: {}, children: [], ...extra });
+  const probe = leaf('全局字号缩放探针标题');
+  const base = getNodeDimensions(2, probe.title, probe);
+  const scale1 = getNodeDimensions(2, probe.title, probe, { fontScale: 1 });
+  assert.equal(scale1.width, base.width, 'scale 1 equals no-scale width (regression)');
+  assert.equal(scale1.height, base.height, 'scale 1 equals no-scale height (regression)');
+  const big = getNodeDimensions(2, probe.title, probe, { fontScale: 1.5 });
+  assert.ok(big.width > base.width, 'scale 1.5 widens measured node');
+  assert.ok(big.height > base.height, 'scale 1.5 grows measured height');
+  const small = getNodeDimensions(2, probe.title, probe, { fontScale: 0.7 });
+  assert.ok(small.width < base.width, 'scale 0.7 narrows measured node');
+  assert.equal(clampFontScale(3), DEFAULT_NODE_FONT_SCALE_POLICY.maxScale, 'over-max clamped');
+  assert.equal(clampFontScale(0.2), DEFAULT_NODE_FONT_SCALE_POLICY.minScale, 'under-min clamped');
+  assert.equal(clampFontScale(undefined), 1, 'absent scale ≡ 1');
+  assert.equal(clampFontScale(Number.NaN), 1, 'NaN scale ≡ 1');
+  const invScale = getNodeDimensions(2, probe.title, probe, { fontScale: Number.NaN });
+  assert.equal(invScale.width, base.width, 'invalid scale measures as 1');
+  const overScale = getNodeDimensions(2, probe.title, probe, { fontScale: 9 });
+  const maxScale = getNodeDimensions(2, probe.title, probe, { fontScale: DEFAULT_NODE_FONT_SCALE_POLICY.maxScale });
+  assert.equal(overScale.width, maxScale.width, 'over-max scale measures as policy max');
+  assert.equal(overScale.height, maxScale.height, 'over-max scale height measures as policy max');
+  const stored = getNodeDimensions(2, probe.title, { ...probe, style: { fontSize: 20 } }, { fontScale: 0.5 });
+  const atMin = getNodeDimensions(2, probe.title, { ...probe, style: { fontSize: 20 } }, { fontScale: DEFAULT_NODE_FONT_SCALE_POLICY.minScale });
+  assert.equal(stored.width, atMin.width, 'stored size still drives the product (ratio preserved)');
+  passed += 1;
+  console.log('PASS: global font scale multiplies measured size, clamps to policy, invalid ≡ 1');
+  // Full-document path (canvas entry): the same factor must reach
+  // getNodeDimensions through calculateFullDocumentLayout, under either
+  // the doc-field key or the layout-option key.
+  const titledNode = (id, title) => ({ id, title, style: {}, children: [] });
+  const docRoot = {
+    ...titledNode('fs-root', '全局字号全文档探针根节点'),
+    isRoot: true,
+    children: [titledNode('fs-leaf', '全文档探针叶子节点标题文字')],
+  };
+  const docBase = calculateFullDocumentLayout({ root: docRoot, layout: 'right' });
+  const docScaled = calculateFullDocumentLayout({ root: docRoot, layout: 'right', globalFontScale: 1.5 });
+  const docScaledOpt = calculateFullDocumentLayout({ root: docRoot, layout: 'right', fontScale: 1.5 });
+  const leafW = (res, id) => res.layouts.find((l) => l.node.id === id)?.width ?? 0;
+  assert.ok(leafW(docScaled, 'fs-leaf') > leafW(docBase, 'fs-leaf'), 'full-document layout honors globalFontScale');
+  assert.equal(leafW(docScaledOpt, 'fs-leaf'), leafW(docScaled, 'fs-leaf'), 'layout-option fontScale matches doc-field scale');
+  assert.equal(leafW(docScaledOpt, 'fs-root'), leafW(docScaled, 'fs-root'), 'root node also scaled via full-document path');
 }
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

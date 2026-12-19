@@ -21,6 +21,7 @@ import {
 } from './focusAndFilter.ts';
 import { DEFAULT_NUMBERING_GAP, resolveRainbowPalette } from './themeCatalog.ts';
 import {
+  clampFontScale,
   clampTopicFixedWidth,
   DEFAULT_NODE_WIDTH_POLICY,
   type EffectiveThemeProfile,
@@ -84,6 +85,8 @@ export interface MindMapDimensionContext {
   expandAllNotes?: boolean;
   liveTextOverrides?: ReadonlyMap<string, string>;
   themeProfile?: EffectiveThemeProfile;
+  /** Canvas global title font scale (absent = 1); multiplied at the font-size resolution point. */
+  fontScale?: number;
   /** L1 width bounds; defaults to DEFAULT_NODE_WIDTH_POLICY when omitted. */
   widthPolicy?: NodeWidthPolicy;
 }
@@ -102,6 +105,7 @@ export interface MindMapLayoutOptions {
   expandAllNotes?: boolean;
   liveTextOverrides?: ReadonlyMap<string, string>;
   themeProfile?: EffectiveThemeProfile;
+  fontScale?: number;
   widthPolicy?: NodeWidthPolicy;
 }
 
@@ -315,7 +319,9 @@ export function getNodeDimensions(
       ? dimCtx.liveTextOverrides.get(node.id)!
       : title;
   const defaultFontSize = depth === 0 ? 16 : depth === 1 ? 14 : 12;
-  const fontSize = node?.style?.fontSize ?? defaultFontSize;
+  const baseFontSize = node?.style?.fontSize ?? defaultFontSize;
+  const fontScale = clampFontScale(dimCtx?.fontScale);
+  const fontSize = Math.round(baseFontSize * fontScale * 100) / 100;
   const isBold = node?.style?.bold ?? depth <= 1;
   const fontFactor = node?.style?.fontFamily === 'mono' ? 1.06 : 1;
   const textW = Math.ceil(estimateTextWidth(effectiveTitle, fontSize, isBold) * fontFactor);
@@ -1293,6 +1299,7 @@ export function calculateMindMapLayout(
     numberingEntryMap: computeNodeNumberingEntryMap(root),
     showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
     expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
+    fontScale: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.fontScale : undefined,
     liveTextOverrides: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.liveTextOverrides : undefined,
     themeProfile: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.themeProfile : undefined,
   };
@@ -1356,6 +1363,7 @@ export function calculateBothLayout(
     numberingEntryMap: computeNodeNumberingEntryMap(root),
     showTopicCount: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.showTopicCount : undefined,
     expandAllNotes: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.expandAllNotes : undefined,
+    fontScale: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.fontScale : undefined,
     liveTextOverrides: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.liveTextOverrides : undefined,
     themeProfile: !Array.isArray(rainbowOrOptions) ? rainbowOrOptions?.themeProfile : undefined,
   };
@@ -1554,6 +1562,7 @@ export function calculateFullDocumentLayout(
     | 'layout'
     | 'branchStyle'
     | 'globalBranchLineWidth'
+    | 'globalFontScale'
     | 'rainbowBranch'
     | 'rainbowPaletteId'
     | 'rootOffset'
@@ -1563,6 +1572,7 @@ export function calculateFullDocumentLayout(
   > & {
     showTopicCount?: boolean;
     expandAllNotes?: boolean;
+    fontScale?: number;
     liveTextOverrides?: ReadonlyMap<string, string>;
     themeProfile?: EffectiveThemeProfile;
     widthPolicy?: NodeWidthPolicy;
@@ -1581,6 +1591,7 @@ export function calculateFullDocumentLayout(
     justifyAlignment: doc.justifyAlignment,
     showTopicCount: doc.showTopicCount,
     expandAllNotes: doc.expandAllNotes,
+    fontScale: doc.fontScale ?? doc.globalFontScale,
     liveTextOverrides: doc.liveTextOverrides,
     themeProfile: doc.themeProfile,
     widthPolicy: doc.widthPolicy,
@@ -1599,6 +1610,7 @@ export function calculateFullDocumentLayout(
     numberingEntryMap: computeNodeNumberingEntryMap(doc.root, doc.floatingTopics),
     showTopicCount: doc.showTopicCount,
     expandAllNotes: doc.expandAllNotes,
+    fontScale: doc.fontScale ?? doc.globalFontScale,
     liveTextOverrides: doc.liveTextOverrides,
     themeProfile: doc.themeProfile,
     widthPolicy: doc.widthPolicy,

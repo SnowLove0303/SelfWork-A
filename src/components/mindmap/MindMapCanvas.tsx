@@ -355,6 +355,7 @@ interface MindMapCanvasProps {
   spotlightVisiblePathIds?: ReadonlySet<string>;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
+  fontScale?: number;
   dataMasking?: boolean;
   isMapShotMode?: boolean;
   isHandMode?: boolean;
@@ -466,6 +467,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   spotlightVisiblePathIds,
   showTopicCount = false,
   expandAllNotes = false,
+  fontScale,
   dataMasking = false,
   isMapShotMode = false,
   isHandMode = false,
@@ -545,6 +547,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       justifyAlignment,
       showTopicCount,
       expandAllNotes,
+      fontScale,
       liveTextOverrides,
       themeProfile,
       widthPolicy,
@@ -563,6 +566,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     justifyAlignment,
     showTopicCount,
     expandAllNotes,
+    fontScale,
     liveTextOverrides,
     themeProfile,
   ]);
@@ -2505,6 +2509,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             }
             showTopicCount={showTopicCount}
             expandAllNotes={expandAllNotes}
+            fontScale={fontScale}
             dataMasking={dataMasking}
             onPreviewImage={
               onPreviewImage ? () => onPreviewImage(layout.node.id) : undefined

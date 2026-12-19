@@ -24,6 +24,7 @@ import { MindMapStickerGlyph } from './MindMapStickerGlyph.tsx';
 import { NodeShapeSvg, usesSvgNodeShell } from './nodeShapeSvg.tsx';
 import { getNodeDimensions } from './layout.ts';
 import {
+  clampFontScale,
   clampTopicFixedWidth,
   composeFontStack,
   DEFAULT_NODE_WIDTH_POLICY,
@@ -118,6 +119,7 @@ export interface NodeCardItemProps {
   isSpotlightMatched?: boolean;
   showTopicCount?: boolean;
   expandAllNotes?: boolean;
+  fontScale?: number;
   dataMasking?: boolean;
   onPreviewImage?: () => void;
   docBadge?: { wordCount: number; preview: string };
@@ -237,6 +239,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
   isSpotlightMatched = false,
   showTopicCount = false,
   expandAllNotes = false,
+  fontScale,
   dataMasking = false,
   onPreviewImage,
   docBadge,
@@ -369,7 +372,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
   }, [node]);
 
   const isRoot = depth === 0 && !isFloatingRoot;
-  const resolved = resolveEffectiveNodeStyle(node, {
+  const resolvedStyle = resolveEffectiveNodeStyle(node, {
     depth,
     isRoot,
     isFloatingRoot,
@@ -379,6 +382,10 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
     branchColor: docBranchColor,
     themeProfile,
   });
+  const resolvedFontScale = clampFontScale(fontScale);
+  const resolved = resolvedFontScale === 1
+    ? resolvedStyle
+    : { ...resolvedStyle, fontSize: Math.round(resolvedStyle.fontSize * resolvedFontScale * 100) / 100 };
 
   const isSvgPolygonShape = usesSvgNodeShell(
     resolved.shape,
@@ -492,7 +499,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
       const applied = clampTopicFixedWidth(nodeWidthPreview, widthPolicy);
       if (applied === undefined) return null;
       const probe = { ...node, style: { ...(node.style ?? {}), fixedWidth: applied } };
-      return getNodeDimensions(depth, node.title, probe, { widthPolicy, expandAllNotes }).height;
+      return getNodeDimensions(depth, node.title, probe, { widthPolicy, expandAllNotes, fontScale: resolvedFontScale }).height;
     } catch {
       return null;
     }

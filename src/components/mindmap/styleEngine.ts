@@ -664,6 +664,38 @@ export function clampTopicFixedWidth(raw?: number, policy: NodeWidthPolicy = DEF
   return Math.max(min, Math.min(max, Math.round(raw)));
 }
 
+/**
+ * L1 canvas font-scale policy (single bounds source for the global
+ * title-font display scale). Values only: the factor multiplies every
+ * node's stored title font size at render/layout time and never
+ * rewrites node styles.
+ */
+export interface NodeFontScalePolicy {
+  /** Minimum allowed global font scale factor. */
+  minScale: number;
+  /** Maximum allowed global font scale factor. */
+  maxScale: number;
+  /** Step applied by stepper controls. */
+  step: number;
+}
+
+export const DEFAULT_NODE_FONT_SCALE_POLICY: NodeFontScalePolicy = {
+  minScale: 0.7,
+  maxScale: 1.6,
+  step: 0.1,
+};
+
+/** Clamp a raw scale factor to policy bounds; absent/non-finite ≡ 1. */
+export function clampFontScale(
+  raw?: number,
+  policy: NodeFontScalePolicy = DEFAULT_NODE_FONT_SCALE_POLICY,
+): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 1;
+  const min = Math.max(0.05, policy.minScale);
+  const max = Math.max(min, policy.maxScale);
+  return Math.round(Math.max(min, Math.min(max, raw)) * 100) / 100;
+}
+
 function mergeDefined<T extends object>(base: T, ...overrides: Array<Partial<T> | undefined>): T {
   const out = { ...base };
   for (const ov of overrides) {

@@ -947,6 +947,8 @@ export interface MindMapSheet {
   autoColorRelationships?: boolean;
   globalFontFamily?: MindMapFontFamily;
   cjkFontFamily?: MindMapFontFamily;
+  /** Canvas-only display scale for node title font size (absent = 1). Stored per sheet; never rewrites node styles. */
+  globalFontScale?: number;
   skeletonId?: string;
   themeId?: string;
   rootOffset?: { x: number; y: number };
@@ -993,6 +995,8 @@ export interface MindMapDocument {
   autoColorRelationships?: boolean;
   globalFontFamily?: MindMapFontFamily;
   cjkFontFamily?: MindMapFontFamily;
+  /** Canvas-only display scale for node title font size (absent = 1). Stored per document; never rewrites node styles. */
+  globalFontScale?: number;
   skeletonId?: string;
   themeId?: string;
   rootOffset?: { x: number; y: number };

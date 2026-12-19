@@ -6,6 +6,7 @@ import {
   SmilePlus,
   PanelRight,
   ListTree,
+  ALargeSmall,
   Minus,
   Plus,
   Maximize2,
@@ -196,6 +197,8 @@ import {
   applyBatchNodeStyle,
   applyNumberingToSiblings,
   applyResetNodeStyles,
+  clampFontScale,
+  DEFAULT_NODE_FONT_SCALE_POLICY,
   findSameDepthNodeIds,
   findSiblingNodeIds,
   getNodeRole,
@@ -540,6 +543,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const showTopicCount: boolean = activeSheet?.showTopicCount ?? false;
   const showMarkerLegend: boolean = activeSheet?.showMarkerLegend ?? false;
   const expandAllNotes: boolean = activeSheet?.expandAllNotes ?? false;
+  const fontScale: number = clampFontScale(activeSheet?.globalFontScale);
   const dataMasking: boolean = activeSheet?.dataMasking ?? false;
 
   const [themeEditorState, setThemeEditorState] = useState<{
@@ -611,6 +615,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           | 'globalBranchLineWidth'
           | 'globalFontFamily'
           | 'cjkFontFamily'
+          | 'globalFontScale'
           | 'themeId'
           | 'skeletonId'
           | 'justifyAlignment'
@@ -4861,6 +4866,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   spotlightVisiblePathIds={filterSpotlight.visiblePathIds}
                   showTopicCount={showTopicCount}
                   expandAllNotes={expandAllNotes}
+                  fontScale={fontScale}
                   dataMasking={dataMasking}
                   isMapShotMode={isMapShotMode}
                   isHandMode={isHandMode || isSpacePanHeld}
@@ -5106,6 +5112,50 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               <Plus className="w-3 h-3" />
             </button>
             <div className="w-px h-3.5 bg-border-default mx-0.5" />
+            <button
+              type="button"
+              onClick={() =>
+                updateActiveDocConfig({
+                  globalFontScale: clampFontScale(
+                    fontScale - DEFAULT_NODE_FONT_SCALE_POLICY.step,
+                  ),
+                })
+              }
+              title="全局字号减小"
+              aria-label="全局字号减小"
+              disabled={fontScale <= DEFAULT_NODE_FONT_SCALE_POLICY.minScale}
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ALargeSmall className="w-3.5 h-3.5" />
+              <Minus className="w-2.5 h-2.5 -ml-1" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateActiveDocConfig({ globalFontScale: 1 })}
+              data-testid="mindmap-fontscale-btn"
+              title="全局字号（点击重置 100%）"
+              aria-label="全局字号"
+              className="min-w-key-min h-6 px-1 rounded-item text-center hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer tabular-nums"
+            >
+              {Math.round(fontScale * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateActiveDocConfig({
+                  globalFontScale: clampFontScale(
+                    fontScale + DEFAULT_NODE_FONT_SCALE_POLICY.step,
+                  ),
+                })
+              }
+              title="全局字号增大"
+              aria-label="全局字号增大"
+              disabled={fontScale >= DEFAULT_NODE_FONT_SCALE_POLICY.maxScale}
+              className="h-6 w-6 rounded-item flex items-center justify-center text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ALargeSmall className="w-3.5 h-3.5" />
+              <Plus className="w-2.5 h-2.5 -ml-1" />
+            </button>
             <button
               type="button"
               data-testid="mindmap-hand-tool-btn"
