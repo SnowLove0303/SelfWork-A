@@ -65,13 +65,14 @@ const PillIconBtn: React.FC<PillIconBtnProps> = ({
     type="button"
     title={title}
     disabled={disabled}
+    aria-pressed={active}
     onClick={onClick}
-    className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors ${
+    className={`h-7 w-7 rounded-[6px] flex items-center justify-center transition-all duration-100 ${
       disabled
         ? 'opacity-30 cursor-not-allowed text-fg-subtle'
         : active
-        ? 'bg-brand-subtle text-[#69aeee] border border-brand-border'
-        : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
+        ? 'bg-brand-subtle text-[#69aeee] border border-brand-border ring-1 ring-brand-primary/35 active:scale-95'
+        : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover active:scale-95'
     }`}
   >
     {icon}
@@ -97,10 +98,10 @@ const InsertMenuRow: React.FC<InsertMenuRowProps> = ({
     type="button"
     disabled={disabled}
     onClick={onClick}
-    className={`w-full px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-[12px] transition-colors ${
+    className={`w-full px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-[12px] transition-all duration-100 ${
       disabled
         ? 'opacity-35 cursor-not-allowed text-fg-subtle'
-        : 'text-fg-primary hover:bg-mist-hover'
+        : 'text-fg-primary hover:bg-mist-hover active:scale-[0.98]'
     }`}
   >
     <span className="flex items-center gap-2">

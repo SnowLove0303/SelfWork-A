@@ -294,11 +294,11 @@ export const MindMapOutlineSidebar: React.FC<MindMapOutlineSidebarProps> = ({
                       onFocusNode(node.id);
                     }}
                     style={{ paddingLeft: `${6 + depth * 14}px` }}
-                    className={`w-full text-left pr-2.5 py-1 rounded-item text-ui-sm transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    className={`w-full text-left pr-2.5 py-1 rounded-item text-ui-sm transition-all duration-100 active:scale-[0.985] flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                       outlineDropZone === 'inside'
                         ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400'
                         : isCur
-                        ? 'bg-brand-subtle text-intent-info-fg font-medium'
+                        ? 'bg-brand-subtle text-intent-info-fg font-medium ring-1 ring-brand-primary/50'
                         : depth === 0
                         ? 'text-fg-primary font-semibold hover:bg-mist-hover'
                         : 'text-fg-secondary hover:text-fg-primary hover:bg-mist-hover'
@@ -321,7 +321,7 @@ export const MindMapOutlineSidebar: React.FC<MindMapOutlineSidebarProps> = ({
                           e.stopPropagation();
                           toggleOutlineRowFold(node.id);
                         }}
-                        className="w-4 h-4 rounded-micro flex items-center justify-center shrink-0 text-fg-muted hover:text-fg-primary hover:bg-white/10 transition-colors"
+                        className="w-4 h-4 rounded-micro flex items-center justify-center shrink-0 text-fg-muted hover:text-fg-primary hover:bg-white/10 active:scale-90 transition-all duration-100"
                       >
                         {collapsed ? (
                           <ChevronRight className="w-3 h-3" />

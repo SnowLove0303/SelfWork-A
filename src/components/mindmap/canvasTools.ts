@@ -489,3 +489,200 @@ export function shouldDetachDragToFloating(params: {
     cy > origRect.y + origRect.height + m
   );
 }
+
+export interface MindMapDragPreviewPolicy {
+  readonly childOffsetX: number;
+  readonly slotGapY: number;
+  readonly curveTension: number;
+  readonly ghostMinWidth: number;
+  readonly ghostMaxWidth: number;
+  readonly ghostMinHeight: number;
+  readonly ghostHeight: number;
+  readonly cursorBiasFactor: number;
+  readonly maxCursorBiasY: number;
+  readonly colors: {
+    readonly inside: string;
+    readonly before: string;
+    readonly after: string;
+    readonly detach: string;
+  };
+}
+
+export const DEFAULT_MINDMAP_DRAG_PREVIEW_POLICY: MindMapDragPreviewPolicy = {
+  childOffsetX: 46,
+  slotGapY: 16,
+  curveTension: 0.52,
+  ghostMinWidth: 96,
+  ghostMaxWidth: 220,
+  ghostMinHeight: 24,
+  ghostHeight: 34,
+  cursorBiasFactor: 0.35,
+  maxCursorBiasY: 28,
+  colors: {
+    inside: '#34D399',
+    before: '#38BDF8',
+    after: '#38BDF8',
+    detach: '#A78BFA',
+  },
+};
+
+export interface DragPreviewBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface DragPreviewGeometry {
+  readonly mode: 'inside' | 'before' | 'after' | 'detach';
+  readonly ghostRect: DragPreviewBox;
+  readonly anchorPoint: { readonly x: number; readonly y: number } | null;
+  readonly entryPoint: { readonly x: number; readonly y: number } | null;
+  readonly curvePath: string | null;
+  readonly slotLine: { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number } | null;
+  readonly accentColor: string;
+}
+
+function buildHorizontalBezier(
+  ax: number,
+  ay: number,
+  ex: number,
+  ey: number,
+  tension: number
+): string {
+  const dx = ex - ax;
+  const c1x = ax + dx * tension;
+  const c2x = ex - dx * tension;
+  return `M ${ax.toFixed(1)} ${ay.toFixed(1)} C ${c1x.toFixed(1)} ${ay.toFixed(1)}, ${c2x.toFixed(1)} ${ey.toFixed(1)}, ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+}
+
+/**
+ * Pure L2 Xmind-style branch drag-merge preview geometry engine.
+ * Computes ghost placeholder bounds, parent-to-ghost Bezier guide curve (拟线),
+ * and sibling insertion slot indicator from layout rects and L1 policy.
+ */
+export function computeDragPreviewGeometry(params: {
+  draggedRect: DragPreviewBox;
+  targetRect: DragPreviewBox | null;
+  parentRect?: DragPreviewBox | null;
+  zone: 'before' | 'inside' | 'after' | null;
+  isLeftBranch?: boolean;
+  isTargetRoot?: boolean;
+  detachPos?: { readonly x: number; readonly y: number } | null;
+  cursorCanvas?: { readonly x: number; readonly y: number } | null;
+  policy?: MindMapDragPreviewPolicy;
+}): DragPreviewGeometry | null {
+  const {
+    draggedRect,
+    targetRect,
+    parentRect = null,
+    zone,
+    isLeftBranch = false,
+    isTargetRoot = false,
+    detachPos = null,
+    cursorCanvas = null,
+    policy = DEFAULT_MINDMAP_DRAG_PREVIEW_POLICY,
+  } = params;
+
+  const ghostW = Math.max(
+    policy.ghostMinWidth,
+    Math.min(policy.ghostMaxWidth, Math.round(draggedRect.width))
+  );
+  const ghostH = Math.max(
+    policy.ghostMinHeight,
+    Math.min(Math.round(draggedRect.height), policy.ghostHeight)
+  );
+
+  if (targetRect && zone) {
+    if (zone === 'inside') {
+      const targetMidX = targetRect.x + targetRect.width / 2;
+      const goLeft = isTargetRoot && cursorCanvas ? cursorCanvas.x < targetMidX : isLeftBranch;
+      const dir = goLeft ? -1 : 1;
+
+      const ghostX =
+        dir > 0
+          ? Math.round(targetRect.x + targetRect.width + policy.childOffsetX)
+          : Math.round(targetRect.x - policy.childOffsetX - ghostW);
+      const targetMidY = targetRect.y + targetRect.height / 2;
+      const rawBias = cursorCanvas ? (cursorCanvas.y - targetMidY) * policy.cursorBiasFactor : 0;
+      const cursorBias = Math.max(-policy.maxCursorBiasY, Math.min(policy.maxCursorBiasY, rawBias));
+      const ghostY = Math.round(targetMidY - ghostH / 2 + cursorBias);
+
+      const ax = dir > 0 ? targetRect.x + targetRect.width : targetRect.x;
+      const ay = targetMidY;
+      const ex = dir > 0 ? ghostX : ghostX + ghostW;
+      const ey = ghostY + ghostH / 2;
+
+      return {
+        mode: 'inside',
+        ghostRect: { x: ghostX, y: ghostY, width: ghostW, height: ghostH },
+        anchorPoint: { x: ax, y: ay },
+        entryPoint: { x: ex, y: ey },
+        curvePath: buildHorizontalBezier(ax, ay, ex, ey, policy.curveTension),
+        slotLine: null,
+        accentColor: policy.colors.inside,
+      };
+    }
+
+    // Sibling insertion ('before' | 'after')
+    const slotY =
+      zone === 'before'
+        ? Math.round(targetRect.y - policy.slotGapY)
+        : Math.round(targetRect.y + targetRect.height + policy.slotGapY);
+    const ghostX = isLeftBranch
+      ? Math.round(targetRect.x + targetRect.width - ghostW)
+      : Math.round(targetRect.x);
+    const ghostY = Math.round(slotY - ghostH / 2);
+
+    let anchorPoint: { x: number; y: number } | null = null;
+    let entryPoint: { x: number; y: number } | null = null;
+    let curvePath: string | null = null;
+
+    if (parentRect) {
+      const parentMidX = parentRect.x + parentRect.width / 2;
+      const targetMidX = targetRect.x + targetRect.width / 2;
+      const dir = targetMidX < parentMidX ? -1 : 1;
+      const ax = dir > 0 ? parentRect.x + parentRect.width : parentRect.x;
+      const ay = parentRect.y + parentRect.height / 2;
+      const ex = dir > 0 ? ghostX : ghostX + ghostW;
+      const ey = ghostY + ghostH / 2;
+      anchorPoint = { x: ax, y: ay };
+      entryPoint = { x: ex, y: ey };
+      curvePath = buildHorizontalBezier(ax, ay, ex, ey, policy.curveTension);
+    }
+
+    return {
+      mode: zone,
+      ghostRect: { x: ghostX, y: ghostY, width: ghostW, height: ghostH },
+      anchorPoint,
+      entryPoint,
+      curvePath,
+      slotLine: {
+        x1: Math.round(targetRect.x),
+        y1: slotY,
+        x2: Math.round(targetRect.x + targetRect.width),
+        y2: slotY,
+      },
+      accentColor: policy.colors[zone],
+    };
+  }
+
+  if (detachPos) {
+    return {
+      mode: 'detach',
+      ghostRect: {
+        x: Math.round(detachPos.x),
+        y: Math.round(detachPos.y),
+        width: ghostW,
+        height: ghostH,
+      },
+      anchorPoint: null,
+      entryPoint: null,
+      curvePath: null,
+      slotLine: null,
+      accentColor: policy.colors.detach,
+    };
+  }
+
+  return null;
+}

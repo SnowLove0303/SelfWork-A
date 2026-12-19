@@ -152,6 +152,32 @@ export const NODE_ELEVATION_SHADOW_TOKENS: Record<
   },
 };
 
+export const NODE_SELECTION_HALO_TOKENS: Record<
+  MindMapSurfaceMode,
+  {
+    readonly selectedShadow: string;
+    readonly editingShadow: string;
+    readonly dropInsideShadow: string;
+  }
+> = {
+  dark: {
+    selectedShadow:
+      '0 0 0 2px #38BDF8, 0 0 0 5px rgba(56,189,248,0.28), 0 10px 24px -4px rgba(56,189,248,0.32)',
+    editingShadow:
+      '0 0 0 2px #60A5FA, 0 0 0 6px rgba(59,130,246,0.32), 0 12px 28px -4px rgba(59,130,246,0.36)',
+    dropInsideShadow:
+      '0 0 0 2px #34D399, 0 0 0 6px rgba(52,211,153,0.28), 0 10px 24px -4px rgba(16,185,129,0.32)',
+  },
+  light: {
+    selectedShadow:
+      '0 0 0 2px #0284C7, 0 0 0 5px rgba(2,132,199,0.22), 0 8px 20px -4px rgba(2,132,199,0.24)',
+    editingShadow:
+      '0 0 0 2px #2563EB, 0 0 0 6px rgba(37,99,235,0.24), 0 10px 22px -4px rgba(37,99,235,0.28)',
+    dropInsideShadow:
+      '0 0 0 2px #059669, 0 0 0 6px rgba(5,150,105,0.22), 0 8px 20px -4px rgba(5,150,105,0.24)',
+  },
+};
+
 export const SURFACE_DEFAULT_CANVAS_BG: Record<MindMapSurfaceMode, string> = {
   dark: '#0B111E',
   light: '#F8F5EE',

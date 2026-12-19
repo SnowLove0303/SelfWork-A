@@ -221,8 +221,8 @@ export const PanelToggle: React.FC<{
     disabled={disabled}
     title={mixed ? `${title || ''}（多选混合，点击统一开启）` : title}
     onClick={() => onChange(mixed ? true : !checked)}
-    className={`relative shrink-0 rounded-full transition-colors ${
-      disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+    className={`relative shrink-0 rounded-full transition-all duration-100 ${
+      disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer active:scale-95'
     }`}
     style={{ width: 30, height: 17 }}
   >
@@ -511,11 +511,12 @@ export const SegmentBar: React.FC<{
         key={item.key}
         type="button"
         title={item.title}
+        aria-pressed={Boolean(item.active)}
         onClick={item.onClick}
-        className={`flex-1 flex items-center justify-center text-[11px] transition-colors cursor-pointer ${
+        className={`flex-1 flex items-center justify-center text-[11px] transition-all duration-100 cursor-pointer active:scale-[0.97] ${
           item.active
-            ? 'bg-sky-500/[0.22] text-sky-300'
-            : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.05]'
+            ? 'bg-sky-500/[0.22] text-sky-200 font-medium ring-1 ring-inset ring-sky-400/50'
+            : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.06]'
         }`}
       >
         {item.label}
@@ -978,17 +979,18 @@ export const CompactTriggerPopover: React.FC<{
         ref={triggerRef}
         type="button"
         data-control-id={id}
+        aria-expanded={isOpen}
         disabled={disabled}
         title={title}
         onClick={() =>
           triggerRef.current && togglePopover(id, triggerRef.current, popoverWidth, maxHeight)
         }
-        className={`h-6 px-2 rounded-md border flex items-center justify-between gap-1 text-[11px] transition-colors ${
+        className={`h-6 px-2 rounded-md border flex items-center justify-between gap-1 text-[11px] transition-all duration-100 ${
           disabled
             ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/[0.02] text-slate-500'
             : isOpen
-              ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 cursor-pointer'
-              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.08] hover:border-white/30 text-slate-200 cursor-pointer'
+              ? 'border-sky-400/80 bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/35 cursor-pointer active:scale-[0.98]'
+              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.09] hover:border-white/30 text-slate-200 cursor-pointer active:scale-[0.98]'
         } ${className}`}
       >
         <span className="truncate flex-1 text-left">{label}</span>

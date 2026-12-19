@@ -97,9 +97,11 @@ import {
   alignRectItems,
   applyZoneZOrder,
   computeContinuousDragDelta,
+  computeDragPreviewGeometry,
   computePopoverPosition,
   computeSnapGuidelines,
   computeZoneFitRect,
+  DEFAULT_MINDMAP_DRAG_PREVIEW_POLICY,
   distributeRectItems,
   isRectInsideZone,
 } from '../src/components/mindmap/canvasTools.ts';
@@ -3759,6 +3761,96 @@ await test('keyboardNavEngine: tall trees, org-down vertical axis, leaf safety, 
     policy: DEFAULT_MINDMAP_TRANSFORM_POLICY,
   });
   assert.equal(secondReveal.changed, false);
+});
+
+await test('Xmind Drag-Merge Preview Geometry: inside/before/after/detach + Schema-Swap blind test', async () => {
+  const dragged = { x: 40, y: 40, width: 120, height: 32 };
+  const target = { x: 300, y: 200, width: 140, height: 36 };
+  const parent = { x: 60, y: 180, width: 120, height: 40 };
+
+  // 1. Right-branch inside merge
+  const insideRight = computeDragPreviewGeometry({
+    draggedRect: dragged,
+    targetRect: target,
+    zone: 'inside',
+    isLeftBranch: false,
+    cursorCanvas: { x: 370, y: 218 },
+  });
+  assert.ok(insideRight);
+  assert.equal(insideRight.mode, 'inside');
+  assert.equal(insideRight.ghostRect.x, target.x + target.width + DEFAULT_MINDMAP_DRAG_PREVIEW_POLICY.childOffsetX);
+  assert.ok(insideRight.curvePath?.startsWith('M ') && insideRight.curvePath.includes(' C '));
+  assert.equal(insideRight.slotLine, null);
+  assert.equal(insideRight.anchorPoint?.x, target.x + target.width);
+
+  // 2. Root target adapts left/right side based on cursorCanvas.x
+  const insideRootLeft = computeDragPreviewGeometry({
+    draggedRect: dragged,
+    targetRect: target,
+    zone: 'inside',
+    isTargetRoot: true,
+    cursorCanvas: { x: 310, y: 218 },
+  });
+  assert.ok(insideRootLeft && insideRootLeft.ghostRect.x + insideRootLeft.ghostRect.width < target.x);
+
+  // 3. Sibling 'before' reorder emits both parent Bezier curve & sibling slot bar
+  const beforeSib = computeDragPreviewGeometry({
+    draggedRect: dragged,
+    targetRect: target,
+    parentRect: parent,
+    zone: 'before',
+    isLeftBranch: false,
+  });
+  assert.ok(beforeSib);
+  assert.equal(beforeSib.mode, 'before');
+  assert.ok(beforeSib.slotLine && beforeSib.slotLine.y1 === target.y - DEFAULT_MINDMAP_DRAG_PREVIEW_POLICY.slotGapY);
+  assert.ok(beforeSib.curvePath?.startsWith(`M ${(parent.x + parent.width).toFixed(1)} `));
+
+  // 4. Detach mode emits ghost at detachPos with null curvePath and null slotLine
+  const detached = computeDragPreviewGeometry({
+    draggedRect: dragged,
+    targetRect: null,
+    zone: null,
+    detachPos: { x: 520, y: 410 },
+  });
+  assert.ok(detached);
+  assert.equal(detached.mode, 'detach');
+  assert.equal(detached.ghostRect.x, 520);
+  assert.equal(detached.ghostRect.y, 410);
+  assert.equal(detached.curvePath, null);
+  assert.equal(detached.slotLine, null);
+
+  // 5. Negative: neither target nor detachPos returns null
+  assert.equal(
+    computeDragPreviewGeometry({ draggedRect: dragged, targetRect: null, zone: null, detachPos: null }),
+    null
+  );
+
+  // 6. Schema-Swap Blind Test: custom orthogonal L1 policy overrides offsets, bounds, bias & colors
+  const customPolicy = {
+    childOffsetX: 80,
+    slotGapY: 28,
+    curveTension: 0.4,
+    ghostMinWidth: 160,
+    ghostMaxWidth: 300,
+    ghostMinHeight: 16,
+    ghostHeight: 20,
+    cursorBiasFactor: 0.5,
+    maxCursorBiasY: 40,
+    colors: { inside: '#111111', before: '#222222', after: '#333333', detach: '#444444' },
+  };
+  const customRes = computeDragPreviewGeometry({
+    draggedRect: { x: 0, y: 0, width: 90, height: 30 },
+    targetRect: target,
+    zone: 'inside',
+    cursorCanvas: { x: 400, y: target.y + target.height / 2 + 120 },
+    policy: customPolicy,
+  });
+  assert.ok(customRes);
+  assert.equal(customRes.ghostRect.width, 160);
+  assert.equal(customRes.ghostRect.height, 20);
+  assert.equal(customRes.ghostRect.x, target.x + target.width + 80);
+  assert.equal(customRes.accentColor, '#111111');
 });
 
 console.log(`ALL_MINDMAP_ENGINE_TESTS_PASSED (${passed} tests)`);

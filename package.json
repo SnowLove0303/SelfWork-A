@@ -15,6 +15,7 @@
     "verify:geometry": "node scripts/verify-toolbar-geometry.mjs",
     "verify:memo": "node scripts/verify-memo-editing.mjs",
     "verify:mindmap": "node scripts/verify-mindmap.mjs",
+    "verify:mindmap:ux": "node scripts/verify-mindmap-ux.mjs",
     "verify:compare": "node scripts/verify-compare.mjs",
     "verify:compare:stress": "node scripts/verify-compare-stress.mjs",
     "verify:docs": "node scripts/verify-docs-switching.mjs",

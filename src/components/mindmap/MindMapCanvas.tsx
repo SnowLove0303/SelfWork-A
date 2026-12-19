@@ -46,6 +46,7 @@ import {
 } from './relationshipRouter.ts';
 import {
   computeContinuousDragDelta,
+  computeDragPreviewGeometry,
   computeSnapGuidelines,
   DEFAULT_MINDMAP_INTERACTION_POLICY,
   isRectInsideZone,
@@ -689,6 +690,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     title: string;
     clientX: number;
     clientY: number;
+    cursorCanvas?: { x: number; y: number } | null;
     targetId: string | null;
     targetTitle?: string | null;
     zone: NodeDropPosition | null;
@@ -1469,6 +1471,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               title: cand.title,
               clientX: e.clientX,
               clientY: e.clientY,
+              cursorCanvas: { x: cx, y: cy },
               targetId: dropHit.targetId,
               targetTitle: dropHit.targetTitle,
               zone: dropHit.zone,
@@ -1507,6 +1510,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           title: cand.title,
           clientX: e.clientX,
           clientY: e.clientY,
+          cursorCanvas: { x: cx, y: cy },
           targetId: dropHit?.targetId ?? null,
           targetTitle: dropHit?.targetTitle ?? null,
           zone: dropHit?.zone ?? null,
@@ -2846,6 +2850,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return themeProfile.roles.relationship.color;
   };
 
+  const activeDragPreview = (() => {
+    if (!dragVisual) return null;
+    const draggedLayout = layoutById.get(dragVisual.draggedId);
+    if (!draggedLayout) return null;
+    const targetRaw = dragVisual.targetId ? layoutById.get(dragVisual.targetId) ?? null : null;
+    const parentRaw =
+      targetRaw?.parentId ? layoutById.get(targetRaw.parentId) ?? null : null;
+    return computeDragPreviewGeometry({
+      draggedRect: getEffectiveNodeRect(draggedLayout),
+      targetRect: targetRaw ? getEffectiveNodeRect(targetRaw) : null,
+      parentRect: parentRaw ? getEffectiveNodeRect(parentRaw) : null,
+      zone: dragVisual.zone,
+      isLeftBranch: targetRaw?.side === 'left',
+      isTargetRoot: Boolean(targetRaw && (targetRaw.depth === 0 || targetRaw.isFloatingRoot)),
+      detachPos: dragVisual.detachPos ?? null,
+      cursorCanvas: dragVisual.cursorCanvas ?? null,
+    });
+  })();
+
   return (
     <div
       ref={containerRef}
@@ -3706,7 +3729,101 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               />
             )
           )}
+
+          {/* Xmind 式分支移动/合并实时引导拟线（Bezier 虚线 + 锚点 + 同级插入槽位条） */}
+          {activeDragPreview && (
+            <g data-testid="mindmap-drag-preview-group" className="pointer-events-none">
+              {activeDragPreview.slotLine && (
+                <g>
+                  <line
+                    x1={activeDragPreview.slotLine.x1}
+                    y1={activeDragPreview.slotLine.y1}
+                    x2={activeDragPreview.slotLine.x2}
+                    y2={activeDragPreview.slotLine.y2}
+                    stroke={activeDragPreview.accentColor}
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={activeDragPreview.slotLine.x1}
+                    cy={activeDragPreview.slotLine.y1}
+                    r={3.5}
+                    fill={activeDragPreview.accentColor}
+                  />
+                  <circle
+                    cx={activeDragPreview.slotLine.x2}
+                    cy={activeDragPreview.slotLine.y2}
+                    r={3.5}
+                    fill={activeDragPreview.accentColor}
+                  />
+                </g>
+              )}
+              {activeDragPreview.curvePath && (
+                <>
+                  <path
+                    d={activeDragPreview.curvePath}
+                    fill="none"
+                    stroke={activeDragPreview.accentColor}
+                    strokeWidth={6}
+                    strokeOpacity={0.22}
+                    strokeLinecap="round"
+                  />
+                  <path
+                    data-testid="mindmap-drag-preview-line"
+                    d={activeDragPreview.curvePath}
+                    fill="none"
+                    stroke={activeDragPreview.accentColor}
+                    strokeWidth={2.5}
+                    strokeDasharray="6 4"
+                    strokeLinecap="round"
+                  />
+                  {activeDragPreview.anchorPoint && (
+                    <circle
+                      cx={activeDragPreview.anchorPoint.x}
+                      cy={activeDragPreview.anchorPoint.y}
+                      r={4.5}
+                      fill="#FFFFFF"
+                      stroke={activeDragPreview.accentColor}
+                      strokeWidth={2.2}
+                    />
+                  )}
+                  {activeDragPreview.entryPoint && (
+                    <circle
+                      cx={activeDragPreview.entryPoint.x}
+                      cy={activeDragPreview.entryPoint.y}
+                      r={3.5}
+                      fill={activeDragPreview.accentColor}
+                    />
+                  )}
+                </>
+              )}
+            </g>
+          )}
         </svg>
+
+        {/* Xmind 式分支拖拽幽灵占位预览框（画布坐标系内同步平移缩放） */}
+        {dragVisual && activeDragPreview && (
+          <div
+            data-testid="mindmap-drag-ghost"
+            data-drag-preview-mode={activeDragPreview.mode}
+            style={{
+              left: `${activeDragPreview.ghostRect.x}px`,
+              top: `${activeDragPreview.ghostRect.y}px`,
+              width: `${activeDragPreview.ghostRect.width}px`,
+              height: `${activeDragPreview.ghostRect.height}px`,
+              borderColor: activeDragPreview.accentColor,
+              boxShadow: `0 0 0 3px ${activeDragPreview.accentColor}33`,
+            }}
+            className="absolute pointer-events-none z-40 rounded-lg border-2 border-dashed bg-slate-900/75 backdrop-blur-sm px-2.5 flex items-center justify-between gap-1.5 text-xs text-slate-100"
+          >
+            <span className="truncate font-medium">{dragVisual.title}</span>
+            {dragVisual.draggedIds.length > 1 && (
+              <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-mono">
+                +{dragVisual.draggedIds.length - 1}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* 6. Shift 框选矩形 */}
         {marqueeBox && (

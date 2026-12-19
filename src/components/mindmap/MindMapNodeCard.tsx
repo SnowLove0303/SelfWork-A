@@ -31,6 +31,7 @@ import {
 import {
   DEFAULT_NUMBERING_GAP,
   NODE_ELEVATION_SHADOW_TOKENS,
+  NODE_SELECTION_HALO_TOKENS,
   resolveRainbowPalette,
   SURFACE_DEFAULT_CANVAS_BG,
 } from './themeCatalog.ts';
@@ -422,21 +423,22 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
 
   const isLightSurface = themeProfile.surfaceMode === 'light';
   const nodeRingOffset = isLightSurface ? 'ring-offset-[#f8f5ee]' : 'ring-offset-[#1c2127]';
+  const haloTokens = NODE_SELECTION_HALO_TOKENS[themeProfile.surfaceMode];
 
   const highlightClass =
     dropZone === 'inside'
-      ? `ring-2 ring-[#52aa6f] ring-offset-2 ${nodeRingOffset} bg-[#2f9952]/15 z-20`
+      ? `ring-2 ring-emerald-400 ring-offset-2 ${nodeRingOffset} bg-emerald-500/15 z-20`
       : isEditing
-      ? `ring-2 ring-brand-primary ring-offset-2 ${nodeRingOffset} shadow-[0_0_0_3px_rgba(59,149,235,0.20)] z-30`
+      ? `ring-2 ring-brand-primary ring-offset-2 ${nodeRingOffset} z-30`
       : isSelected
-      ? `ring-2 ring-brand-primary/80 ring-offset-2 ${nodeRingOffset} z-20`
+      ? `ring-2 ring-sky-400 ring-offset-2 ${nodeRingOffset} z-20`
       : isActiveSearch
       ? `ring-2 ring-[#f4913a] ring-offset-2 ${nodeRingOffset} z-20`
       : isSpotlightMatched
       ? `ring-2 ring-cyan-400 ring-offset-2 ${nodeRingOffset} z-20`
       : isSearchMatch
       ? 'ring-1 ring-[#f4913a]/65 z-10'
-      : 'z-10';
+      : 'hover:brightness-110 z-10';
 
   const autoFloatPalette =
     autoColorFloating && isFloatingRoot && !node.style?.borderColor && !node.style?.background
@@ -487,6 +489,23 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
     ? 'px-3.5 py-1.5'
     : 'px-2.5 py-1';
 
+  const baseElevationShadow =
+    resolved.shadow && !isSvgPolygonShape
+      ? isRoot
+        ? elevationTokens.central
+        : elevationTokens.elevated
+      : undefined;
+  const activeStateHalo = !isSvgPolygonShape
+    ? dropZone === 'inside'
+      ? haloTokens.dropInsideShadow
+      : isEditing
+      ? haloTokens.editingShadow
+      : isSelected
+      ? haloTokens.selectedShadow
+      : undefined
+    : undefined;
+  const combinedBoxShadow = [activeStateHalo, baseElevationShadow].filter(Boolean).join(', ') || undefined;
+
   const cardStyle: React.CSSProperties = {
     left: `${x}px`,
     top: `${y}px`,
@@ -500,12 +519,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
     fontSynthesis: 'weight style',
     textAlign: resolved.textAlign,
     background: cardBackground,
-    boxShadow:
-      resolved.shadow && !isSvgPolygonShape
-        ? isRoot
-          ? elevationTokens.central
-          : elevationTokens.elevated
-        : undefined,
+    boxShadow: combinedBoxShadow,
     ...(isSvgPolygonShape || isNoBorderShape || resolved.borderWidth <= 0
       ? { borderWidth: 0, borderColor: 'transparent' }
       : isUnderlineShape
@@ -573,7 +587,7 @@ export const NodeCardItem: React.FC<NodeCardItemProps> = ({
       className={`mindmap-node-card pointer-events-auto absolute ${rolePaddingClass} flex flex-col ${alignItemsClass} justify-center gap-1 ${
         isEditing
           ? 'transition-none'
-          : 'transition-[color,background-color,border-color,box-shadow,opacity] duration-150'
+          : 'transition-[color,background-color,border-color,box-shadow,filter,opacity] duration-100 active:brightness-90'
       } ${canMoveWholeTree ? 'cursor-grab' : 'cursor-pointer'} ${shapeClass} ${highlightClass} ${
         isDragged ? 'opacity-40' : isSpotlightDimmed ? 'opacity-20' : ''
       }`}
