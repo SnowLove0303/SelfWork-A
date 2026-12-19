@@ -2,12 +2,16 @@
  * L4 Presentation: Floating selection toolbar (format + comment + Ask AI),
  * selection context menu (AI quick actions), and slash `/` command menu for MilkdownDocSurface.
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bold,
   Italic,
   Strikethrough,
   Code,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  CheckCheck,
   MessageSquarePlus,
   Sparkles,
   Heading1,
@@ -20,9 +24,10 @@ import {
   Code2,
   Table as TableIcon,
   Minus,
+  Pilcrow,
 } from 'lucide-react';
 import { DOCS_AI_QUICK_ACTIONS } from '../ai/docsAiCatalog.ts';
-import type { DocMilkdownSlashItem } from './docEditorPolicies.ts';
+import type { DocEditorCommandId, DocMilkdownSlashItem } from './docEditorPolicies.ts';
 
 export interface MilkdownSelectionBarProps {
   position: { top: number; left: number };
@@ -119,7 +124,9 @@ export const MilkdownSelectionBar: React.FC<MilkdownSelectionBarProps> = ({
 export interface MilkdownSelectionContextMenuProps {
   x: number;
   y: number;
+  readOnly?: boolean;
   onClose: () => void;
+  onExecCommand?: (cmd: DocEditorCommandId) => void;
   onSelectAiAction: (actionId: string) => void;
   onOpenAi: () => void;
   onAddComment?: () => void;
@@ -128,12 +135,26 @@ export interface MilkdownSelectionContextMenuProps {
 export const MilkdownSelectionContextMenu: React.FC<MilkdownSelectionContextMenuProps> = ({
   x,
   y,
+  readOnly = false,
   onClose,
+  onExecCommand,
   onSelectAiAction,
   onOpenAi,
   onAddComment,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number }>({ left: x, top: y });
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    const width = el?.offsetWidth || 252;
+    const height = el?.offsetHeight || 340;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const left = Math.max(10, Math.min(x, vw - width - 10));
+    const top = Math.max(10, Math.min(y, vh - height - 10));
+    setCoords({ left: Math.round(left), top: Math.round(top) });
+  }, [x, y]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -156,17 +177,142 @@ export const MilkdownSelectionContextMenu: React.FC<MilkdownSelectionContextMenu
     (a) => a.scope === 'selection' || a.scope === 'any'
   );
 
+  const runCmd = (cmd: DocEditorCommandId) => {
+    onExecCommand?.(cmd);
+    onClose();
+  };
+
   return (
     <div
       ref={menuRef}
       role="menu"
       data-testid="block-context-menu"
-      style={{
-        left: `${Math.min(x, Math.max(16, window.innerWidth - 220))}px`,
-        top: `${Math.min(y, Math.max(16, window.innerHeight - 320))}px`,
-      }}
-      className="fixed z-50 w-52 vk-surface-popover rounded-panel p-1.5 shadow-vk-3 select-none text-xs text-fg-primary"
+      onMouseDown={(e) => e.preventDefault()}
+      style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
+      className="fixed z-50 w-64 max-h-[calc(100vh-20px)] overflow-y-auto vk-surface-popover rounded-panel p-1.5 shadow-vk-3 select-none text-xs text-fg-primary"
     >
+      {/* 1. 基础编辑与剪贴板快捷栏 */}
+      {onExecCommand && (
+        <div className="flex items-center justify-between gap-0.5 px-1 pb-1.5 mb-1 border-b border-border-subtle">
+          <button
+            type="button"
+            data-testid="milkdown-ctx-copy"
+            onClick={() => runCmd('copy')}
+            title="复制 (Ctrl+C)"
+            className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center gap-1 text-ui-xs text-fg-secondary hover:text-fg-primary cursor-pointer"
+          >
+            <Copy size={12} />
+            <span>复制</span>
+          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                data-testid="milkdown-ctx-cut"
+                onClick={() => runCmd('cut')}
+                title="剪切 (Ctrl+X)"
+                className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center gap-1 text-ui-xs text-fg-secondary hover:text-fg-primary cursor-pointer"
+              >
+                <Scissors size={12} />
+                <span>剪切</span>
+              </button>
+              <button
+                type="button"
+                data-testid="milkdown-ctx-paste"
+                onClick={() => runCmd('paste')}
+                title="粘贴 (Ctrl+V)"
+                className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center gap-1 text-ui-xs text-fg-secondary hover:text-fg-primary cursor-pointer"
+              >
+                <ClipboardPaste size={12} />
+                <span>粘贴</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            data-testid="milkdown-ctx-select-all"
+            onClick={() => runCmd('selectAll')}
+            title="全选整篇 (Ctrl+A)"
+            className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center gap-1 text-ui-xs text-fg-secondary hover:text-fg-primary cursor-pointer"
+          >
+            <CheckCheck size={12} />
+            <span>全选</span>
+          </button>
+        </div>
+      )}
+
+      {/* 2. 行内格式 & 块类型转换 */}
+      {onExecCommand && !readOnly && (
+        <div className="space-y-1 pb-1.5 mb-1 border-b border-border-subtle">
+          <div className="flex items-center gap-0.5 px-1">
+            <button
+              type="button"
+              data-testid="milkdown-ctx-bold"
+              onClick={() => runCmd('bold')}
+              title="加粗 (Ctrl+B)"
+              className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center text-fg-secondary hover:text-fg-primary cursor-pointer"
+            >
+              <Bold size={13} />
+            </button>
+            <button
+              type="button"
+              data-testid="milkdown-ctx-italic"
+              onClick={() => runCmd('italic')}
+              title="斜体 (Ctrl+I)"
+              className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center text-fg-secondary hover:text-fg-primary cursor-pointer"
+            >
+              <Italic size={13} />
+            </button>
+            <button
+              type="button"
+              data-testid="milkdown-ctx-strike"
+              onClick={() => runCmd('strike')}
+              title="删除线"
+              className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center text-fg-secondary hover:text-fg-primary cursor-pointer"
+            >
+              <Strikethrough size={13} />
+            </button>
+            <button
+              type="button"
+              data-testid="milkdown-ctx-code"
+              onClick={() => runCmd('code')}
+              title="行内代码"
+              className="flex-1 h-7 rounded-item hover:bg-white/10 flex items-center justify-center text-fg-secondary hover:text-fg-primary cursor-pointer"
+            >
+              <Code size={13} />
+            </button>
+          </div>
+          <div className="grid grid-cols-5 gap-0.5 px-1">
+            {(
+              [
+                { cmd: 'paragraph', label: '正文', icon: <Pilcrow size={11} /> },
+                { cmd: 'h1', label: 'H1', icon: <Heading1 size={11} /> },
+                { cmd: 'h2', label: 'H2', icon: <Heading2 size={11} /> },
+                { cmd: 'h3', label: 'H3', icon: <Heading3 size={11} /> },
+                { cmd: 'bullet', label: '列表', icon: <List size={11} /> },
+                { cmd: 'numbered', label: '编号', icon: <ListOrdered size={11} /> },
+                { cmd: 'todo', label: '待办', icon: <CheckSquare size={11} /> },
+                { cmd: 'quote', label: '引用', icon: <Quote size={11} /> },
+                { cmd: 'codeBlock', label: '代码', icon: <Code2 size={11} /> },
+                { cmd: 'table', label: '表格', icon: <TableIcon size={11} /> },
+              ] as Array<{ cmd: DocEditorCommandId; label: string; icon: React.ReactNode }>
+            ).map((item) => (
+              <button
+                key={item.cmd}
+                type="button"
+                data-testid={`milkdown-ctx-block-${item.cmd}`}
+                onClick={() => runCmd(item.cmd)}
+                title={`转为${item.label}`}
+                className="h-6 rounded-item hover:bg-white/10 flex items-center justify-center text-fg-muted hover:text-fg-primary cursor-pointer"
+              >
+                {item.icon}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. AI 快捷处理 */}
       <button
         type="button"
         data-testid="block-ctx-ai-open"
@@ -174,27 +320,28 @@ export const MilkdownSelectionContextMenu: React.FC<MilkdownSelectionContextMenu
           onOpenAi();
           onClose();
         }}
-        className="w-full text-left px-2.5 py-1.5 rounded-item hover:bg-white/10 flex items-center gap-2 text-sky-300 cursor-pointer"
+        className="w-full text-left px-2 py-1.5 rounded-item hover:bg-white/10 flex items-center gap-2 text-sky-300 cursor-pointer font-medium"
       >
         <Sparkles size={13} />
         <span>问 AI 处理选区</span>
       </button>
-      <div className="h-px bg-border-subtle my-1" />
-      {selectionActions.map((action) => (
-        <button
-          key={action.id}
-          type="button"
-          data-testid={`block-ctx-ai-${action.id}`}
-          onClick={() => {
-            onSelectAiAction(action.id);
-            onClose();
-          }}
-          className="w-full text-left px-2.5 py-1.5 rounded-item hover:bg-white/10 flex items-center justify-between text-fg-secondary hover:text-fg-primary cursor-pointer"
-        >
-          <span>{action.label}</span>
-          <Sparkles size={11} className="text-sky-400/70" />
-        </button>
-      ))}
+      <div className="grid grid-cols-2 gap-0.5 mt-0.5 px-0.5">
+        {selectionActions.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            data-testid={`block-ctx-ai-${action.id}`}
+            onClick={() => {
+              onSelectAiAction(action.id);
+              onClose();
+            }}
+            className="text-left px-2 py-1 rounded-item hover:bg-white/10 flex items-center justify-between text-ui-xs text-fg-secondary hover:text-fg-primary cursor-pointer truncate"
+          >
+            <span className="truncate">{action.label}</span>
+          </button>
+        ))}
+      </div>
+
       {onAddComment && (
         <>
           <div className="h-px bg-border-subtle my-1" />
@@ -204,7 +351,7 @@ export const MilkdownSelectionContextMenu: React.FC<MilkdownSelectionContextMenu
               onAddComment();
               onClose();
             }}
-            className="w-full text-left px-2.5 py-1.5 rounded-item hover:bg-white/10 flex items-center gap-2 text-fg-secondary hover:text-fg-primary cursor-pointer"
+            className="w-full text-left px-2 py-1.5 rounded-item hover:bg-white/10 flex items-center gap-2 text-fg-secondary hover:text-fg-primary cursor-pointer"
           >
             <MessageSquarePlus size={13} />
             <span>添加划词批注</span>

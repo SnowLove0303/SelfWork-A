@@ -474,6 +474,87 @@ async function main() {
         'Ctrl+Z after Block-mode Ctrl+A + Backspace must restore all custom blocks'
       );
 
+      // 6. Toggleable Formatting Toolbar + Rich Selection Context Menu
+      const toolbarDefaultHidden = await cdp.evalJson(
+        `!document.querySelector('[data-testid="doc-format-toolbar"]')`
+      );
+      assert.equal(toolbarDefaultHidden, true, 'Format toolbar must default to collapsed');
+      await clickTestId(cdp, 'doc-format-toolbar-toggle');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="doc-format-toolbar"]'))`,
+        'format toolbar expanded'
+      );
+      await clickByText(cdp, '[role="button"]', '产出提示词', 'switch back to Milkdown doc');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="doc-milkdown-surface"] .ProseMirror'))`,
+        'Milkdown doc ready for format toolbar & context menu'
+      );
+      // Select word in 1st paragraph -> open selection context menu -> verify clipboard/format/block tools & bold action
+      const ctxReady = await cdp.evalJson(`(async () => {
+        const p = document.querySelector('[data-testid="doc-milkdown-surface"] .ProseMirror p');
+        const textNode = p?.firstChild;
+        if (!textNode) return false;
+        p.closest('.ProseMirror').focus();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const r = document.createRange();
+        r.setStart(textNode, 0);
+        r.setEnd(textNode, Math.min(4, (textNode.textContent || '').length));
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return true;
+      })()`);
+      assert.equal(ctxReady, true);
+      await sleep(60);
+      await cdp.evalJson(`(() => {
+        const p = document.querySelector('[data-testid="doc-milkdown-surface"] .ProseMirror p');
+        const r = p.getBoundingClientRect();
+        p.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: Math.round(r.left + 40),
+          clientY: Math.round(r.top + 10),
+        }));
+        return true;
+      })()`);
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="milkdown-ctx-copy"]') && document.querySelector('[data-testid="milkdown-ctx-bold"]') && document.querySelector('[data-testid="milkdown-ctx-block-h2"]'))`,
+        'rich selection context menu rendered'
+      );
+      const ctxBoundsOk = await cdp.evalJson(`(() => {
+        const menu = document.querySelector('[data-testid="block-context-menu"]');
+        if (!menu) return false;
+        const r = menu.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+      })()`);
+      assert.equal(ctxBoundsOk, true, 'Selection context menu must stay inside viewport bounds');
+      await clickTestId(cdp, 'milkdown-ctx-bold');
+      await sleep(60);
+      const boldApplied = await cdp.evalJson(
+        `Boolean(document.querySelector('[data-testid="doc-milkdown-surface"] .ProseMirror p strong'))`
+      );
+      assert.equal(boldApplied, true, 'Context menu Bold action must wrap selected text in <strong>');
+
+      // Reload & verify format toolbar state persists, then toggle off cleanly
+      await cdp.send('Page.reload', { ignoreCache: false });
+      await sleep(250);
+      await clickByText(cdp, 'aside nav button', '文档表格', 'Docs nav after format toolbar reload');
+      await waitFor(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="doc-format-toolbar"]'))`,
+        'format toolbar state persisted across reload'
+      );
+      await clickTestId(cdp, 'doc-format-toolbar-toggle');
+      await waitFor(
+        cdp,
+        `!document.querySelector('[data-testid="doc-format-toolbar"]')`,
+        'format toolbar collapsed cleanly'
+      );
+
       assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join('; ')}`);
       assert.deepEqual(pageExceptions, [], `Unexpected page exceptions: ${pageExceptions.join('; ')}`);
 

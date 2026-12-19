@@ -1,0 +1,9 @@
+# Tasks: Docs Context Menu, Docked AI Panel & Toggleable Format Toolbar (`2026-12-19-docs-toolbar-context-ai-dock`)
+
+> Single-focus lock: only one task may be `[-]` at a time. Awaiting Gate 2 approval before starting T1. Baseline HEAD `013c77d`.
+
+- [x] **T1** [REQ-DOC-UX-02]: Dock `DocsAiPanel` as a non-overlapping right sibling flex pane in `src/components/DocsView.tsx` and update `src/components/docs/ai/DocsAiPanel.tsx` container classes (`relative h-full w-[372px] shrink-0 border-l`). Verify: `pnpm exec tsc --noEmit`.
+- [x] **T2** [REQ-DOC-UX-01/03]: Add `DOC_FORMAT_TOOLBAR_POLICY` in `src/components/docs/editor/docEditorPolicies.ts` and expose unified `execCommand` + clipboard/selection helpers on `MilkdownDocSurface.tsx`. Verify: `pnpm exec tsc --noEmit`.
+- [x] **T3** [REQ-DOC-UX-01/03]: Upgrade `MilkdownFloatingUi.tsx` (`MilkdownSelectionContextMenu` with clipboard, inline format, block transform, viewport clamp), `DocEditorContextMenu.tsx` (paste, select-all, quick block insert), `DocEditorControlsBar.tsx` (`DocFormatToolbar`), and wire into `BlockEditor.tsx` with header toggle button + `localStorage` persistence. Verify: `pnpm check && pnpm build`.
+- [x] **T4** [REQ-DOC-UX-01/02/03]: Add CDP E2E assertions in `scripts/verify-docs-editor.mjs` (toggleable format toolbar + reload persistence, selection context menu copy/bold/heading) and `scripts/verify-docs-ai.mjs` (AI panel non-overlapping bounds check); run `pnpm check`, `pnpm build`, `verify:docs:editor`, `verify:docs:ai`, `verify:docs`, `verify:geometry`, and independent `/ortho-audit`. Verify: reviewer APPROVED + all gates exit 0.
+- [x] **T5** [REQ-DOC-UX-01/02/03]: Write `closure-report.md` and run `openspec validate 2026-12-19-docs-toolbar-context-ai-dock --strict` exit 0; confirm delivery next steps with user.

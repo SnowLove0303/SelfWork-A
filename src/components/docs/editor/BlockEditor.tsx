@@ -49,7 +49,9 @@ import { FindReplaceBar } from './FindReplaceBar.tsx';
 import { DocStatsBadge } from './DocStatsBadge.tsx';
 import {
   DOC_EDITOR_SELECT_ALL_POLICY,
+  DOC_FORMAT_TOOLBAR_POLICY,
   DOC_ORDERED_LIST_POLICY,
+  type DocEditorCommandId,
 } from './docEditorPolicies.ts';
 import { computeOrderedListNumbers } from '../../../utils/docListNumberingEngine.ts';
 import {
@@ -57,7 +59,11 @@ import {
   serializeBlocksForClipboard,
 } from '../../../utils/docSelectAllEngine.ts';
 import { useDocEditorViewport } from './useDocEditorViewport.ts';
-import { DocHeaderViewportControls, DocZoomPill } from './DocEditorControlsBar.tsx';
+import {
+  DocFormatToolbar,
+  DocHeaderViewportControls,
+  DocZoomPill,
+} from './DocEditorControlsBar.tsx';
 import { useBlockModeSelectAll } from './useBlockModeSelectAll.ts';
 import { MilkdownDocSurface, type MilkdownDocSurfaceHandle } from './MilkdownDocSurface.tsx';
 
@@ -212,6 +218,28 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
     if (saved !== null) return saved === 'true';
     return typeof window !== 'undefined' ? window.innerWidth >= 1440 : false;
   });
+  const [showFormatToolbar, setShowFormatToolbar] = useState<boolean>(() => {
+    if (compact) return false;
+    try {
+      const saved = localStorage.getItem(DOC_FORMAT_TOOLBAR_POLICY.storageKey);
+      if (saved === 'true') return true;
+      if (saved === 'false') return false;
+    } catch {
+      // ignore storage errors
+    }
+    return DOC_FORMAT_TOOLBAR_POLICY.defaultOpen;
+  });
+  const toggleFormatToolbar = useCallback(() => {
+    setShowFormatToolbar((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(DOC_FORMAT_TOOLBAR_POLICY.storageKey, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const setShowOutline = (val: boolean | ((prev: boolean) => boolean)) => {
     setShowOutlineState((prev) => {
@@ -1693,6 +1721,8 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               forcedModeReason={viewport.forcedModeReason}
               unsupportedCustomTypes={viewport.unsupportedCustomTypes}
               onToggleEditorMode={viewport.toggleEditorMode}
+              formatToolbarOpen={showFormatToolbar}
+              onToggleFormatToolbar={toggleFormatToolbar}
             />
 
             {/* 导出菜单组 (Markdown / HTML / 打印与PDF) */}
@@ -1768,6 +1798,50 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 可开关排版格式化工具栏 */}
+      {showFormatToolbar && (
+        <DocFormatToolbar
+          readOnly={Boolean(previewSnapshot)}
+          effectiveMode={viewport.effectiveMode}
+          onExecCommand={(cmd: DocEditorCommandId) => {
+            if (viewport.effectiveMode === 'markdown') {
+              milkdownRef.current?.execCommand(cmd);
+              return;
+            }
+            if (cmd === 'selectAll') {
+              setCrossSelectedBlockIds(new Set(blocks.map((b) => b.id)));
+              return;
+            }
+            const targetId = focusedBlockId || blocks[blocks.length - 1]?.id || '';
+            const blockTypeMap: Partial<Record<DocEditorCommandId, BlockType>> = {
+              h1: 'h1',
+              h2: 'h2',
+              h3: 'h3',
+              bullet: 'bullet',
+              numbered: 'numbered',
+              todo: 'todo',
+              quote: 'quote',
+              codeBlock: 'code',
+              table: 'table',
+              divider: 'divider',
+            };
+            const mapped = blockTypeMap[cmd];
+            if (mapped && targetId) {
+              handleInsertBelow(targetId, mapped);
+            }
+          }}
+          onAskAi={
+            onRequestAiAction
+              ? () => {
+                  const targetBlockId =
+                    focusedBlockId || blocks[blocks.length - 1]?.id || '';
+                  onRequestAiAction({ blockId: targetBlockId, mode: 'prompt' });
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* 主工作区：左侧正文编辑区（标题靠左） + 右侧目录大纲栏（相对向右缩进伴随索引） */}
       <div className="flex-1 flex overflow-hidden min-h-0 relative">
@@ -2377,6 +2451,29 @@ export const BlockEditor: React.FC<BlockEditorProps> = ({
               console.warn('[BlockEditor] context menu copy failed:', err);
             });
           }
+        }}
+        onExecCommand={(cmd) => {
+          if (viewport.effectiveMode === 'markdown') {
+            milkdownRef.current?.execCommand(cmd);
+            return;
+          }
+          if (cmd === 'selectAll') {
+            setCrossSelectedBlockIds(new Set(blocks.map((b) => b.id)));
+            return;
+          }
+          const targetId = editorContextMenu?.blockId || focusedBlockId || blocks[blocks.length - 1]?.id || '';
+          const blockTypeMap: Partial<Record<DocEditorCommandId, BlockType>> = {
+            h1: 'h1',
+            h2: 'h2',
+            h3: 'h3',
+            bullet: 'bullet',
+            todo: 'todo',
+            codeBlock: 'code',
+            table: 'table',
+            divider: 'divider',
+          };
+          const mapped = blockTypeMap[cmd];
+          if (mapped && targetId) handleInsertBelow(targetId, mapped);
         }}
         onOpenFind={() => setIsFindOpen(true)}
         onExportMarkdown={handleExportMarkdown}

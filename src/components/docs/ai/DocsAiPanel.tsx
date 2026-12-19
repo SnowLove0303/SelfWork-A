@@ -72,7 +72,7 @@ export const DocsAiPanel: React.FC<DocsAiPanelProps> = ({
       {isOpen && (
         <div
           data-testid="docs-ai-panel"
-          className="absolute right-3 top-[57px] bottom-3 z-30 w-[380px] max-w-[calc(100%-24px)] flex flex-col rounded-surface border border-border-default bg-canvas-popover/95 backdrop-blur-xl shadow-vk-4 overflow-hidden text-fg-primary"
+          className="relative h-full w-[372px] max-w-[42%] shrink-0 border-l border-border-default bg-canvas-sidebar flex flex-col overflow-hidden text-fg-primary"
         >
           {/* Header */}
           <div className="relative flex items-center justify-between gap-2 px-3 py-2 border-b border-border-subtle shrink-0">

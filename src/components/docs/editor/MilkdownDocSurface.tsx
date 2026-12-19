@@ -66,6 +66,7 @@ import {
   DOC_EDITOR_SELECT_ALL_POLICY,
   DOC_MILKDOWN_SLASH_ITEMS,
   DOC_ORDERED_LIST_POLICY,
+  type DocEditorCommandId,
   type DocMilkdownSlashItem,
 } from './docEditorPolicies.ts';
 import { decideSelectAllAction } from '../../../utils/docSelectAllEngine.ts';
@@ -86,6 +87,7 @@ export interface MilkdownDocSurfaceHandle {
   redo(): boolean;
   flush(): void;
   highlightBlock(blockId: string): void;
+  execCommand(cmd: DocEditorCommandId): boolean;
 }
 
 export interface MilkdownDocSurfaceProps {
@@ -691,6 +693,132 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
 
     getEditorRef.current = get;
 
+    const executeEditorCommand = useCallback(
+      (cmd: DocEditorCommandId): boolean => {
+        const editor = get();
+        if (!editor) return false;
+        try {
+          if (cmd === 'selectAll') {
+            editor.action((ctx) => {
+              const view = ctx.get(editorViewCtx);
+              view.focus();
+              view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+            });
+            return true;
+          }
+          if (cmd === 'copy' || cmd === 'cut') {
+            let copied = '';
+            editor.action((ctx) => {
+              const view = ctx.get(editorViewCtx);
+              const { from, to, empty } = view.state.selection;
+              if (!empty) {
+                copied = view.state.doc.textBetween(from, to, '\n');
+                if (cmd === 'cut' && !readOnlyRef.current) {
+                  view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
+                }
+              }
+            });
+            if (copied && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(copied).catch((err) => {
+                console.warn('[MilkdownDocSurface] clipboard write failed:', err);
+              });
+            }
+            return Boolean(copied);
+          }
+          if (cmd === 'paste') {
+            if (readOnlyRef.current) return false;
+            if (navigator.clipboard?.readText) {
+              void navigator.clipboard
+                .readText()
+                .then((text) => {
+                  if (!text) return;
+                  const ed = get();
+                  ed?.action((ctx) => {
+                    const view = ctx.get(editorViewCtx);
+                    view.focus();
+                    view.dispatch(view.state.tr.insertText(text).scrollIntoView());
+                  });
+                })
+                .catch((err) => {
+                  console.warn('[MilkdownDocSurface] clipboard read failed:', err);
+                });
+            }
+            return true;
+          }
+          if (readOnlyRef.current) return false;
+
+          editor.action((ctx) => {
+            const view = ctx.get(editorViewCtx);
+            view.focus();
+          });
+
+          switch (cmd) {
+            case 'paragraph':
+              editor.action((ctx) => {
+                const view = ctx.get(editorViewCtx);
+                const pType = view.state.schema.nodes.paragraph;
+                if (!pType) return;
+                const { $from } = view.state.selection;
+                const range = $from.blockRange();
+                if (range) {
+                  view.dispatch(
+                    view.state.tr.setBlockType(range.start, range.end, pType).scrollIntoView()
+                  );
+                }
+              });
+              break;
+            case 'h1':
+              editor.action(callCommand(wrapInHeadingCommand.key, 1));
+              break;
+            case 'h2':
+              editor.action(callCommand(wrapInHeadingCommand.key, 2));
+              break;
+            case 'h3':
+              editor.action(callCommand(wrapInHeadingCommand.key, 3));
+              break;
+            case 'bold':
+              editor.action(callCommand(toggleStrongCommand.key));
+              break;
+            case 'italic':
+              editor.action(callCommand(toggleEmphasisCommand.key));
+              break;
+            case 'strike':
+              editor.action(callCommand(toggleStrikethroughCommand.key));
+              break;
+            case 'code':
+              editor.action(callCommand(toggleInlineCodeCommand.key));
+              break;
+            case 'bullet':
+              editor.action(callCommand(wrapInBulletListCommand.key));
+              break;
+            case 'numbered':
+              editor.action(callCommand(wrapInOrderedListCommand.key));
+              break;
+            case 'todo':
+              editor.action(callCommand(toggleTaskListCommand.key));
+              break;
+            case 'quote':
+              editor.action(callCommand(wrapInBlockquoteCommand.key));
+              break;
+            case 'codeBlock':
+              editor.action(callCommand(createCodeBlockCommand.key));
+              break;
+            case 'table':
+              editor.action(callCommand(insertTableCommand.key, { row: 3, col: 3 }));
+              break;
+            case 'divider':
+              editor.action(callCommand(insertHrCommand.key));
+              break;
+          }
+          return true;
+        } catch (err) {
+          console.warn('[MilkdownDocSurface] execCommand failed:', cmd, err);
+          return false;
+        }
+      },
+      [get]
+    );
+
     const executeSlashItem = useCallback(
       (item: DocMilkdownSlashItem) => {
         const editor = get();
@@ -812,8 +940,9 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
             }
           }, 2000);
         },
+        execCommand: executeEditorCommand,
       }),
-      [get, flushPendingMarkdown]
+      [get, flushPendingMarkdown, executeEditorCommand]
     );
 
     // Flush pending edits & clear highlight timer on unmount
@@ -1037,7 +1166,9 @@ const MilkdownDocSurfaceInner = forwardRef<MilkdownDocSurfaceHandle, MilkdownDoc
           <MilkdownSelectionContextMenu
             x={contextMenu.x}
             y={contextMenu.y}
+            readOnly={readOnly}
             onClose={() => setContextMenu(null)}
+            onExecCommand={executeEditorCommand}
             onOpenAi={() => {
               onRequestAiAction?.({
                 blockId: contextMenu.selection.blockId,

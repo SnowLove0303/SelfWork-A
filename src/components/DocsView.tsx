@@ -1880,45 +1880,47 @@ export const DocsView: React.FC = () => {
           </div>
         </div>
 
-        {/* 主视口渲染 (严格落实少字原则：空状态纯粹留白，无任何废话文本卡片) */}
-        <div className="flex-1 overflow-hidden min-w-0">
-          {loading ? (
-            <div className="flex-1 h-full flex items-center justify-center text-xs text-slate-600">
-              加载中...
-            </div>
-          ) : activeType === 'page' && selectedPage ? (
-            <BlockEditor
-              page={selectedPage}
-              onUpdatePageTitle={handleUpdatePageTitle}
-              onUpdatePageIcon={handleUpdatePageIcon}
-              onUpdatePageCover={handleUpdatePageCover}
-              pages={pages}
-              onNavigatePage={handleNavigatePage}
-              aiBridgeRef={aiBridgeRef}
-              onRequestAiAction={handleRequestAiAction}
-            />
-          ) : activeType === 'collection' && selectedCollection ? (
-            <TableDatabaseView
-              collection={selectedCollection}
-              onUpdateCollection={handleUpdateCollection}
-            />
-          ) : (
-            /* 纯粹极简留白：彻底移除 AI 说明卡片、多余废话段落与大按钮，直接静默留白 */
-            <button
-              type="button"
-              aria-label="在私人分区新建笔记"
-              className="flex-1 h-full w-full cursor-text"
-              onClick={() => handleCreatePageInPartition('part_private')}
-            />
-          )}
-        </div>
+        {/* 主视口与右侧停靠 AI 助手弹性分栏（零遮挡正文） */}
+        <div className="flex-1 flex min-w-0 overflow-hidden">
+          <div data-testid="docs-main-stage" className="flex-1 overflow-hidden min-w-0">
+            {loading ? (
+              <div className="flex-1 h-full flex items-center justify-center text-xs text-slate-600">
+                加载中...
+              </div>
+            ) : activeType === 'page' && selectedPage ? (
+              <BlockEditor
+                page={selectedPage}
+                onUpdatePageTitle={handleUpdatePageTitle}
+                onUpdatePageIcon={handleUpdatePageIcon}
+                onUpdatePageCover={handleUpdatePageCover}
+                pages={pages}
+                onNavigatePage={handleNavigatePage}
+                aiBridgeRef={aiBridgeRef}
+                onRequestAiAction={handleRequestAiAction}
+              />
+            ) : activeType === 'collection' && selectedCollection ? (
+              <TableDatabaseView
+                collection={selectedCollection}
+                onUpdateCollection={handleUpdateCollection}
+              />
+            ) : (
+              /* 纯粹极简留白：彻底移除 AI 说明卡片、多余废话段落与大按钮，直接静默留白 */
+              <button
+                type="button"
+                aria-label="在私人分区新建笔记"
+                className="flex-1 h-full w-full cursor-text"
+                onClick={() => handleCreatePageInPartition('part_private')}
+              />
+            )}
+          </div>
 
-        <DocsAiPanel
-          isOpen={isAiPanelOpen}
-          onClose={() => setIsAiPanelOpen(false)}
-          host={aiHost}
-          initialTrigger={aiTrigger}
-        />
+          <DocsAiPanel
+            isOpen={isAiPanelOpen}
+            onClose={() => setIsAiPanelOpen(false)}
+            host={aiHost}
+            initialTrigger={aiTrigger}
+          />
+        </div>
       </div>
 
       {/* 全库块级全局模糊检索模态框 */}

@@ -1,8 +1,23 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Download, Search, Sparkles } from 'lucide-react';
+import {
+  CheckCheck,
+  CheckSquare,
+  ClipboardPaste,
+  Code2,
+  Copy,
+  Download,
+  Heading1,
+  Heading2,
+  List,
+  Minus,
+  Search,
+  Sparkles,
+  Table as TableIcon,
+} from 'lucide-react';
 import { DOC_TEMPLATES, DocTemplateDefinition } from '../../../services/docTemplates.ts';
 import { DOCS_AI_QUICK_ACTIONS } from '../ai/docsAiCatalog.ts';
+import type { DocEditorCommandId } from './docEditorPolicies.ts';
 
 export interface DocEditorContextMenuProps {
   position: { x: number; y: number } | null;
@@ -11,6 +26,7 @@ export interface DocEditorContextMenuProps {
   canApplyTemplate: boolean;
   onSelectTemplate: (template: DocTemplateDefinition) => void;
   onCopySelection: () => void;
+  onExecCommand?: (cmd: DocEditorCommandId) => void;
   onOpenFind: () => void;
   onExportMarkdown: () => void;
   onAiAction?: (actionId?: string) => void;
@@ -26,6 +42,7 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
   canApplyTemplate,
   onSelectTemplate,
   onCopySelection,
+  onExecCommand,
   onOpenFind,
   onExportMarkdown,
   onAiAction,
@@ -200,6 +217,66 @@ export const DocEditorContextMenu: React.FC<DocEditorContextMenuProps> = ({
             <Copy size={13} className="text-fg-muted shrink-0" />
             <span>复制选中文本</span>
           </button>
+        )}
+        {onExecCommand && (
+          <>
+            <div className="flex items-center gap-1 px-1 pb-1">
+              {canApplyTemplate && (
+                <button
+                  type="button"
+                  data-testid="doc-editor-ctx-paste"
+                  onClick={() => {
+                    onExecCommand('paste');
+                    onClose();
+                  }}
+                  className="flex-1 px-2 py-1 rounded-control text-left flex items-center justify-center gap-1 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+                >
+                  <ClipboardPaste size={12} />
+                  <span>粘贴</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="doc-editor-ctx-select-all"
+                onClick={() => {
+                  onExecCommand('selectAll');
+                  onClose();
+                }}
+                className="flex-1 px-2 py-1 rounded-control text-left flex items-center justify-center gap-1 text-fg-secondary hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+              >
+                <CheckCheck size={12} />
+                <span>全选文档</span>
+              </button>
+            </div>
+            {canApplyTemplate && (
+              <div className="grid grid-cols-7 gap-0.5 px-1 pb-1.5 mb-1 border-b border-border-subtle">
+                {(
+                  [
+                    { cmd: 'h1', label: 'H1', icon: <Heading1 size={12} /> },
+                    { cmd: 'h2', label: 'H2', icon: <Heading2 size={12} /> },
+                    { cmd: 'bullet', label: '无序列表', icon: <List size={12} /> },
+                    { cmd: 'todo', label: '待办清单', icon: <CheckSquare size={12} /> },
+                    { cmd: 'codeBlock', label: '代码块', icon: <Code2 size={12} /> },
+                    { cmd: 'table', label: '表格', icon: <TableIcon size={12} /> },
+                    { cmd: 'divider', label: '分割线', icon: <Minus size={12} /> },
+                  ] as Array<{ cmd: DocEditorCommandId; label: string; icon: React.ReactNode }>
+                ).map((item) => (
+                  <button
+                    key={item.cmd}
+                    type="button"
+                    onClick={() => {
+                      onExecCommand(item.cmd);
+                      onClose();
+                    }}
+                    title={`插入${item.label}`}
+                    className="h-6 rounded-control flex items-center justify-center text-fg-muted hover:text-fg-primary hover:bg-mist-hover transition-colors cursor-pointer"
+                  >
+                    {item.icon}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
         <button
           type="button"

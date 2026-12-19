@@ -119,3 +119,34 @@ export const DOC_MILKDOWN_SLASH_ITEMS: readonly DocMilkdownSlashItem[] = [
   { id: 'table', label: '表格', shortcut: '| |', keywords: ['table', 'grid', '表格'], kind: 'table' },
   { id: 'divider', label: '分割线', shortcut: '---', keywords: ['hr', 'divider', 'line', '分割'], kind: 'divider' },
 ];
+
+export type DocEditorCommandId =
+  | 'paragraph'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'bold'
+  | 'italic'
+  | 'strike'
+  | 'code'
+  | 'bullet'
+  | 'numbered'
+  | 'todo'
+  | 'quote'
+  | 'codeBlock'
+  | 'table'
+  | 'divider'
+  | 'selectAll'
+  | 'copy'
+  | 'cut'
+  | 'paste';
+
+export interface DocFormatToolbarPolicy {
+  readonly storageKey: string;
+  readonly defaultOpen: boolean;
+}
+
+export const DOC_FORMAT_TOOLBAR_POLICY: DocFormatToolbarPolicy = {
+  storageKey: 'selfwork_doc_format_toolbar_open_v1',
+  defaultOpen: false,
+};

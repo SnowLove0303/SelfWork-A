@@ -838,6 +838,22 @@ async function main() {
 
       await clickTestId(cdp, 'docs-ai-toggle-btn');
       await waitFor(cdp, `Boolean(document.querySelector('[data-testid="docs-ai-panel"]'))`, 'AI panel open');
+      const dockMetrics = await cdp.evalJson(`(() => {
+        const stage = document.querySelector('[data-testid="docs-main-stage"]');
+        const panel = document.querySelector('[data-testid="docs-ai-panel"]');
+        if (!stage || !panel) return null;
+        const sr = stage.getBoundingClientRect();
+        const pr = panel.getBoundingClientRect();
+        return {
+          stageRight: Math.round(sr.right),
+          panelLeft: Math.round(pr.left),
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+        };
+      })()`);
+      assert.ok(
+        dockMetrics && dockMetrics.stageRight <= dockMetrics.panelLeft + 1 && !dockMetrics.overflow,
+        `AI panel must dock side-by-side without overlapping editor stage: ${JSON.stringify(dockMetrics)}`
+      );
       const noKeyState = await cdp.evalJson(`({
         hasNotice: Boolean(document.querySelector('[data-testid="ai-no-key-notice"]')),
         sendDisabled: Boolean(document.querySelector('[data-testid="ai-send-btn"]')?.disabled),

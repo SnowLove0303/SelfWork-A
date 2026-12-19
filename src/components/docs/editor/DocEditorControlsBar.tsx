@@ -4,14 +4,31 @@
  */
 import React from 'react';
 import {
+  Bold,
+  CheckSquare,
+  Code,
+  Code2,
+  FileCode2,
+  Heading1,
+  Heading2,
+  Heading3,
+  Italic,
+  LayoutList,
+  List,
+  ListOrdered,
   Maximize2,
   Minimize2,
-  FileCode2,
-  LayoutList,
+  Minus,
+  Pilcrow,
+  Quote,
+  Sparkles,
+  Strikethrough,
+  Table as TableIcon,
+  Type,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { DocEditorMode, DocWidthMode } from './docEditorPolicies.ts';
+import type { DocEditorCommandId, DocEditorMode, DocWidthMode } from './docEditorPolicies.ts';
 
 export interface DocHeaderViewportControlsProps {
   compact: boolean;
@@ -21,6 +38,8 @@ export interface DocHeaderViewportControlsProps {
   forcedModeReason: 'custom_blocks' | null;
   unsupportedCustomTypes: readonly string[];
   onToggleEditorMode: () => void;
+  formatToolbarOpen?: boolean;
+  onToggleFormatToolbar?: () => void;
 }
 
 export const DocHeaderViewportControls: React.FC<DocHeaderViewportControlsProps> = ({
@@ -31,6 +50,8 @@ export const DocHeaderViewportControls: React.FC<DocHeaderViewportControlsProps>
   forcedModeReason,
   unsupportedCustomTypes,
   onToggleEditorMode,
+  formatToolbarOpen = false,
+  onToggleFormatToolbar,
 }) => {
   const modeDisabled = forcedModeReason === 'custom_blocks';
   const modeTitle = modeDisabled
@@ -41,6 +62,24 @@ export const DocHeaderViewportControls: React.FC<DocHeaderViewportControlsProps>
 
   return (
     <>
+      {onToggleFormatToolbar && (
+        <button
+          type="button"
+          data-testid="doc-format-toolbar-toggle"
+          aria-pressed={formatToolbarOpen}
+          onClick={onToggleFormatToolbar}
+          aria-label={formatToolbarOpen ? '收起排版工具栏' : '展开排版工具栏'}
+          title={formatToolbarOpen ? '收起排版工具栏' : '展开排版工具栏'}
+          className={`p-1 rounded transition-colors cursor-pointer ${
+            formatToolbarOpen
+              ? 'bg-sky-500/15 text-sky-400'
+              : 'hover:bg-white/10 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Type size={13} />
+        </button>
+      )}
+
       {!compact && (
         <button
           type="button"
@@ -138,6 +177,103 @@ export const DocZoomPill: React.FC<DocZoomPillProps> = ({
       >
         <ZoomIn size={12} />
       </button>
+    </div>
+  );
+};
+
+export interface DocFormatToolbarProps {
+  readOnly: boolean;
+  effectiveMode: DocEditorMode;
+  onExecCommand: (cmd: DocEditorCommandId) => void;
+  onAskAi?: () => void;
+}
+
+export const DocFormatToolbar: React.FC<DocFormatToolbarProps> = ({
+  readOnly,
+  effectiveMode,
+  onExecCommand,
+  onAskAi,
+}) => {
+  const isMarkdown = effectiveMode === 'markdown';
+  const btnCls =
+    'h-7 px-2 rounded-control flex items-center justify-center gap-1 text-ui-xs text-fg-secondary hover:text-fg-primary hover:bg-mist-hover active:scale-95 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
+
+  return (
+    <div
+      data-testid="doc-format-toolbar"
+      role="toolbar"
+      aria-label="文档排版工具栏"
+      onMouseDown={(e) => e.preventDefault()}
+      className="px-3 py-1.5 border-b border-border-subtle bg-canvas-sidebar/70 backdrop-blur-sm flex items-center flex-wrap gap-0.5 shrink-0 select-none"
+    >
+      <button type="button" disabled={readOnly || !isMarkdown} onClick={() => onExecCommand('paragraph')} title="正文段落" className={btnCls}>
+        <Pilcrow size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-h1" disabled={readOnly} onClick={() => onExecCommand('h1')} title="一级标题" className={btnCls}>
+        <Heading1 size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-h2" disabled={readOnly} onClick={() => onExecCommand('h2')} title="二级标题" className={btnCls}>
+        <Heading2 size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-h3" disabled={readOnly} onClick={() => onExecCommand('h3')} title="三级标题" className={btnCls}>
+        <Heading3 size={13} />
+      </button>
+
+      <div className="w-px h-4 bg-border-subtle mx-1" />
+
+      <button type="button" data-testid="doc-fmt-bold" disabled={readOnly || !isMarkdown} onClick={() => onExecCommand('bold')} title="加粗 (Ctrl+B)" className={btnCls}>
+        <Bold size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-italic" disabled={readOnly || !isMarkdown} onClick={() => onExecCommand('italic')} title="斜体 (Ctrl+I)" className={btnCls}>
+        <Italic size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-strike" disabled={readOnly || !isMarkdown} onClick={() => onExecCommand('strike')} title="删除线" className={btnCls}>
+        <Strikethrough size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-code" disabled={readOnly || !isMarkdown} onClick={() => onExecCommand('code')} title="行内代码" className={btnCls}>
+        <Code size={13} />
+      </button>
+
+      <div className="w-px h-4 bg-border-subtle mx-1" />
+
+      <button type="button" data-testid="doc-fmt-bullet" disabled={readOnly} onClick={() => onExecCommand('bullet')} title="无序列表" className={btnCls}>
+        <List size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-numbered" disabled={readOnly} onClick={() => onExecCommand('numbered')} title="有序列表" className={btnCls}>
+        <ListOrdered size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-todo" disabled={readOnly} onClick={() => onExecCommand('todo')} title="待办清单" className={btnCls}>
+        <CheckSquare size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-quote" disabled={readOnly} onClick={() => onExecCommand('quote')} title="引用块" className={btnCls}>
+        <Quote size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-codeblock" disabled={readOnly} onClick={() => onExecCommand('codeBlock')} title="代码块" className={btnCls}>
+        <Code2 size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-table" disabled={readOnly} onClick={() => onExecCommand('table')} title="插入表格" className={btnCls}>
+        <TableIcon size={13} />
+      </button>
+      <button type="button" data-testid="doc-fmt-divider" disabled={readOnly} onClick={() => onExecCommand('divider')} title="分割线" className={btnCls}>
+        <Minus size={13} />
+      </button>
+
+      {onAskAi && (
+        <>
+          <div className="w-px h-4 bg-border-subtle mx-1" />
+          <button
+            type="button"
+            data-testid="doc-fmt-ai"
+            disabled={readOnly}
+            onClick={onAskAi}
+            title="AI 写作"
+            className="h-7 px-2 rounded-control flex items-center gap-1 text-ui-xs text-sky-400 hover:bg-sky-500/15 hover:text-sky-300 active:scale-95 transition-all cursor-pointer disabled:opacity-35"
+          >
+            <Sparkles size={12} />
+            <span>AI 写作</span>
+          </button>
+        </>
+      )}
     </div>
   );
 };
